@@ -22,5 +22,11 @@
     "description": "Exports the bundled paper with an offline fixed translator, verifies the PDF, and displays the result in Edge",
     "testFilter": "FullyQualifiedName~PdfOverlayExportDemo_ExportsAndDisplaysOfflineFixedInput",
     "maxSeconds": 120
+  },
+  {
+    "name": "settings-lazy-services",
+    "description": "Opening Settings no longer loads the Services tab data; the first open shows the configured values and leaving without touching the tab raises no unsaved-changes prompt",
+    "testFilter": "FullyQualifiedName~ServicesTab_LoadsOnFirstOpenAndClosesCleanWithoutTouchingIt",
+    "maxSeconds": 60
   }
 ]

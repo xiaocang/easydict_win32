@@ -255,8 +255,8 @@ public class SettingsPageSplitTabsTests
 
         initializeSettingsContent.Should().Contain("EnsureTabContentLoaded(SettingsTabId.Views);",
             "Settings can inflate x:Load tab content behind the loading overlay");
-        initializeSettingsContent.Should().Contain("LoadSettings(deferLazyTabData: false);",
-            "Settings should load all tab data before content is revealed");
+        initializeSettingsContent.Should().Contain("LoadSettings(deferLazyTabData: true);",
+            "initial loading fills only the marked tabs; deferred tabs load on first open");
         initializeSettingsContent.Should().NotContain("QueueSettingsTabWarmup(cancellationToken);",
             "tab warm-up should not be needed once Settings loads all tabs before revealing content");
         applySettingsTabSelection.Should().Contain("ViewsTabContent.Visibility = tabId == SettingsTabId.Views ? Visibility.Visible : Visibility.Collapsed;");
@@ -1052,6 +1052,7 @@ public class SettingsPageSplitTabsTests
             "private static async Task",
             "private async Task<IReadOnlyList<ModelCatalogEntry>>",
             "private static async Task<IReadOnlyList<ModelCatalogEntry>>",
+            "private async Task<bool>",
             "protected override void"
         };
         var start = prefixes

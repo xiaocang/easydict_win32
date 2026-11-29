@@ -4458,6 +4458,25 @@ public sealed partial class SettingsPage : Page
         _initializedSettingsTabData.Clear();
         foreach (var tabId in Enum.GetValues<SettingsTabId>())
         {
+            // Services stays out of this set on purpose: its block in LoadSettings is the
+            // heaviest single group of control reads (≈20 services × key/endpoint/model plus
+            // the local-AI panels), and most visits to Settings never open that tab. Being
+            // absent here is what lets LoadSettings below skip it.
+            //
+            // Two existing paths keep this safe and must stay in place:
+            //  * EnsureSettingsTabDataInitialized() re-marks the tab when the user selects it
+            //    (SelectSettingsTabAsync already routes a not-yet-ready tab through it);
+            //  * EnsureAllSettingsTabDataInitialized(), called first thing in
+            //    SaveSettingsCoreAsync, forces the data in before anything is persisted, so a
+            //    tab that was never opened cannot be saved back as default values.
+            // Dirty tracking is guarded the same way: HasAnyTrackedSettingChanges() asks
+            // IsSettingsTabInitialized() first, so never-filled controls cannot report
+            // themselves as user edits.
+            if (tabId == SettingsTabId.Services)
+            {
+                continue;
+            }
+
             _initializedSettingsTabData.Add(tabId);
         }
 
@@ -4485,7 +4504,11 @@ public sealed partial class SettingsPage : Page
 #if DEBUG
         PerfLog("LoadSettings: begin");
 #endif
-        LoadSettings(deferLazyTabData: false);
+        // deferLazyTabData: true => fill only the tabs marked above. Combined with excluding
+        // Services from that set, this is what makes the tab's data load on demand instead of
+        // on every Settings visit. The tab's controls still exist (no x:Load here), so control
+        // instantiation counts are unchanged; only the value assignment is deferred.
+        LoadSettings(deferLazyTabData: true);
 #if DEBUG
         PerfLog("LoadSettings: end");
         MemoryDiagnostics.LogSnapshot("SettingsPage.LoadSettings complete");

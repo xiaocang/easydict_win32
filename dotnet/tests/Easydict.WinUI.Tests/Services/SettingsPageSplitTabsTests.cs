@@ -388,7 +388,14 @@ public class SettingsPageSplitTabsTests
         codeBehind.Should().Contain("FoundryLocalResources.UiKeys.ConfigDescription");
         codeBehind.Should().Contain("FoundryLocalResources.UiKeys.DocsLinkText");
         codeBehind.Should().Contain("FoundryLocalResources.InstallDocumentationUrl");
-        codeBehind.Should().Contain("FoundryLocalEndpointBox.TextChanged += OnSettingChanged");
+        // Accept either wiring style: the direct `+=` form, or the null-tolerant helper
+        // that the handler wiring was centralised onto. Either way this box must still be
+        // attached to OnSettingChanged, so removing the attachment still fails here.
+        var foundryEndpointWired =
+            codeBehind.Contains("FoundryLocalEndpointBox.TextChanged += OnSettingChanged")
+            || codeBehind.Contains("AttachTextChanged(FoundryLocalEndpointBox, OnSettingChanged)");
+        foundryEndpointWired.Should().BeTrue(
+            "the Foundry Local endpoint box must stay wired to OnSettingChanged");
         codeBehind.Should().Contain("_settings.FoundryLocalEndpoint");
         codeBehind.Should().Contain("LocalAIResources.ProviderKeys.OpenVINO");
         codeBehind.Should().Contain("UpdateLocalAIProviderDescription()");

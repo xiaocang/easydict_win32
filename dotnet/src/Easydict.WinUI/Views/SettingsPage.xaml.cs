@@ -4761,10 +4761,10 @@ public sealed partial class SettingsPage : Page
 
         // PR A probe: reset so the dumped numbers describe one register/detach cycle,
         // not a running total that doubles on the second cycle.
+#if DEBUG
         s_tolerantPathHits = 0;
         s_attachCalls = 0;
         s_detachCalls = 0;
-#if DEBUG
         s_attachedPairs.Clear();
 #endif
 
@@ -5078,19 +5078,23 @@ public sealed partial class SettingsPage : Page
     // controlExpr captures the *argument text* ("KimiModelCombo"), which stays readable when the
     // control is null -- [CallerMemberName] would only ever say "RegisterChangeHandlers".
     // ---------------------------------------------------------------------------------
+#if DEBUG
     private static int s_tolerantPathHits;
     private static int s_attachCalls;
     private static int s_detachCalls;
-#if DEBUG
     private static readonly HashSet<string> s_attachedPairs = new(StringComparer.Ordinal);
 #endif
 
+    [Conditional("DEBUG")]
     private static void NoteTolerantPath(string controlExpr, string member)
     {
+#if DEBUG
         s_tolerantPathHits++;
         CrashDiagnostics.Log($"[SettingsTolerant] null control '{controlExpr}' reached via {member} (hits={s_tolerantPathHits})");
+#endif
     }
 
+    [Conditional("DEBUG")]
     private static void DumpAttachPairs()
     {
 #if DEBUG
@@ -5105,8 +5109,8 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.Toggled += handler;
-        s_attachCalls++;
 #if DEBUG
+        s_attachCalls++;
         s_attachedPairs.Add(controlExpr + "|Toggled|" + handler.Method.Name);
 #endif
     }
@@ -5116,7 +5120,9 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.Toggled -= handler;
+#if DEBUG
         s_detachCalls++;
+#endif
     }
 
     private static void AttachSelectionChanged(Microsoft.UI.Xaml.Controls.Primitives.Selector? control, SelectionChangedEventHandler handler,
@@ -5124,8 +5130,8 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.SelectionChanged += handler;
-        s_attachCalls++;
 #if DEBUG
+        s_attachCalls++;
         s_attachedPairs.Add(controlExpr + "|SelectionChanged|" + handler.Method.Name);
 #endif
     }
@@ -5135,7 +5141,9 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.SelectionChanged -= handler;
+#if DEBUG
         s_detachCalls++;
+#endif
     }
 
     private static void AttachTextChanged(Microsoft.UI.Xaml.Controls.TextBox? control, TextChangedEventHandler handler,
@@ -5143,8 +5151,8 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.TextChanged += handler;
-        s_attachCalls++;
 #if DEBUG
+        s_attachCalls++;
         s_attachedPairs.Add(controlExpr + "|TextChanged|" + handler.Method.Name);
 #endif
     }
@@ -5154,7 +5162,9 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.TextChanged -= handler;
+#if DEBUG
         s_detachCalls++;
+#endif
     }
 
     private static void AttachTextChanged(Microsoft.UI.Xaml.Controls.AutoSuggestBox? control, Windows.Foundation.TypedEventHandler<Microsoft.UI.Xaml.Controls.AutoSuggestBox, Microsoft.UI.Xaml.Controls.AutoSuggestBoxTextChangedEventArgs> handler,
@@ -5162,8 +5172,8 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.TextChanged += handler;
-        s_attachCalls++;
 #if DEBUG
+        s_attachCalls++;
         s_attachedPairs.Add(controlExpr + "|TextChanged|" + handler.Method.Name);
 #endif
     }
@@ -5173,7 +5183,9 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.TextChanged -= handler;
+#if DEBUG
         s_detachCalls++;
+#endif
     }
 
     private static void AttachPasswordChanged(Microsoft.UI.Xaml.Controls.PasswordBox? control, RoutedEventHandler handler,
@@ -5181,8 +5193,8 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.PasswordChanged += handler;
-        s_attachCalls++;
 #if DEBUG
+        s_attachCalls++;
         s_attachedPairs.Add(controlExpr + "|PasswordChanged|" + handler.Method.Name);
 #endif
     }
@@ -5192,7 +5204,9 @@ public sealed partial class SettingsPage : Page
     {
         if (control is null) { NoteTolerantPath(controlExpr, member); return; }
         control.PasswordChanged -= handler;
+#if DEBUG
         s_detachCalls++;
+#endif
     }
 
     private void RegisterServiceCollectionHandlers(ObservableCollection<ServiceCheckItem> collection)

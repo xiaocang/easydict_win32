@@ -4759,133 +4759,142 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
+        // PR A probe: reset so the dumped numbers describe one register/detach cycle,
+        // not a running total that doubles on the second cycle.
+#if DEBUG
+        s_tolerantPathHits = 0;
+        s_attachCalls = 0;
+        s_detachCalls = 0;
+        s_attachedPairs.Clear();
+#endif
+
         // ComboBox changes
-        FirstLanguageCombo.SelectionChanged += OnSettingChanged;
-        SecondLanguageCombo.SelectionChanged += OnSettingChanged;
-        OpenAIModelCombo.SelectionChanged += OnSettingChanged;
-        OpenAIApiFormatCombo.SelectionChanged += OnOpenAIApiFormatChanged;
-        OllamaModelCombo.SelectionChanged += OnSettingChanged;
-        OllamaPromptStyleCombo.SelectionChanged += OnOllamaPromptStyleChanged;
-        OpenRouterModelCombo.SelectionChanged += OnSettingChanged;
-        OrcaRouterModelCombo.SelectionChanged += OnSettingChanged;
-        DeepSeekModelCombo.SelectionChanged += OnSettingChanged;
-        GroqModelCombo.SelectionChanged += OnSettingChanged;
-        ZhipuModelCombo.SelectionChanged += OnSettingChanged;
-        KimiModelCombo.SelectionChanged += OnSettingChanged;
-        GitHubModelsModelCombo.SelectionChanged += OnSettingChanged;
-        GeminiModelCombo.SelectionChanged += OnSettingChanged;
+        AttachSelectionChanged(FirstLanguageCombo, OnSettingChanged);
+        AttachSelectionChanged(SecondLanguageCombo, OnSettingChanged);
+        AttachSelectionChanged(OpenAIModelCombo, OnSettingChanged);
+        AttachSelectionChanged(OpenAIApiFormatCombo, OnOpenAIApiFormatChanged);
+        AttachSelectionChanged(OllamaModelCombo, OnSettingChanged);
+        AttachSelectionChanged(OllamaPromptStyleCombo, OnOllamaPromptStyleChanged);
+        AttachSelectionChanged(OpenRouterModelCombo, OnSettingChanged);
+        AttachSelectionChanged(OrcaRouterModelCombo, OnSettingChanged);
+        AttachSelectionChanged(DeepSeekModelCombo, OnSettingChanged);
+        AttachSelectionChanged(GroqModelCombo, OnSettingChanged);
+        AttachSelectionChanged(ZhipuModelCombo, OnSettingChanged);
+        AttachSelectionChanged(KimiModelCombo, OnSettingChanged);
+        AttachSelectionChanged(GitHubModelsModelCombo, OnSettingChanged);
+        AttachSelectionChanged(GeminiModelCombo, OnSettingChanged);
 
         // ToggleSwitch changes
-        AutoSelectTargetToggle.Toggled += OnSettingChanged;
-        MinimizeToTrayToggle.Toggled += OnSettingChanged;
-        MinimizeToTrayOnStartupToggle.Toggled += OnSettingChanged;
-        ClipboardMonitorToggle.Toggled += OnSettingChanged;
-        MouseSelectionTranslateToggle.Toggled += OnSettingChanged;
-        MouseSelectionTranslateToggle.Toggled += OnMouseSelectionTranslateToggled;
-        MouseSelectionExcludedAppsBox.TextChanged += OnSettingChanged;
-        MouseSelectionGameExcludedAppsBox.TextChanged += OnSettingChanged;
-        MouseSelectionCopyAllowedAppsBox.TextChanged += OnSettingChanged;
-        AiContextLabToggle.Toggled += OnSettingChanged;
-        AiContextLabToggle.Toggled += OnAiRefinementLabFeatureToggled;
-        AiWordRefinementLabToggle.Toggled += OnSettingChanged;
-        AiWordRefinementLabToggle.Toggled += OnAiRefinementLabFeatureToggled;
-        AnkiEnabledToggle.Toggled += OnSettingChanged;
-        AnkiEnabledToggle.Toggled += OnAnkiEnabledToggled;
-        AnkiQuickAddToggle.Toggled += OnSettingChanged;
-        AnkiPreferredActionCombo.SelectionChanged += OnSettingChanged;
-        AnkiTargetPolicyCombo.SelectionChanged += OnSettingChanged;
-        HoverWordLookupToggle.Toggled += OnSettingChanged;
+        AttachToggled(AutoSelectTargetToggle, OnSettingChanged);
+        AttachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        AttachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
+        AttachToggled(ClipboardMonitorToggle, OnSettingChanged);
+        AttachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
+        AttachToggled(MouseSelectionTranslateToggle, OnMouseSelectionTranslateToggled);
+        AttachTextChanged(MouseSelectionExcludedAppsBox, OnSettingChanged);
+        AttachTextChanged(MouseSelectionGameExcludedAppsBox, OnSettingChanged);
+        AttachTextChanged(MouseSelectionCopyAllowedAppsBox, OnSettingChanged);
+        AttachToggled(AiContextLabToggle, OnSettingChanged);
+        AttachToggled(AiContextLabToggle, OnAiRefinementLabFeatureToggled);
+        AttachToggled(AiWordRefinementLabToggle, OnSettingChanged);
+        AttachToggled(AiWordRefinementLabToggle, OnAiRefinementLabFeatureToggled);
+        AttachToggled(AnkiEnabledToggle, OnSettingChanged);
+        AttachToggled(AnkiEnabledToggle, OnAnkiEnabledToggled);
+        AttachToggled(AnkiQuickAddToggle, OnSettingChanged);
+        AttachSelectionChanged(AnkiPreferredActionCombo, OnSettingChanged);
+        AttachSelectionChanged(AnkiTargetPolicyCombo, OnSettingChanged);
+        AttachToggled(HoverWordLookupToggle, OnSettingChanged);
         _settings.HoverWordLookupEnabledChanged += OnHoverWordLookupEnabledChanged;
-        HoverWordLookupToggle.Toggled += OnHoverWordLookupToggled;
-        HoverWordLookupModifierCombo.SelectionChanged += OnSettingChanged;
-        HoverWordLookupServiceCombo.SelectionChanged += OnSettingChanged;
-        HoverWordLookupOcrFallbackToggle.Toggled += OnSettingChanged;
+        AttachToggled(HoverWordLookupToggle, OnHoverWordLookupToggled);
+        AttachSelectionChanged(HoverWordLookupModifierCombo, OnSettingChanged);
+        AttachSelectionChanged(HoverWordLookupServiceCombo, OnSettingChanged);
+        AttachToggled(HoverWordLookupOcrFallbackToggle, OnSettingChanged);
         HoverWordLookupDelaySlider.ValueChanged += OnHoverWordLookupDelayChanged;
-        AlwaysOnTopToggle.Toggled += OnSettingChanged;
-        CompactModeToggle.Toggled += OnSettingChanged;
-        ShowOcrButtonToggle.Toggled += OnSettingChanged;
-        ShowPinButtonToggle.Toggled += OnSettingChanged;
-        ShowSourcePlayButtonToggle.Toggled += OnSettingChanged;
-        ShowSwapButtonToggle.Toggled += OnSettingChanged;
-        LaunchAtStartupToggle.Toggled += OnSettingChanged;
-        HideEmptyServiceResultsToggle.Toggled += OnSettingChanged;
-        EnableLocalDictionarySuggestionsToggle.Toggled += OnSettingChanged;
-        ProxyEnabledToggle.Toggled += OnSettingChanged;
-        ProxyBypassLocalToggle.Toggled += OnSettingChanged;
-        ProxyBypassChinaToggle.Toggled += OnSettingChanged;
+        AttachToggled(AlwaysOnTopToggle, OnSettingChanged);
+        AttachToggled(CompactModeToggle, OnSettingChanged);
+        AttachToggled(ShowOcrButtonToggle, OnSettingChanged);
+        AttachToggled(ShowPinButtonToggle, OnSettingChanged);
+        AttachToggled(ShowSourcePlayButtonToggle, OnSettingChanged);
+        AttachToggled(ShowSwapButtonToggle, OnSettingChanged);
+        AttachToggled(LaunchAtStartupToggle, OnSettingChanged);
+        AttachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
+        AttachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
+        AttachToggled(ProxyEnabledToggle, OnSettingChanged);
+        AttachToggled(ProxyBypassLocalToggle, OnSettingChanged);
+        AttachToggled(ProxyBypassChinaToggle, OnSettingChanged);
         TtsSpeedSlider.ValueChanged += OnSettingChanged;
         ResultFontScaleSlider.ValueChanged += OnSettingChanged;
         PhoneticFontScaleSlider.ValueChanged += OnSettingChanged;
         MouseSelectionPopDelaySlider.ValueChanged += OnSettingChanged;
-        AutoPlayTranslationToggle.Toggled += OnSettingChanged;
-        TtsVoiceCombo.SelectionChanged += OnTtsVoiceSelectionChanged;
+        AttachToggled(AutoPlayTranslationToggle, OnSettingChanged);
+        AttachSelectionChanged(TtsVoiceCombo, OnTtsVoiceSelectionChanged);
 
         // TextBox/PasswordBox changes - existing
-        DeepLKeyBox.PasswordChanged += OnSettingChanged;
-        OpenAIKeyBox.PasswordChanged += OnSettingChanged;
-        OpenAIEndpointBox.TextChanged += OnSettingChanged;
-        OllamaEndpointBox.TextChanged += OnSettingChanged;
-        OllamaCustomPromptBox.TextChanged += OnSettingChanged;
-        FoundryLocalEndpointBox.TextChanged += OnSettingChanged;
-        FoundryLocalModelBox.TextChanged += OnSettingChanged;
-        ProxyUriBox.TextChanged += OnSettingChanged;
-        ShowHotkeyBox.TextChanged += OnSettingChanged;
-        TranslateHotkeyBox.TextChanged += OnSettingChanged;
-        ShowMiniHotkeyBox.TextChanged += OnSettingChanged;
-        ShowFixedHotkeyBox.TextChanged += OnSettingChanged;
-        OcrTranslateHotkeyBox.TextChanged += OnSettingChanged;
-        SilentOcrHotkeyBox.TextChanged += OnSettingChanged;
-        ShowHotkeyEnabledToggle.Toggled += OnSettingChanged;
-        TranslateHotkeyEnabledToggle.Toggled += OnSettingChanged;
-        ShowMiniHotkeyEnabledToggle.Toggled += OnSettingChanged;
-        ShowFixedHotkeyEnabledToggle.Toggled += OnSettingChanged;
-        OcrTranslateHotkeyEnabledToggle.Toggled += OnSettingChanged;
-        SilentOcrHotkeyEnabledToggle.Toggled += OnSettingChanged;
-        OcrEngineCombo.SelectionChanged += OnOcrEngineChanged;
-        OcrApiKeyBox.PasswordChanged += OnSettingChanged;
-        OcrEndpointBox.TextChanged += OnSettingChanged;
-        OcrModelBox.TextChanged += OnSettingChanged;
-        OcrSystemPromptBox.TextChanged += OnSettingChanged;
-        OcrEnableThinkingToggle.Toggled += OnSettingChanged;
+        AttachPasswordChanged(DeepLKeyBox, OnSettingChanged);
+        AttachPasswordChanged(OpenAIKeyBox, OnSettingChanged);
+        AttachTextChanged(OpenAIEndpointBox, OnSettingChanged);
+        AttachTextChanged(OllamaEndpointBox, OnSettingChanged);
+        AttachTextChanged(OllamaCustomPromptBox, OnSettingChanged);
+        AttachTextChanged(FoundryLocalEndpointBox, OnSettingChanged);
+        AttachTextChanged(FoundryLocalModelBox, OnSettingChanged);
+        AttachTextChanged(ProxyUriBox, OnSettingChanged);
+        AttachTextChanged(ShowHotkeyBox, OnSettingChanged);
+        AttachTextChanged(TranslateHotkeyBox, OnSettingChanged);
+        AttachTextChanged(ShowMiniHotkeyBox, OnSettingChanged);
+        AttachTextChanged(ShowFixedHotkeyBox, OnSettingChanged);
+        AttachTextChanged(OcrTranslateHotkeyBox, OnSettingChanged);
+        AttachTextChanged(SilentOcrHotkeyBox, OnSettingChanged);
+        AttachToggled(ShowHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(TranslateHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(ShowMiniHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(ShowFixedHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(OcrTranslateHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(SilentOcrHotkeyEnabledToggle, OnSettingChanged);
+        AttachSelectionChanged(OcrEngineCombo, OnOcrEngineChanged);
+        AttachPasswordChanged(OcrApiKeyBox, OnSettingChanged);
+        AttachTextChanged(OcrEndpointBox, OnSettingChanged);
+        AttachTextChanged(OcrModelBox, OnSettingChanged);
+        AttachTextChanged(OcrSystemPromptBox, OnSettingChanged);
+        AttachToggled(OcrEnableThinkingToggle, OnSettingChanged);
 
         // TextBox/PasswordBox changes - new services
-        DeepSeekKeyBox.PasswordChanged += OnSettingChanged;
-        GroqKeyBox.PasswordChanged += OnSettingChanged;
-        ZhipuKeyBox.PasswordChanged += OnSettingChanged;
-        KimiKeyBox.PasswordChanged += OnSettingChanged;
-        GitHubModelsTokenBox.PasswordChanged += OnSettingChanged;
-        GeminiKeyBox.PasswordChanged += OnSettingChanged;
-        CustomOpenAIEndpointBox.TextChanged += OnSettingChanged;
-        CustomOpenAIKeyBox.PasswordChanged += OnSettingChanged;
-        CustomOpenAIModelBox.TextChanged += OnSettingChanged;
-        OpenRouterKeyBox.PasswordChanged += OnSettingChanged;
-        OrcaRouterKeyBox.PasswordChanged += OnSettingChanged;
-        DoubaoKeyBox.PasswordChanged += OnSettingChanged;
-        DoubaoEndpointBox.TextChanged += OnSettingChanged;
-        DoubaoModelBox.TextChanged += OnSettingChanged;
-        CaiyunKeyBox.PasswordChanged += OnSettingChanged;
-        NiuTransKeyBox.PasswordChanged += OnSettingChanged;
-        VolcanoAccessKeyIdBox.PasswordChanged += OnSettingChanged;
-        VolcanoSecretAccessKeyBox.PasswordChanged += OnSettingChanged;
-        YoudaoAppKeyBox.PasswordChanged += OnSettingChanged;
-        YoudaoAppSecretBox.PasswordChanged += OnSettingChanged;
-        YoudaoUseOfficialApiToggle.Toggled += OnSettingChanged;
+        AttachPasswordChanged(DeepSeekKeyBox, OnSettingChanged);
+        AttachPasswordChanged(GroqKeyBox, OnSettingChanged);
+        AttachPasswordChanged(ZhipuKeyBox, OnSettingChanged);
+        AttachPasswordChanged(KimiKeyBox, OnSettingChanged);
+        AttachPasswordChanged(GitHubModelsTokenBox, OnSettingChanged);
+        AttachPasswordChanged(GeminiKeyBox, OnSettingChanged);
+        AttachTextChanged(CustomOpenAIEndpointBox, OnSettingChanged);
+        AttachPasswordChanged(CustomOpenAIKeyBox, OnSettingChanged);
+        AttachTextChanged(CustomOpenAIModelBox, OnSettingChanged);
+        AttachPasswordChanged(OpenRouterKeyBox, OnSettingChanged);
+        AttachPasswordChanged(OrcaRouterKeyBox, OnSettingChanged);
+        AttachPasswordChanged(DoubaoKeyBox, OnSettingChanged);
+        AttachTextChanged(DoubaoEndpointBox, OnSettingChanged);
+        AttachTextChanged(DoubaoModelBox, OnSettingChanged);
+        AttachPasswordChanged(CaiyunKeyBox, OnSettingChanged);
+        AttachPasswordChanged(NiuTransKeyBox, OnSettingChanged);
+        AttachPasswordChanged(VolcanoAccessKeyIdBox, OnSettingChanged);
+        AttachPasswordChanged(VolcanoSecretAccessKeyBox, OnSettingChanged);
+        AttachPasswordChanged(YoudaoAppKeyBox, OnSettingChanged);
+        AttachPasswordChanged(YoudaoAppSecretBox, OnSettingChanged);
+        AttachToggled(YoudaoUseOfficialApiToggle, OnSettingChanged);
 
         // Agent CLI services (Claude Code / Codex)
-        ClaudeCodeEnabledToggle.Toggled += OnSettingChanged;
-        ClaudeCodeEnabledToggle.Toggled += OnAgentCliEnabledToggled;
-        ClaudeCodeModelCombo.SelectionChanged += OnSettingChanged;
+        AttachToggled(ClaudeCodeEnabledToggle, OnSettingChanged);
+        AttachToggled(ClaudeCodeEnabledToggle, OnAgentCliEnabledToggled);
+        AttachSelectionChanged(ClaudeCodeModelCombo, OnSettingChanged);
         ClaudeCodeModelCombo.LostFocus += OnSettingChanged;
-        ClaudeCodeExecutablePathBox.TextChanged += OnSettingChanged;
-        CodexEnabledToggle.Toggled += OnSettingChanged;
-        CodexEnabledToggle.Toggled += OnAgentCliEnabledToggled;
-        CodexModelCombo.SelectionChanged += OnSettingChanged;
+        AttachTextChanged(ClaudeCodeExecutablePathBox, OnSettingChanged);
+        AttachToggled(CodexEnabledToggle, OnSettingChanged);
+        AttachToggled(CodexEnabledToggle, OnAgentCliEnabledToggled);
+        AttachSelectionChanged(CodexModelCombo, OnSettingChanged);
         CodexModelCombo.LostFocus += OnSettingChanged;
-        CodexReasoningEffortCombo.SelectionChanged += OnSettingChanged;
+        AttachSelectionChanged(CodexReasoningEffortCombo, OnSettingChanged);
 
         // Layout detection changes
-        LayoutDetectionModeCombo.SelectionChanged += OnLayoutDetectionModeChanged;
-        VisionLayoutServiceCombo.SelectionChanged += OnSettingChanged;
+        AttachSelectionChanged(LayoutDetectionModeCombo, OnLayoutDetectionModeChanged);
+        AttachSelectionChanged(VisionLayoutServiceCombo, OnSettingChanged);
 
         // CheckBox changes
         DeepLFreeCheck.Checked += OnDeepLModeChanged;
@@ -4907,127 +4916,127 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        FirstLanguageCombo.SelectionChanged -= OnSettingChanged;
-        SecondLanguageCombo.SelectionChanged -= OnSettingChanged;
-        OpenAIModelCombo.SelectionChanged -= OnSettingChanged;
-        OpenAIApiFormatCombo.SelectionChanged -= OnOpenAIApiFormatChanged;
-        OllamaModelCombo.SelectionChanged -= OnSettingChanged;
-        OllamaPromptStyleCombo.SelectionChanged -= OnOllamaPromptStyleChanged;
-        OpenRouterModelCombo.SelectionChanged -= OnSettingChanged;
-        OrcaRouterModelCombo.SelectionChanged -= OnSettingChanged;
-        DeepSeekModelCombo.SelectionChanged -= OnSettingChanged;
-        GroqModelCombo.SelectionChanged -= OnSettingChanged;
-        ZhipuModelCombo.SelectionChanged -= OnSettingChanged;
-        KimiModelCombo.SelectionChanged -= OnSettingChanged;
-        GitHubModelsModelCombo.SelectionChanged -= OnSettingChanged;
-        GeminiModelCombo.SelectionChanged -= OnSettingChanged;
+        DetachSelectionChanged(FirstLanguageCombo, OnSettingChanged);
+        DetachSelectionChanged(SecondLanguageCombo, OnSettingChanged);
+        DetachSelectionChanged(OpenAIModelCombo, OnSettingChanged);
+        DetachSelectionChanged(OpenAIApiFormatCombo, OnOpenAIApiFormatChanged);
+        DetachSelectionChanged(OllamaModelCombo, OnSettingChanged);
+        DetachSelectionChanged(OllamaPromptStyleCombo, OnOllamaPromptStyleChanged);
+        DetachSelectionChanged(OpenRouterModelCombo, OnSettingChanged);
+        DetachSelectionChanged(OrcaRouterModelCombo, OnSettingChanged);
+        DetachSelectionChanged(DeepSeekModelCombo, OnSettingChanged);
+        DetachSelectionChanged(GroqModelCombo, OnSettingChanged);
+        DetachSelectionChanged(ZhipuModelCombo, OnSettingChanged);
+        DetachSelectionChanged(KimiModelCombo, OnSettingChanged);
+        DetachSelectionChanged(GitHubModelsModelCombo, OnSettingChanged);
+        DetachSelectionChanged(GeminiModelCombo, OnSettingChanged);
 
-        AutoSelectTargetToggle.Toggled -= OnSettingChanged;
-        MinimizeToTrayToggle.Toggled -= OnSettingChanged;
-        MinimizeToTrayOnStartupToggle.Toggled -= OnSettingChanged;
-        ClipboardMonitorToggle.Toggled -= OnSettingChanged;
-        MouseSelectionTranslateToggle.Toggled -= OnSettingChanged;
-        MouseSelectionTranslateToggle.Toggled -= OnMouseSelectionTranslateToggled;
-        MouseSelectionExcludedAppsBox.TextChanged -= OnSettingChanged;
-        MouseSelectionGameExcludedAppsBox.TextChanged -= OnSettingChanged;
-        MouseSelectionCopyAllowedAppsBox.TextChanged -= OnSettingChanged;
-        AiContextLabToggle.Toggled -= OnSettingChanged;
-        AiContextLabToggle.Toggled -= OnAiRefinementLabFeatureToggled;
-        AiWordRefinementLabToggle.Toggled -= OnSettingChanged;
-        AiWordRefinementLabToggle.Toggled -= OnAiRefinementLabFeatureToggled;
-        AnkiEnabledToggle.Toggled -= OnSettingChanged;
-        AnkiEnabledToggle.Toggled -= OnAnkiEnabledToggled;
-        AnkiQuickAddToggle.Toggled -= OnSettingChanged;
-        AnkiPreferredActionCombo.SelectionChanged -= OnSettingChanged;
-        AnkiTargetPolicyCombo.SelectionChanged -= OnSettingChanged;
-        HoverWordLookupToggle.Toggled -= OnSettingChanged;
+        DetachToggled(AutoSelectTargetToggle, OnSettingChanged);
+        DetachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        DetachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
+        DetachToggled(ClipboardMonitorToggle, OnSettingChanged);
+        DetachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
+        DetachToggled(MouseSelectionTranslateToggle, OnMouseSelectionTranslateToggled);
+        DetachTextChanged(MouseSelectionExcludedAppsBox, OnSettingChanged);
+        DetachTextChanged(MouseSelectionGameExcludedAppsBox, OnSettingChanged);
+        DetachTextChanged(MouseSelectionCopyAllowedAppsBox, OnSettingChanged);
+        DetachToggled(AiContextLabToggle, OnSettingChanged);
+        DetachToggled(AiContextLabToggle, OnAiRefinementLabFeatureToggled);
+        DetachToggled(AiWordRefinementLabToggle, OnSettingChanged);
+        DetachToggled(AiWordRefinementLabToggle, OnAiRefinementLabFeatureToggled);
+        DetachToggled(AnkiEnabledToggle, OnSettingChanged);
+        DetachToggled(AnkiEnabledToggle, OnAnkiEnabledToggled);
+        DetachToggled(AnkiQuickAddToggle, OnSettingChanged);
+        DetachSelectionChanged(AnkiPreferredActionCombo, OnSettingChanged);
+        DetachSelectionChanged(AnkiTargetPolicyCombo, OnSettingChanged);
+        DetachToggled(HoverWordLookupToggle, OnSettingChanged);
         _settings.HoverWordLookupEnabledChanged -= OnHoverWordLookupEnabledChanged;
-        HoverWordLookupToggle.Toggled -= OnHoverWordLookupToggled;
-        HoverWordLookupModifierCombo.SelectionChanged -= OnSettingChanged;
-        HoverWordLookupServiceCombo.SelectionChanged -= OnSettingChanged;
-        HoverWordLookupOcrFallbackToggle.Toggled -= OnSettingChanged;
+        DetachToggled(HoverWordLookupToggle, OnHoverWordLookupToggled);
+        DetachSelectionChanged(HoverWordLookupModifierCombo, OnSettingChanged);
+        DetachSelectionChanged(HoverWordLookupServiceCombo, OnSettingChanged);
+        DetachToggled(HoverWordLookupOcrFallbackToggle, OnSettingChanged);
         HoverWordLookupDelaySlider.ValueChanged -= OnHoverWordLookupDelayChanged;
-        AlwaysOnTopToggle.Toggled -= OnSettingChanged;
-        LaunchAtStartupToggle.Toggled -= OnSettingChanged;
-        HideEmptyServiceResultsToggle.Toggled -= OnSettingChanged;
-        EnableLocalDictionarySuggestionsToggle.Toggled -= OnSettingChanged;
-        ShowOcrButtonToggle.Toggled -= OnSettingChanged;
-        CompactModeToggle.Toggled -= OnSettingChanged;
-        ShowPinButtonToggle.Toggled -= OnSettingChanged;
-        ShowSourcePlayButtonToggle.Toggled -= OnSettingChanged;
-        ShowSwapButtonToggle.Toggled -= OnSettingChanged;
-        ProxyEnabledToggle.Toggled -= OnSettingChanged;
-        ProxyBypassLocalToggle.Toggled -= OnSettingChanged;
-        ProxyBypassChinaToggle.Toggled -= OnSettingChanged;
+        DetachToggled(AlwaysOnTopToggle, OnSettingChanged);
+        DetachToggled(LaunchAtStartupToggle, OnSettingChanged);
+        DetachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
+        DetachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
+        DetachToggled(ShowOcrButtonToggle, OnSettingChanged);
+        DetachToggled(CompactModeToggle, OnSettingChanged);
+        DetachToggled(ShowPinButtonToggle, OnSettingChanged);
+        DetachToggled(ShowSourcePlayButtonToggle, OnSettingChanged);
+        DetachToggled(ShowSwapButtonToggle, OnSettingChanged);
+        DetachToggled(ProxyEnabledToggle, OnSettingChanged);
+        DetachToggled(ProxyBypassLocalToggle, OnSettingChanged);
+        DetachToggled(ProxyBypassChinaToggle, OnSettingChanged);
         TtsSpeedSlider.ValueChanged -= OnSettingChanged;
         ResultFontScaleSlider.ValueChanged -= OnSettingChanged;
         PhoneticFontScaleSlider.ValueChanged -= OnSettingChanged;
         MouseSelectionPopDelaySlider.ValueChanged -= OnSettingChanged;
-        AutoPlayTranslationToggle.Toggled -= OnSettingChanged;
-        TtsVoiceCombo.SelectionChanged -= OnTtsVoiceSelectionChanged;
+        DetachToggled(AutoPlayTranslationToggle, OnSettingChanged);
+        DetachSelectionChanged(TtsVoiceCombo, OnTtsVoiceSelectionChanged);
 
-        DeepLKeyBox.PasswordChanged -= OnSettingChanged;
-        OpenAIKeyBox.PasswordChanged -= OnSettingChanged;
-        OpenAIEndpointBox.TextChanged -= OnSettingChanged;
-        OllamaEndpointBox.TextChanged -= OnSettingChanged;
-        OllamaCustomPromptBox.TextChanged -= OnSettingChanged;
-        FoundryLocalEndpointBox.TextChanged -= OnSettingChanged;
-        FoundryLocalModelBox.TextChanged -= OnSettingChanged;
-        ProxyUriBox.TextChanged -= OnSettingChanged;
-        ShowHotkeyBox.TextChanged -= OnSettingChanged;
-        TranslateHotkeyBox.TextChanged -= OnSettingChanged;
-        ShowMiniHotkeyBox.TextChanged -= OnSettingChanged;
-        ShowFixedHotkeyBox.TextChanged -= OnSettingChanged;
-        OcrTranslateHotkeyBox.TextChanged -= OnSettingChanged;
-        SilentOcrHotkeyBox.TextChanged -= OnSettingChanged;
-        ShowHotkeyEnabledToggle.Toggled -= OnSettingChanged;
-        TranslateHotkeyEnabledToggle.Toggled -= OnSettingChanged;
-        ShowMiniHotkeyEnabledToggle.Toggled -= OnSettingChanged;
-        ShowFixedHotkeyEnabledToggle.Toggled -= OnSettingChanged;
-        OcrTranslateHotkeyEnabledToggle.Toggled -= OnSettingChanged;
-        SilentOcrHotkeyEnabledToggle.Toggled -= OnSettingChanged;
-        OcrEngineCombo.SelectionChanged -= OnOcrEngineChanged;
-        OcrApiKeyBox.PasswordChanged -= OnSettingChanged;
-        OcrEndpointBox.TextChanged -= OnSettingChanged;
-        OcrModelBox.TextChanged -= OnSettingChanged;
-        OcrSystemPromptBox.TextChanged -= OnSettingChanged;
-        OcrEnableThinkingToggle.Toggled -= OnSettingChanged;
+        DetachPasswordChanged(DeepLKeyBox, OnSettingChanged);
+        DetachPasswordChanged(OpenAIKeyBox, OnSettingChanged);
+        DetachTextChanged(OpenAIEndpointBox, OnSettingChanged);
+        DetachTextChanged(OllamaEndpointBox, OnSettingChanged);
+        DetachTextChanged(OllamaCustomPromptBox, OnSettingChanged);
+        DetachTextChanged(FoundryLocalEndpointBox, OnSettingChanged);
+        DetachTextChanged(FoundryLocalModelBox, OnSettingChanged);
+        DetachTextChanged(ProxyUriBox, OnSettingChanged);
+        DetachTextChanged(ShowHotkeyBox, OnSettingChanged);
+        DetachTextChanged(TranslateHotkeyBox, OnSettingChanged);
+        DetachTextChanged(ShowMiniHotkeyBox, OnSettingChanged);
+        DetachTextChanged(ShowFixedHotkeyBox, OnSettingChanged);
+        DetachTextChanged(OcrTranslateHotkeyBox, OnSettingChanged);
+        DetachTextChanged(SilentOcrHotkeyBox, OnSettingChanged);
+        DetachToggled(ShowHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(TranslateHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(ShowMiniHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(ShowFixedHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(OcrTranslateHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(SilentOcrHotkeyEnabledToggle, OnSettingChanged);
+        DetachSelectionChanged(OcrEngineCombo, OnOcrEngineChanged);
+        DetachPasswordChanged(OcrApiKeyBox, OnSettingChanged);
+        DetachTextChanged(OcrEndpointBox, OnSettingChanged);
+        DetachTextChanged(OcrModelBox, OnSettingChanged);
+        DetachTextChanged(OcrSystemPromptBox, OnSettingChanged);
+        DetachToggled(OcrEnableThinkingToggle, OnSettingChanged);
 
-        DeepSeekKeyBox.PasswordChanged -= OnSettingChanged;
-        GroqKeyBox.PasswordChanged -= OnSettingChanged;
-        ZhipuKeyBox.PasswordChanged -= OnSettingChanged;
-        KimiKeyBox.PasswordChanged -= OnSettingChanged;
-        GitHubModelsTokenBox.PasswordChanged -= OnSettingChanged;
-        GeminiKeyBox.PasswordChanged -= OnSettingChanged;
-        CustomOpenAIEndpointBox.TextChanged -= OnSettingChanged;
-        CustomOpenAIKeyBox.PasswordChanged -= OnSettingChanged;
-        CustomOpenAIModelBox.TextChanged -= OnSettingChanged;
-        OpenRouterKeyBox.PasswordChanged -= OnSettingChanged;
-        OrcaRouterKeyBox.PasswordChanged -= OnSettingChanged;
-        DoubaoKeyBox.PasswordChanged -= OnSettingChanged;
-        DoubaoEndpointBox.TextChanged -= OnSettingChanged;
-        DoubaoModelBox.TextChanged -= OnSettingChanged;
-        CaiyunKeyBox.PasswordChanged -= OnSettingChanged;
-        NiuTransKeyBox.PasswordChanged -= OnSettingChanged;
-        VolcanoAccessKeyIdBox.PasswordChanged -= OnSettingChanged;
-        VolcanoSecretAccessKeyBox.PasswordChanged -= OnSettingChanged;
-        YoudaoAppKeyBox.PasswordChanged -= OnSettingChanged;
-        YoudaoAppSecretBox.PasswordChanged -= OnSettingChanged;
-        YoudaoUseOfficialApiToggle.Toggled -= OnSettingChanged;
+        DetachPasswordChanged(DeepSeekKeyBox, OnSettingChanged);
+        DetachPasswordChanged(GroqKeyBox, OnSettingChanged);
+        DetachPasswordChanged(ZhipuKeyBox, OnSettingChanged);
+        DetachPasswordChanged(KimiKeyBox, OnSettingChanged);
+        DetachPasswordChanged(GitHubModelsTokenBox, OnSettingChanged);
+        DetachPasswordChanged(GeminiKeyBox, OnSettingChanged);
+        DetachTextChanged(CustomOpenAIEndpointBox, OnSettingChanged);
+        DetachPasswordChanged(CustomOpenAIKeyBox, OnSettingChanged);
+        DetachTextChanged(CustomOpenAIModelBox, OnSettingChanged);
+        DetachPasswordChanged(OpenRouterKeyBox, OnSettingChanged);
+        DetachPasswordChanged(OrcaRouterKeyBox, OnSettingChanged);
+        DetachPasswordChanged(DoubaoKeyBox, OnSettingChanged);
+        DetachTextChanged(DoubaoEndpointBox, OnSettingChanged);
+        DetachTextChanged(DoubaoModelBox, OnSettingChanged);
+        DetachPasswordChanged(CaiyunKeyBox, OnSettingChanged);
+        DetachPasswordChanged(NiuTransKeyBox, OnSettingChanged);
+        DetachPasswordChanged(VolcanoAccessKeyIdBox, OnSettingChanged);
+        DetachPasswordChanged(VolcanoSecretAccessKeyBox, OnSettingChanged);
+        DetachPasswordChanged(YoudaoAppKeyBox, OnSettingChanged);
+        DetachPasswordChanged(YoudaoAppSecretBox, OnSettingChanged);
+        DetachToggled(YoudaoUseOfficialApiToggle, OnSettingChanged);
 
-        ClaudeCodeEnabledToggle.Toggled -= OnSettingChanged;
-        ClaudeCodeEnabledToggle.Toggled -= OnAgentCliEnabledToggled;
-        ClaudeCodeModelCombo.SelectionChanged -= OnSettingChanged;
+        DetachToggled(ClaudeCodeEnabledToggle, OnSettingChanged);
+        DetachToggled(ClaudeCodeEnabledToggle, OnAgentCliEnabledToggled);
+        DetachSelectionChanged(ClaudeCodeModelCombo, OnSettingChanged);
         ClaudeCodeModelCombo.LostFocus -= OnSettingChanged;
-        ClaudeCodeExecutablePathBox.TextChanged -= OnSettingChanged;
-        CodexEnabledToggle.Toggled -= OnSettingChanged;
-        CodexEnabledToggle.Toggled -= OnAgentCliEnabledToggled;
-        CodexModelCombo.SelectionChanged -= OnSettingChanged;
+        DetachTextChanged(ClaudeCodeExecutablePathBox, OnSettingChanged);
+        DetachToggled(CodexEnabledToggle, OnSettingChanged);
+        DetachToggled(CodexEnabledToggle, OnAgentCliEnabledToggled);
+        DetachSelectionChanged(CodexModelCombo, OnSettingChanged);
         CodexModelCombo.LostFocus -= OnSettingChanged;
-        CodexReasoningEffortCombo.SelectionChanged -= OnSettingChanged;
+        DetachSelectionChanged(CodexReasoningEffortCombo, OnSettingChanged);
 
-        LayoutDetectionModeCombo.SelectionChanged -= OnLayoutDetectionModeChanged;
-        VisionLayoutServiceCombo.SelectionChanged -= OnSettingChanged;
+        DetachSelectionChanged(LayoutDetectionModeCombo, OnLayoutDetectionModeChanged);
+        DetachSelectionChanged(VisionLayoutServiceCombo, OnSettingChanged);
 
         DeepLFreeCheck.Checked -= OnDeepLModeChanged;
         DeepLFreeCheck.Unchecked -= OnDeepLModeChanged;
@@ -5039,6 +5048,7 @@ public sealed partial class SettingsPage : Page
         UnregisterServiceCollectionHandlers(_fixedWindowServices);
 
         _changeHandlersRegistered = false;
+        DumpAttachPairs();
     }
 
     /// <summary>
@@ -5048,6 +5058,155 @@ public sealed partial class SettingsPage : Page
     private void OnServiceItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         OnSettingChanged(sender!, e);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // PR A: null-tolerant attach/detach helpers.
+    //
+    // These exist so RegisterChangeHandlers / UnregisterChangeHandlers / ApplyLocalization
+    // can tolerate a control that is not in the visual tree (only possible once PR B starts
+    // deferring tabs). Today every tab is inflated immediately, so the tolerant branch must
+    // never run.
+    //
+    // Three debug counters form the no-op proof:
+    //   tolerant == 0        -> no helper ever received null, i.e. nothing extra was skipped
+    //   attach == 108        -> every converted attach actually ran (catches a missed/mistyped pair)
+    //   detach == 108        -> the pairing is symmetric
+    // DumpAttachPairs() additionally logs the sorted (controlExpression|event) set so two builds
+    // can be compared item by item instead of relying on counts.
+    //
+    // controlExpr captures the *argument text* ("KimiModelCombo"), which stays readable when the
+    // control is null -- [CallerMemberName] would only ever say "RegisterChangeHandlers".
+    // ---------------------------------------------------------------------------------
+#if DEBUG
+    private static int s_tolerantPathHits;
+    private static int s_attachCalls;
+    private static int s_detachCalls;
+    private static readonly HashSet<string> s_attachedPairs = new(StringComparer.Ordinal);
+#endif
+
+    [Conditional("DEBUG")]
+    private static void NoteTolerantPath(string controlExpr, string member)
+    {
+#if DEBUG
+        s_tolerantPathHits++;
+        CrashDiagnostics.Log($"[SettingsTolerant] null control '{controlExpr}' reached via {member} (hits={s_tolerantPathHits})");
+#endif
+    }
+
+    [Conditional("DEBUG")]
+    private static void DumpAttachPairs()
+    {
+#if DEBUG
+        var pairs = s_attachedPairs.OrderBy(p => p, StringComparer.Ordinal).ToArray();
+        CrashDiagnostics.Log($"[SettingsTolerant] stats tolerant={s_tolerantPathHits} attach={s_attachCalls} detach={s_detachCalls} unique={pairs.Length}");
+        CrashDiagnostics.Log($"[SettingsTolerant] pairs={string.Join(",", pairs)}");
+#endif
+    }
+
+    private static void AttachToggled(Microsoft.UI.Xaml.Controls.ToggleSwitch? control, RoutedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.Toggled += handler;
+#if DEBUG
+        s_attachCalls++;
+        s_attachedPairs.Add(controlExpr + "|Toggled|" + handler.Method.Name);
+#endif
+    }
+
+    private static void DetachToggled(Microsoft.UI.Xaml.Controls.ToggleSwitch? control, RoutedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.Toggled -= handler;
+#if DEBUG
+        s_detachCalls++;
+#endif
+    }
+
+    private static void AttachSelectionChanged(Microsoft.UI.Xaml.Controls.Primitives.Selector? control, SelectionChangedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.SelectionChanged += handler;
+#if DEBUG
+        s_attachCalls++;
+        s_attachedPairs.Add(controlExpr + "|SelectionChanged|" + handler.Method.Name);
+#endif
+    }
+
+    private static void DetachSelectionChanged(Microsoft.UI.Xaml.Controls.Primitives.Selector? control, SelectionChangedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.SelectionChanged -= handler;
+#if DEBUG
+        s_detachCalls++;
+#endif
+    }
+
+    private static void AttachTextChanged(Microsoft.UI.Xaml.Controls.TextBox? control, TextChangedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.TextChanged += handler;
+#if DEBUG
+        s_attachCalls++;
+        s_attachedPairs.Add(controlExpr + "|TextChanged|" + handler.Method.Name);
+#endif
+    }
+
+    private static void DetachTextChanged(Microsoft.UI.Xaml.Controls.TextBox? control, TextChangedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.TextChanged -= handler;
+#if DEBUG
+        s_detachCalls++;
+#endif
+    }
+
+    private static void AttachTextChanged(Microsoft.UI.Xaml.Controls.AutoSuggestBox? control, Windows.Foundation.TypedEventHandler<Microsoft.UI.Xaml.Controls.AutoSuggestBox, Microsoft.UI.Xaml.Controls.AutoSuggestBoxTextChangedEventArgs> handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.TextChanged += handler;
+#if DEBUG
+        s_attachCalls++;
+        s_attachedPairs.Add(controlExpr + "|TextChanged|" + handler.Method.Name);
+#endif
+    }
+
+    private static void DetachTextChanged(Microsoft.UI.Xaml.Controls.AutoSuggestBox? control, Windows.Foundation.TypedEventHandler<Microsoft.UI.Xaml.Controls.AutoSuggestBox, Microsoft.UI.Xaml.Controls.AutoSuggestBoxTextChangedEventArgs> handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.TextChanged -= handler;
+#if DEBUG
+        s_detachCalls++;
+#endif
+    }
+
+    private static void AttachPasswordChanged(Microsoft.UI.Xaml.Controls.PasswordBox? control, RoutedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.PasswordChanged += handler;
+#if DEBUG
+        s_attachCalls++;
+        s_attachedPairs.Add(controlExpr + "|PasswordChanged|" + handler.Method.Name);
+#endif
+    }
+
+    private static void DetachPasswordChanged(Microsoft.UI.Xaml.Controls.PasswordBox? control, RoutedEventHandler handler,
+        [CallerArgumentExpression(nameof(control))] string controlExpr = "", [CallerMemberName] string member = "")
+    {
+        if (control is null) { NoteTolerantPath(controlExpr, member); return; }
+        control.PasswordChanged -= handler;
+#if DEBUG
+        s_detachCalls++;
+#endif
     }
 
     private void RegisterServiceCollectionHandlers(ObservableCollection<ServiceCheckItem> collection)

@@ -1,15 +1,16 @@
-using Easydict.SidecarClient.Protocol;
-using Easydict.Testing;
-using Easydict.TranslationService;
-using Easydict.WindowsAI;
-using Easydict.WinUI.Models;
-using Easydict.WinUI.Services;
-using Easydict.TranslationService.Models;
-using FluentAssertions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Easydict.SidecarClient.Protocol;
+using Easydict.Testing;
+using Easydict.TranslationService;
+using Easydict.TranslationService.Models;
+using Easydict.WindowsAI;
+using Easydict.WinUI.Models;
+using Easydict.WinUI.Services;
+using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services;
 
@@ -23,10 +24,12 @@ namespace Easydict.WinUI.Tests.Services;
 public class SettingsServiceTests
 {
     private readonly SettingsService _settings;
+    private readonly ITestOutputHelper _output;
 
-    public SettingsServiceTests()
+    public SettingsServiceTests(ITestOutputHelper output)
     {
         _settings = SettingsService.Instance;
+        _output = output;
     }
 
     [Fact]
@@ -868,14 +871,16 @@ public class SettingsServiceTests
         restarted.OpenAIModel.Should().Be("legacy-model");
         var afterFingerprint = FingerprintServiceConfiguration(restarted.OpenAIApiKey, restarted.OpenAIEndpoint, restarted.OpenAIModel);
         afterFingerprint.Should().Be(beforeFingerprint);
-        using var evidence = TractEvidenceSession.Start("settings.save", "settings.jsonl");
-        evidence.EmitFingerprints(
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
             "settings.service_configuration.before_save",
-            ("fingerprint", beforeFingerprint));
-        evidence.EmitFingerprints(
+            "fingerprint",
+            beforeFingerprint);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
             "settings.service_configuration.after_reload",
-            ("fingerprint", afterFingerprint));
-        evidence.Complete();
+            "fingerprint",
+            afterFingerprint);
     }
 
     [Fact]

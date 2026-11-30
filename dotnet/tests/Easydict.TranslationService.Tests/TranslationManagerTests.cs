@@ -5,6 +5,7 @@ using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.TranslationService.Tests;
 
@@ -32,10 +33,12 @@ public class TranslationManagerTests : IDisposable
     }
 
     private readonly TranslationManager _manager;
+    private readonly ITestOutputHelper _output;
 
-    public TranslationManagerTests()
+    public TranslationManagerTests(ITestOutputHelper output)
     {
         _manager = new TranslationManager();
+        _output = output;
     }
 
     [Fact]
@@ -284,14 +287,16 @@ public class TranslationManagerTests : IDisposable
         translationService.LastTranslationResult.Should().NotBeNull();
         var providerFingerprint = FingerprintTranslation(translationService.LastTranslationResult!.TranslatedText);
         var pipelineFingerprint = FingerprintTranslation(final.TranslatedText);
-        using var evidence = TractEvidenceSession.Start("translation.request", "translation.jsonl");
-        evidence.EmitFingerprints(
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
             "translation.provider_result",
-            ("translated_text_fingerprint", providerFingerprint));
-        evidence.EmitFingerprints(
+            "translated_text_fingerprint",
+            providerFingerprint);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
             "translation.pipeline_result",
-            ("translated_text_fingerprint", pipelineFingerprint));
-        evidence.Complete();
+            "translated_text_fingerprint",
+            pipelineFingerprint);
     }
 
     private static string FingerprintTranslation(string value) => Convert.ToHexString(

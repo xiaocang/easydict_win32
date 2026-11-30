@@ -524,6 +524,9 @@ public sealed partial class SettingsPage : Page
         PerfLog("ctor: end InitializeComponent");
         MemoryDiagnostics.LogSnapshot("SettingsPage.ctor after InitializeComponent");
         LogObjectState("ctor after InitializeComponent");
+        CrashDiagnostics.Log(PluginsTabContent is null
+            ? "[SettingsLazy] plugins: DEFERRED (field is null at ctor)"
+            : "[SettingsLazy] plugins: INFLATED AT CTOR (x:Load NOT effective)");
 #endif
         this.Loaded += OnPageLoaded;
         this.Loaded += OnSettingsPageLoaded;
@@ -3416,13 +3419,16 @@ public sealed partial class SettingsPage : Page
 
     private bool IsSettingsTabReadyForImmediateSwitch(SettingsTabId tabId)
     {
-        return _initializedSettingsTabData.Contains(tabId)
-            && (tabId != SettingsTabId.Views || ViewsTabContent != null);
+        // Ask the mapping table instead of hard-coding Views: any tab that is deferred
+        // (x:Load="False") reports null here until EnsureTabContentLoaded() inflates it.
+        return _initializedSettingsTabData.Contains(tabId) && GetSettingsTabContent(tabId) is not null;
     }
 
     private bool IsSettingsTabContentAvailableForImmediateReveal(SettingsTabId tabId)
     {
-        return tabId != SettingsTabId.Views || ViewsTabContent != null;
+        // Same invariant as above: the name promises "content can be shown right now",
+        // so a deferred-but-not-yet-inflated tab must answer false.
+        return GetSettingsTabContent(tabId) is not null;
     }
 
     private void ShowSettingsTabSwitchProgress()
@@ -3473,7 +3479,10 @@ public sealed partial class SettingsPage : Page
             ViewsTabContent.Visibility = tabId == SettingsTabId.Views ? Visibility.Visible : Visibility.Collapsed;
         }
         HotkeysTabContent.Visibility = tabId == SettingsTabId.Hotkeys ? Visibility.Visible : Visibility.Collapsed;
-        PluginsTabContent.Visibility = tabId == SettingsTabId.Plugins ? Visibility.Visible : Visibility.Collapsed;
+        if (PluginsTabContent != null)
+        {
+            PluginsTabContent.Visibility = tabId == SettingsTabId.Plugins ? Visibility.Visible : Visibility.Collapsed;
+        }
         AdvancedTabContent.Visibility = tabId == SettingsTabId.Advanced ? Visibility.Visible : Visibility.Collapsed;
         LabsTabContent.Visibility = tabId == SettingsTabId.Labs ? Visibility.Visible : Visibility.Collapsed;
         LanguageTabContent.Visibility = tabId == SettingsTabId.Language ? Visibility.Visible : Visibility.Collapsed;
@@ -3519,6 +3528,22 @@ public sealed partial class SettingsPage : Page
     {
         switch (tabId)
         {
+            case SettingsTabId.Plugins when PluginsTabContent == null:
+                FindName(nameof(PluginsTabContent));
+                // These three populate methods have null guards and are otherwise only
+                // called from LoadSettings' Plugins block, which already ran while this
+                // subtree did not exist. Without them the tab inflates as an empty shell
+                // (no plugin cards, no Text Actions rows). They also apply the localized
+                // strings - see SettingsPage.BobPlugins.cs / SettingsPage.TextActions.cs.
+                UpdateBobPluginsSummary();
+                BuildInstalledBobPluginsConfigUI();
+                BuildTextActionsUI();
+                // Chrome last: it walks the subtree that was just created.
+                ApplyThemeChrome();
+#if DEBUG
+                CrashDiagnostics.Log($"[SettingsLazy] plugins: INFLATED on demand (textActions={TextActionsPanel?.Children.Count ?? -1}, bobConfig={InstalledBobPluginsConfigPanel?.Children.Count ?? -1})");
+#endif
+                break;
             case SettingsTabId.Views when ViewsTabContent == null:
                 FindName(nameof(ViewsTabContent));
                 BindWindowServicePanels();
@@ -4755,7 +4780,7 @@ public sealed partial class SettingsPage : Page
         ImportedMdxConfigPanel.Children.Clear();
         _mdxCredentialFields.Clear();
 
-        InstalledBobPluginsConfigPanel.Children.Clear();
+        InstalledBobPluginsConfigPanel?.Children.Clear();
         _bobOptionFields.Clear();
 
         _mainWindowServices.Clear();

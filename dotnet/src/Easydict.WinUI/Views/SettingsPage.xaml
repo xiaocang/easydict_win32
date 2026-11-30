@@ -2233,6 +2233,7 @@
 
                     <StackPanel x:Name="PluginsTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                         <StackPanel x:Name="PluginsSection"
                                 Spacing="12">

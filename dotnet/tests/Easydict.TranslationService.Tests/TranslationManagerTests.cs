@@ -1,7 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
+using Easydict.Testing;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.TranslationService.Tests;
 
@@ -29,10 +33,12 @@ public class TranslationManagerTests : IDisposable
     }
 
     private readonly TranslationManager _manager;
+    private readonly ITestOutputHelper _output;
 
-    public TranslationManagerTests()
+    public TranslationManagerTests(ITestOutputHelper output)
     {
         _manager = new TranslationManager();
+        _output = output;
     }
 
     [Fact]
@@ -252,7 +258,8 @@ public class TranslationManagerTests : IDisposable
     {
         var lookup = new DelayedPhoneticService();
         _manager.RegisterService(lookup);
-        _manager.RegisterService(new TestTranslationService("progressive", "Progressive"));
+        var translationService = new TestTranslationService("progressive", "Progressive");
+        _manager.RegisterService(translationService);
         var request = new TranslationRequest
         {
             Text = "hello",
@@ -277,7 +284,23 @@ public class TranslationManagerTests : IDisposable
         var final = await task.WaitAsync(TimeSpan.FromSeconds(3));
         final.TranslatedText.Should().Be("Translated: hello");
         final.WordResult!.Phonetics.Should().ContainSingle();
+        translationService.LastTranslationResult.Should().NotBeNull();
+        var providerFingerprint = FingerprintTranslation(translationService.LastTranslationResult!.TranslatedText);
+        var pipelineFingerprint = FingerprintTranslation(final.TranslatedText);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "translation.provider_result",
+            "translated_text_fingerprint",
+            providerFingerprint);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "translation.pipeline_result",
+            "translated_text_fingerprint",
+            pipelineFingerprint);
     }
+
+    private static string FingerprintTranslation(string value) => Convert.ToHexString(
+        SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     private sealed class DelayedPhoneticService : ITranslationService
     {
@@ -322,19 +345,21 @@ public class TranslationManagerTests : IDisposable
         public bool IsConfigured => true;
         public IReadOnlyList<Language> SupportedLanguages => new[] { Language.English, Language.SimplifiedChinese };
         public int TranslationCallCount { get; private set; }
+        public TranslationResult? LastTranslationResult { get; private set; }
 
         public bool SupportsLanguagePair(Language from, Language to) => true;
 
         public Task<TranslationResult> TranslateAsync(TranslationRequest request, CancellationToken cancellationToken = default)
         {
             TranslationCallCount++;
-            return Task.FromResult(new TranslationResult
+            LastTranslationResult = new TranslationResult
             {
                 TranslatedText = $"Translated: {request.Text}",
                 OriginalText = request.Text,
                 TargetLanguage = request.ToLanguage,
                 ServiceName = DisplayName
-            });
+            };
+            return Task.FromResult(LastTranslationResult);
         }
 
         public Task<Language> DetectLanguageAsync(string text, CancellationToken cancellationToken = default)

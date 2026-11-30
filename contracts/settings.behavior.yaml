@@ -1,0 +1,6 @@
+spec: tract-behavior/0.1
+kind: behavior
+domain: settings
+rules:
+  - id: preserve_unedited_service_configuration
+    description: "When a settings save changes an unrelated preference, the legacy OpenAI API key, endpoint, and model MUST remain unchanged after settings are loaded again."

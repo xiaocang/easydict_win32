@@ -1,0 +1,6 @@
+spec: tract-behavior/0.1
+kind: behavior
+domain: translation
+rules:
+  - id: return_successful_translation_text_unchanged
+    description: "When a translation provider returns a successful result for a request, the translation pipeline MUST return that result's translated text unchanged."

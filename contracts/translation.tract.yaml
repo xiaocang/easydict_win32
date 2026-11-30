@@ -1,0 +1,7 @@
+spec: tract/0.1
+scope: translation.request
+invariants:
+  - id: return_successful_translation_text_unchanged
+    preserve: [translated_text_fingerprint]
+    from: translation.provider_result
+    to: translation.pipeline_result

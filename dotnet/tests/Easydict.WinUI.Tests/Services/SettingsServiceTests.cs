@@ -1,12 +1,16 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Easydict.SidecarClient.Protocol;
+using Easydict.Testing;
 using Easydict.TranslationService;
+using Easydict.TranslationService.Models;
 using Easydict.WindowsAI;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
-using Easydict.TranslationService.Models;
 using FluentAssertions;
-using System.Text.Json;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services;
 
@@ -20,10 +24,12 @@ namespace Easydict.WinUI.Tests.Services;
 public class SettingsServiceTests
 {
     private readonly SettingsService _settings;
+    private readonly ITestOutputHelper _output;
 
-    public SettingsServiceTests()
+    public SettingsServiceTests(ITestOutputHelper output)
     {
         _settings = SettingsService.Instance;
+        _output = output;
     }
 
     [Fact]
@@ -850,6 +856,7 @@ public class SettingsServiceTests
         var settings = CreateIsolatedSettingsService(testDirectory.Path);
         settings.GetAiServiceProfileSecret("legacy-openai", "apiKey").Should().BeNull();
         settings.OpenAIApiKey.Should().Be("legacy-api-key");
+        var beforeFingerprint = FingerprintServiceConfiguration(settings.OpenAIApiKey, settings.OpenAIEndpoint, settings.OpenAIModel);
         settings.HistoryEnabled = true;
         settings.Save();
 
@@ -857,6 +864,23 @@ public class SettingsServiceTests
         saved.RootElement.GetProperty("AiProfileSecret:legacy-openai:apiKey").GetString()
             .Should().Be(corruptCiphertext);
         saved.RootElement.GetProperty(nameof(SettingsService.HistoryEnabled)).GetBoolean().Should().BeTrue();
+
+        var restarted = CreateIsolatedSettingsService(testDirectory.Path);
+        restarted.OpenAIApiKey.Should().Be("legacy-api-key");
+        restarted.OpenAIEndpoint.Should().Be("https://legacy.invalid/v1/chat/completions");
+        restarted.OpenAIModel.Should().Be("legacy-model");
+        var afterFingerprint = FingerprintServiceConfiguration(restarted.OpenAIApiKey, restarted.OpenAIEndpoint, restarted.OpenAIModel);
+        afterFingerprint.Should().Be(beforeFingerprint);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "settings.service_configuration.before_save",
+            "fingerprint",
+            beforeFingerprint);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "settings.service_configuration.after_reload",
+            "fingerprint",
+            afterFingerprint);
     }
 
     [Fact]
@@ -1883,6 +1907,12 @@ public class SettingsServiceTests
     }
 
     #endregion
+
+    private static string FingerprintServiceConfiguration(params string?[] values)
+    {
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(values));
+        return Convert.ToHexString(SHA256.HashData(bytes));
+    }
 
     private static SettingsService CreateIsolatedSettingsService(string directory)
         => new(directory);

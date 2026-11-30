@@ -7,6 +7,7 @@ using Xunit;
 
 namespace Easydict.TranslationService.Tests;
 
+[Collection(AiRefinementBlockingTestCollection.Name)]
 public sealed class AiRefinementLiveTests
 {
     private static TranslationResult Result(string text = "安静的空间。") => new()

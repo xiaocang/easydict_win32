@@ -16,6 +16,7 @@ namespace Easydict.TranslationService.Tests;
 /// These tests run in ordinary CI without a desktop or Windows App SDK runtime.
 /// </summary>
 [Trait("Category", "UIResponsiveness")]
+[Collection(AiRefinementBlockingTestCollection.Name)]
 public sealed class AiRefinementResponsivenessTests
 {
     [Theory]

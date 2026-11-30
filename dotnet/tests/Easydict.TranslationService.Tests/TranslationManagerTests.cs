@@ -12,6 +12,7 @@ namespace Easydict.TranslationService.Tests;
 /// <summary>
 /// Tests for TranslationManager service registration, caching, and streaming detection.
 /// </summary>
+[Collection(AiRefinementBlockingTestCollection.Name)]
 public class TranslationManagerTests : IDisposable
 {
     [Fact]
@@ -281,7 +282,9 @@ public class TranslationManagerTests : IDisposable
             lookup.Release.TrySetResult(true);
         }
 
-        var final = await task.WaitAsync(TimeSpan.FromSeconds(3));
+        // The ordering assertion above is the responsiveness check. Allow the
+        // released lookup continuation to complete on a loaded CI runner.
+        var final = await task.WaitAsync(TimeSpan.FromSeconds(15));
         final.TranslatedText.Should().Be("Translated: hello");
         final.WordResult!.Phonetics.Should().ContainSingle();
         translationService.LastTranslationResult.Should().NotBeNull();

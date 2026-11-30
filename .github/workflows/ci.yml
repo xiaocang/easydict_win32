@@ -64,7 +64,7 @@ jobs:
         working-directory: dotnet
         env:
           TRACT_EVIDENCE_DIR: ${{ github.workspace }}/dotnet/TestResults/tract-evidence
-        run: dotnet test tests/Easydict.WinUI.Tests/Easydict.WinUI.Tests.csproj --no-build --verbosity normal -p:Platform=x64 --filter "FullyQualifiedName~AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave"
+        run: dotnet test tests/Easydict.WinUI.Tests/Easydict.WinUI.Tests.csproj --verbosity normal -p:Platform=x64 -p:BuildWorkerOutputs=false --filter "FullyQualifiedName~AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave"
 
       - name: Upload Tract evidence
         uses: actions/upload-artifact@v4

@@ -3,4 +3,4 @@ kind: behavior
 domain: settings
 rules:
   - id: preserve_unedited_service_configuration
-    description: "When a user saves settings without changing service configuration, saved service credentials, endpoints, and model selections MUST remain unchanged after the application restarts."
+    description: "When a settings save changes an unrelated preference, existing service credentials, endpoints, and model selections MUST remain unchanged after settings are loaded again."

@@ -4,4 +4,4 @@ invariants:
   - id: preserve_unedited_service_configuration
     preserve: [fingerprint]
     from: settings.service_configuration.before_save
-    to: settings.service_configuration.after_restart
+    to: settings.service_configuration.after_reload

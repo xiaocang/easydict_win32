@@ -1,0 +1,6 @@
+spec: tract-behavior/0.1
+kind: behavior
+domain: translation
+rules:
+  - id: present_successful_translation
+    description: "When a translation provider returns a successful result for a request, the application MUST present that result's translated text to the user."

@@ -56,7 +56,16 @@ jobs:
 
       - name: Run tests
         working-directory: dotnet
+        env:
+          TRACT_EVIDENCE_DIR: ${{ github.workspace }}/dotnet/TestResults/tract-evidence
         run: dotnet test Easydict.Win32.sln --no-build --verbosity normal --logger "trx;LogFileName=test-results.trx" -p:Platform=x64 --filter "Category!=WinUI&Category!=Integration&Category!=UIAutomation&Category!=Performance&Category!=UIFreeze"
+
+      - name: Upload Tract evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: tract-evidence
+          path: dotnet/TestResults/tract-evidence/*.jsonl
+          if-no-files-found: error
 
       - name: Run long-document regression gate
         working-directory: dotnet
@@ -68,3 +77,27 @@ jobs:
         with:
           name: test-results
           path: dotnet/**/TestResults/*.trx
+
+  tract-check:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Download Tract evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: tract-evidence
+          path: tract-evidence
+      - name: Check Settings behavior
+        uses: xiaocang/tract@v1.0.0
+        with:
+          contract: contracts/settings.tract.yaml
+          evidence: tract-evidence/settings.jsonl
+      - name: Check translation behavior
+        uses: xiaocang/tract@v1.0.0
+        with:
+          contract: contracts/translation.tract.yaml
+          evidence: tract-evidence/translation.jsonl

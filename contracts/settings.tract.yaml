@@ -2,7 +2,6 @@ spec: tract/0.1
 scope: settings.save
 invariants:
   - id: preserve_unedited_service_configuration
-    preserve:
-      fields: [fingerprint]
-      from: settings.service_configuration.before_save
-      to: settings.service_configuration.after_restart
+    preserve: [fingerprint]
+    from: settings.service_configuration.before_save
+    to: settings.service_configuration.after_restart

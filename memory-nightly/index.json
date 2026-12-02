@@ -1,11 +1,72 @@
 {
   "schemaVersion": 1,
   "outputRoot": "memory-nightly",
-  "latestRunKey": "20261201T090521Z-855d97a-run46611694917-attempt1",
-  "updatedAtUtc": "2026-12-01T09:05:21.4044397Z",
+  "latestRunKey": "20261202T154601Z-c71b804-run46916711146-attempt1",
+  "updatedAtUtc": "2026-12-02T15:46:01.8967357Z",
   "retentionDays": 60,
   "retentionRuns": 60,
   "runs": [
+    {
+      "schemaVersion": 1,
+      "branchName": "scratch/memory-nightly",
+      "outputRoot": "memory-nightly",
+      "runKey": "20261202T154601Z-c71b804-run46916711146-attempt1",
+      "runId": "46916711146",
+      "runAttempt": "1",
+      "sourceSha": "c71b8041a884eae1f66d58df77f23e524a295e16",
+      "sourceRef": "master",
+      "capturedAtUtc": "2026-12-02T15:46:01.7451012Z",
+      "retentionDays": 60,
+      "retentionRuns": 60,
+      "copiedArtifacts": [
+        {
+          "path": "summary.json",
+          "bytes": 639
+        },
+        {
+          "path": "typeperf.csv",
+          "bytes": 12778
+        },
+        {
+          "path": "dotnet-counters.json",
+          "bytes": 1209044
+        },
+        {
+          "path": "dotnet-counters.err.log",
+          "bytes": 0
+        },
+        {
+          "path": "dotnet-counters.out.log",
+          "bytes": 46
+        },
+        {
+          "path": "dotnet-trace.err.log",
+          "bytes": 0
+        },
+        {
+          "path": "dotnet-trace.out.log",
+          "bytes": 529
+        },
+        {
+          "path": "typeperf.err.log",
+          "bytes": 0
+        },
+        {
+          "path": "typeperf.out.log",
+          "bytes": 294
+        }
+      ],
+      "skippedHeavyArtifacts": [
+        {
+          "path": "gc-verbose.nettrace",
+          "bytes": 4946626
+        },
+        {
+          "path": "wpr-reference-set.etl",
+          "bytes": 881852416
+        }
+      ]
+    },
     {
       "schemaVersion": 1,
       "branchName": "scratch/memory-nightly",

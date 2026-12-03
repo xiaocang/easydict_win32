@@ -27,7 +27,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Lint behavior contracts
-        uses: xiaocang/tract/lint@v1.0.0
+        uses: xiaocang/tract/lint@v1.1.1
         with:
           contracts: 'contracts/*.behavior.yaml'
           strict: true
@@ -236,13 +236,42 @@ jobs:
         with:
           name: tract-evidence
           path: tract-evidence
+      - name: Create the Tract report directory
+        run: mkdir -p tract-report
       - name: Check Settings behavior
-        uses: xiaocang/tract@v1.0.0
+        uses: xiaocang/tract@v1.1.1
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence/settings.jsonl
+          svg: tract-report/settings.svg
+      - name: Check Settings no-op save behavior
+        uses: xiaocang/tract@v1.1.1
+        with:
+          contract: contracts/settings.noop-save.tract.yaml
+          evidence: tract-evidence/settings-noop-save.jsonl
+          svg: tract-report/settings-noop-save.svg
       - name: Check translation behavior
-        uses: xiaocang/tract@v1.0.0
+        uses: xiaocang/tract@v1.1.1
         with:
           contract: contracts/translation.tract.yaml
           evidence: tract-evidence/translation.jsonl
+          svg: tract-report/translation.svg
+      - name: Check translation cache behavior
+        uses: xiaocang/tract@v1.1.1
+        with:
+          contract: contracts/translation-cache.tract.yaml
+          evidence: tract-evidence/translation-cache.jsonl
+          svg: tract-report/translation-cache.svg
+      - name: Check saved items behavior
+        uses: xiaocang/tract@v1.1.1
+        with:
+          contract: contracts/saved-items.tract.yaml
+          evidence: tract-evidence/saved-items.jsonl
+          svg: tract-report/saved-items.svg
+      - name: Upload Tract reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tract-report
+          path: tract-report/*.svg
+          if-no-files-found: warn

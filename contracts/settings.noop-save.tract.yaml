@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: settings.noop_save
+description: A settings save with no pending change leaves the settings file untouched, exercised by SettingsServiceTests.
+invariants:
+  - id: avoid_rewriting_unchanged_settings_file
+    preserve: [fingerprint]
+    from: settings.file.before_noop_save
+    to: settings.file.after_noop_save

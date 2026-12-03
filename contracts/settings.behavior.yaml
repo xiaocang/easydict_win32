@@ -4,3 +4,5 @@ domain: settings
 rules:
   - id: preserve_unedited_service_configuration
     description: "When a settings save changes an unrelated preference, the legacy OpenAI API key, endpoint, and model MUST remain unchanged after settings are loaded again."
+  - id: avoid_rewriting_unchanged_settings_file
+    description: "When a settings save has no pending change, the settings file content MUST stay byte-identical, so the save writes nothing."

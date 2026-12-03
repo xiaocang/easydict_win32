@@ -8,6 +8,39 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Every behavior scope is fed by exactly one executed test method. The table is the
+# single place that ties a contract scope to its backing test, so a renamed or
+# removed test fails the conversion instead of silently producing empty evidence.
+$behaviorScopes = @(
+    [pscustomobject]@{
+        Scope    = 'settings.save'
+        FileName = 'settings.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.SettingsServiceTests.AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave'
+    }
+    [pscustomobject]@{
+        Scope    = 'settings.noop_save'
+        FileName = 'settings-noop-save.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.SettingsServiceTests.Save_WithNoChanges_ShouldNotRewriteSettingsFile'
+    }
+    [pscustomobject]@{
+        Scope    = 'translation.request'
+        FileName = 'translation.jsonl'
+        Test     = 'Easydict.TranslationService.Tests.TranslationManagerTests.TranslateAsync_PublishesTranslationBeforePhoneticLookupCompletes'
+    }
+    [pscustomobject]@{
+        Scope    = 'translation.cache'
+        FileName = 'translation-cache.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.TranslationCacheServiceTests.Set_ThenGet_ReturnsTranslation'
+    }
+    [pscustomobject]@{
+        Scope    = 'saved_items.persist'
+        FileName = 'saved-items.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows'
+    }
+)
+
+$allowedFields = @('fingerprint', 'translated_text_fingerprint')
+
 function ConvertTo-JsonLine([object]$Record) {
     ConvertTo-Json -InputObject $Record -Depth 20 -Compress
 }
@@ -74,9 +107,11 @@ if ($trxFiles.Count -eq 0) {
 }
 
 $testResults = [System.Collections.Generic.List[object]]::new()
-$settingsEvents = [System.Collections.Generic.List[object]]::new()
-$translationEvents = [System.Collections.Generic.List[object]]::new()
-$allowedFields = @('fingerprint', 'translated_text_fingerprint')
+$eventsByScope = @{}
+foreach ($scope in $behaviorScopes) {
+    $eventsByScope[$scope.Scope] = [System.Collections.Generic.List[object]]::new()
+}
+$observedScopes = [System.Collections.Generic.HashSet[string]]::new()
 
 foreach ($trxFile in $trxFiles) {
     [xml]$trx = [IO.File]::ReadAllText($trxFile.FullName)
@@ -111,12 +146,12 @@ foreach ($trxFile in $trxFiles) {
             Source = [IO.Path]::GetFileName($trxFile.Directory.Parent.Name)
         })
 
-        $isSettingsTest = $testName -like '*SettingsServiceTests.AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave*'
-        $isTranslationTest = $testName -like '*TranslationManagerTests.TranslateAsync_PublishesTranslationBeforePhoneticLookupCompletes*'
-        if (-not ($isSettingsTest -or $isTranslationTest)) { continue }
+        $behaviorScope = $behaviorScopes | Where-Object { $_.Test -eq $testName } | Select-Object -First 1
+        if ($null -eq $behaviorScope) { continue }
         if ($outcome -ne 'passed') {
             throw "Behavior evidence test did not pass: $testName ($outcome)."
         }
+        [void]$observedScopes.Add($behaviorScope.Scope)
 
         $stdout = $result.SelectSingleNode("./*[local-name()='Output']/*[local-name()='StdOut']")
         if ($null -eq $stdout) { continue }
@@ -135,9 +170,11 @@ foreach ($trxFile in $trxFiles) {
             if ([string]::IsNullOrWhiteSpace($eventName)) {
                 throw "Tract evidence event name is missing in '$testName'."
             }
-            $event = [pscustomobject]@{ EventName = $eventName; Field = $field; Sha256 = $sha256 }
-            if ($isSettingsTest) { $settingsEvents.Add($event) }
-            if ($isTranslationTest) { $translationEvents.Add($event) }
+            $eventsByScope[$behaviorScope.Scope].Add([pscustomobject]@{
+                    EventName = $eventName
+                    Field     = $field
+                    Sha256    = $sha256
+                })
         }
     }
 }
@@ -145,15 +182,21 @@ foreach ($trxFile in $trxFiles) {
 if ($testResults.Count -eq 0) {
     throw 'TRX files contained no test results.'
 }
+foreach ($scope in $behaviorScopes) {
+    if (-not $observedScopes.Contains($scope.Scope)) {
+        throw "No executed test matched Tract behavior scope '$($scope.Scope)': expected '$($scope.Test)'."
+    }
+}
+
 $testRunEvents = [System.Collections.Generic.List[object]]::new()
 foreach ($testResult in $testResults) {
     $testRunEvents.Add([pscustomobject]@{
-        EventName = 'test.case.completed'
-        TestName = $testResult.TestName
-        Outcome = $testResult.Outcome
-        DurationMs = $testResult.DurationMs
-        Source = $testResult.Source
-    })
+            EventName  = 'test.case.completed'
+            TestName   = $testResult.TestName
+            Outcome    = $testResult.Outcome
+            DurationMs = $testResult.DurationMs
+            Source     = $testResult.Source
+        })
 }
 
 $testRunId = [Guid]::NewGuid().ToString('N')
@@ -205,7 +248,12 @@ $records.Add((ConvertTo-JsonLine ([ordered]@{
     ([string]::Join([Environment]::NewLine, $records) + [Environment]::NewLine),
     [Text.UTF8Encoding]::new($false))
 
-Write-TractTrace (Join-Path $EvidenceDirectory 'settings.jsonl') 'settings.save' $settingsEvents
-Write-TractTrace (Join-Path $EvidenceDirectory 'translation.jsonl') 'translation.request' $translationEvents
+foreach ($scope in $behaviorScopes) {
+    Write-TractTrace (Join-Path $EvidenceDirectory $scope.FileName) $scope.Scope $eventsByScope[$scope.Scope]
+}
+
 Write-Host "Converted $($testResults.Count) TRX test results into test-run.jsonl."
-Write-Host 'Created Settings and Translation Tract traces from xUnit-captured SHA-256 observations.'
+Write-Host "Created $($behaviorScopes.Count) behavior traces from xUnit-captured SHA-256 observations:"
+foreach ($scope in $behaviorScopes) {
+    Write-Host "  $($scope.Scope) <- $($scope.Test) ($($eventsByScope[$scope.Scope].Count) event(s))"
+}

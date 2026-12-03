@@ -1,5 +1,6 @@
 spec: tract/0.1
 scope: settings.save
+description: Legacy provider configuration survives an unrelated settings save, exercised by SettingsServiceTests.
 invariants:
   - id: preserve_unedited_service_configuration
     preserve: [fingerprint]

@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: saved_items.persist
+description: A saved translation result is stored and read back with the same text, exercised by SavedItemsStoreTests.
+invariants:
+  - id: preserve_saved_result_text
+    preserve: [translated_text_fingerprint]
+    from: saved_items.result.stored
+    to: saved_items.result.read_back

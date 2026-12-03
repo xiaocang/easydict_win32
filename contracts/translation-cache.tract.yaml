@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: translation.cache
+description: The translation cache returns the text it stored, exercised by TranslationCacheServiceTests.
+invariants:
+  - id: return_cached_translation_text_unchanged
+    preserve: [translated_text_fingerprint]
+    from: translation.cache.entry_written
+    to: translation.cache.entry_read

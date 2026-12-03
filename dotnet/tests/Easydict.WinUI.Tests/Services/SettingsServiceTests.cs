@@ -896,11 +896,23 @@ public class SettingsServiceTests
         var fixedTimestamp = new DateTime(2024, 01, 01, 00, 00, 00, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(settingsPath, fixedTimestamp);
         var unchangedTimestamp = File.GetLastWriteTimeUtc(settingsPath);
+        var beforeFingerprint = FingerprintSettingsFile(savedJson);
 
         settings.Save();
 
-        File.ReadAllText(settingsPath).Should().Be(savedJson);
+        var afterJson = File.ReadAllText(settingsPath);
+        afterJson.Should().Be(savedJson);
         File.GetLastWriteTimeUtc(settingsPath).Should().Be(unchangedTimestamp);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "settings.file.before_noop_save",
+            "fingerprint",
+            beforeFingerprint);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "settings.file.after_noop_save",
+            "fingerprint",
+            FingerprintSettingsFile(afterJson));
     }
 
     [Fact]
@@ -1913,6 +1925,9 @@ public class SettingsServiceTests
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(values));
         return Convert.ToHexString(SHA256.HashData(bytes));
     }
+
+    private static string FingerprintSettingsFile(string content)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
 
     private static SettingsService CreateIsolatedSettingsService(string directory)
         => new(directory);

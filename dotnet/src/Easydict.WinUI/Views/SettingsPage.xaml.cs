@@ -9041,6 +9041,7 @@ public sealed partial class SettingsPage : Page
             {
                 await Task.Delay(TimeSpan.FromSeconds(interval));
                 var advanced = await copilot.AdvanceLoginAsync();
+            CopilotStatusText.Text = "Copilot login Advance checked";
                 if (advanced.Authenticated)
                 {
                     if (advanced.Models.Length > 0)

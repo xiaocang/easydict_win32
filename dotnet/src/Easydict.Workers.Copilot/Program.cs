@@ -56,6 +56,26 @@ while (await reader.ReadLineAsync() is { } line)
         }
         else if (request.Method == "copilot.login.begin")
         {
+            var testLogin = string.Equals(
+                Environment.GetEnvironmentVariable("EASYDICT_COPILOT_LOGIN_TEST"),
+                "1",
+                StringComparison.Ordinal);
+            if (testLogin)
+            {
+                loginFlowId = "test-login-flow";
+                await Console.Error.WriteLineAsync("Copilot test login: BeginAsync requested");
+                result = new
+                {
+                    flowId = loginFlowId,
+                    kind = "deviceCode",
+                    expiresIn = 300,
+                    interval = 1,
+                    userCode = "TEST-CODE",
+                    verificationUri = "https://github.com/login/device"
+                };
+            }
+            else
+            {
             client ??= CreateClient();
             await client.StartAsync();
 
@@ -94,9 +114,30 @@ while (await reader.ReadLineAsync() is { } line)
                 },
                 _ => new { flowId = begun.FlowId, kind = stepKind }
             };
+            }
         }
         else if (request.Method == "copilot.login.advance")
         {
+            var testLogin = string.Equals(
+                Environment.GetEnvironmentVariable("EASYDICT_COPILOT_LOGIN_TEST"),
+                "1",
+                StringComparison.Ordinal);
+            if (testLogin)
+            {
+                await Console.Error.WriteLineAsync("Copilot test login: AdvanceAsync requested");
+                result = new
+                {
+                    kind = "deviceCode",
+                    authenticated = false,
+                    expiresIn = 300,
+                    interval = 1,
+                    userCode = "TEST-CODE",
+                    verificationUri = "https://github.com/login/device",
+                    models = Array.Empty<object>()
+                };
+            }
+            else
+            {
             if (loginSession is null || string.IsNullOrWhiteSpace(loginFlowId))
                 throw new InvalidOperationException("No active Copilot login flow");
             string? input = null;
@@ -151,6 +192,7 @@ while (await reader.ReadLineAsync() is { } line)
                 };
                 await StopLoginSessionAsync();
                 loginFlowId = null;
+            }
             }
         }
         else if (request.Method == "copilot.login.cancel")

@@ -320,6 +320,7 @@ jobs:
         working-directory: dotnet
         env:
           SCREENSHOT_OUTPUT_DIR: ${{ github.workspace }}/artifacts/ui-screenshots/${{ matrix.shard.suffix }}
+          EASYDICT_COPILOT_LOGIN_TEST: 1
           # Core & Settings runs the SettingsPage memory probe; WinUI AutoSuggestBox
           # templates retain more first-use cache on CI than the old TextBox inputs.
           EASYDICT_UIA_SETTINGS_MEMORY_TOLERANCE_MB: ${{ matrix.shard.name == 'Core & Settings' && '32' || '8' }}

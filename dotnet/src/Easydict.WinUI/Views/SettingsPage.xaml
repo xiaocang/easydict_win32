@@ -1257,7 +1257,7 @@
                         <!-- GitHub Models -->
                         <Expander HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
-                         Tag="GitHub">
+                                Tag="Copilot">
                             <Expander.Header>
                                 <Grid>
                                     <StackPanel Orientation="Horizontal"

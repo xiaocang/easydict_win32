@@ -99,11 +99,15 @@ while (await reader.ReadLineAsync() is { } line)
         {
             if (loginSession is null || string.IsNullOrWhiteSpace(loginFlowId))
                 throw new InvalidOperationException("No active Copilot login flow");
-            if (request.Params is not JsonElement advanceJson)
-                throw new InvalidOperationException("copilot.login.advance requires params");
-            var input = advanceJson.TryGetProperty("input", out var inputJson)
-                ? inputJson.GetString()
-                : null;
+            string? input = null;
+            if (request.Params is JsonElement advanceJson &&
+                advanceJson.ValueKind == JsonValueKind.Object &&
+                advanceJson.TryGetProperty("input", out var inputJson))
+            {
+                input = inputJson.ValueKind == JsonValueKind.String
+                    ? inputJson.GetString()
+                    : null;
+            }
 
             var step = await loginSession.Rpc.Accounts.Login.AdvanceAsync(
                 loginFlowId,

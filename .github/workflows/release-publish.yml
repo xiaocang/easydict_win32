@@ -355,22 +355,38 @@ jobs:
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $msix = Resolve-Path "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix"
-          $expectedMachine = if ("${{ matrix.platform }}" -eq "arm64") { "AA64" } else { "8664" }
+          $rid = "win-${{ matrix.platform }}"
+          $expectedMachine = if ("${{ matrix.platform }}" -eq "arm64") { 43620 } else { 34404 }
           $zip = [System.IO.Compression.ZipFile]::OpenRead($msix.Path)
           $temp = Join-Path $env:RUNNER_TEMP "msix-verify-$([guid]::NewGuid())"
           New-Item -ItemType Directory -Force -Path $temp | Out-Null
           try {
-            $workerEntry = $zip.Entries | Where-Object { $_.FullName -eq "workers/copilot/Easydict.Workers.Copilot.exe" } | Select-Object -First 1
-            if (-not $workerEntry) { throw "Copilot worker missing from MSIX" }
-            $workerPath = Join-Path $temp "Copilot.exe"
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($workerEntry, $workerPath, $true)
-            $bytes = [System.IO.File]::ReadAllBytes($workerPath)
-            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
-            $machine = [BitConverter]::ToString($bytes, $peOffset + 4, 2).Replace("-", "")
-            if ($machine -ne $expectedMachine) { throw "Copilot worker architecture mismatch: $machine, expected $expectedMachine" }
+            $pePaths = @(
+              "workers/copilot/Easydict.Workers.Copilot.exe",
+              "workers/copilot/runtimes/$rid/native/copilot-runtime.exe"
+            )
+            foreach ($relativePath in $pePaths) {
+              $entry = $zip.Entries | Where-Object { $_.FullName -eq $relativePath } | Select-Object -First 1
+              if (-not $entry) { throw "Required Copilot artifact missing from MSIX: $relativePath" }
+              $artifactPath = Join-Path $temp ([System.IO.Path]::GetFileName($relativePath))
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $artifactPath, $true)
+              $bytes = [System.IO.File]::ReadAllBytes($artifactPath)
+              if ($bytes.Length -lt 0x40) { throw "Invalid PE file: $relativePath" }
+              $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+              if ($peOffset -lt 0 -or $peOffset + 6 -gt $bytes.Length) { throw "Invalid PE header: $relativePath" }
+              $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+              if ($machine -ne $expectedMachine) {
+                throw "Copilot architecture mismatch: $relativePath machine=$machine, expected=$expectedMachine ($rid)"
+              }
+              Write-Host "MSIX PE architecture OK: $relativePath machine=$machine ($rid)"
+            }
+            $runtimeNode = $zip.Entries | Where-Object { $_.FullName -eq "workers/copilot/runtimes/$rid/native/runtime.node" } | Select-Object -First 1
+            if (-not $runtimeNode) { throw "Copilot runtime.node missing for $rid" }
+            $nativeRuntimeDir = $zip.Entries | Where-Object { $_.FullName -like "workers/copilot/runtimes/$rid/native/*" }
+            if (-not $nativeRuntimeDir) { throw "Copilot native runtime directory missing for $rid" }
             $dotnetRuntime = $zip.Entries | Where-Object { $_.FullName -like "dotnet/*" }
             if (-not $dotnetRuntime) { throw "MSIX shared dotnet runtime missing" }
-            Write-Host "MSIX Copilot worker architecture: $machine (${{ matrix.platform }})"
+            Write-Host "MSIX Copilot runtime.node and native directory OK: $rid"
           } finally {
             $zip.Dispose()
             Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue

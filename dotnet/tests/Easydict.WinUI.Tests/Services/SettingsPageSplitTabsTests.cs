@@ -154,6 +154,22 @@ public class SettingsPageSplitTabsTests
     ];
 
     [Fact]
+    public void SettingsPage_CopilotExpanderRemainsVisibleForLogin()
+    {
+        var xaml = File.ReadAllText(SettingsPageXamlPath);
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        xaml.Should().Contain("Tag=\"Copilot\"");
+        xaml.Should().Contain("x:Name=\"CopilotLoginButton\"");
+        xaml.Should().Contain("x:Name=\"CopilotStatusText\"");
+        xaml.Should().Contain("x:Name=\"CopilotModelCombo\"");
+        xaml.Should().Contain("Click=\"OnCopilotLoginClick\"");
+        codeBehind.Should().Contain("BeginLoginAsync()");
+        codeBehind.Should().Contain("AdvanceLoginAsync()");
+        codeBehind.Should().Contain("InitializeAiProfilesEditor()");
+    }
+
+    [Fact]
     public void SettingsPage_UsesTopSquareTabsInsteadOfFloatingNavRail()
     {
         var xaml = File.ReadAllText(SettingsPageXamlPath);
@@ -584,6 +600,10 @@ public class SettingsPageSplitTabsTests
             if (assetName is "Google" or "Linguee")
             {
                 xaml.Should().Contain($"Source=\"ms-appx:///Assets/ServiceIcons/{assetName}.png\"");
+            }
+            else if (assetName == "GitHub")
+            {
+                xaml.Should().Contain("Tag=\"Copilot\"");
             }
             else
             {

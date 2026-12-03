@@ -139,6 +139,7 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
             throw new InvalidOperationException("No active Copilot login flow");
         var result = await _loginClient.SendRequestAsync<CopilotLoginAdvanceResult>(
             "copilot.login.advance",
+            new { input = (string?)null },
             timeoutMs: 300_000,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         if (result?.Authenticated == true)

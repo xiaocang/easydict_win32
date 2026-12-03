@@ -1255,7 +1255,9 @@
                         </Expander>
 
                         <!-- GitHub Models -->
-                        <Expander HorizontalAlignment="Stretch"
+                          <Expander x:Name="CopilotExpander"
+                                  AutomationProperties.AutomationId="CopilotExpander"
+                                  HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
                                 Tag="Copilot">
                             <Expander.Header>
@@ -1268,6 +1270,7 @@
                                                 VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                                     </StackPanel>
                                     <TextBlock x:Name="CopilotStatusText"
+                                              AutomationProperties.AutomationId="CopilotStatusText"
                                             Text="Not signed in"
                                             FontSize="12"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -1278,6 +1281,7 @@
                             <StackPanel Spacing="12"
                                     Padding="0,8">
                                 <ComboBox x:Name="CopilotModelCombo"
+                                          AutomationProperties.AutomationId="CopilotModelCombo"
                                         Header="Model"
                                         Width="280"
                                         IsEditable="True"
@@ -1289,6 +1293,7 @@
                                         TextWrapping="Wrap"/>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <Button x:Name="CopilotLoginButton"
+                                              AutomationProperties.AutomationId="CopilotLoginButton"
                                             Content="Sign in with GitHub"
                                             Click="OnCopilotLoginClick"
                                             Padding="12,6"/>

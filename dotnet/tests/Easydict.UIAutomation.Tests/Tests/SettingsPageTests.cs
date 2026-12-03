@@ -68,6 +68,66 @@ public class SettingsPageTests : IDisposable
     }
 
     [Fact]
+    public void SettingsPage_CopilotLoginButton_ShouldEnterAdvanceFlow()
+    {
+        var window = _launcher.GetMainWindow();
+        var settingsButton = WaitForSettingsButton(window, TimeSpan.FromSeconds(10));
+        settingsButton.Should().NotBeNull("SettingsButton must exist");
+        ClickElement(settingsButton!, "CopilotLogin.SettingsButton");
+
+        var scrollViewer = WaitForSettingsScrollViewer(window, TimeSpan.FromSeconds(15));
+        scrollViewer.Should().NotBeNull("Settings should open");
+        var servicesTab = Retry.WhileNull(
+            () => FindRenderedByAutomationId(window, "SettingsTab_Services"),
+            TimeSpan.FromSeconds(10)).Result;
+        servicesTab.Should().NotBeNull("Services tab should be available");
+        ClickElementWithMouse(servicesTab!, "CopilotLogin.ServicesTab");
+
+        var expander = ScrollHelper.ScrollToFind(
+            scrollViewer!,
+            startPercent: 50,
+            () =>
+            {
+                var candidate = FindRenderedByAutomationId(window, "CopilotExpander", scrollViewer);
+                return candidate?.IsOffscreen == false ? candidate : null;
+            },
+            _output.WriteLine);
+        expander.Should().NotBeNull("Copilot expander should be visible");
+        if (expander!.Patterns.ExpandCollapse.IsSupported &&
+            expander.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value ==
+                FlaUI.Core.Definitions.ExpandCollapseState.Collapsed)
+        {
+            expander.Patterns.ExpandCollapse.Pattern.Expand();
+        }
+
+        var loginButton = ScrollHelper.ScrollToFind(
+            scrollViewer!,
+            startPercent: 50,
+            () =>
+            {
+                var button = FindRenderedByAutomationId(window, "CopilotLoginButton", scrollViewer);
+                return button?.IsOffscreen == false ? button : null;
+            },
+            _output.WriteLine);
+        loginButton.Should().NotBeNull("Copilot login button should be user-visible");
+        loginButton!.IsOffscreen.Should().BeFalse();
+
+        ClickElement(loginButton, "CopilotLogin.LoginButton");
+        var status = Retry.WhileNull(
+            () =>
+            {
+                var statusElement = FindRenderedByAutomationId(window, "CopilotStatusText", scrollViewer);
+                var statusText = statusElement?.Name;
+                return !string.Equals(statusText, "Not signed in", StringComparison.Ordinal)
+                    ? statusElement
+                    : null;
+            },
+            TimeSpan.FromSeconds(20)).Result;
+        status.Should().NotBeNull(
+            "clicking login should start the Worker flow and update the status");
+    }
+
+    [Fact]
     public void SettingsPage_TtsVoiceRefresh_ShouldRemainUsable()
     {
         var window = _launcher.GetMainWindow();

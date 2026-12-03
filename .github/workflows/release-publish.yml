@@ -363,7 +363,8 @@ jobs:
           try {
             $pePaths = @(
               "workers/copilot/Easydict.Workers.Copilot.exe",
-              "workers/copilot/runtimes/$rid/native/copilot-runtime.exe"
+              "workers/copilot/runtimes/$rid/native/copilot-runtime.exe",
+              "workers/copilot/runtimes/$rid/native/runtime.node"
             )
             foreach ($relativePath in $pePaths) {
               $entry = $zip.Entries | Where-Object { $_.FullName -eq $relativePath } | Select-Object -First 1

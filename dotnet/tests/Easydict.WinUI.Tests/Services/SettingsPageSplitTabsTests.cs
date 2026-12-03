@@ -160,6 +160,7 @@ public class SettingsPageSplitTabsTests
         var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
 
         xaml.Should().Contain("Tag=\"Copilot\"");
+        xaml.Should().Contain("AutomationProperties.AutomationId=\"CopilotExpander\"");
         xaml.Should().Contain("x:Name=\"CopilotLoginButton\"");
         xaml.Should().Contain("x:Name=\"CopilotStatusText\"");
         xaml.Should().Contain("x:Name=\"CopilotModelCombo\"");

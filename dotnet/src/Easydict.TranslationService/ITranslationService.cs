@@ -118,6 +118,13 @@ public enum TranslationErrorCode
     ProxyError,
 
     /// <summary>The selected AI profile is disabled and must not issue provider requests.</summary>
-    ServiceDisabled
+    ServiceDisabled,
+
+    /// <summary>
+    /// The configured endpoint is not a usable absolute http(s) URL, so no request was sent.
+    /// Distinct from <see cref="InvalidResponse"/>: nothing reached the provider, and falling
+    /// back to a default address would send the configured credentials to that host.
+    /// </summary>
+    InvalidConfiguration
 }
 

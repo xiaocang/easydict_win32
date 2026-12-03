@@ -223,6 +223,7 @@ public sealed partial class SettingsPage : Page
     private bool _hasRefreshedKimiModels;
     private bool _hasRefreshedOpenRouterModels;
     private bool _hasRefreshedOrcaRouterModels;
+    private bool _hasRefreshedOpenAIModels;
     private bool _isMainWindowReorderModeEnabled;
     private bool _isMiniWindowReorderModeEnabled;
     private bool _isFixedWindowReorderModeEnabled;
@@ -9280,6 +9281,129 @@ public sealed partial class SettingsPage : Page
         {
             await ShowAgentCliErrorAsync(ex);
         }
+    }
+
+    private async void OnOpenAIExpanding(Expander sender, ExpanderExpandingEventArgs e)
+    {
+        if (_hasRefreshedOpenAIModels) return;
+
+        _hasRefreshedOpenAIModels = true;
+        await RefreshOpenAIModelsAsync(forceRefresh: false);
+    }
+
+    private async void OnRefreshOpenAIModels(object sender, RoutedEventArgs e)
+    {
+        await RefreshOpenAIModelsAsync(forceRefresh: true);
+    }
+
+    /// <summary>
+    /// Load the OpenAI catalog into the model dropdown.
+    ///
+    /// Two things this does not do, both deliberate:
+    /// <list type="bullet">
+    /// <item>a response that arrives after the endpoint or the API key changed is dropped — it
+    /// describes a configuration the user has already left, and applying it would show one
+    /// account's models under another; the request's own cache key is the identity check.</item>
+    /// <item>the selection is read from the dropdown when the list is applied, not when the
+    /// request started, so a model typed while the fetch was running survives the refresh.</item>
+    /// </list>
+    /// </summary>
+    private async Task RefreshOpenAIModelsAsync(bool forceRefresh)
+    {
+        var cacheKey = OpenAIModelCacheKey();
+
+        if (!forceRefresh)
+        {
+            var fresh = await _modelCatalogCache.TryGetFreshAsync(cacheKey);
+            if (fresh is { Count: > 0 } && IsOpenAICatalogSourceUnchanged(cacheKey))
+            {
+                ApplyOpenAIModelCatalog(fresh);
+                return;
+            }
+        }
+
+        RefreshOpenAIModelsButton.IsEnabled = false;
+        try
+        {
+            var models = await FetchOpenAIModelsAsync();
+            if (!IsOpenAICatalogSourceUnchanged(cacheKey))
+            {
+                return;
+            }
+
+            if (models.Count > 0)
+            {
+                ApplyOpenAIModelCatalog(models);
+                await _modelCatalogCache.SaveAsync(cacheKey, models);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Settings] Failed to refresh openai models: {ex.Message}");
+            if (!IsOpenAICatalogSourceUnchanged(cacheKey))
+            {
+                return;
+            }
+
+            var stale = await _modelCatalogCache.TryGetAnyAsync(cacheKey);
+            if (stale is { Count: > 0 })
+            {
+                ApplyOpenAIModelCatalog(stale);
+            }
+
+            if (forceRefresh)
+            {
+                await ShowAgentCliErrorAsync(ex);
+            }
+        }
+        finally
+        {
+            if (!_isUnloaded)
+            {
+                RefreshOpenAIModelsButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private void ApplyOpenAIModelCatalog(IReadOnlyList<ModelCatalogEntry> models)
+    {
+        var selectedModel = GetEditableComboValue(OpenAIModelCombo, OpenAIService.DefaultModel);
+        ReplaceEditableComboOptions(OpenAIModelCombo, models, selectedModel);
+    }
+
+    private bool IsOpenAICatalogSourceUnchanged(string cacheKey)
+    {
+        return string.Equals(cacheKey, OpenAIModelCacheKey(), StringComparison.Ordinal);
+    }
+
+    private async Task<IReadOnlyList<ModelCatalogEntry>> FetchOpenAIModelsAsync()
+    {
+        using var handle = TranslationManagerService.Instance.AcquireHandle();
+        var service = new OpenAIService(handle.Manager.SharedHttpClient);
+        service.Configure(
+            OpenAIKeyBox.Password,
+            OpenAIEndpointBox.Text?.Trim(),
+            OpenAIService.DefaultModel);
+        return await service.FetchModelsAsync();
+    }
+
+    /// <summary>
+    /// Cache key for the OpenAI catalog. The endpoint and the API key are both part of what a
+    /// catalog describes: switching to a gateway or another account must not show the previous
+    /// one's models. The key carries a hash of the credentials, never the credentials themselves,
+    /// because the cache file name is derived from this string.
+    /// </summary>
+    private string OpenAIModelCacheKey()
+    {
+        var endpoint = OpenAIEndpointBox.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            endpoint = OpenAIService.DefaultEndpoint;
+        }
+
+        var identity = endpoint + "\n" + (OpenAIKeyBox.Password ?? string.Empty);
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity));
+        return "openai-" + Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
     }
 
     private async void OnDeepSeekExpanding(Expander sender, ExpanderExpandingEventArgs e)

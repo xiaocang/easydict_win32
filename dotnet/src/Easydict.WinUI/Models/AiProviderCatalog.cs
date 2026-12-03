@@ -42,11 +42,14 @@ public static class AiProviderCatalog
 {
     private static readonly IReadOnlyList<AiProviderDefinition> Items =
     [
-        Provider("openai", "openai", "OpenAI", true, true, false,
+        Provider("openai", "openai", "OpenAI", true, true, true,
             Secret("apiKey", nameof(SettingsService.OpenAIApiKey)),
             Field("endpoint", nameof(SettingsService.OpenAIEndpoint), OpenAIService.DefaultEndpoint),
+            // Seed list only: the Settings refresh fills this combo from the live /models catalog.
+            // Deriving it from OpenAIService.AvailableModels keeps the offline list and the
+            // service's default model in step, so the default is always selectable without a network call.
             Field("model", nameof(SettingsService.OpenAIModel), OpenAIService.DefaultModel,
-                "gpt-5-mini", "gpt-5-nano", "gpt-5", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o-mini", "gpt-4o"),
+                OpenAIService.AvailableModels),
             Field("temperature", nameof(SettingsService.OpenAITemperature), "0.3"),
             Field("apiFormat", nameof(SettingsService.OpenAIApiFormatOverride), "Auto")),
         Provider("ollama", "ollama", "Ollama", true, true, true,

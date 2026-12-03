@@ -9066,7 +9066,7 @@ public sealed partial class SettingsPage : Page
                 if (!string.IsNullOrWhiteSpace(advanced.Error))
                     throw new InvalidOperationException(advanced.Error);
                 if (!string.IsNullOrWhiteSpace(advanced.VerificationUri))
-                    CopilotStatusText.Text = $"Waiting for GitHub authorization.{codeText}";
+                CopilotStatusText.Text = $"Waiting for GitHub authorization. Advance checked.{codeText}";
             }
 
             await copilot.CancelLoginAsync();

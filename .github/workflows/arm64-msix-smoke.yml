@@ -14,8 +14,42 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
 
 jobs:
+  arm64-msix-pr-package:
+    name: Package MSIX Artifact (ARM64)
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish Copilot Worker (arm64)
+        working-directory: dotnet
+        shell: pwsh
+        run: |
+          dotnet publish src/Easydict.Workers.Copilot/Easydict.Workers.Copilot.csproj `
+            --configuration Release `
+            --runtime win-arm64 `
+            --no-self-contained `
+            --output ./publish-msix/arm64/workers/copilot `
+            -p:Platform=arm64 `
+            -p:PublishTrimmed=false
+
+      - name: Upload ARM64 publish artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: easydict-arm64-pr-publish
+          path: dotnet/publish-msix/arm64
+          if-no-files-found: error
+
   arm64-msix-smoke:
     name: Build + Launch MSIX (ARM64)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Windows, ARM64]
 
     steps:

@@ -125,6 +125,18 @@ public class SettingsPageTests : IDisposable
             TimeSpan.FromSeconds(20)).Result;
         status.Should().NotBeNull(
             "clicking login should start the Worker flow and update the status");
+        var advanceChecked = Retry.WhileNull(
+            () =>
+            {
+                var statusElement = FindRenderedByAutomationId(window, "CopilotStatusText", scrollViewer);
+                var statusText = statusElement?.Name;
+                return statusText?.Contains("Advance checked", StringComparison.Ordinal) == true
+                    ? statusElement
+                    : null;
+            },
+            TimeSpan.FromSeconds(20)).Result;
+        advanceChecked.Should().NotBeNull(
+            "the Settings login loop should receive a real copilot.login.advance response");
     }
 
     [Fact]

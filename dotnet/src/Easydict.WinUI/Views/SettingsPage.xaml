@@ -1257,87 +1257,49 @@
                         <!-- GitHub Models -->
                         <Expander HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
-                                Tag="GitHub">
+                                Tag="Copilot">
                             <Expander.Header>
                                 <Grid>
                                     <StackPanel Orientation="Horizontal"
                                             Spacing="8"
                                             HorizontalAlignment="Left">
-                                        <TextBlock Text="GitHub Models"
+                                        <TextBlock Text="GitHub Copilot"
                                                 FontWeight="SemiBold"
                                                 VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                        <Border Background="{ThemeResource AccentFillColorSecondaryBrush}"
-                                                CornerRadius="9"
-                                                Padding="7,1"
-                                                VerticalAlignment="Center">
-                                            <TextBlock x:Name="GitHubModelsFreeModelsBadgeText"
-                                                    Text="Free models"
-                                                    FontSize="11"
-                                                    FontWeight="SemiBold"
-                                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
-                                        </Border>
                                     </StackPanel>
-                                    <TextBlock x:Name="GitHubModelsStatusText"
-                                            Text="✓"
-                                            FontWeight="SemiBold"
-                                               Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                    <TextBlock x:Name="CopilotStatusText"
+                                            Text="Not signed in"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             HorizontalAlignment="Right"
-                                            Margin="0,0,8,0"
-                                               Visibility="Collapsed"/>
+                                            Margin="0,0,8,0"/>
                                 </Grid>
                             </Expander.Header>
                             <StackPanel Spacing="12"
                                     Padding="0,8">
-                                <StackPanel MaxWidth="350"
-                                            HorizontalAlignment="Left"
-                                            Spacing="4">
-                                    <TextBlock x:Name="GitHubModelsTokenHeaderText"
-                                               Text="GitHub Token"
-                                               FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                    <Grid>
-                                        <PasswordBox x:Name="GitHubModelsTokenBox"
-                                                     HorizontalAlignment="Stretch"
-                                                     Padding="12,5,40,5"
-                                                     PlaceholderText="ghp_..."
-                                                     PasswordRevealMode="Hidden"/>
-                                        <Button x:Name="GitHubModelsTokenRevealButton"
-                                                AutomationProperties.AutomationId="GitHubModelsTokenRevealButton"
-                                                Style="{StaticResource SettingsInlineIconButtonStyle}"
-                                                HorizontalAlignment="Right"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,6,0"
-                                                Tag="{Binding ElementName=GitHubModelsTokenBox}"
-                                                Click="OnPasswordRevealButtonClick">
-                                            <FontIcon Glyph="&#xE890;"
-                                                      FontSize="14"/>
-                                        </Button>
-                                    </Grid>
-                                </StackPanel>
-                                <ComboBox x:Name="GitHubModelsModelCombo"
+                                <ComboBox x:Name="CopilotModelCombo"
                                         Header="Model"
                                         Width="280"
-                                        IsEditable="True">
-                                    <ComboBoxItem Content="gpt-4.1"
-                                            Tag="gpt-4.1"/>
-                                    <ComboBoxItem Content="gpt-4.1-mini"
-                                            Tag="gpt-4.1-mini"/>
-                                    <ComboBoxItem Content="gpt-4.1-nano"
-                                            Tag="gpt-4.1-nano"/>
-                                    <ComboBoxItem Content="gpt-4o"
-                                            Tag="gpt-4o"/>
-                                    <ComboBoxItem Content="gpt-4o-mini"
-                                            Tag="gpt-4o-mini"/>
-                                    <ComboBoxItem Content="deepseek-v3-0324"
-                                            Tag="deepseek-v3-0324"/>
+                                        IsEditable="True"
+                                        SelectionChanged="OnCopilotModelChanged">
+                                    <ComboBoxItem Content="gpt-6-luna" Tag="gpt-6-luna"/>
+                                    <ComboBoxItem Content="gpt-6.1-terra" Tag="gpt-6.1-terra"/>
+                                    <ComboBoxItem Content="gpt-5.6-luna" Tag="gpt-5.6-luna"/>
                                 </ComboBox>
-                                <TextBlock Text="Use your GitHub personal access token. Get one from github.com/settings/tokens. You can type a custom model name."
+                                <TextBlock Text="Sign in with GitHub to use Copilot models. The SDK stores credentials in the system keychain; Easydict does not store an OAuth client secret or GitHub Models token."
                                            FontSize="12"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         TextWrapping="Wrap"/>
-                                <Button x:Name="TestGitHubModelsButton"
-                                        Content="Test"
-                                        Click="OnTestGitHubModels"
-                                        Padding="8,4"/>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="CopilotLoginButton"
+                                            Content="Sign in with GitHub"
+                                            Click="OnCopilotLoginClick"
+                                            Padding="12,6"/>
+                                    <Button x:Name="TestCopilotButton"
+                                            Content="Test"
+                                            Click="OnTestCopilot"
+                                            Padding="12,6"/>
+                                </StackPanel>
                             </StackPanel>
                         </Expander>
 

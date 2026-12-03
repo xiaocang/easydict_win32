@@ -3815,9 +3815,7 @@ public sealed partial class SettingsPage : Page
         KimiKeyHeaderText.Text = loc.GetString("ApiKey");
         KimiModelCombo.Header = loc.GetString("Model");
         RefreshKimiModelsButton.Content = loc.GetString("Refresh");
-        GitHubModelsTokenHeaderText.Text = loc.GetString("GitHubToken");
-        GitHubModelsModelCombo.Header = loc.GetString("Model");
-        GitHubModelsFreeModelsBadgeText.Text = loc.GetString("FreeModelsBadge");
+        CopilotModelCombo.Header = loc.GetString("Model");
         GeminiKeyHeaderText.Text = loc.GetString("ApiKey");
         GeminiModelCombo.Header = loc.GetString("Model");
         CustomOpenAIKeyHeaderText.Text = loc.GetString("ApiKeyOptional");
@@ -3888,7 +3886,7 @@ public sealed partial class SettingsPage : Page
         TestGroqButton.Content = testButtonText;
         TestZhipuButton.Content = testButtonText;
         TestKimiButton.Content = testButtonText;
-        TestGitHubModelsButton.Content = testButtonText;
+        TestCopilotButton.Content = testButtonText;
         TestGeminiButton.Content = testButtonText;
         TestCustomOpenAIButton.Content = testButtonText;
         TestOllamaButton.Content = testButtonText;
@@ -4226,7 +4224,6 @@ public sealed partial class SettingsPage : Page
         yield return GroqKeyRevealButton;
         yield return ZhipuKeyRevealButton;
         yield return KimiKeyRevealButton;
-        yield return GitHubModelsTokenRevealButton;
         yield return GeminiKeyRevealButton;
         yield return CustomOpenAIKeyRevealButton;
         yield return OpenRouterKeyRevealButton;
@@ -4358,11 +4355,6 @@ public sealed partial class SettingsPage : Page
 
     private string GetPasswordRevealSecretResourceKey(PasswordBox passwordBox)
     {
-        if (ReferenceEquals(passwordBox, GitHubModelsTokenBox))
-        {
-            return "GitHubToken";
-        }
-
         if (ReferenceEquals(passwordBox, YoudaoAppKeyBox))
         {
             return "AppKey";
@@ -4829,7 +4821,7 @@ public sealed partial class SettingsPage : Page
         AttachSelectionChanged(GroqModelCombo, OnSettingChanged);
         AttachSelectionChanged(ZhipuModelCombo, OnSettingChanged);
         AttachSelectionChanged(KimiModelCombo, OnSettingChanged);
-        AttachSelectionChanged(GitHubModelsModelCombo, OnSettingChanged);
+        AttachSelectionChanged(CopilotModelCombo, OnSettingChanged);
         AttachSelectionChanged(GeminiModelCombo, OnSettingChanged);
 
         // ToggleSwitch changes
@@ -4910,7 +4902,6 @@ public sealed partial class SettingsPage : Page
         AttachPasswordChanged(GroqKeyBox, OnSettingChanged);
         AttachPasswordChanged(ZhipuKeyBox, OnSettingChanged);
         AttachPasswordChanged(KimiKeyBox, OnSettingChanged);
-        AttachPasswordChanged(GitHubModelsTokenBox, OnSettingChanged);
         AttachPasswordChanged(GeminiKeyBox, OnSettingChanged);
         AttachTextChanged(CustomOpenAIEndpointBox, OnSettingChanged);
         AttachPasswordChanged(CustomOpenAIKeyBox, OnSettingChanged);
@@ -4976,7 +4967,7 @@ public sealed partial class SettingsPage : Page
         DetachSelectionChanged(GroqModelCombo, OnSettingChanged);
         DetachSelectionChanged(ZhipuModelCombo, OnSettingChanged);
         DetachSelectionChanged(KimiModelCombo, OnSettingChanged);
-        DetachSelectionChanged(GitHubModelsModelCombo, OnSettingChanged);
+        DetachSelectionChanged(CopilotModelCombo, OnSettingChanged);
         DetachSelectionChanged(GeminiModelCombo, OnSettingChanged);
 
         DetachToggled(AutoSelectTargetToggle, OnSettingChanged);
@@ -5054,7 +5045,6 @@ public sealed partial class SettingsPage : Page
         DetachPasswordChanged(GroqKeyBox, OnSettingChanged);
         DetachPasswordChanged(ZhipuKeyBox, OnSettingChanged);
         DetachPasswordChanged(KimiKeyBox, OnSettingChanged);
-        DetachPasswordChanged(GitHubModelsTokenBox, OnSettingChanged);
         DetachPasswordChanged(GeminiKeyBox, OnSettingChanged);
         DetachTextChanged(CustomOpenAIEndpointBox, OnSettingChanged);
         DetachPasswordChanged(CustomOpenAIKeyBox, OnSettingChanged);
@@ -5572,8 +5562,7 @@ public sealed partial class SettingsPage : Page
             || !SameSetting(GetEditableComboValue(ZhipuModelCombo, "glm-4.5-flash"), _settings.ZhipuModel)
             || !SameSecret(KimiKeyBox.Password, _settings.KimiApiKey)
             || !SameSetting(GetEditableComboValue(KimiModelCombo, "kimi-k2-turbo-preview"), _settings.KimiModel)
-            || !SameSecret(GitHubModelsTokenBox.Password, _settings.GitHubModelsToken)
-            || !SameSetting(GetEditableComboValue(GitHubModelsModelCombo, "gpt-4.1"), _settings.GitHubModelsModel)
+            || !SameSetting(GetEditableComboValue(CopilotModelCombo, "gpt-6-luna"), _settings.CopilotModel)
             || !SameSecret(GeminiKeyBox.Password, _settings.GeminiApiKey)
             || !SameSetting(GetEditableComboValue(GeminiModelCombo, "gemini-2.5-flash"), _settings.GeminiModel)
             || !SameSetting(CustomOpenAIEndpointBox.Text?.Trim() ?? "", _settings.CustomOpenAIEndpoint)
@@ -5841,9 +5830,8 @@ public sealed partial class SettingsPage : Page
             KimiKeyBox.Password = _settings.KimiApiKey ?? string.Empty;
             SetEditableComboValue(KimiModelCombo, _settings.KimiModel);
 
-            // GitHub Models settings
-            GitHubModelsTokenBox.Password = _settings.GitHubModelsToken ?? string.Empty;
-            SetEditableComboValue(GitHubModelsModelCombo, _settings.GitHubModelsModel);
+            // GitHub Copilot sidecar settings
+            SetEditableComboValue(CopilotModelCombo, _settings.CopilotModel);
 
             // Gemini settings
             GeminiKeyBox.Password = _settings.GeminiApiKey ?? string.Empty;
@@ -6121,7 +6109,7 @@ public sealed partial class SettingsPage : Page
             ["groq"] = GroqStatusText,
             ["zhipu"] = ZhipuStatusText,
             ["kimi"] = KimiStatusText,
-            ["github"] = GitHubModelsStatusText,
+            ["copilot"] = CopilotStatusText,
             ["gemini"] = GeminiStatusText,
             ["custom-openai"] = CustomOpenAIStatusText,
             ["ollama"] = OllamaStatusText,
@@ -7430,10 +7418,8 @@ public sealed partial class SettingsPage : Page
         _settings.KimiApiKey = string.IsNullOrWhiteSpace(kimiKey) ? null : kimiKey;
         _settings.KimiModel = GetEditableComboValue(KimiModelCombo, "kimi-k2-turbo-preview");
 
-        // Save GitHub Models settings
-        var githubToken = GitHubModelsTokenBox.Password;
-        _settings.GitHubModelsToken = string.IsNullOrWhiteSpace(githubToken) ? null : githubToken;
-        _settings.GitHubModelsModel = GetEditableComboValue(GitHubModelsModelCombo, "gpt-4.1");
+        // Save GitHub Copilot sidecar model; no API key or token is stored here.
+        _settings.CopilotModel = GetEditableComboValue(CopilotModelCombo, "gpt-6-luna");
 
         // Save Gemini settings
         var geminiKey = GeminiKeyBox.Password;
@@ -9027,20 +9013,63 @@ public sealed partial class SettingsPage : Page
         }, TestKimiButton, KimiStatusText);
     }
 
-    /// <summary>
-    /// Test GitHub Models configuration.
-    /// </summary>
-    private async void OnTestGitHubModels(object sender, RoutedEventArgs e)
+    private async void OnCopilotLoginClick(object sender, RoutedEventArgs e)
     {
-        await TestServiceAsync("github", service =>
+        var button = CopilotLoginButton;
+        button.IsEnabled = false;
+        CopilotStatusText.Text = "Signing in…";
+        try
         {
-            if (service is GitHubModelsService github)
+            using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            var models = await copilot.ListModelsAsync();
+            CopilotStatusText.Text = models.Count > 0 ? "Signed in" : "No models available";
+            CopilotStatusText.Foreground = models.Count > 0
+                ? (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
+                : (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+        }
+        catch (Exception ex)
+        {
+            CopilotStatusText.Text = "Sign-in failed";
+            System.Diagnostics.Debug.WriteLine($"[Copilot] login failed: {ex.Message}");
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
+    }
+
+    private async void OnTestCopilot(object sender, RoutedEventArgs e)
+    {
+        var button = TestCopilotButton;
+        button.IsEnabled = false;
+        try
+        {
+            using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            var result = await copilot.TranslateAsync(new TranslationRequest
             {
-                var token = GitHubModelsTokenBox.Password;
-                var model = GetEditableComboValue(GitHubModelsModelCombo, "gpt-4.1");
-                github.Configure(string.IsNullOrWhiteSpace(token) ? "" : token, model: model);
-            }
-        }, TestGitHubModelsButton, GitHubModelsStatusText);
+                Text = "Hello",
+                FromLanguage = TranslationLanguage.English,
+                ToLanguage = TranslationLanguage.SimplifiedChinese,
+            });
+            CopilotStatusText.Text = string.IsNullOrWhiteSpace(result.TranslatedText)
+                ? "Test returned empty result"
+                : "Test passed";
+        }
+        catch (Exception ex)
+        {
+            CopilotStatusText.Text = "Test failed";
+            System.Diagnostics.Debug.WriteLine($"[Copilot] test failed: {ex.Message}");
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
+    }
+
+    private void OnCopilotModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _settings.CopilotModel = GetEditableComboValue(CopilotModelCombo, "gpt-6-luna");
+        OnSettingChanged(sender, e);
     }
 
     /// <summary>

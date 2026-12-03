@@ -896,7 +896,7 @@ public class SettingsServiceTests
         var fixedTimestamp = new DateTime(2024, 01, 01, 00, 00, 00, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(settingsPath, fixedTimestamp);
         var unchangedTimestamp = File.GetLastWriteTimeUtc(settingsPath);
-        var beforeFingerprint = FingerprintSettingsFile(savedJson);
+        var beforeFingerprint = FingerprintSettingsFile(settingsPath);
 
         settings.Save();
 
@@ -912,7 +912,33 @@ public class SettingsServiceTests
             _output,
             "settings.file.after_noop_save",
             "fingerprint",
-            FingerprintSettingsFile(afterJson));
+            FingerprintSettingsFile(settingsPath));
+    }
+
+    /// <summary>
+    /// Control for <see cref="Save_WithNoChanges_ShouldNotRewriteSettingsFile"/>: the evidence
+    /// fingerprint covers the last-write time as well as the file bytes, so a rewrite that
+    /// keeps identical content still changes the fingerprint and fails the contract.
+    /// </summary>
+    [Fact]
+    public void SettingsFileFingerprint_DistinguishesRewriteFromUntouchedFile()
+    {
+        using var testDirectory = new TemporaryDirectory();
+        var settingsPath = Path.Combine(testDirectory.Path, "settings.json");
+        File.WriteAllText(settingsPath, "{}");
+        var fixedTimestamp = new DateTime(2024, 01, 01, 00, 00, 00, DateTimeKind.Utc);
+
+        File.SetLastWriteTimeUtc(settingsPath, fixedTimestamp);
+        var untouched = FingerprintSettingsFile(settingsPath);
+
+        // Nothing happened: same bytes, same modification time.
+        FingerprintSettingsFile(settingsPath).Should().Be(untouched);
+
+        // Same bytes, moved modification time: the file was rewritten.
+        File.SetLastWriteTimeUtc(settingsPath, fixedTimestamp.AddSeconds(1));
+        FingerprintSettingsFile(settingsPath).Should().NotBe(untouched);
+
+        File.ReadAllText(settingsPath).Should().Be("{}");
     }
 
     [Fact]
@@ -1926,8 +1952,17 @@ public class SettingsServiceTests
         return Convert.ToHexString(SHA256.HashData(bytes));
     }
 
-    private static string FingerprintSettingsFile(string content)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+    private static string FingerprintSettingsFile(string path)
+    {
+        // Cover the bytes and the last-write time: a save that rewrites identical content
+        // must still be visible, otherwise the contract cannot see the rewrite it forbids.
+        var content = File.ReadAllBytes(path);
+        var stamp = BitConverter.GetBytes(File.GetLastWriteTimeUtc(path).Ticks);
+        var combined = new byte[content.Length + stamp.Length];
+        Buffer.BlockCopy(content, 0, combined, 0, content.Length);
+        Buffer.BlockCopy(stamp, 0, combined, content.Length, stamp.Length);
+        return Convert.ToHexString(SHA256.HashData(combined));
+    }
 
     private static SettingsService CreateIsolatedSettingsService(string directory)
         => new(directory);

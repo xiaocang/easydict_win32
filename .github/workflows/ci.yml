@@ -268,6 +268,30 @@ jobs:
           contract: contracts/saved-items.tract.yaml
           evidence: tract-evidence/saved-items.jsonl
           svg: tract-report/saved-items.svg
+
+      # Negative control: the Settings no-op save contract must reject a rewrite that keeps
+      # identical bytes but moves the modification time, otherwise its name overstates what
+      # it checks. The evidence below is generated here, not taken from the test run.
+      - name: Generate the Settings no-op save negative control
+        shell: pwsh
+        run: ./dotnet/scripts/ci/New-TractNegativeControl.ps1 -OutputDirectory tract-negative-control
+      - name: Control - an untouched settings file passes
+        uses: xiaocang/tract@v1.1.1
+        with:
+          contract: contracts/settings.noop-save.tract.yaml
+          evidence: tract-negative-control/untouched.jsonl
+      - name: Control - a moved modification time must be rejected
+        id: mtime-control
+        continue-on-error: true
+        uses: xiaocang/tract@v1.1.1
+        with:
+          contract: contracts/settings.noop-save.tract.yaml
+          evidence: tract-negative-control/mtime-moved.jsonl
+      - name: Fail unless the modification-time control was rejected
+        if: steps.mtime-control.outcome != 'failure'
+        run: |
+          echo "::error::the Settings no-op save contract accepted evidence whose modification time moved, so it cannot see a same-content rewrite"
+          exit 1
       - name: Upload Tract reports
         if: always()
         uses: actions/upload-artifact@v4

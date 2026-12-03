@@ -1,6 +1,11 @@
+# Behaviour: saved-items.behavior.yaml -> preserve_saved_result_text
+# Evidence: SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows
+#
+# Stored and read-back text are one field on both sides of the store, so preserve
+# carries the whole claim. A missing event gives INSUF, never a silent pass.
 spec: tract/0.1
 scope: saved_items.persist
-description: A saved translation result is stored and read back with the same text, exercised by SavedItemsStoreTests.
+description: A saved translation result is read back with the text it was stored with, exercised by SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows in the WinUI Unit Tests job.
 invariants:
   - id: preserve_saved_result_text
     preserve: [translated_text_fingerprint]

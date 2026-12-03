@@ -1,8 +1,9 @@
+# Executable counterpart: settings.tract.yaml, settings.noop-save.tract.yaml
 spec: tract-behavior/0.1
 kind: behavior
 domain: settings
 rules:
   - id: preserve_unedited_service_configuration
-    description: "When a settings save changes an unrelated preference, the legacy OpenAI API key, endpoint, and model MUST remain unchanged after settings are loaded again."
+    description: "When a settings save changes an unrelated preference, the legacy OpenAI API key, endpoint and model MUST be the same after the settings are loaded again."
   - id: avoid_rewriting_unchanged_settings_file
-    description: "When a settings save has no pending change, the settings file bytes and its modification time MUST stay unchanged, so nothing is written."
+    description: "When a settings save has no pending change, the settings file's bytes and modification time MUST stay unchanged."

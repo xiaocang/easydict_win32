@@ -1,8 +1,34 @@
+# Behaviour: settings.behavior.yaml -> preserve_unedited_service_configuration
+# Evidence: SettingsServiceTests.AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave
+#
+# Three fields have to survive one save, so the test snapshots each one under its own
+# event name. The facts name what each snapshot is, the predicate states the whole
+# requirement in one place, and a missing snapshot leaves a fact unknown rather than
+# true, so the check reports INSUF instead of passing on incomplete evidence.
 spec: tract/0.1
 scope: settings.save
-description: Legacy provider configuration survives an unrelated settings save, exercised by SettingsServiceTests.
+description: A save that changes an unrelated preference keeps the legacy OpenAI API key, endpoint and model, exercised by SettingsServiceTests.AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave in the WinUI Unit Tests job.
+facts:
+  api_key_before_save:
+    from: settings.legacy_openai.api_key.before_save
+    path: fingerprint
+  api_key_after_reload:
+    from: settings.legacy_openai.api_key.after_reload
+    path: fingerprint
+  endpoint_before_save:
+    from: settings.legacy_openai.endpoint.before_save
+    path: fingerprint
+  endpoint_after_reload:
+    from: settings.legacy_openai.endpoint.after_reload
+    path: fingerprint
+  model_before_save:
+    from: settings.legacy_openai.model.before_save
+    path: fingerprint
+  model_after_reload:
+    from: settings.legacy_openai.model.after_reload
+    path: fingerprint
+predicates:
+  legacy_openai_configuration_unchanged: 'api_key_before_save == api_key_after_reload and endpoint_before_save == endpoint_after_reload and model_before_save == model_after_reload'
 invariants:
   - id: preserve_unedited_service_configuration
-    preserve: [fingerprint]
-    from: settings.service_configuration.before_save
-    to: settings.service_configuration.after_reload
+    assert: legacy_openai_configuration_unchanged

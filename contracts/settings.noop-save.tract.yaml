@@ -1,8 +1,28 @@
+# Behaviour: settings.behavior.yaml -> avoid_rewriting_unchanged_settings_file
+# Evidence: SettingsServiceTests.Save_WithNoChanges_ShouldNotRewriteSettingsFile
+#
+# "Not rewritten" needs two observations: the bytes and the modification time. Keeping
+# them as separate events means a save that rewrites identical bytes still moves the
+# timestamp and fails, and the predicate reads as the sentence the behaviour states.
+# A missing snapshot leaves its fact unknown, so the check reports INSUF, never PASS.
 spec: tract/0.1
 scope: settings.noop_save
-description: A settings save with no pending change leaves the settings file bytes and modification time untouched, exercised by SettingsServiceTests.
+description: A save with no pending change leaves the settings file's bytes and modification time untouched, exercised by SettingsServiceTests.Save_WithNoChanges_ShouldNotRewriteSettingsFile in the WinUI Unit Tests job.
+facts:
+  contents_before_save:
+    from: settings.file.contents.before_noop_save
+    path: fingerprint
+  contents_after_save:
+    from: settings.file.contents.after_noop_save
+    path: fingerprint
+  last_write_time_before_save:
+    from: settings.file.last_write_time.before_noop_save
+    path: fingerprint
+  last_write_time_after_save:
+    from: settings.file.last_write_time.after_noop_save
+    path: fingerprint
+predicates:
+  settings_file_untouched: 'contents_before_save == contents_after_save and last_write_time_before_save == last_write_time_after_save'
 invariants:
   - id: avoid_rewriting_unchanged_settings_file
-    preserve: [fingerprint]
-    from: settings.file.before_noop_save
-    to: settings.file.after_noop_save
+    assert: settings_file_untouched

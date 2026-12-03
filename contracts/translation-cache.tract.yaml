@@ -1,6 +1,11 @@
+# Behaviour: translation.behavior.yaml -> return_cached_translation_text_unchanged
+# Evidence: TranslationCacheServiceTests.Set_ThenGet_ReturnsTranslation
+#
+# Written and read-back text are one field on both sides of the cache, so preserve
+# carries the whole claim. A missing event gives INSUF, never a silent pass.
 spec: tract/0.1
 scope: translation.cache
-description: The translation cache returns the text it stored, exercised by TranslationCacheServiceTests.
+description: The translation cache returns the text it stored, exercised by TranslationCacheServiceTests.Set_ThenGet_ReturnsTranslation in the WinUI Unit Tests job.
 invariants:
   - id: return_cached_translation_text_unchanged
     preserve: [translated_text_fingerprint]

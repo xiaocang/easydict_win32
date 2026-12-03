@@ -1257,7 +1257,7 @@
                         <!-- GitHub Models -->
                         <Expander HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
-                                Tag="Copilot">
+                         Tag="GitHub">
                             <Expander.Header>
                                 <Grid>
                                     <StackPanel Orientation="Horizontal"
@@ -1282,9 +1282,6 @@
                                         Width="280"
                                         IsEditable="True"
                                         SelectionChanged="OnCopilotModelChanged">
-                                    <ComboBoxItem Content="gpt-6-luna" Tag="gpt-6-luna"/>
-                                    <ComboBoxItem Content="gpt-6.1-terra" Tag="gpt-6.1-terra"/>
-                                    <ComboBoxItem Content="gpt-5.6-luna" Tag="gpt-5.6-luna"/>
                                 </ComboBox>
                                 <TextBlock Text="Sign in with GitHub to use Copilot models. The SDK stores credentials in the system keychain; Easydict does not store an OAuth client secret or GitHub Models token."
                                            FontSize="12"

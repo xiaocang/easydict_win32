@@ -9017,15 +9017,61 @@ public sealed partial class SettingsPage : Page
     {
         var button = CopilotLoginButton;
         button.IsEnabled = false;
-        CopilotStatusText.Text = "Signing in…";
+        CopilotStatusText.Text = "Starting GitHub sign-in…";
         try
         {
             using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
-            var models = await copilot.ListModelsAsync();
-            CopilotStatusText.Text = models.Count > 0 ? "Signed in" : "No models available";
-            CopilotStatusText.Foreground = models.Count > 0
-                ? (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
-                : (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+            var began = await copilot.BeginLoginAsync();
+            if (!string.IsNullOrWhiteSpace(began.VerificationUri))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = began.VerificationUri,
+                    UseShellExecute = true
+                });
+            }
+            var codeText = string.IsNullOrWhiteSpace(began.UserCode)
+                ? string.Empty
+                : $" Device code: {began.UserCode}.";
+            CopilotStatusText.Text = $"Waiting for GitHub authorization.{codeText}";
+
+            var interval = began.Interval > 0 ? began.Interval : 5;
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(began.ExpiresIn > 0 ? began.ExpiresIn : 900);
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(interval));
+                var advanced = await copilot.AdvanceLoginAsync();
+                if (advanced.Authenticated)
+                {
+                    if (advanced.Models.Length > 0)
+                    {
+                        CopilotModelCombo.Items.Clear();
+                        foreach (var model in advanced.Models)
+                            CopilotModelCombo.Items.Add(new ComboBoxItem { Content = model.Id, Tag = model.Id });
+                        var existing = GetEditableComboValue(CopilotModelCombo, _settings.CopilotModel);
+                        if (advanced.Models.Any(model => model.Id == existing))
+                        {
+                            SetEditableComboValue(CopilotModelCombo, existing);
+                        }
+                        else
+                        {
+                            SetEditableComboValue(CopilotModelCombo, advanced.Models[0].Id);
+                            _settings.CopilotModel = advanced.Models[0].Id;
+                        }
+                    }
+                    CopilotStatusText.Text = advanced.Models.Length > 0 ? "Signed in" : "Signed in, no models available";
+                    CopilotStatusText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
+                    return;
+                }
+                if (!string.IsNullOrWhiteSpace(advanced.Error))
+                    throw new InvalidOperationException(advanced.Error);
+                if (!string.IsNullOrWhiteSpace(advanced.VerificationUri))
+                    CopilotStatusText.Text = $"Waiting for GitHub authorization.{codeText}";
+            }
+
+            await copilot.CancelLoginAsync();
+            CopilotStatusText.Text = "Sign-in timed out";
+            CopilotStatusText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
         }
         catch (Exception ex)
         {

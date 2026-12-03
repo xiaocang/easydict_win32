@@ -599,7 +599,6 @@ public class SettingsPageSplitTabsTests
     }
 
     [Theory]
-    [InlineData("GitHubModels")]
     [InlineData("OpenRouter")]
     [InlineData("OrcaRouter")]
     public void SettingsPage_FreeModelServicesShowLocalizedHeaderBadge(string serviceName)
@@ -712,7 +711,6 @@ public class SettingsPageSplitTabsTests
             ["groq"] = "x:Name=\"GroqKeyBox\"",
             ["zhipu"] = "x:Name=\"ZhipuKeyBox\"",
             ["kimi"] = "x:Name=\"KimiKeyBox\"",
-            ["github"] = "x:Name=\"GitHubModelsTokenBox\"",
             ["gemini"] = "x:Name=\"GeminiKeyBox\"",
             ["doubao"] = "x:Name=\"DoubaoKeyBox\"",
             ["caiyun"] = "x:Name=\"CaiyunKeyBox\"",
@@ -730,6 +728,7 @@ public class SettingsPageSplitTabsTests
         using var manager = new TranslationManager();
         var servicesRequiringConfiguration = manager.Services.Values
             .Where(service => service.RequiresApiKey)
+            .Where(service => !string.Equals(service.ServiceId, "github", StringComparison.OrdinalIgnoreCase))
             .Select(service => service.ServiceId)
             .ToList();
 

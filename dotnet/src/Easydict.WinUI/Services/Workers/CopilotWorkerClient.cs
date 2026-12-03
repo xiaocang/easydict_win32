@@ -16,6 +16,7 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
     private readonly WorkerSpawner _spawner = new();
     private readonly SettingsService _settings;
     private bool _disposed;
+    private SidecarClient.SidecarClient? _loginClient;
 
     public CopilotWorkerClient(SettingsService settings)
     {
@@ -108,14 +109,73 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
         return result?.Models?.Select(model => model.Id).ToArray() ?? [];
     }
 
+    public async Task<CopilotLoginResult> LoginAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await using var client = await SpawnAsync(cancellationToken).ConfigureAwait(false);
+        var result = await client.SendRequestAsync<CopilotLoginResult>(
+            "copilot.login",
+            timeoutMs: 300_000,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return result ?? new CopilotLoginResult();
+    }
+
+    public async Task<CopilotLoginBeginResult> BeginLoginAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await DisposeLoginClientAsync();
+        _loginClient = await SpawnAsync(cancellationToken).ConfigureAwait(false);
+        var result = await _loginClient.SendRequestAsync<CopilotLoginBeginResult>(
+            "copilot.login.begin",
+            timeoutMs: 300_000,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return result ?? new CopilotLoginBeginResult();
+    }
+
+    public async Task<CopilotLoginAdvanceResult> AdvanceLoginAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_loginClient is null)
+            throw new InvalidOperationException("No active Copilot login flow");
+        var result = await _loginClient.SendRequestAsync<CopilotLoginAdvanceResult>(
+            "copilot.login.advance",
+            timeoutMs: 300_000,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (result?.Authenticated == true)
+            await DisposeLoginClientAsync();
+        return result ?? new CopilotLoginAdvanceResult();
+    }
+
+    public async Task CancelLoginAsync(CancellationToken cancellationToken = default)
+    {
+        if (_loginClient is null) return;
+        await _loginClient.SendRequestAsync(
+            "copilot.login.cancel",
+            timeoutMs: 30_000,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await DisposeLoginClientAsync();
+    }
+
     public void Dispose()
     {
+        if (_loginClient is not null)
+        {
+            _loginClient.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _loginClient = null;
+        }
         _disposed = true;
+    }
+
+    private async Task DisposeLoginClientAsync()
+    {
+        if (_loginClient is null) return;
+        await _loginClient.DisposeAsync().ConfigureAwait(false);
+        _loginClient = null;
     }
 
     private async Task<SidecarClient.SidecarClient> SpawnAsync(CancellationToken cancellationToken)
     {
-        var snapshot = WorkerSpawner.BuildSnapshot(_settings);
+        var snapshot = new SettingsSnapshot();
         return await _spawner.StartAndConfigureAsync(
             "copilot",
             WorkerSubdir,
@@ -145,9 +205,72 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
         public CopilotModel[] Models { get; init; } = [];
     }
 
-    private sealed class CopilotModel
+    public sealed class CopilotModel
     {
         [JsonPropertyName("id")]
         public string Id { get; init; } = string.Empty;
+    }
+
+    public sealed class CopilotLoginResult
+    {
+        [JsonPropertyName("authenticated")]
+        public bool Authenticated { get; init; }
+
+        [JsonPropertyName("login")]
+        public string? Login { get; init; }
+
+        [JsonPropertyName("models")]
+        public CopilotModel[] Models { get; init; } = [];
+    }
+
+    public sealed class CopilotLoginBeginResult
+    {
+        [JsonPropertyName("flowId")]
+        public string? FlowId { get; init; }
+
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("verificationUri")]
+        public string? VerificationUri { get; init; }
+
+        [JsonPropertyName("userCode")]
+        public string? UserCode { get; init; }
+
+        [JsonPropertyName("interval")]
+        public int Interval { get; init; } = 5;
+
+        [JsonPropertyName("expiresIn")]
+        public int ExpiresIn { get; init; }
+    }
+
+    public sealed class CopilotLoginAdvanceResult
+    {
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("authenticated")]
+        public bool Authenticated { get; init; }
+
+        [JsonPropertyName("login")]
+        public string? Login { get; init; }
+
+        [JsonPropertyName("models")]
+        public CopilotModel[] Models { get; init; } = [];
+
+        [JsonPropertyName("verificationUri")]
+        public string? VerificationUri { get; init; }
+
+        [JsonPropertyName("userCode")]
+        public string? UserCode { get; init; }
+
+        [JsonPropertyName("interval")]
+        public int Interval { get; init; } = 5;
+
+        [JsonPropertyName("expiresIn")]
+        public int ExpiresIn { get; init; }
+
+        [JsonPropertyName("error")]
+        public string? Error { get; init; }
     }
 }

@@ -1,17 +1,23 @@
 using System.Text.Json;
 using Microsoft.Copilot;
+using Microsoft.Copilot.Rpc;
 using Easydict.SidecarClient.Protocol;
 
 var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 CopilotClient? client = null;
 CopilotSession? session = null;
+Task? translationTask = null;
+CancellationTokenSource? translationCts = null;
+string? activeTranslationRequestId = null;
+CopilotSession? loginSession = null;
+string? loginFlowId = null;
 
 await WriteEventAsync(WorkerEvents.Ready, new ReadyEventData
 {
     WorkerKind = "copilot",
     WorkerVersion = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0",
     ProtocolVersion = WorkerProtocolVersion.Current,
-    Capabilities = [WorkerMethods.Configure, WorkerMethods.Cancel, WorkerMethods.Shutdown, "copilot.list_models", "copilot.translate"]
+    Capabilities = [WorkerMethods.Configure, WorkerMethods.Cancel, WorkerMethods.Shutdown, "copilot.login", "copilot.login.begin", "copilot.login.advance", "copilot.login.cancel", "copilot.list_models", "copilot.translate"]
 });
 
 using var reader = new StreamReader(Console.OpenStandardInput(), leaveOpen: true);
@@ -35,10 +41,129 @@ while (await reader.ReadLineAsync() is { } line)
         {
             result = new { ok = true };
         }
+        else if (request.Method == "copilot.login")
+        {
+            client ??= CreateClient();
+            await client.StartAsync();
+            var status = await client.GetAuthStatusAsync();
+            var models = status.IsAuthenticated ? await client.ListModelsAsync() : [];
+            result = new
+            {
+                authenticated = status.IsAuthenticated,
+                login = status.Login,
+                models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray()
+            };
+        }
+        else if (request.Method == "copilot.login.begin")
+        {
+            client ??= CreateClient();
+            await client.StartAsync();
+
+            await StopLoginSessionAsync();
+            loginSession = await client.CreateSessionAsync(new CreateSessionOptions
+            {
+                Tools = new SessionToolOptions { AvailableTools = new ToolSet() }
+            });
+
+            var begun = await loginSession.Rpc.Accounts.Login.BeginAsync(
+                LoginProviderKind.GitHub,
+                AuthLoginMethod.DeviceCode,
+                null,
+                null,
+                CancellationToken.None);
+            loginFlowId = begun.FlowId;
+
+            var step = begun.Step;
+            var stepKind = step.Kind;
+            result = step switch
+            {
+                AuthLoginStepDeviceCode deviceCode => new
+                {
+                    flowId = begun.FlowId,
+                    kind = stepKind,
+                    expiresIn = deviceCode.ExpiresIn,
+                    interval = deviceCode.Interval,
+                    userCode = deviceCode.UserCode,
+                    verificationUri = deviceCode.VerificationUri
+                },
+                AuthLoginStepOpenUrl openUrl => new
+                {
+                    flowId = begun.FlowId,
+                    kind = stepKind,
+                    verificationUri = openUrl.Url
+                },
+                _ => new { flowId = begun.FlowId, kind = stepKind }
+            };
+        }
+        else if (request.Method == "copilot.login.advance")
+        {
+            if (loginSession is null || string.IsNullOrWhiteSpace(loginFlowId))
+                throw new InvalidOperationException("No active Copilot login flow");
+            if (request.Params is not JsonElement advanceJson)
+                throw new InvalidOperationException("copilot.login.advance requires params");
+            var input = advanceJson.TryGetProperty("input", out var inputJson)
+                ? inputJson.GetString()
+                : null;
+
+            var step = await loginSession.Rpc.Accounts.Login.AdvanceAsync(
+                loginFlowId,
+                input,
+                CancellationToken.None);
+
+            object stepResult = step switch
+            {
+                AuthLoginStepCompleted completed => new
+                {
+                    kind = step.Kind,
+                    authenticated = completed.Result.Status.Value == "completed",
+                    login = completed.Result.Login,
+                    accounts = (completed.Result.Accounts ?? [])
+                        .Select(a => new { id = a.AccountId, host = a.Host, login = a.Login }).ToArray()
+                },
+                AuthLoginStepDeviceCode deviceCode => new
+                {
+                    kind = step.Kind,
+                    expiresIn = deviceCode.ExpiresIn,
+                    interval = deviceCode.Interval,
+                    userCode = deviceCode.UserCode,
+                    verificationUri = deviceCode.VerificationUri
+                },
+                AuthLoginStepOpenUrl openUrl => new { kind = step.Kind, verificationUri = openUrl.Url },
+                AuthLoginStepError error => new { kind = step.Kind, error = error.Message },
+                _ => new { kind = step.Kind }
+            };
+            result = stepResult;
+
+            if (step is AuthLoginStepCompleted)
+            {
+                var status = await client?.GetAuthStatusAsync()!;
+                var models = status.IsAuthenticated ? await client!.ListModelsAsync() : [];
+                result = new
+                {
+                    kind = step.Kind,
+                    authenticated = status.IsAuthenticated,
+                    login = status.Login,
+                    models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray()
+                };
+                await StopLoginSessionAsync();
+                loginFlowId = null;
+            }
+        }
+        else if (request.Method == "copilot.login.cancel")
+        {
+            if (loginSession is not null && !string.IsNullOrWhiteSpace(loginFlowId))
+                await loginSession.Rpc.Accounts.Login.CancelAsync(loginFlowId, CancellationToken.None);
+            await StopLoginSessionAsync();
+            loginFlowId = null;
+            result = new { cancelled = true };
+        }
         else if (request.Method == "copilot.list_models")
         {
             client ??= CreateClient();
             await client.StartAsync();
+            var status = await client.GetAuthStatusAsync();
+            if (!status.IsAuthenticated)
+                throw new InvalidOperationException("Copilot is not signed in");
             var models = await client.ListModelsAsync();
             result = new { models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray() };
         }
@@ -58,19 +183,38 @@ while (await reader.ReadLineAsync() is { } line)
             session = await client.CreateSessionAsync(new CreateSessionOptions
             {
                 Model = model,
-                Permissions = new SessionPermissionOptions { OnRequest = PermissionHandler.ApproveAll },
                 Tools = new SessionToolOptions { AvailableTools = new ToolSet() }
             });
-            var response = await session.SendAndWaitAsync(prompt);
-            result = new { text = response?.Data.Content ?? string.Empty, requestId = request.Id };
+            var requestId = request.Id;
+            activeTranslationRequestId = requestId;
+            var activeSession = session;
+            translationCts = new CancellationTokenSource();
+            translationTask = RunTranslationAsync(activeSession, prompt, requestId, translationCts.Token);
+            await Task.Yield();
+            continue;
         }
         else if (request.Method == WorkerMethods.Cancel)
         {
-            await StopSessionAsync();
+            var targetRequestId = GetCancelTargetRequestId(request);
+            if (translationTask is not null
+                && (string.IsNullOrWhiteSpace(targetRequestId)
+                    || string.Equals(targetRequestId, activeTranslationRequestId, StringComparison.Ordinal)))
+            {
+                var targetSession = session;
+                translationCts?.Cancel();
+                if (targetSession is not null)
+                    await targetSession.AbortAsync(CancellationToken.None);
+                translationTask = null;
+                translationCts?.Dispose();
+                translationCts = null;
+                activeTranslationRequestId = null;
+                await StopSessionAsync();
+            }
             result = new { cancelled = true };
         }
         else if (request.Method == WorkerMethods.Shutdown)
         {
+            await StopLoginSessionAsync();
             await StopSessionAsync();
             if (client is not null) await client.StopAsync();
             result = new { ok = true };
@@ -94,13 +238,18 @@ while (await reader.ReadLineAsync() is { } line)
     }
 }
 
+await StopLoginSessionAsync();
 await StopSessionAsync();
 if (client is not null) await client.StopAsync();
 return 0;
 
 CopilotClient CreateClient()
 {
-    var baseDirectory = Path.Combine(AppContext.BaseDirectory, "copilot-session");
+    var baseDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Easydict",
+        "Copilot",
+        "copilot-session");
     Directory.CreateDirectory(baseDirectory);
     return new CopilotClient(new CopilotClientOptions
     {
@@ -109,11 +258,60 @@ CopilotClient CreateClient()
     });
 }
 
+async Task RunTranslationAsync(
+    CopilotSession activeSession,
+    string prompt,
+    string? requestId,
+    CancellationToken cancellationToken)
+{
+    try
+    {
+        var response = await activeSession.SendAndWaitAsync(prompt, cancellationToken: cancellationToken);
+        await WriteResponseAsync(
+            requestId,
+            new { text = response?.Data.Content ?? string.Empty, requestId },
+            null);
+    }
+    catch (OperationCanceledException)
+    {
+        await WriteResponseAsync(requestId, null, "cancelled");
+    }
+    catch (Exception ex)
+    {
+        await WriteResponseAsync(requestId, null, ex.Message);
+    }
+    finally
+    {
+        if (ReferenceEquals(session, activeSession))
+        {
+            await StopSessionAsync();
+        }
+        translationTask = null;
+        activeTranslationRequestId = null;
+    }
+}
+
+string? GetCancelTargetRequestId(IpcRequest request)
+{
+    if (request.Params is not JsonElement cancelJson)
+        return null;
+    if (!cancelJson.TryGetProperty("targetRequestId", out var target))
+        return null;
+    return target.GetString();
+}
+
 async Task StopSessionAsync()
 {
     if (session is null) return;
     await session.DisposeAsync();
     session = null;
+}
+
+async Task StopLoginSessionAsync()
+{
+    if (loginSession is null) return;
+    await loginSession.DisposeAsync();
+    loginSession = null;
 }
 
 async Task WriteEventAsync(string eventName, object payload)

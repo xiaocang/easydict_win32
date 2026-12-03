@@ -246,6 +246,9 @@ public sealed class SettingsService
     public string? GitHubModelsToken { get; set; }
     public string GitHubModelsModel { get; set; } = "gpt-4.1";
 
+    // GitHub Copilot sidecar settings
+    public string CopilotModel { get; set; } = "gpt-6-luna";
+
     // Custom OpenAI settings
     public string CustomOpenAIEndpoint { get; set; } = "";
     public string? CustomOpenAIApiKey { get; set; }
@@ -993,6 +996,9 @@ public sealed class SettingsService
         // GitHub Models settings
         GitHubModelsToken = GetSensitiveSetting(nameof(GitHubModelsToken));
         GitHubModelsModel = GetValue(nameof(GitHubModelsModel), "gpt-4.1");
+
+        // GitHub Copilot sidecar settings
+        CopilotModel = GetValue(nameof(CopilotModel), "gpt-6-luna");
 
         // Custom OpenAI settings
         CustomOpenAIEndpoint = GetValue(nameof(CustomOpenAIEndpoint), "");
@@ -1962,6 +1968,9 @@ public sealed class SettingsService
         // GitHub Models settings
         SaveSensitiveSetting(nameof(GitHubModelsToken), GitHubModelsToken, preserveUnmigratedSensitiveSettings);
         _settings[nameof(GitHubModelsModel)] = GitHubModelsModel;
+
+        // GitHub Copilot sidecar settings
+        _settings[nameof(CopilotModel)] = CopilotModel;
 
         // Custom OpenAI settings
         _settings[nameof(CustomOpenAIEndpoint)] = CustomOpenAIEndpoint;

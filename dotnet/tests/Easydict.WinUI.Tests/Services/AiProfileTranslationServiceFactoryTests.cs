@@ -18,6 +18,19 @@ namespace Easydict.WinUI.Tests.Services;
 [Collection("SettingsService")]
 public sealed class AiProfileTranslationServiceFactoryTests
 {
+    [Fact]
+    public void CopilotProviderReplacesRetiredGitHubModelsEntry()
+    {
+        AiProviderCatalog.All.Should().NotContain(provider => provider.Id == "github");
+        var copilot = AiProviderCatalog.All.Single(provider => provider.Id == "copilot");
+
+        copilot.DisplayName.Should().Be("GitHub Copilot");
+        copilot.RequiresApiKey.Should().BeFalse();
+        copilot.SupportsModelListing.Should().BeFalse();
+        copilot.Fields.Single(field => field.Id == "model").DefaultValue.Should().Be("gpt-6-luna");
+        copilot.Fields.Should().NotContain(field => field.IsSecret);
+    }
+
     [Theory]
     [InlineData("http://localhost:11434/v1/chat/completions", "http://localhost:11434/api/tags")]
     [InlineData("https://ollama.example/proxy/v1/chat/completions", "https://ollama.example/proxy/api/tags")]

@@ -43,4 +43,40 @@ public sealed class CopilotWorkerClientTests
         prompt.Should().Contain("Return only the translated text");
         prompt.Should().EndWith("hello world");
     }
+
+    [Fact]
+    public async Task WaitForAuthentication_StopsPollingWhenSettingsPageLifetimeIsCancelled()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var calls = 0;
+
+        var task = CopilotLoginPoller.WaitForAuthenticationAsync(
+            _ =>
+            {
+                calls++;
+                return Task.FromResult(new CopilotWorkerClient.CopilotLoginAdvanceResult());
+            },
+            TimeSpan.FromMilliseconds(10),
+            DateTimeOffset.UtcNow.AddSeconds(30),
+            lifetime.Token);
+
+        await Task.Delay(40);
+        lifetime.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        calls.Should().BeLessThan(20, "abandoned sign-in polling must stop once the page unloads");
+    }
+
+    [Fact]
+    public async Task WaitForAuthentication_ReturnsAsSoonAsAuthorizationCompletes()
+    {
+        var result = await CopilotLoginPoller.WaitForAuthenticationAsync(
+            _ => Task.FromResult(new CopilotWorkerClient.CopilotLoginAdvanceResult { Authenticated = true }),
+            TimeSpan.FromMilliseconds(1),
+            DateTimeOffset.UtcNow.AddSeconds(5),
+            CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.Authenticated.Should().BeTrue();
+    }
 }

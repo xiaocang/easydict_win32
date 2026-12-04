@@ -1,0 +1,7 @@
+# Executable counterpart: saved-items.tract.yaml
+spec: tract-behavior/0.1
+kind: behavior
+domain: saved_items
+rules:
+  - id: preserve_saved_result_text
+    description: "When a translation result is saved and then read back from the saved items store, the returned translated text MUST be the stored translated text."

@@ -1,0 +1,12 @@
+# Behaviour: settings.behavior.yaml -> avoid_rewriting_unchanged_settings_file
+# Evidence: SettingsServiceTests.Save_WithNoChanges_ShouldNotRewriteSettingsFile
+#
+# The dialect supplies the two observed fields (contents, last_write_time) and the
+# comparison, so a rewrite with identical bytes still fails on the moved timestamp.
+spec: tract/0.1
+scope: settings.noop_save
+description: A save with no pending change leaves the settings file's bytes and modification time untouched, exercised by SettingsServiceTests.Save_WithNoChanges_ShouldNotRewriteSettingsFile in the WinUI Unit Tests job.
+dialect: easydict-win32
+invariants:
+  - id: avoid_rewriting_unchanged_settings_file
+    settings_file_untouched: {}

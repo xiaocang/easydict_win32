@@ -1,7 +1,13 @@
+# Behaviour: settings.behavior.yaml -> preserve_unedited_service_configuration
+# Evidence: SettingsServiceTests.AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave
+#
+# The event names, the fields and the comparison live in dialects/easydict-win32.yaml,
+# so this contract states only the requirement. A missing snapshot makes preserve report
+# INSUF, never PASS.
 spec: tract/0.1
 scope: settings.save
+description: A save that changes an unrelated preference keeps the legacy OpenAI API key, endpoint and model, exercised by SettingsServiceTests.AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave in the WinUI Unit Tests job.
+dialect: easydict-win32
 invariants:
   - id: preserve_unedited_service_configuration
-    preserve: [fingerprint]
-    from: settings.service_configuration.before_save
-    to: settings.service_configuration.after_reload
+    legacy_openai_survives_save: {}

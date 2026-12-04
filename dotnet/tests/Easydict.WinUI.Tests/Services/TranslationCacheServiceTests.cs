@@ -1,7 +1,9 @@
+using Easydict.Testing;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services;
 
@@ -9,9 +11,11 @@ public class TranslationCacheServiceTests : IDisposable
 {
     private readonly string _dbPath;
     private readonly TranslationCacheService _service;
+    private readonly ITestOutputHelper _output;
 
-    public TranslationCacheServiceTests()
+    public TranslationCacheServiceTests(ITestOutputHelper output)
     {
+        _output = output;
         _dbPath = Path.Combine(Path.GetTempPath(), $"easydict_test_cache_{Guid.NewGuid():N}.db");
         _service = new TranslationCacheService(_dbPath);
     }
@@ -31,7 +35,20 @@ public class TranslationCacheServiceTests : IDisposable
 
         var result = await _service.TryGetAsync("google", Language.English, Language.SimplifiedChinese, hash);
         result.Should().Be("你好世界");
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "translation.cache.entry_written",
+            "translated_text_fingerprint",
+            FingerprintTranslation("你好世界"));
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "translation.cache.entry_read",
+            "translated_text_fingerprint",
+            FingerprintTranslation(result!));
     }
+
+    private static string FingerprintTranslation(string value)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 
     [Fact]
     public async Task DifferentService_DifferentCacheEntry()

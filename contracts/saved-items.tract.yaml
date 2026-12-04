@@ -1,0 +1,11 @@
+# Behaviour: saved-items.behavior.yaml -> preserve_saved_result_text
+# Evidence: SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows
+spec: tract/0.1
+scope: saved_items.persist
+description: A saved translation result is read back with the text it was stored with, exercised by SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows in the WinUI Unit Tests job.
+dialect: easydict-win32
+invariants:
+  - id: preserve_saved_result_text
+    translated_text_preserved:
+      from: saved_items.result.stored
+      to: saved_items.result.read_back

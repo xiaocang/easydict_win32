@@ -1,0 +1,44 @@
+# EasyDict's Tract dialect: the WinUI test-runtime conventions that repeat across contracts.
+#
+# A dialect carries what belongs to the runtime, not to one contract: here that is the
+# per-domain snapshot names EasyDict's tests emit, so a contract states the behaviour and
+# leaves the event plumbing here. Every sugar expands to a kernel primitive; none of them
+# can change a verdict. `anchor_pattern` is omitted on purpose, because the default
+# "<file>::<func>[:<line>]" already matches the C# call sites recorded in `event.src`.
+name: easydict-win32
+
+sugar_primitives:
+  # A save that changes an unrelated preference must leave the legacy OpenAI
+  # configuration alone: the test publishes one snapshot before the save and one after
+  # the reload, each carrying api_key, endpoint and model.
+  legacy_openai_survives_save:
+    desugar_to: preserve
+    params: {}
+    template:
+      preserve: [api_key, endpoint, model]
+      from: settings.legacy_openai.before_save
+      to: settings.legacy_openai.after_reload
+
+  # "The settings file was not rewritten" needs two observations, because a rewrite that
+  # produces identical bytes still moves the modification time. The test publishes both
+  # under one name before and after the no-op save.
+  settings_file_untouched:
+    desugar_to: preserve
+    params: {}
+    template:
+      preserve: [contents, last_write_time]
+      from: settings.file.before_noop_save
+      to: settings.file.after_noop_save
+
+  # One translated text crossing one boundary. The event names differ per behaviour
+  # (provider -> pipeline, cache write -> read, stored -> read back), so they are
+  # parameters; the field and the meaning of the comparison are fixed here.
+  translated_text_preserved:
+    desugar_to: preserve
+    params:
+      from: string
+      to: string
+    template:
+      preserve: [translated_text_fingerprint]
+      from: "$from"
+      to: "$to"

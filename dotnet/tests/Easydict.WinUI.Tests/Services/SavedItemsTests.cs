@@ -1,9 +1,11 @@
+using Easydict.Testing;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services.SavedItems;
 using Microsoft.Data.Sqlite;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services;
 
@@ -260,7 +262,13 @@ public sealed class QuerySnapshotDraftTests
 public sealed class SavedItemsStoreTests : IAsyncLifetime
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "easydict-saved-items-" + Guid.NewGuid());
+    private readonly ITestOutputHelper _output;
     private SavedItemsStore _store = null!;
+
+    public SavedItemsStoreTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
 
     public async Task InitializeAsync()
     {
@@ -530,6 +538,7 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
             0,
             dictionaryResult with { TranslatedText = "updated definition" }).Should().BeTrue();
         await _store.UpsertTrackedSnapshotAsync(dictionaryDraft.Snapshot(), makeHistoryVisible: true);
+        var storedFingerprint = FingerprintTranslation("updated definition");
 
         var dictionaryDetail = await _store.GetQueryDetailAsync(dictionaryDraft.Id);
         dictionaryDetail.Should().NotBeNull();
@@ -537,6 +546,16 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
         var deserializedDictionary = System.Text.Json.JsonSerializer.Deserialize<TranslationResult>(storedDictionary.PayloadJson);
         deserializedDictionary.Should().NotBeNull();
         deserializedDictionary!.TranslatedText.Should().Be("updated definition");
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "saved_items.result.stored",
+            "translated_text_fingerprint",
+            storedFingerprint);
+        TractEvidenceObservation.WriteFingerprint(
+            _output,
+            "saved_items.result.read_back",
+            "translated_text_fingerprint",
+            FingerprintTranslation(deserializedDictionary.TranslatedText));
         deserializedDictionary.RawHtml.Should().Be("<p>dictionary html</p>");
         deserializedDictionary.WordResult!.Definitions![0].Meanings.Should().ContainSingle("meaning");
 
@@ -812,4 +831,7 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
         }).Should().BeTrue();
         return draft;
     }
+
+    private static string FingerprintTranslation(string value)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 }

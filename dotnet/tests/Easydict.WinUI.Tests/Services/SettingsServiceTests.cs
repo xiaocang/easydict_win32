@@ -856,7 +856,18 @@ public class SettingsServiceTests
         var settings = CreateIsolatedSettingsService(testDirectory.Path);
         settings.GetAiServiceProfileSecret("legacy-openai", "apiKey").Should().BeNull();
         settings.OpenAIApiKey.Should().Be("legacy-api-key");
-        var beforeFingerprint = FingerprintServiceConfiguration(settings.OpenAIApiKey, settings.OpenAIEndpoint, settings.OpenAIModel);
+        var apiKeyBeforeSave = FingerprintText(settings.OpenAIApiKey);
+        var endpointBeforeSave = FingerprintText(settings.OpenAIEndpoint);
+        var modelBeforeSave = FingerprintText(settings.OpenAIModel);
+        TractEvidenceObservation.WriteSnapshot(
+            _output,
+            "settings.legacy_openai.before_save",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["api_key"] = apiKeyBeforeSave,
+                ["endpoint"] = endpointBeforeSave,
+                ["model"] = modelBeforeSave,
+            });
         settings.HistoryEnabled = true;
         settings.Save();
 
@@ -866,21 +877,21 @@ public class SettingsServiceTests
         saved.RootElement.GetProperty(nameof(SettingsService.HistoryEnabled)).GetBoolean().Should().BeTrue();
 
         var restarted = CreateIsolatedSettingsService(testDirectory.Path);
+        var apiKeyAfterReload = FingerprintText(restarted.OpenAIApiKey);
+        var endpointAfterReload = FingerprintText(restarted.OpenAIEndpoint);
+        var modelAfterReload = FingerprintText(restarted.OpenAIModel);
         restarted.OpenAIApiKey.Should().Be("legacy-api-key");
         restarted.OpenAIEndpoint.Should().Be("https://legacy.invalid/v1/chat/completions");
         restarted.OpenAIModel.Should().Be("legacy-model");
-        var afterFingerprint = FingerprintServiceConfiguration(restarted.OpenAIApiKey, restarted.OpenAIEndpoint, restarted.OpenAIModel);
-        afterFingerprint.Should().Be(beforeFingerprint);
-        TractEvidenceObservation.WriteFingerprint(
+        TractEvidenceObservation.WriteSnapshot(
             _output,
-            "settings.service_configuration.before_save",
-            "fingerprint",
-            beforeFingerprint);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.service_configuration.after_reload",
-            "fingerprint",
-            afterFingerprint);
+            "settings.legacy_openai.after_reload",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["api_key"] = apiKeyAfterReload,
+                ["endpoint"] = endpointAfterReload,
+                ["model"] = modelAfterReload,
+            });
     }
 
     [Fact]
@@ -896,11 +907,60 @@ public class SettingsServiceTests
         var fixedTimestamp = new DateTime(2024, 01, 01, 00, 00, 00, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(settingsPath, fixedTimestamp);
         var unchangedTimestamp = File.GetLastWriteTimeUtc(settingsPath);
+        var contentsBeforeSave = FingerprintFileContents(settingsPath);
+        var lastWriteTimeBeforeSave = FingerprintFileLastWriteTime(settingsPath);
+        TractEvidenceObservation.WriteSnapshot(
+            _output,
+            "settings.file.before_noop_save",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["contents"] = contentsBeforeSave,
+                ["last_write_time"] = lastWriteTimeBeforeSave,
+            });
 
         settings.Save();
 
-        File.ReadAllText(settingsPath).Should().Be(savedJson);
+        var afterJson = File.ReadAllText(settingsPath);
+        afterJson.Should().Be(savedJson);
         File.GetLastWriteTimeUtc(settingsPath).Should().Be(unchangedTimestamp);
+        TractEvidenceObservation.WriteSnapshot(
+            _output,
+            "settings.file.after_noop_save",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["contents"] = FingerprintFileContents(settingsPath),
+                ["last_write_time"] = FingerprintFileLastWriteTime(settingsPath),
+            });
+    }
+
+    /// <summary>
+    /// Control for <see cref="Save_WithNoChanges_ShouldNotRewriteSettingsFile"/>: the evidence
+    /// keeps the file contents and the last-write time apart, so a rewrite that preserves
+    /// identical bytes is still visible as a moved modification time.
+    /// </summary>
+    [Fact]
+    public void SettingsFileEvidence_SeparatesContentsFromModificationTime()
+    {
+        using var testDirectory = new TemporaryDirectory();
+        var settingsPath = Path.Combine(testDirectory.Path, "settings.json");
+        File.WriteAllText(settingsPath, "{}");
+        var fixedTimestamp = new DateTime(2024, 01, 01, 00, 00, 00, DateTimeKind.Utc);
+
+        File.SetLastWriteTimeUtc(settingsPath, fixedTimestamp);
+        var contents = FingerprintFileContents(settingsPath);
+        var lastWriteTime = FingerprintFileLastWriteTime(settingsPath);
+
+        // Nothing happened: same bytes, same modification time.
+        FingerprintFileContents(settingsPath).Should().Be(contents);
+        FingerprintFileLastWriteTime(settingsPath).Should().Be(lastWriteTime);
+
+        // Same bytes, moved modification time: the file was rewritten, and the
+        // contents fingerprint alone would have hidden it.
+        File.SetLastWriteTimeUtc(settingsPath, fixedTimestamp.AddSeconds(1));
+        FingerprintFileContents(settingsPath).Should().Be(contents);
+        FingerprintFileLastWriteTime(settingsPath).Should().NotBe(lastWriteTime);
+
+        File.ReadAllText(settingsPath).Should().Be("{}");
     }
 
     [Fact]
@@ -1908,11 +1968,15 @@ public class SettingsServiceTests
 
     #endregion
 
-    private static string FingerprintServiceConfiguration(params string?[] values)
-    {
-        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(values));
-        return Convert.ToHexString(SHA256.HashData(bytes));
-    }
+    private static string FingerprintText(string? value)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? string.Empty)));
+
+    private static string FingerprintFileContents(string path)
+        => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+
+    private static string FingerprintFileLastWriteTime(string path)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            File.GetLastWriteTimeUtc(path).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture))));
 
     private static SettingsService CreateIsolatedSettingsService(string directory)
         => new(directory);

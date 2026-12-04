@@ -1,7 +1,14 @@
+# Behaviour: translation.behavior.yaml -> return_successful_translation_text_unchanged
+# Evidence: TranslationManagerTests.TranslateAsync_PublishesTranslationBeforePhoneticLookupCompletes
+#
+# Only the two event names differ per behaviour; the field and the meaning of the
+# comparison come from dialects/easydict-win32.yaml.
 spec: tract/0.1
 scope: translation.request
+description: The translation pipeline returns the provider's translated text unchanged, exercised by TranslationManagerTests.TranslateAsync_PublishesTranslationBeforePhoneticLookupCompletes in the build-and-test job.
+dialect: easydict-win32
 invariants:
   - id: return_successful_translation_text_unchanged
-    preserve: [translated_text_fingerprint]
-    from: translation.provider_result
-    to: translation.pipeline_result
+    translated_text_preserved:
+      from: translation.provider_result
+      to: translation.pipeline_result

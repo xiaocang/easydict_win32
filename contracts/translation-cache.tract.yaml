@@ -1,0 +1,11 @@
+# Behaviour: translation.behavior.yaml -> return_cached_translation_text_unchanged
+# Evidence: TranslationCacheServiceTests.Set_ThenGet_ReturnsTranslation
+spec: tract/0.1
+scope: translation.cache
+description: The translation cache returns the text it stored, exercised by TranslationCacheServiceTests.Set_ThenGet_ReturnsTranslation in the WinUI Unit Tests job.
+dialect: easydict-win32
+invariants:
+  - id: return_cached_translation_text_unchanged
+    translated_text_preserved:
+      from: translation.cache.entry_written
+      to: translation.cache.entry_read

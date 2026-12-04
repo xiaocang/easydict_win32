@@ -18,6 +18,7 @@ param(
     [string]$TestFilter = 'FullyQualifiedName~OpenAIModelRefresh_FillsProfileEditorFromLiveCatalog',
     [string]$OutputDir = 'artifacts/ui-demos',
     [string]$CaptureTarget = 'handshake-window',
+    [string]$SourceSha = '',
     [int]$MaxSeconds = 90
 )
 
@@ -85,5 +86,6 @@ $ErrorActionPreference = 'Continue'
     -OutputDir $OutputDir `
     -CaptureTarget $CaptureTarget `
     -MaxSeconds $MaxSeconds `
+    -SourceSha $SourceSha `
     -Scale 0.75 -Speed 1.5 -KeepVideo -Build
 

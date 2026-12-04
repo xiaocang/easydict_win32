@@ -230,7 +230,38 @@ if (-not $DryRun) {
 Write-Step "scenario ready: pid $appPid, hwnd $appHwnd, title '$($ready.windowTitle)'"
 
 # --- 3. Start the capture, then release the scenario ------------------------------------------
-$grabInput = if ($CaptureTarget -like 'title=*') { $CaptureTarget } else { 'desktop' }
+# `region=WxH` captures the top-left rectangle of the screen. It is how a scenario records "just the app"
+# on a desktop that cannot be made blank: the window is moved to (0,0) by the scenario, so the region is
+# the window. `handshake-window` does the same thing but takes the rectangle from the reported window
+# itself, which needs no cooperation from the scenario and no non-ASCII title: `title=` cannot be used
+# for EasyDict (its title is "Easydict ᵇᵉᵗᵃ", which does not survive a command line here) and this FFmpeg
+# build has no `hwnd=` option for gdigrab (checked with `ffmpeg -h demuxer=gdigrab`).
+$grabOffsetX = 0
+$grabOffsetY = 0
+if ($CaptureTarget -eq 'handshake-window') {
+    if ($appHwnd -eq 0) { throw "CaptureTarget 'handshake-window' needs a non-zero hwnd in ready.json." }
+    # The scenario reports the window's own screen rectangle (from UI Automation, in physical pixels).
+    $regionWidth = [int]$ready.width
+    $regionHeight = [int]$ready.height
+    if ($regionWidth -le 0 -or $regionHeight -le 0) {
+        throw "CaptureTarget 'handshake-window' needs width/height in ready.json."
+    }
+    # H.264 (used for the intermediate video) refuses odd frame sizes.
+    if ($regionWidth % 2 -ne 0) { $regionWidth-- }
+    if ($regionHeight % 2 -ne 0) { $regionHeight-- }
+    $grabSize = "${regionWidth}x${regionHeight}"
+    $grabOffsetX = [Math]::Max(0, [int]$ready.x)
+    $grabOffsetY = [Math]::Max(0, [int]$ready.y)
+    $grabInput = 'desktop'
+    Write-Step "capturing the app window at ${grabOffsetX},${grabOffsetY} ${grabSize}"
+}
+elseif ($CaptureTarget -like 'region=*') {
+    $grabSize = $CaptureTarget.Substring('region='.Length)
+    if ($grabSize -notmatch '^\d+x\d+$') { throw "CaptureTarget 'region=' needs WxH, got '$grabSize'." }
+    $grabInput = 'desktop'
+}
+elseif ($CaptureTarget -like 'title=*') { $grabInput = $CaptureTarget }
+else { $grabInput = 'desktop' }
 $capture = $null
 $lineTask = $null
 $gateLog = $null
@@ -248,14 +279,17 @@ if (-not $DryRun -and -not $SkipCapture) {
     else {
         # `-progress pipe:2` turns stderr into machine-readable key=value lines, which is what lets the
         # handshake wait for a real frame instead of sleeping for a fixed time.
-        foreach ($argument in @(
-                '-hide_banner', '-loglevel', 'error', '-y',
-                '-f', 'gdigrab', '-framerate', "$CaptureFps",
-                '-i', $grabInput,
-                '-t', "$MaxSeconds",
-                '-pix_fmt', 'yuv420p',
-                '-progress', 'pipe:2', '-nostats',
-                $videoPath)) {
+        $grabArguments = @(
+            '-hide_banner', '-loglevel', 'error', '-y',
+            '-f', 'gdigrab', '-framerate', "$CaptureFps")
+        if ($grabSize) { $grabArguments += @('-video_size', $grabSize, '-offset_x', "$grabOffsetX", '-offset_y', "$grabOffsetY") }
+        $grabArguments += @(
+            '-i', $grabInput,
+            '-t', "$MaxSeconds",
+            '-pix_fmt', 'yuv420p',
+            '-progress', 'pipe:2', '-nostats',
+            $videoPath)
+        foreach ($argument in $grabArguments) {
             $startInfo.ArgumentList.Add($argument)
         }
     }
@@ -407,7 +441,9 @@ $videoFilter = 'setpts=' + (1.0 / $Speed).ToString($culture) + '*PTS' +
 
 Write-Step "$ffmpeg -i $videoPath -vf $videoFilter $gifPath"
 if (-not $DryRun -and -not $SkipCapture) {
-    & $ffmpeg -hide_banner -loglevel warning -y -i $videoPath -vf $videoFilter $gifPath
+    # `2>&1 | ForEach-Object` keeps FFmpeg's own stderr chatter (e.g. "Duped color") from becoming a
+    # terminating error under $ErrorActionPreference = 'Stop'; the exit code is what decides.
+    & $ffmpeg -hide_banner -loglevel warning -y -i $videoPath -vf $videoFilter $gifPath 2>&1 | ForEach-Object { Write-Verbose $_ }
     if ($LASTEXITCODE -ne 0) { throw "ffmpeg GIF encode exited with code $LASTEXITCODE." }
 
     $gifSize = (Get-Item -LiteralPath $gifPath).Length

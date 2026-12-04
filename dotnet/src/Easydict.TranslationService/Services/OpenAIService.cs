@@ -166,7 +166,7 @@ public sealed class OpenAIService : BaseOpenAIService, IModelCatalogProvider
             .ToList();
     }
 
-    /// <summary>Unfiltered fallback catalog URL used when the endpoint cannot be parsed.</summary>
+    /// <summary>Official catalog URL used when the endpoint setting is empty.</summary>
     private const string DefaultModelsEndpoint = "https://api.openai.com/v1/models";
 
     // Older GPT-5 reasoning models reject non-default temperature values. Keep

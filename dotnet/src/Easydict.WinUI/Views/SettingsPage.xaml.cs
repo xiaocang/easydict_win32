@@ -223,7 +223,6 @@ public sealed partial class SettingsPage : Page
     private bool _hasRefreshedKimiModels;
     private bool _hasRefreshedOpenRouterModels;
     private bool _hasRefreshedOrcaRouterModels;
-    private bool _hasRefreshedOpenAIModels;
     private bool _isMainWindowReorderModeEnabled;
     private bool _isMiniWindowReorderModeEnabled;
     private bool _isFixedWindowReorderModeEnabled;
@@ -1851,7 +1850,14 @@ public sealed partial class SettingsPage : Page
             draft.Configuration[fieldId] = toggle.IsOn ? "true" : "false";
         }
 
-        CancelAiProfileAction();
+        // A running action is cancelled only when the edit changes what its request describes. Cancelling on
+        // every field was wrong for the model combo: focusing "Refresh models" makes that combo lose focus,
+        // which reports a model change and cancelled the refresh it had just started.
+        if (AiProfileFieldAffectsRunningAction(fieldId))
+        {
+            CancelAiProfileAction();
+        }
+
         if (fieldId == "promptStyle") UpdateAiProfileCustomPromptVisibility(draft);
         RefreshAiProfileListLabels();
         if (!ReferenceEquals(draft, _pendingAiProfileDraft))
@@ -2030,6 +2036,14 @@ public sealed partial class SettingsPage : Page
 
     private void OnCancelAiProfileActionClick(object sender, RoutedEventArgs e)
         => CancelAiProfileAction();
+
+    /// <summary>
+    /// Fields that change what a running AI-profile request talks to. Only these cancel it: the catalog and
+    /// the test both depend on the endpoint and the key, while a model edit is a value the request's result
+    /// must preserve rather than a reason to drop it.
+    /// </summary>
+    private static bool AiProfileFieldAffectsRunningAction(string fieldId)
+        => fieldId is "endpoint" or "apiKey";
 
     private void CancelAiProfileAction()
     {
@@ -2445,6 +2459,9 @@ public sealed partial class SettingsPage : Page
         if (draft is null || !draft.Provider.SupportsModelListing) return;
         UpdateAiProfileListLabelsAndDirtyState();
         var source = BeginAiProfileAction(draft, AiProfileText("AiProfileLoadingModels", "Loading models…"));
+        // What this request describes. The answer may only be applied while it still describes the editor:
+        // switching profile, gateway or account while it runs makes it an answer to another question.
+        var catalogSource = AiProfileCatalogSource(draft);
         try
         {
             var service = CreateRuntimeServiceForAiProfileDraft(draft);
@@ -2455,6 +2472,13 @@ public sealed partial class SettingsPage : Page
             }
 
             var models = await catalog.FetchModelsAsync(source.Token);
+            if (!IsAiProfileCatalogSourceCurrent(draft, catalogSource, source))
+            {
+                // End without a status: the request belongs to a configuration the user has left.
+                EndAiProfileAction(draft, source, string.Empty);
+                return;
+            }
+
             if (models.Count == 0)
             {
                 EndAiProfileAction(draft, source, AiProfileText("AiProfileModelPickerEmpty", "No models were returned."));
@@ -2464,16 +2488,24 @@ public sealed partial class SettingsPage : Page
             // Fill the editor's own model control and leave the choice there: the dialog-based picker was the
             // duplicated "pick a model again" step reported in task #9. A saved model that is no longer offered
             // stays visible instead of being cleared silently.
+            // The value to keep is read from the control when the list is applied, not captured before the
+            // request, so a model typed while the catalog was loading survives the replacement.
             if (_aiProfileFieldControls.TryGetValue("model", out var modelField) && modelField is ComboBox modelFieldCombo)
             {
-                ReplaceEditableComboOptions(modelFieldCombo, models, draft.Configuration.GetValueOrDefault("model") ?? string.Empty);
+                var selectedModel = GetEditableComboValue(
+                    modelFieldCombo,
+                    draft.Configuration.GetValueOrDefault("model") ?? string.Empty);
+                ReplaceEditableComboOptions(modelFieldCombo, models, selectedModel);
             }
 
             var loadedMessage = string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
                 AiProfileText("AiProfileModelsLoaded", "Loaded {0} models."),
                 models.Count);
-            var savedModel = draft.Configuration.GetValueOrDefault("model");
+            var savedModel = _aiProfileFieldControls.TryGetValue("model", out var currentModelField)
+                && currentModelField is ComboBox currentModelCombo
+                    ? GetEditableComboValue(currentModelCombo, string.Empty)
+                    : draft.Configuration.GetValueOrDefault("model");
             if (!string.IsNullOrWhiteSpace(savedModel)
                 && !models.Any(model => string.Equals(model.Id, savedModel, StringComparison.Ordinal)))
             {
@@ -2489,8 +2521,49 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex)
         {
+            if (!IsAiProfileCatalogSourceCurrent(draft, catalogSource, source))
+            {
+                EndAiProfileAction(draft, source, string.Empty);
+                return;
+            }
+
             EndAiProfileAction(draft, source, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Identity of the configuration a model-catalog request was issued for: the profile, its endpoint and
+    /// its API key. A catalog belongs to one account on one host, so an answer that arrives after any of
+    /// those changed must not be shown — it would present one account's models under another. The key is
+    /// compared by hash; the plaintext never leaves this method.
+    /// </summary>
+    private string AiProfileCatalogSource(AiProfileDraft draft)
+    {
+        var endpoint = (draft.Configuration.GetValueOrDefault("endpoint") ?? string.Empty).Trim();
+        var apiKey = draft.ClearedSecretFields.Contains("apiKey")
+            ? string.Empty
+            : draft.SecretEdits.TryGetValue("apiKey", out var editedSecret)
+                ? editedSecret
+                : draft.ProfileId is null
+                    ? string.Empty
+                    : _settings.GetAiServiceProfileSecret(draft.ProfileId, "apiKey") ?? string.Empty;
+        var identity = draft.DraftKey + "\n" + endpoint + "\n" + apiKey;
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity));
+        return Convert.ToHexString(hash);
+    }
+
+    private bool IsAiProfileCatalogSourceCurrent(
+        AiProfileDraft draft,
+        string source,
+        CancellationTokenSource tokenSource)
+    {
+        // The token source, not only the values, is the identity of the request: switching to another
+        // profile and back (or changing the endpoint and changing it back) restores the same profile and
+        // the same fingerprint, but that answer belongs to a run the user has already abandoned.
+        return ReferenceEquals(_aiProfileActionCts, tokenSource)
+            && !tokenSource.IsCancellationRequested
+            && ReferenceEquals(_selectedAiProfileDraft, draft)
+            && string.Equals(AiProfileCatalogSource(draft), source, StringComparison.Ordinal);
     }
 
     private void UpdateAiProfileListLabelsAndDirtyState()
@@ -9281,129 +9354,6 @@ public sealed partial class SettingsPage : Page
         {
             await ShowAgentCliErrorAsync(ex);
         }
-    }
-
-    private async void OnOpenAIExpanding(Expander sender, ExpanderExpandingEventArgs e)
-    {
-        if (_hasRefreshedOpenAIModels) return;
-
-        _hasRefreshedOpenAIModels = true;
-        await RefreshOpenAIModelsAsync(forceRefresh: false);
-    }
-
-    private async void OnRefreshOpenAIModels(object sender, RoutedEventArgs e)
-    {
-        await RefreshOpenAIModelsAsync(forceRefresh: true);
-    }
-
-    /// <summary>
-    /// Load the OpenAI catalog into the model dropdown.
-    ///
-    /// Two things this does not do, both deliberate:
-    /// <list type="bullet">
-    /// <item>a response that arrives after the endpoint or the API key changed is dropped — it
-    /// describes a configuration the user has already left, and applying it would show one
-    /// account's models under another; the request's own cache key is the identity check.</item>
-    /// <item>the selection is read from the dropdown when the list is applied, not when the
-    /// request started, so a model typed while the fetch was running survives the refresh.</item>
-    /// </list>
-    /// </summary>
-    private async Task RefreshOpenAIModelsAsync(bool forceRefresh)
-    {
-        var cacheKey = OpenAIModelCacheKey();
-
-        if (!forceRefresh)
-        {
-            var fresh = await _modelCatalogCache.TryGetFreshAsync(cacheKey);
-            if (fresh is { Count: > 0 } && IsOpenAICatalogSourceUnchanged(cacheKey))
-            {
-                ApplyOpenAIModelCatalog(fresh);
-                return;
-            }
-        }
-
-        RefreshOpenAIModelsButton.IsEnabled = false;
-        try
-        {
-            var models = await FetchOpenAIModelsAsync();
-            if (!IsOpenAICatalogSourceUnchanged(cacheKey))
-            {
-                return;
-            }
-
-            if (models.Count > 0)
-            {
-                ApplyOpenAIModelCatalog(models);
-                await _modelCatalogCache.SaveAsync(cacheKey, models);
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[Settings] Failed to refresh openai models: {ex.Message}");
-            if (!IsOpenAICatalogSourceUnchanged(cacheKey))
-            {
-                return;
-            }
-
-            var stale = await _modelCatalogCache.TryGetAnyAsync(cacheKey);
-            if (stale is { Count: > 0 })
-            {
-                ApplyOpenAIModelCatalog(stale);
-            }
-
-            if (forceRefresh)
-            {
-                await ShowAgentCliErrorAsync(ex);
-            }
-        }
-        finally
-        {
-            if (!_isUnloaded)
-            {
-                RefreshOpenAIModelsButton.IsEnabled = true;
-            }
-        }
-    }
-
-    private void ApplyOpenAIModelCatalog(IReadOnlyList<ModelCatalogEntry> models)
-    {
-        var selectedModel = GetEditableComboValue(OpenAIModelCombo, OpenAIService.DefaultModel);
-        ReplaceEditableComboOptions(OpenAIModelCombo, models, selectedModel);
-    }
-
-    private bool IsOpenAICatalogSourceUnchanged(string cacheKey)
-    {
-        return string.Equals(cacheKey, OpenAIModelCacheKey(), StringComparison.Ordinal);
-    }
-
-    private async Task<IReadOnlyList<ModelCatalogEntry>> FetchOpenAIModelsAsync()
-    {
-        using var handle = TranslationManagerService.Instance.AcquireHandle();
-        var service = new OpenAIService(handle.Manager.SharedHttpClient);
-        service.Configure(
-            OpenAIKeyBox.Password,
-            OpenAIEndpointBox.Text?.Trim(),
-            OpenAIService.DefaultModel);
-        return await service.FetchModelsAsync();
-    }
-
-    /// <summary>
-    /// Cache key for the OpenAI catalog. The endpoint and the API key are both part of what a
-    /// catalog describes: switching to a gateway or another account must not show the previous
-    /// one's models. The key carries a hash of the credentials, never the credentials themselves,
-    /// because the cache file name is derived from this string.
-    /// </summary>
-    private string OpenAIModelCacheKey()
-    {
-        var endpoint = OpenAIEndpointBox.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(endpoint))
-        {
-            endpoint = OpenAIService.DefaultEndpoint;
-        }
-
-        var identity = endpoint + "\n" + (OpenAIKeyBox.Password ?? string.Empty);
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity));
-        return "openai-" + Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
     }
 
     private async void OnDeepSeekExpanding(Expander sender, ExpanderExpandingEventArgs e)

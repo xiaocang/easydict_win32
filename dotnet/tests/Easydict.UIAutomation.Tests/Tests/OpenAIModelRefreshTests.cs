@@ -186,9 +186,205 @@ public sealed class OpenAIModelRefreshTests
         }
     }
 
+    /// <summary>
+    /// A cancelled model fetch must not leave its catalog behind. The stub answers the first /v1/models slowly
+    /// with ids of its own, and the request is abandoned through the Cancel button while that answer is in
+    /// flight; the editor may only ever show the catalog of a request still being waited for.
+    ///
+    /// Scope of this test: it is a regression guard for the user-visible behaviour ("a cancelled refresh never
+    /// fills the list"), not proof that the identity check in the success path is what stops it. Cancelling the
+    /// token aborts the HTTP call, so the await throws instead of returning models, and the guard was not
+    /// reached: with the identity check removed from the success path this test still passed. The check that
+    /// an answer belongs to the current request therefore remains an argument by code reading, not by a test
+    /// that fails without it.
+    /// </summary>
+    [Fact]
+    public void OpenAIModelRefresh_AnswerForACancelledRequestIsNotApplied()
+    {
+        string[] firstCatalog = ["abandoned-request-model"];
+        string[] secondCatalog = ["current-request-model"];
+        using var stub = new OpenAIModelsStub(secondCatalog, TimeSpan.FromSeconds(6), [firstCatalog, secondCatalog]);
+        using var settings = SeedLegacyOpenAiSettings(stub);
+
+        using var dpi = new PerMonitorDpiScope();
+        using var launcher = new AppLauncher();
+        launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+        var window = launcher.GetMainWindow();
+
+        var (refresh, model) = OpenProfileEditor(window);
+
+        Invoke(refresh);
+        Eventually(() => stub.Requests.Contains("/v1/models"), "the first refresh should reach the stub", 20);
+
+        // Abandon the request the way a user does: next to the running action there is a Cancel button.
+        var cancel = window.FindFirstDescendant(cf => cf.ByAutomationId("CancelAiProfileActionButton"));
+        cancel.Should().NotBeNull("a running model fetch offers a way to abandon it");
+        Invoke(cancel!);
+        Thread.Sleep(800);
+
+        // Its answer arrives afterwards. It belongs to a request nobody is waiting for any more, so the list
+        // must not be filled from it — even though the profile, endpoint and key are unchanged.
+        var sawAbandonedAnswer = Retry.WhileFalse(
+            () => TryReadPopupIds(window)?.Contains("abandoned-request-model") == true,
+            TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(300), throwOnTimeout: false).Success;
+        sawAbandonedAnswer.Should().BeFalse(
+            "the answer to a cancelled request must not be applied: it would present a list the user already " +
+            "walked away from (ids read back: " + string.Join(",", TryReadPopupIds(window) ?? ["<none>"]) + ")");
+
+        // The editor still works: a new refresh fills the list from the catalog that answers now.
+        Invoke(Wait(window, "RefreshAiProfileModelsButton"));
+        Eventually(() => TryReadPopupIds(window)?.Contains("current-request-model") == true,
+            $"the refresh issued after the cancel should fill the list (requests: {string.Join(",", stub.Requests)})");
+        TryReadPopupIds(window).Should()
+            .NotContain("abandoned-request-model",
+                "the cancelled request's catalog must not survive next to the current one");
+    }
+
+    /// <summary>
+    /// A model typed while the catalog is loading has to survive the list being replaced: the value to keep
+    /// is read from the control when the answer is applied, not captured before the request.
+    ///
+    /// Scope of this test: it passes with the read moved back to before the request as well, because the
+    /// editor's model combo also reports its text through the change handler, which keeps the draft in step.
+    /// It is a regression guard for the visible behaviour, not a proof of where the value is read.
+    /// </summary>
+    [Fact]
+    public void OpenAIModelRefresh_KeepsAModelTypedWhileLoading()
+    {
+        using var stub = new OpenAIModelsStub(StubModels, TimeSpan.FromSeconds(5));
+        using var settings = SeedLegacyOpenAiSettings(stub);
+
+        using var dpi = new PerMonitorDpiScope();
+        using var launcher = new AppLauncher();
+        launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+        var window = launcher.GetMainWindow();
+
+        var (refresh, model) = OpenProfileEditor(window);
+
+        Invoke(refresh);
+        Eventually(() => stub.Requests.Contains("/v1/models"), "the refresh should reach the stub", 20);
+
+        const string typedModel = "typed-while-loading";
+        TrySetComboText(window, typedModel).Should().BeTrue("the model dropdown accepts typing");
+
+        Eventually(() => TryReadPopupIds(window)?.Contains(StubOnlyModel) == true,
+            "the catalog still has to arrive and fill the list");
+
+        var afterLoad = FindEditableCombo(window);
+        afterLoad.Should().NotBeNull("the editor still shows its model dropdown");
+        ComboText(afterLoad!).Should().Be(typedModel,
+            "a model typed while the catalog was loading must not be replaced by the list");
+    }
+
+    /// <summary>Waits for a condition, failing the test with <paramref name="because"/> if it never holds.</summary>
+    private static void Eventually(Func<bool> condition, string because, int seconds = 25)
+    {
+        Retry.WhileFalse(condition, TimeSpan.FromSeconds(seconds), TimeSpan.FromMilliseconds(250), throwOnTimeout: false)
+            .Success.Should().BeTrue(because);
+    }
+
+    /// <summary>Settings directory seeded through the legacy OpenAI keys, which the app migrates into a profile.</summary>
+    private sealed class SeededSettings : IDisposable
+    {
+        private readonly string? _previous;
+
+        public SeededSettings(string directory)
+        {
+            Directory = directory;
+            _previous = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+            Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+        }
+
+        public string Directory { get; }
+
+        public void Dispose() => Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", _previous);
+    }
+
+    private static SeededSettings SeedLegacyOpenAiSettings(OpenAIModelsStub stub)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.OpenAIModels", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "zh-CN",
+            AppTheme = "Light",
+            EnableShowWindowHotkey = false,
+            EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false,
+            EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false,
+            EnableSilentOcrHotkey = false,
+            HoverWordLookupEnabled = false,
+            MouseSelectionTranslate = false,
+            EnableInternationalServices = true,
+            OpenAIEndpoint = stub.BaseAddress + "/v1/chat/completions",
+            OpenAIApiKey = SeededKey,
+            OpenAIModel = SeededModel,
+        }));
+        return new SeededSettings(directory);
+    }
+
+    /// <summary>Opens Settings -> Services once and selects the OpenAI profile card.</summary>
+    private static (AutomationElement Refresh, ComboBox Model) OpenProfileEditor(Window window)
+    {
+        Invoke(Wait(window, "SettingsButton"));
+        Wait(window, "SettingsTab_General");
+        Invoke(Wait(window, "SettingsTab_Services"));
+        Thread.Sleep(700);
+        return SelectOpenAiProfile(window);
+    }
+
+    /// <summary>Selects the OpenAI profile card in the already-open Services page and returns its actions.</summary>
+    private static (AutomationElement Refresh, ComboBox Model) SelectOpenAiProfile(Window window)
+    {
+        // Clicking the card toggles the editor, so only click while the editor is not already showing.
+        if (window.FindFirstDescendant(cf => cf.ByAutomationId("RefreshAiProfileModelsButton")) is null)
+        {
+            var card = Retry.WhileNull(
+                () => window.FindFirstDescendant(cf => cf.ByName(ProfileName)),
+                TimeSpan.FromSeconds(20),
+                TimeSpan.FromMilliseconds(200)).Result;
+            card.Should().NotBeNull("the seeded OpenAI profile should appear as a card");
+            Invoke(card!);
+            Thread.Sleep(800);
+        }
+
+        var refresh = Wait(window, "RefreshAiProfileModelsButton");
+        var model = Retry.WhileNull(
+            () => FindEditableCombo(window),
+            TimeSpan.FromSeconds(15),
+            TimeSpan.FromMilliseconds(200)).Result;
+        model.Should().NotBeNull("the selected OpenAI profile has an editable model dropdown");
+        return (refresh, model!);
+    }
+
     private static string SafeGet(Func<string> read)
     {
         try { return read() ?? string.Empty; } catch { return "<unsupported>"; }
+    }
+
+    /// <summary>
+    /// Types a value into the editor's editable model combo the way a person would while a catalog request is
+    /// running: through the edit control's Value pattern, which is what WinUI exposes for ComboBox.Text.
+    /// </summary>
+    private static bool TrySetComboText(Window window, string value)
+    {
+        try
+        {
+            var combo = FindEditableCombo(window);
+            var edit = combo?.FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit));
+            if (edit is null || !edit.Patterns.Value.IsSupported)
+            {
+                return false;
+            }
+
+            edit.Patterns.Value.Pattern.SetValue(value);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static string ComboText(ComboBox combo)
@@ -488,9 +684,11 @@ public sealed class OpenAIModelRefreshTests
         private readonly string[] _models;
         private readonly Task _loop;
 
-        public OpenAIModelsStub(string[] models)
+        public OpenAIModelsStub(string[] models, TimeSpan? responseDelay = null, IReadOnlyList<string[]>? responseSequence = null)
         {
             _models = models;
+            _responseSequence = responseSequence;
+            ResponseDelay = responseDelay ?? TimeSpan.Zero;
             var port = GetFreePort();
             BaseAddress = $"http://127.0.0.1:{port}";
             _listener.Prefixes.Add(BaseAddress + "/");
@@ -498,7 +696,18 @@ public sealed class OpenAIModelRefreshTests
             _loop = Task.Run(ServeAsync);
         }
 
+        /// <summary>
+        /// What successive <c>/v1/models</c> calls answer, when a test needs two different catalogs (for
+        /// example to tell which request's answer the editor ended up showing). The last entry repeats.
+        /// </summary>
+        private readonly IReadOnlyList<string[]>? _responseSequence;
+
+        private int _modelRequestCount;
+
         public string BaseAddress { get; }
+
+        /// <summary>How long to hold a <c>/v1/models</c> answer back, so a test can act while it is in flight.</summary>
+        public TimeSpan ResponseDelay { get; }
 
         private readonly List<string> _headerErrors = [];
 
@@ -559,12 +768,29 @@ public sealed class OpenAIModelRefreshTests
                     _authorizations.Add(authorization);
                 }
 
+                if (path == "/v1/models" && ResponseDelay > TimeSpan.Zero)
+                {
+                    try { await Task.Delay(ResponseDelay, _cts.Token); }
+                    catch (OperationCanceledException) { return; }
+                }
+
+                var answeredModels = _models;
+                if (path == "/v1/models")
+                {
+                    int index;
+                    lock (_requests) { index = _modelRequestCount++; }
+                    if (_responseSequence is { Count: > 0 })
+                    {
+                        answeredModels = _responseSequence[Math.Min(index, _responseSequence.Count - 1)];
+                    }
+                }
+
                 var (status, body) = path switch
                 {
                     "/v1/models" => (200, JsonSerializer.Serialize(new
                     {
                         @object = "list",
-                        data = _models.Select(id => new { id, @object = "model" }).ToArray(),
+                        data = answeredModels.Select(id => new { id, @object = "model" }).ToArray(),
                     })),
                     _ => (404, """{"error":{"message":"not found"}}"""),
                 };

@@ -165,8 +165,9 @@ public class SettingsPageSplitTabsTests
         xaml.Should().Contain("x:Name=\"CopilotStatusText\"");
         xaml.Should().Contain("x:Name=\"CopilotModelCombo\"");
         xaml.Should().Contain("Click=\"OnCopilotLoginClick\"");
-        codeBehind.Should().Contain("BeginLoginAsync()");
-        codeBehind.Should().Contain("AdvanceLoginAsync()");
+        codeBehind.Should().Contain("BeginLoginAsync(lifetimeToken)");
+        codeBehind.Should().Contain("copilot.AdvanceLoginAsync");
+        codeBehind.Should().Contain("CancelLoginAsync(CancellationToken.None)");
         codeBehind.Should().Contain("InitializeAiProfilesEditor()");
     }
 

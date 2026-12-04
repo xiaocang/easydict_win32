@@ -39,7 +39,15 @@ $behaviorScopes = @(
     }
 )
 
-$allowedFields = @('fingerprint', 'translated_text_fingerprint')
+$allowedFields = @(
+    'fingerprint',
+    'translated_text_fingerprint',
+    'api_key',
+    'endpoint',
+    'model',
+    'contents',
+    'last_write_time'
+)
 
 function ConvertTo-JsonLine([object]$Record) {
     ConvertTo-Json -InputObject $Record -Depth 20 -Compress
@@ -73,8 +81,10 @@ function Write-TractTrace([string]$Path, [string]$ScopeName, [System.Collections
     foreach ($event in $Events) {
         $sequence++
         $eventData = [ordered]@{}
-        $eventData[$event.Field] = $event.Sha256
-        $records.Add((ConvertTo-JsonLine ([ordered]@{
+        foreach ($field in $event.Values.Keys) {
+            $eventData[$field] = $event.Values[$field]
+        }
+        $record = [ordered]@{
             type = 'event'
             id = "$traceId-$sequence"
             trace_id = $traceId
@@ -83,7 +93,11 @@ function Write-TractTrace([string]$Path, [string]$ScopeName, [System.Collections
             name = $event.EventName
             kind = 'emit'
             data = $eventData
-        })))
+        }
+        if ($null -ne $event.Source) {
+            $record['src'] = $event.Source
+        }
+        $records.Add((ConvertTo-JsonLine $record))
     }
 
     $records.Add((ConvertTo-JsonLine ([ordered]@{
@@ -158,22 +172,37 @@ foreach ($trxFile in $trxFiles) {
         foreach ($line in ($stdout.InnerText -split "`r?`n")) {
             if (-not $line.StartsWith('TRACT_OBSERVATION ', [StringComparison]::Ordinal)) { continue }
             $marker = $line.Substring('TRACT_OBSERVATION '.Length) | ConvertFrom-Json
-            $field = [string]$marker.field
-            $sha256 = [string]$marker.sha256
             $eventName = [string]$marker.event_name
-            if ($allowedFields -notcontains $field) {
-                throw "Unapproved Tract evidence field in '$testName'."
-            }
-            if ($sha256 -notmatch '^[A-Fa-f0-9]{64}$') {
-                throw "Invalid Tract evidence fingerprint in '$testName'."
-            }
             if ([string]::IsNullOrWhiteSpace($eventName)) {
                 throw "Tract evidence event name is missing in '$testName'."
             }
+            $values = [ordered]@{}
+            foreach ($property in $marker.values.PSObject.Properties) {
+                $field = [string]$property.Name
+                $sha256 = [string]$property.Value
+                if ($allowedFields -notcontains $field) {
+                    throw "Unapproved Tract evidence field '$field' in '$testName'."
+                }
+                if ($sha256 -notmatch '^[A-Fa-f0-9]{64}$') {
+                    throw "Invalid Tract evidence fingerprint in '$testName'."
+                }
+                $values[$field] = $sha256
+            }
+            if ($values.Count -eq 0) {
+                throw "Tract evidence observation carries no fields in '$testName'."
+            }
+            $source = $null
+            if ($null -ne $marker.src) {
+                $source = [ordered]@{
+                    file = [string]$marker.src.file
+                    func = [string]$marker.src.func
+                    line = [int]$marker.src.line
+                }
+            }
             $eventsByScope[$behaviorScope.Scope].Add([pscustomobject]@{
                     EventName = $eventName
-                    Field     = $field
-                    Sha256    = $sha256
+                    Values    = $values
+                    Source    = $source
                 })
         }
     }

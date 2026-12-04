@@ -6,14 +6,15 @@ param(
 # Negative control for the settings no-op save contract.
 #
 # The contract's claim is that a save with nothing to do leaves the settings file alone,
-# which takes two observations: the file bytes and the modification time. A contract that
-# only compared bytes would accept a rewrite that produced identical content, so the
-# evidence keeps the two apart and the predicate compares both.
+# which takes two observations: the file bytes and the modification time. The dialect's
+# `settings_file_untouched` sugar compares both fields of one snapshot taken before the
+# save and one taken after it, so a rewrite that produced identical content still moves
+# the timestamp and fails.
 #
 # This script proves the contract can still see that rewrite: it rebuilds the same
-# evidence with only the last-write time moved, and requires tract to reject it. Without
-# the tampering the same evidence must pass, so a failure here means the contract stopped
-# discriminating rather than that the control itself broke.
+# evidence with only the after-snapshot's last-write-time fingerprint moved, and requires
+# tract to reject it. Untampered, the same evidence must pass, so a failure here means the
+# contract stopped discriminating rather than that the control itself broke.
 
 $ErrorActionPreference = 'Stop'
 
@@ -66,10 +67,8 @@ try {
         $records = @(
             [ordered]@{ type = 'meta'; spec = 'tract-evidence/0.1'; run_id = $traceId; sdk = 'easydict-settings-noop-control/1'; ts = 0 },
             [ordered]@{ type = 'event'; id = $traceId; trace_id = $traceId; scope_id = $traceId; seq = 1; name = 'settings.noop_save'; kind = 'scope' },
-            [ordered]@{ type = 'event'; id = "$traceId-2"; trace_id = $traceId; scope_id = $traceId; seq = 2; name = 'settings.file.contents.before_noop_save'; kind = 'emit'; data = [ordered]@{ fingerprint = $contentsFingerprint } },
-            [ordered]@{ type = 'event'; id = "$traceId-3"; trace_id = $traceId; scope_id = $traceId; seq = 3; name = 'settings.file.last_write_time.before_noop_save'; kind = 'emit'; data = [ordered]@{ fingerprint = $untouchedTimeFingerprint } },
-            [ordered]@{ type = 'event'; id = "$traceId-4"; trace_id = $traceId; scope_id = $traceId; seq = 4; name = 'settings.file.contents.after_noop_save'; kind = 'emit'; data = [ordered]@{ fingerprint = $contentsFingerprint } },
-            [ordered]@{ type = 'event'; id = "$traceId-5"; trace_id = $traceId; scope_id = $traceId; seq = 5; name = 'settings.file.last_write_time.after_noop_save'; kind = 'emit'; data = [ordered]@{ fingerprint = $AfterLastWriteTimeFingerprint } },
+            [ordered]@{ type = 'event'; id = "$traceId-2"; trace_id = $traceId; scope_id = $traceId; seq = 2; name = 'settings.file.before_noop_save'; kind = 'emit'; data = [ordered]@{ contents = $contentsFingerprint; last_write_time = $untouchedTimeFingerprint } },
+            [ordered]@{ type = 'event'; id = "$traceId-3"; trace_id = $traceId; scope_id = $traceId; seq = 3; name = 'settings.file.after_noop_save'; kind = 'emit'; data = [ordered]@{ contents = $contentsFingerprint; last_write_time = $AfterLastWriteTimeFingerprint } },
             [ordered]@{ type = 'close'; trace_id = $traceId; scope_id = $traceId; complete = $true; pending_async = 0 }
         )
         $lines = $records | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 10 -Compress }

@@ -859,6 +859,15 @@ public class SettingsServiceTests
         var apiKeyBeforeSave = FingerprintText(settings.OpenAIApiKey);
         var endpointBeforeSave = FingerprintText(settings.OpenAIEndpoint);
         var modelBeforeSave = FingerprintText(settings.OpenAIModel);
+        TractEvidenceObservation.WriteSnapshot(
+            _output,
+            "settings.legacy_openai.before_save",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["api_key"] = apiKeyBeforeSave,
+                ["endpoint"] = endpointBeforeSave,
+                ["model"] = modelBeforeSave,
+            });
         settings.HistoryEnabled = true;
         settings.Save();
 
@@ -874,36 +883,15 @@ public class SettingsServiceTests
         restarted.OpenAIApiKey.Should().Be("legacy-api-key");
         restarted.OpenAIEndpoint.Should().Be("https://legacy.invalid/v1/chat/completions");
         restarted.OpenAIModel.Should().Be("legacy-model");
-        TractEvidenceObservation.WriteFingerprint(
+        TractEvidenceObservation.WriteSnapshot(
             _output,
-            "settings.legacy_openai.api_key.before_save",
-            "fingerprint",
-            apiKeyBeforeSave);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.legacy_openai.endpoint.before_save",
-            "fingerprint",
-            endpointBeforeSave);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.legacy_openai.model.before_save",
-            "fingerprint",
-            modelBeforeSave);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.legacy_openai.api_key.after_reload",
-            "fingerprint",
-            apiKeyAfterReload);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.legacy_openai.endpoint.after_reload",
-            "fingerprint",
-            endpointAfterReload);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.legacy_openai.model.after_reload",
-            "fingerprint",
-            modelAfterReload);
+            "settings.legacy_openai.after_reload",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["api_key"] = apiKeyAfterReload,
+                ["endpoint"] = endpointAfterReload,
+                ["model"] = modelAfterReload,
+            });
     }
 
     [Fact]
@@ -921,32 +909,28 @@ public class SettingsServiceTests
         var unchangedTimestamp = File.GetLastWriteTimeUtc(settingsPath);
         var contentsBeforeSave = FingerprintFileContents(settingsPath);
         var lastWriteTimeBeforeSave = FingerprintFileLastWriteTime(settingsPath);
+        TractEvidenceObservation.WriteSnapshot(
+            _output,
+            "settings.file.before_noop_save",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["contents"] = contentsBeforeSave,
+                ["last_write_time"] = lastWriteTimeBeforeSave,
+            });
 
         settings.Save();
 
         var afterJson = File.ReadAllText(settingsPath);
         afterJson.Should().Be(savedJson);
         File.GetLastWriteTimeUtc(settingsPath).Should().Be(unchangedTimestamp);
-        TractEvidenceObservation.WriteFingerprint(
+        TractEvidenceObservation.WriteSnapshot(
             _output,
-            "settings.file.contents.before_noop_save",
-            "fingerprint",
-            contentsBeforeSave);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.file.last_write_time.before_noop_save",
-            "fingerprint",
-            lastWriteTimeBeforeSave);
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.file.contents.after_noop_save",
-            "fingerprint",
-            FingerprintFileContents(settingsPath));
-        TractEvidenceObservation.WriteFingerprint(
-            _output,
-            "settings.file.last_write_time.after_noop_save",
-            "fingerprint",
-            FingerprintFileLastWriteTime(settingsPath));
+            "settings.file.after_noop_save",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["contents"] = FingerprintFileContents(settingsPath),
+                ["last_write_time"] = FingerprintFileLastWriteTime(settingsPath),
+            });
     }
 
     /// <summary>

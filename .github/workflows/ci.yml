@@ -216,6 +216,10 @@ jobs:
       - name: Convert all xUnit TRX results into Tract evidence
         working-directory: dotnet
         run: ./scripts/ci/Convert-TrxToTractEvidence.ps1 -ResultsRoot TractInput -EvidenceDirectory TestResults/tract-evidence
+      - name: Verify evidence records normalised call sites
+        shell: pwsh
+        working-directory: dotnet/TestResults/tract-evidence
+        run: ../../scripts/ci/Verify-TractEvidenceSources.ps1
       - name: Upload Tract evidence
         uses: actions/upload-artifact@v4
         with:
@@ -243,30 +247,35 @@ jobs:
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence/settings.jsonl
+          dialect-dir: dialects
           svg: tract-report/settings.svg
       - name: Check Settings no-op save behavior
         uses: xiaocang/tract@v1.1.1
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-evidence/settings-noop-save.jsonl
+          dialect-dir: dialects
           svg: tract-report/settings-noop-save.svg
       - name: Check translation behavior
         uses: xiaocang/tract@v1.1.1
         with:
           contract: contracts/translation.tract.yaml
           evidence: tract-evidence/translation.jsonl
+          dialect-dir: dialects
           svg: tract-report/translation.svg
       - name: Check translation cache behavior
         uses: xiaocang/tract@v1.1.1
         with:
           contract: contracts/translation-cache.tract.yaml
           evidence: tract-evidence/translation-cache.jsonl
+          dialect-dir: dialects
           svg: tract-report/translation-cache.svg
       - name: Check saved items behavior
         uses: xiaocang/tract@v1.1.1
         with:
           contract: contracts/saved-items.tract.yaml
           evidence: tract-evidence/saved-items.jsonl
+          dialect-dir: dialects
           svg: tract-report/saved-items.svg
 
       # Negative control: the Settings no-op save contract must reject a rewrite that keeps
@@ -280,6 +289,7 @@ jobs:
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-negative-control/untouched.jsonl
+          dialect-dir: dialects
       - name: Control - a moved modification time must be rejected
         id: mtime-control
         continue-on-error: true
@@ -287,10 +297,26 @@ jobs:
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-negative-control/mtime-moved.jsonl
+          dialect-dir: dialects
       - name: Fail unless the modification-time control was rejected
         if: steps.mtime-control.outcome != 'failure'
         run: |
           echo "::error::the Settings no-op save contract accepted evidence whose modification time moved, so it cannot see a same-content rewrite"
+          exit 1
+      # The checks above read their invariants from `dialects/easydict-win32.yaml`. If the
+      # dialect directory were ignored, every contract would still have to fail to load,
+      # so a passing check here would mean the external dialect was never used.
+      - name: Control - the contracts cannot load without the external dialect
+        id: no-dialect-control
+        continue-on-error: true
+        uses: xiaocang/tract@v1.1.1
+        with:
+          contract: contracts/settings.tract.yaml
+          evidence: tract-evidence/settings.jsonl
+      - name: Fail unless the external dialect was required
+        if: steps.no-dialect-control.outcome != 'failure'
+        run: |
+          echo "::error::the contract loaded without --dialect-dir, so the external dialect was not what the checks used"
           exit 1
       - name: Upload Tract reports
         if: always()

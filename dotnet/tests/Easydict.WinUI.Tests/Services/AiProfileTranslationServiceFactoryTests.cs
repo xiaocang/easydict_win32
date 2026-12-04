@@ -5,6 +5,7 @@ using System.Text.Json;
 using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
+using Easydict.TranslationService.Services;
 using Easydict.TranslationService.Services.ModelCatalog;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
@@ -26,9 +27,37 @@ public sealed class AiProfileTranslationServiceFactoryTests
 
         copilot.DisplayName.Should().Be("GitHub Copilot");
         copilot.RequiresApiKey.Should().BeFalse();
+        copilot.SupportsStreaming.Should().BeTrue();
+        copilot.SupportsCorrection.Should().BeFalse();
         copilot.SupportsModelListing.Should().BeFalse();
         copilot.Fields.Single(field => field.Id == "model").DefaultValue.Should().Be("gpt-6-luna");
         copilot.Fields.Should().NotContain(field => field.IsSecret);
+    }
+
+    [Fact]
+    public void CopilotProfileCreatesStreamingWorkerClient()
+    {
+        var profile = new AiServiceProfile
+        {
+            ProfileId = Guid.NewGuid().ToString("N"),
+            ServiceId = $"ai-profile:{Guid.NewGuid():N}",
+            ProviderType = "copilot",
+            Name = "Copilot work",
+            Configuration = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["model"] = "claude-sonnet-5"
+            }
+        };
+        using var client = new HttpClient();
+
+        var service = AiProfileTranslationServiceFactory.Create(profile, _ => null, client);
+
+        service.Should().BeOfType<ProfiledStreamingTranslationService>();
+        service.Should().BeAssignableTo<IStreamTranslationService>();
+        service.Should().NotBeAssignableTo<IGrammarCorrectionService>();
+        service.Should().NotBeAssignableTo<IModelCatalogProvider>();
+        service.ServiceId.Should().Be(profile.ServiceId);
+        service.DisplayName.Should().Be(profile.Name);
     }
 
     [Theory]

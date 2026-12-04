@@ -195,6 +195,10 @@ internal static class AiProfileTranslationServiceFactory
                 service.Configure(Secret("apiKey") ?? string.Empty, Value("endpoint"), Value("model"));
                 return service;
             }
+            case "copilot":
+            {
+                return new Workers.CopilotWorkerClient(Value("model"));
+            }
             case "claude-code":
             {
                 var service = new ClaudeCodeService(httpClient);

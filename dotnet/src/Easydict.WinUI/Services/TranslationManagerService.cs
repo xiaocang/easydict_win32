@@ -626,6 +626,13 @@ public sealed class TranslationManagerService : IDisposable
 
         foreach (var profile in _settings.AiServiceProfiles)
         {
+            // Defensive: a profile whose provider this build no longer offers must not acquire a
+            // runtime service (retired entries are normally dropped while the collection loads).
+            if (!AiProviderCatalog.TryGet(profile.ProviderType, out _))
+            {
+                continue;
+            }
+
             try
             {
                 _aiProfilePreviousServices.TryAdd(

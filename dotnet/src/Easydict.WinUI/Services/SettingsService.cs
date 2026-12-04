@@ -1268,6 +1268,17 @@ public sealed class SettingsService
                     throw new InvalidDataException("AI profile collection is null.");
                 }
 
+                // Retire providers whose service no longer exists before validation. Dropping only
+                // those entries keeps the remaining profiles loadable instead of failing the
+                // whole collection on one obsolete provider type.
+                var retiredProfileCount = profiles.RemoveAll(profile =>
+                    profile is not null && AiProviderCatalog.IsRetired(profile.ProviderType));
+                if (retiredProfileCount > 0)
+                {
+                    Debug.WriteLine(
+                        $"[SettingsService] Dropped {retiredProfileCount} profile(s) for retired AI providers.");
+                }
+
                 if (!ValidateAiServiceProfiles(profiles, out var validationError))
                 {
                     throw new InvalidDataException(validationError ?? "AI profile collection is invalid.");

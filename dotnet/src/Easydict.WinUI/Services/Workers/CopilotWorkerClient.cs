@@ -14,13 +14,19 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
     private const string WorkerExeName = "Easydict.Workers.Copilot.exe";
 
     private readonly WorkerSpawner _spawner = new();
-    private readonly SettingsService _settings;
+    private readonly Func<string?> _modelProvider;
     private bool _disposed;
     private SidecarClient.SidecarClient? _loginClient;
 
     public CopilotWorkerClient(SettingsService settings)
     {
-        _settings = settings;
+        _modelProvider = () => settings.CopilotModel;
+    }
+
+    /// <summary>Creates the profile-scoped client that pins one model from the profile configuration.</summary>
+    public CopilotWorkerClient(string? model)
+    {
+        _modelProvider = () => model;
     }
 
     public string ServiceId => "copilot";
@@ -58,7 +64,7 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
 
             var result = await client.SendRequestAsync<CopilotTranslateResult>(
                 "copilot.translate",
-                new { prompt = BuildPrompt(request), model = _settings.CopilotModel },
+                new { prompt = BuildPrompt(request), model = _modelProvider() ?? "gpt-6-luna" },
                 timeoutMs: 0,
                 cancellationToken: cancellationToken,
                 onRequestId: requestId => activeRequestId = requestId).ConfigureAwait(false);

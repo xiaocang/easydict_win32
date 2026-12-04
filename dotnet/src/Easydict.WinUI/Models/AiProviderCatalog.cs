@@ -69,7 +69,7 @@ public static class AiProviderCatalog
             Secret("apiKey", nameof(SettingsService.KimiApiKey)),
             Field("model", nameof(SettingsService.KimiModel), "kimi-k2-turbo-preview",
                 "kimi-k2-turbo-preview", "kimi-k2-0905-preview", "kimi-latest", "moonshot-v1-8k")),
-        Provider("copilot", "copilot", "GitHub Copilot", false, true, false,
+        Provider("copilot", "copilot", "GitHub Copilot", true, false, false,
             Field("model", nameof(SettingsService.CopilotModel), "gpt-6-luna",
                 "gpt-6-luna", "gpt-6.1-terra", "gpt-5.6-luna", "claude-sonnet-5", "claude-haiku-4.5")),
         Provider("custom-openai", "custom-openai", "Custom OpenAI", true, true, false,
@@ -120,6 +120,15 @@ public static class AiProviderCatalog
     private static readonly IReadOnlyDictionary<string, AiProviderDefinition> ById =
         Items.ToDictionary(provider => provider.Id, StringComparer.Ordinal);
 
+    /// <summary>
+    /// Providers whose service has been retired. Saved profiles for these types are removed during
+    /// load so an obsolete entry cannot invalidate the rest of the user's profile collection.
+    /// </summary>
+    private static readonly HashSet<string> RetiredProviderIds = new(StringComparer.Ordinal)
+    {
+        "github"
+    };
+
     public static IReadOnlyList<AiProviderDefinition> All => Items;
 
     public static bool TryGet(string? id, out AiProviderDefinition definition)
@@ -132,6 +141,9 @@ public static class AiProviderCatalog
         definition = null!;
         return false;
     }
+
+    /// <summary>True when the provider type belongs to a retired service and is no longer offered.</summary>
+    public static bool IsRetired(string? id) => id is not null && RetiredProviderIds.Contains(id);
 
     private static AiProviderDefinition Provider(
         string id,

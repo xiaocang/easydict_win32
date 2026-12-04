@@ -58,7 +58,7 @@ public class TranslationManagerServiceTests
         var manager = service.Manager;
 
         var serviceIds = manager.Services.Values
-            .Where(LongDocumentServiceSupport.IsSupported)
+            .Where(candidate => LongDocumentServiceSupport.IsSupported(candidate))
             .Select(s => s.ServiceId)
             .ToList();
 

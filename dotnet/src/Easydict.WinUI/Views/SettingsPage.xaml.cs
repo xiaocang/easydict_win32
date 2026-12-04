@@ -9057,7 +9057,6 @@ public sealed partial class SettingsPage : Page
                         else
                         {
                             SetEditableComboValue(CopilotModelCombo, advanced.Models[0].Id);
-                            _settings.CopilotModel = advanced.Models[0].Id;
                         }
                     }
                     CopilotStatusText.Text = advanced.Models.Length > 0 ? "Signed in" : "Signed in, no models available";
@@ -9115,7 +9114,6 @@ public sealed partial class SettingsPage : Page
 
     private void OnCopilotModelChanged(object sender, SelectionChangedEventArgs e)
     {
-        _settings.CopilotModel = GetEditableComboValue(CopilotModelCombo, "gpt-6-luna");
         OnSettingChanged(sender, e);
     }
 

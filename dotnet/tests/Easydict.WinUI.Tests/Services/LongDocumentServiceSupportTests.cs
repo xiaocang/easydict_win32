@@ -2,6 +2,7 @@ using Easydict.TranslationService;
 using Easydict.TranslationService.LocalModels;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services.AgentCli;
+using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
 using FluentAssertions;
 using Xunit;
@@ -90,6 +91,36 @@ public sealed class LongDocumentServiceSupportTests
         LongDocumentServiceSupport.IsSupported(new CodexCliService(httpClient)).Should().BeTrue();
     }
 
+    [Fact]
+    public void IsSupported_ExcludesCopilotServicesFromDocumentTranslation()
+    {
+        var copilotProfile = new AiServiceProfile
+        {
+            ProfileId = "copilot-profile",
+            ServiceId = "ai-profile:copilot-profile",
+            ProviderType = "copilot",
+            Name = "Copilot"
+        };
+        var openAiProfile = new AiServiceProfile
+        {
+            ProfileId = "openai-profile",
+            ServiceId = "ai-profile:openai-profile",
+            ProviderType = "openai",
+            Name = "Work account"
+        };
+
+        LongDocumentServiceSupport.IsSupported(new FakeStreamingService("copilot"))
+            .Should().BeFalse("the legacy Copilot worker also has no long-document adapter");
+        LongDocumentServiceSupport.IsSupported(
+                new FakeStreamingService(copilotProfile.ServiceId),
+                [copilotProfile, openAiProfile])
+            .Should().BeFalse();
+        LongDocumentServiceSupport.IsSupported(
+                new FakeStreamingService(openAiProfile.ServiceId),
+                [copilotProfile, openAiProfile])
+            .Should().BeTrue("one unsupported profile must not hide unrelated providers");
+    }
+
     private class FakeTranslationService : ITranslationService
     {
         public FakeTranslationService(string serviceId)
@@ -133,6 +164,24 @@ public sealed class LongDocumentServiceSupportTests
             CancellationToken cancellationToken = default)
         {
             return Task.FromResult(Language.Auto);
+        }
+    }
+
+    private sealed class FakeStreamingService : FakeTranslationService, IStreamTranslationService
+    {
+        public FakeStreamingService(string serviceId)
+            : base(serviceId)
+        {
+        }
+
+        public bool IsStreaming => true;
+
+        public async IAsyncEnumerable<string> TranslateStreamAsync(
+            TranslationRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield return request.Text;
         }
     }
 

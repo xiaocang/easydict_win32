@@ -706,7 +706,7 @@ internal static class LongDocumentCliCommand
 
     private static bool IsLongDocSupportedService(ITranslationService service)
     {
-        return LongDocumentServiceSupport.IsSupported(service);
+        return LongDocumentServiceSupport.IsSupported(service, SettingsService.Instance.AiServiceProfiles);
     }
 
     private static void PrintSupportedServices(TranslationManager manager)

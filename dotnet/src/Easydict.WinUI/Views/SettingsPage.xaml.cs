@@ -1859,11 +1859,8 @@ public sealed partial class SettingsPage : Page
             draft.Configuration[fieldId] = toggle.IsOn ? "true" : "false";
         }
 
-        // A running action is cancelled when the edit changes what its request describes. Which edits those are
-        // depends on the action: a refresh reads the catalog for an endpoint, so editing the model mid-refresh is
-        // a value its answer must preserve rather than a reason to drop it (and focusing "Refresh models" makes
-        // the model combo lose focus, which reports a change and would cancel the refresh it had just started).
-        // A test sends the model, so editing it must still cancel the test.
+        // A running action is cancelled when an edit changes what its request describes. The single exception is
+        // the model during a catalog refresh (see AiProfileFieldAffectsRunningAction).
         if (AiProfileFieldAffectsRunningAction(fieldId, _aiProfileActionKind))
         {
             CancelAiProfileAction();
@@ -2049,13 +2046,14 @@ public sealed partial class SettingsPage : Page
         => CancelAiProfileAction();
 
     /// <summary>
-    /// Fields whose edit changes what a running AI-profile request describes. The endpoint and the key always
-    /// do: both the catalog and the test talk to them. The model does for a test, which sends it, but not for a
-    /// catalog refresh, which reads what the endpoint offers and must carry a model typed meanwhile forward.
+    /// Fields whose edit changes what a running AI-profile request describes. Every field does, with one
+    /// exception: the model, while the catalog is being fetched. The answer lists what the endpoint offers and
+    /// must carry a model typed meanwhile forward, and focusing "Refresh models" makes the model combo lose
+    /// focus, which reports a model change and would cancel the refresh it had just started. A test sends the
+    /// model, so editing it still cancels the test.
     /// </summary>
     private static bool AiProfileFieldAffectsRunningAction(string fieldId, AiProfileActionKind actionKind)
-        => fieldId is "endpoint" or "apiKey"
-            || (fieldId is "model" && actionKind == AiProfileActionKind.Test);
+        => !(fieldId is "model" && actionKind == AiProfileActionKind.RefreshModels);
 
     private void CancelAiProfileAction()
     {

@@ -25,6 +25,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
+if ([string]::IsNullOrWhiteSpace($SourceSha)) {
+    # Provenance for the recording: the capture must say which commit it shows.
+    $SourceSha = (& git rev-parse --short HEAD).Trim()
+}
 $env:EASYDICT_EXE_PATH = (Resolve-Path 'dotnet/publish/x64/Easydict.WinUI.exe').Path
 $env:EASYDICT_UIA_ALLOW_EXE_FALLBACK = '1'
 

@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text;
 using Easydict.TranslationService.Services.ModelCatalog;
 using Easydict.WinUI.Models;
@@ -85,4 +85,3 @@ public class OpenAiProviderModelCatalogTests
         }
     }
 }
-

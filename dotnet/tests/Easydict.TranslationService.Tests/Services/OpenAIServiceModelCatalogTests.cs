@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using Easydict.TranslationService.Services;
 using Easydict.TranslationService.Services.ModelCatalog;
 using Easydict.TranslationService.Tests.Mocks;
@@ -185,5 +185,3 @@ public class OpenAIServiceModelCatalogTests
     }
 
 }
-
-

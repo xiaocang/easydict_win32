@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
@@ -267,5 +267,3 @@ public class OpenAIServiceTests
         });
     }
 }
-
-

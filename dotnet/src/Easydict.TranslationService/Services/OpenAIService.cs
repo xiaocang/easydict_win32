@@ -1,10 +1,10 @@
-﻿using Easydict.TranslationService.Models;
+using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services.ModelCatalog;
 
 namespace Easydict.TranslationService.Services;
 
 /// <summary>
-/// OpenAI translation service. 
+/// OpenAI translation service.
 /// Defaults to the Responses API endpoint; auto-detects format if the user
 /// configures a custom URL (e.g. Chat Completions for legacy or proxy setups).
 /// Requires API key from user settings.
@@ -284,4 +284,3 @@ public sealed class OpenAIService : BaseOpenAIService, IModelCatalogProvider
             || normalized.StartsWith("gpt-5-nano-", StringComparison.Ordinal);
     }
 }
-

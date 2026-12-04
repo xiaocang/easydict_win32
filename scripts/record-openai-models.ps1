@@ -1,4 +1,4 @@
-﻿# Local recording helper for task #38 (OpenAI model refresh).
+# Local recording helper for task #38 (OpenAI model refresh).
 #
 # It owns three things that are about the capture, not about the scenario:
 #
@@ -92,4 +92,3 @@ $ErrorActionPreference = 'Continue'
     -MaxSeconds $MaxSeconds `
     -SourceSha $SourceSha `
     -Scale 0.75 -Speed 1.5 -KeepVideo -Build
-

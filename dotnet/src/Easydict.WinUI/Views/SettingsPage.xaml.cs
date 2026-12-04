@@ -261,6 +261,15 @@ public sealed partial class SettingsPage : Page
     private AiProfileDraft? _pendingAiProfileDraft;
     private bool _aiProfileEditorInitialized;
     private CancellationTokenSource? _aiProfileActionCts;
+    private AiProfileActionKind _aiProfileActionKind;
+
+    /// <summary>Which AI-profile action owns <see cref="_aiProfileActionCts"/>, and so which edits interrupt it.</summary>
+    private enum AiProfileActionKind
+    {
+        None,
+        Test,
+        RefreshModels,
+    }
     private CancellationTokenSource? _magpieDiscoveryCts;
     private CancellationTokenSource? _aiRefinementPreviewCts;
     private ServiceQueryResult? _aiRefinementPreviewResult;
@@ -1850,10 +1859,12 @@ public sealed partial class SettingsPage : Page
             draft.Configuration[fieldId] = toggle.IsOn ? "true" : "false";
         }
 
-        // A running action is cancelled only when the edit changes what its request describes. Cancelling on
-        // every field was wrong for the model combo: focusing "Refresh models" makes that combo lose focus,
-        // which reports a model change and cancelled the refresh it had just started.
-        if (AiProfileFieldAffectsRunningAction(fieldId))
+        // A running action is cancelled when the edit changes what its request describes. Which edits those are
+        // depends on the action: a refresh reads the catalog for an endpoint, so editing the model mid-refresh is
+        // a value its answer must preserve rather than a reason to drop it (and focusing "Refresh models" makes
+        // the model combo lose focus, which reports a change and would cancel the refresh it had just started).
+        // A test sends the model, so editing it must still cancel the test.
+        if (AiProfileFieldAffectsRunningAction(fieldId, _aiProfileActionKind))
         {
             CancelAiProfileAction();
         }
@@ -2038,12 +2049,13 @@ public sealed partial class SettingsPage : Page
         => CancelAiProfileAction();
 
     /// <summary>
-    /// Fields that change what a running AI-profile request talks to. Only these cancel it: the catalog and
-    /// the test both depend on the endpoint and the key, while a model edit is a value the request's result
-    /// must preserve rather than a reason to drop it.
+    /// Fields whose edit changes what a running AI-profile request describes. The endpoint and the key always
+    /// do: both the catalog and the test talk to them. The model does for a test, which sends it, but not for a
+    /// catalog refresh, which reads what the endpoint offers and must carry a model typed meanwhile forward.
     /// </summary>
-    private static bool AiProfileFieldAffectsRunningAction(string fieldId)
-        => fieldId is "endpoint" or "apiKey";
+    private static bool AiProfileFieldAffectsRunningAction(string fieldId, AiProfileActionKind actionKind)
+        => fieldId is "endpoint" or "apiKey"
+            || (fieldId is "model" && actionKind == AiProfileActionKind.Test);
 
     private void CancelAiProfileAction()
     {
@@ -2383,13 +2395,14 @@ public sealed partial class SettingsPage : Page
             TranslationManagerService.Instance.Manager.SharedHttpClient);
     }
 
-    private CancellationTokenSource BeginAiProfileAction(AiProfileDraft draft, string status)
+    private CancellationTokenSource BeginAiProfileAction(AiProfileDraft draft, string status, AiProfileActionKind kind)
     {
         CancelAiProfileAction();
         _aiProfileActionCts?.Dispose();
         var source = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         source.CancelAfter(TimeSpan.FromSeconds(20));
         _aiProfileActionCts = source;
+        _aiProfileActionKind = kind;
         AiProfileActionStatusText.Text = status;
         AiProfileActionProgressRing.Visibility = Visibility.Visible;
         AiProfileActionProgressRing.IsActive = true;
@@ -2404,6 +2417,7 @@ public sealed partial class SettingsPage : Page
         var isCurrent = ReferenceEquals(_aiProfileActionCts, source);
         var isSelected = _selectedAiProfileDraft?.DraftKey == draft.DraftKey;
         if (isCurrent) _aiProfileActionCts = null;
+        if (isCurrent) _aiProfileActionKind = AiProfileActionKind.None;
         source.Dispose();
         if (!isCurrent || !isSelected) return;
 
@@ -2426,7 +2440,7 @@ public sealed partial class SettingsPage : Page
         }
 
         UpdateAiProfileListLabelsAndDirtyState();
-        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileTesting", "Testing…"));
+        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileTesting", "Testing…"), AiProfileActionKind.Test);
         try
         {
             var service = CreateRuntimeServiceForAiProfileDraft(draft);
@@ -2458,7 +2472,7 @@ public sealed partial class SettingsPage : Page
         var draft = _selectedAiProfileDraft;
         if (draft is null || !draft.Provider.SupportsModelListing) return;
         UpdateAiProfileListLabelsAndDirtyState();
-        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileLoadingModels", "Loading models…"));
+        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileLoadingModels", "Loading models…"), AiProfileActionKind.RefreshModels);
         // What this request describes. The answer may only be applied while it still describes the editor:
         // switching profile, gateway or account while it runs makes it an answer to another question.
         var catalogSource = AiProfileCatalogSource(draft);

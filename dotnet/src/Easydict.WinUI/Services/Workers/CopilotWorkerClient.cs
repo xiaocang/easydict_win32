@@ -191,8 +191,13 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static string BuildPrompt(TranslationRequest request)
+    internal static string BuildPrompt(TranslationRequest request)
     {
+        if (request.AutomaticDirection is { } direction)
+        {
+            return $"{direction.BuildInstruction()}\n{request.Text}";
+        }
+
         var target = request.ToLanguage.ToIso639();
         var source = request.FromLanguage == Language.Auto
             ? "the detected source language"

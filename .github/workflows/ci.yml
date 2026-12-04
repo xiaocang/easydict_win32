@@ -220,6 +220,21 @@ jobs:
         shell: pwsh
         working-directory: dotnet/TestResults/tract-evidence
         run: ../../scripts/ci/Verify-TractEvidenceSources.ps1
+      - name: Generate the call-site negative control
+        shell: pwsh
+        working-directory: dotnet
+        run: ./scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory TestResults/tract-evidence -OutputDirectory TestResults/tract-evidence-src-control
+      - name: Control - evidence without a call site must be rejected
+        id: src-control
+        shell: pwsh
+        working-directory: dotnet/TestResults/tract-evidence-src-control
+        continue-on-error: true
+        run: ../../scripts/ci/Verify-TractEvidenceSources.ps1
+      - name: Fail unless the call-site verification rejected the control
+        if: steps.src-control.outcome != 'failure'
+        run: |
+          echo "::error::the call-site verification accepted evidence whose call site was removed, so it would pass even if no location were recorded"
+          exit 1
       - name: Upload Tract evidence
         uses: actions/upload-artifact@v4
         with:

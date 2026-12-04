@@ -8,7 +8,7 @@ using Easydict.TranslationService.Models;
 
 namespace Easydict.WinUI.Services.Workers;
 
-internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposable
+internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposable, IAsyncDisposable
 {
     private const string WorkerSubdir = "copilot";
     private const string WorkerExeName = "Easydict.Workers.Copilot.exe";
@@ -163,14 +163,42 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
         await DisposeLoginClientAsync();
     }
 
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        var loginClient = _loginClient;
+        _loginClient = null;
+        if (loginClient is not null)
+        {
+            await loginClient.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     public void Dispose()
     {
-        if (_loginClient is not null)
-        {
-            _loginClient.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            _loginClient = null;
-        }
+        if (_disposed) return;
         _disposed = true;
+
+        var loginClient = _loginClient;
+        _loginClient = null;
+        if (loginClient is not null)
+        {
+            _ = ReleaseLoginClientAsync(loginClient);
+        }
+    }
+
+    private static async Task ReleaseLoginClientAsync(SidecarClient.SidecarClient loginClient)
+    {
+        try
+        {
+            await loginClient.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Copilot] could not dispose login worker: {ex.Message}");
+        }
     }
 
     private async Task DisposeLoginClientAsync()

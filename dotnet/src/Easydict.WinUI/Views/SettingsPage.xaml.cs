@@ -9019,7 +9019,7 @@ public sealed partial class SettingsPage : Page
         button.IsEnabled = false;
         CopilotStatusText.Text = "Starting GitHub sign-in…";
         var lifetimeToken = _lifetimeCts.Token;
-        using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+        await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
         try
         {
             var began = await copilot.BeginLoginAsync(lifetimeToken);
@@ -9111,7 +9111,7 @@ public sealed partial class SettingsPage : Page
         button.IsEnabled = false;
         try
         {
-            using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
             var result = await copilot.TranslateAsync(new TranslationRequest
             {
                 Text = "Hello",

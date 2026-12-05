@@ -198,6 +198,8 @@ jobs:
   tract-evidence:
     needs: [build-and-test, winui-tests]
     runs-on: windows-latest
+    outputs:
+      stripped-file: ${{ steps.source-control.outputs.file }}
     permissions:
       contents: read
     steps:
@@ -221,9 +223,10 @@ jobs:
         working-directory: dotnet/TestResults/tract-evidence
         run: ../../scripts/ci/Verify-TractEvidenceSources.ps1
       - name: Generate the call-site negative control
+        id: source-control
         shell: pwsh
         working-directory: dotnet
-        run: ./scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory TestResults/tract-evidence -OutputDirectory TestResults/tract-evidence-src-control
+        run: ./scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory TestResults/tract-evidence -OutputDirectory TestResults/tract-evidence-src-control -GitHubOutput -EmitVariants
       - name: Upload the call-site negative control
         uses: actions/upload-artifact@v4
         with:
@@ -255,32 +258,11 @@ jobs:
         with:
           name: tract-evidence-src-control
           path: tract-evidence-src-control
-      - name: Find the source-stripped evidence
-        id: stripped-evidence
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          files = []
-          for path in Path("tract-evidence-src-control").glob("*.jsonl"):
-              if path.name == "test-run.jsonl":
-                  continue
-              for line in path.read_text().splitlines():
-                  record = json.loads(line)
-                  if record.get("type") == "event" and record.get("kind") == "emit" and "src" not in record:
-                      files.append(path)
-          if len(files) != 1:
-              raise SystemExit(f"Expected one source-stripped event, found {len(files)} in {files}")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"path={files[0]}", file=output)
-          PY
       - name: Reject evidence without a call site
         uses: xiaocang/tract@26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
         with:
           contract: contracts/settings.tract.yaml
-          evidence: ${{ steps.stripped-evidence.outputs.path }}
+          evidence: tract-evidence-src-control/${{ needs.tract-evidence.outputs.stripped-file }}
           dialect-dir: dialects
           src-hygiene: strict
           expect-exit-code: '3'
@@ -327,24 +309,6 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/saved-items.svg
 
-      - name: Create source hygiene controls
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          source = Path("tract-evidence/settings.jsonl")
-          records = [json.loads(line) for line in source.read_text().splitlines()]
-          event = next(record for record in records if record.get("type") == "event" and record.get("kind") == "emit")
-          event["src"]["file"] = "dotnet/../outside.cs"
-          Path("source-traversal.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
-          event["src"]["file"] = "dotnet/control.cs"
-          function = event["src"].pop("func")
-          Path("source-no-function.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
-          event["src"]["func"] = function
-          event["src"].pop("file")
-          Path("source-free.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
-          PY
       - name: Checkout Tract for source hygiene controls
         uses: actions/checkout@v4
         with:
@@ -353,11 +317,15 @@ jobs:
           path: tract-checker
       - name: Reject invalid source hygiene controls
         env:
-          STRIPPED_EVIDENCE: ${{ steps.stripped-evidence.outputs.path }}
+          STRIPPED_FILE: ${{ needs.tract-evidence.outputs.stripped-file }}
         run: |
           (cd tract-checker && go build -o "$RUNNER_TEMP/tract" ./cmd/tract)
+          for variant in free traversal no-function; do
+            "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml \
+              "tract-evidence-src-control/source-$variant.jsonl" --dialect-dir dialects
+          done
           set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml "$STRIPPED_EVIDENCE" \
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml "tract-evidence-src-control/$STRIPPED_FILE" \
             --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-stripped.log" 2>&1
           status=$?
           set -e
@@ -365,7 +333,7 @@ jobs:
           grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-stripped.log"
           grep -E 'missing (both )?src[.]file( /| and) src[.]func' "$RUNNER_TEMP/src-stripped.log"
           set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml source-free.jsonl \
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-free.jsonl \
             --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-control.log" 2>&1
           status=$?
           set -e
@@ -374,7 +342,7 @@ jobs:
           # The pinned Tract version uses "missing src.file / src.func" when both are missing.
           grep -E 'missing src[.]file$' "$RUNNER_TEMP/src-control.log"
           set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml source-traversal.jsonl \
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-traversal.jsonl \
             --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-traversal.log" 2>&1
           status=$?
           set -e
@@ -382,7 +350,7 @@ jobs:
           grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-traversal.log"
           grep -F 'contains a . or .. segment' "$RUNNER_TEMP/src-traversal.log"
           set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml source-no-function.jsonl \
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-no-function.jsonl \
             --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-function.log" 2>&1
           status=$?
           set -e

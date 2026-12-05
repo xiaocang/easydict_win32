@@ -430,7 +430,7 @@ sealed record ProxySettings(
         }
 
         var proxyUri = Uri;
-        var proxyEndpoint = $"{(proxyUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ? "HTTPS" : "PROXY")} {proxyUri.Host}:{proxyUri.Port}";
+        var proxyEndpoint = ProxyEndpointFormat.BuildProxyEndpoint(proxyUri);
 
         return new NetworkConfig
         {

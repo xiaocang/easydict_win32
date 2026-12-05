@@ -45,6 +45,22 @@ public sealed class CopilotWorkerClientTests
     }
 
     [Fact]
+    public void BuildPrompt_KeepsTargetLanguageThatPreviouslyFellBackToEnglish()
+    {
+        var request = new TranslationRequest
+        {
+            Text = "tere",
+            FromLanguage = Language.Estonian,
+            ToLanguage = Language.Slovak
+        };
+
+        var prompt = CopilotWorkerClient.BuildPrompt(request);
+
+        prompt.Should().Contain("from et to sk");
+        prompt.Should().NotContain("to en");
+    }
+
+    [Fact]
     public async Task WaitForAuthentication_StopsPollingWhenSettingsPageLifetimeIsCancelled()
     {
         using var lifetime = new CancellationTokenSource();

@@ -16,18 +16,26 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
 
     private readonly WorkerSpawner _spawner = new();
     private readonly Func<string?> _modelProvider;
+    private readonly SettingsSnapshot _settingsSnapshot;
     private bool _disposed;
     private SidecarClient.SidecarClient? _loginClient;
 
     public CopilotWorkerClient(SettingsService settings)
     {
         _modelProvider = () => settings.CopilotModel;
+        _settingsSnapshot = WorkerSpawner.BuildSnapshot(settings);
     }
 
     /// <summary>Creates the profile-scoped client that pins one model from the profile configuration.</summary>
     public CopilotWorkerClient(string? model)
+        : this(model, new SettingsSnapshot())
+    {
+    }
+
+    public CopilotWorkerClient(string? model, SettingsSnapshot settingsSnapshot)
     {
         _modelProvider = () => model;
+        _settingsSnapshot = settingsSnapshot;
     }
 
     public string ServiceId => "copilot";
@@ -224,12 +232,11 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
 
     private async Task<SidecarClient.SidecarClient> SpawnAsync(CancellationToken cancellationToken)
     {
-        var snapshot = new SettingsSnapshot();
         return await _spawner.StartAndConfigureAsync(
             "copilot",
             WorkerSubdir,
             WorkerExeName,
-            snapshot,
+            _settingsSnapshot,
             cancellationToken).ConfigureAwait(false);
     }
 

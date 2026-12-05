@@ -11,6 +11,7 @@ CancellationTokenSource? translationCts = null;
 string? activeTranslationRequestId = null;
 CopilotSession? loginSession = null;
 string? loginFlowId = null;
+ProxySettings proxy = ProxySettings.None;
 
 await WriteEventAsync(WorkerEvents.Ready, new ReadyEventData
 {
@@ -39,6 +40,19 @@ while (await reader.ReadLineAsync() is { } line)
 
         if (request.Method == WorkerMethods.Configure)
         {
+            // The host ships the user's proxy here; the Copilot runtime resolves its own network
+            // stack, so this is the only way to make sign-in, model listing and translation honour
+            // the proxy configured in Easydict instead of requiring a system-wide one.
+            if (request.Params is JsonElement configureJson &&
+                configureJson.ValueKind == JsonValueKind.Object &&
+                configureJson.TryGetProperty("settings", out var settingsJson) &&
+                settingsJson.ValueKind == JsonValueKind.Object)
+            {
+                proxy = ProxySettings.FromSnapshot(
+                    settingsJson.Deserialize<SettingsSnapshot>(
+                        new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+                        ?? new SettingsSnapshot());
+            }
             result = new { ok = true };
         }
         else if (request.Method == "copilot.login")
@@ -300,7 +314,8 @@ CopilotClient CreateClient()
     return new CopilotClient(new CopilotClientOptions
     {
         Mode = CopilotClientMode.Empty,
-        Runtime = RuntimeConnection.ForInProcess(baseDirectory)
+        Runtime = RuntimeConnection.ForInProcess(baseDirectory),
+        Network = proxy.CreateNetworkConfig()
     });
 }
 
@@ -380,4 +395,107 @@ async Task WriteResponseAsync(string? id, object? result, string? error)
     };
     await Console.Out.WriteLineAsync(JsonLineSerializer.SerializeLine(response));
     await Console.Out.FlushAsync();
+}
+
+sealed record ProxySettings(
+    bool Enabled,
+    Uri? Uri,
+    bool BypassLocal,
+    IReadOnlyList<string> BypassPatterns)
+{
+    public static ProxySettings None { get; } =
+        new(false, null, false, Array.Empty<string>());
+
+    public static ProxySettings FromSnapshot(SettingsSnapshot snapshot)
+    {
+        Uri? proxyUri = null;
+        if (snapshot.ProxyEnabled == true
+            && Uri.TryCreate(snapshot.ProxyUri, UriKind.Absolute, out var parsed))
+        {
+            proxyUri = parsed;
+        }
+
+        return new ProxySettings(
+            proxyUri is not null,
+            proxyUri,
+            snapshot.ProxyBypassLocal ?? false,
+            snapshot.ProxyBypassList ?? Array.Empty<string>());
+    }
+
+    public NetworkConfig CreateNetworkConfig()
+    {
+        if (!Enabled || Uri is null)
+        {
+            return new NetworkConfig();
+        }
+
+        var proxyUri = Uri;
+        var proxyEndpoint = $"{(proxyUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ? "HTTPS" : "PROXY")} {proxyUri.Host}:{proxyUri.Port}";
+
+        return new NetworkConfig
+        {
+            Scope = NetworkScope.Runtime,
+            ResolveProxy = (request, cancellationToken) =>
+            {
+                if (ShouldBypass(request.Url))
+                {
+                    return Task.FromResult<string?>("DIRECT");
+                }
+
+                return Task.FromResult<string?>(proxyEndpoint);
+            },
+            AuthenticateBasic = (request, cancellationToken) =>
+            {
+                var userInfo = proxyUri.UserInfo;
+                if (string.IsNullOrEmpty(userInfo) || !userInfo.Contains(':'))
+                {
+                    return Task.FromResult<NetworkAuthenticateBasicResult?>(new());
+                }
+
+                var parts = userInfo.Split(':', 2);
+                return Task.FromResult<NetworkAuthenticateBasicResult?>(new NetworkAuthenticateBasicResult
+                {
+                    Username = Uri.UnescapeDataString(parts[0]),
+                    Password = Uri.UnescapeDataString(parts[1])
+                });
+            }
+        };
+    }
+
+    private bool ShouldBypass(string targetUrl)
+    {
+        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var target))
+        {
+            return false;
+        }
+
+        if (BypassLocal && IsLocalHost(target.Host))
+        {
+            return true;
+        }
+
+        var matchTarget = $"{target.Scheme}://{target.Host}{(target.IsDefaultPort ? string.Empty : ":" + target.Port)}";
+        return BypassPatterns.Any(pattern =>
+            System.Text.RegularExpressions.Regex.IsMatch(
+                matchTarget,
+                pattern,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+    }
+
+    private static bool IsLocalHost(string host)
+    {
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!host.Contains('.') && System.Net.IPAddress.TryParse(host, out _))
+        {
+            return true;
+        }
+
+        return System.Net.IPAddress.TryParse(host, out var address)
+            && System.Net.IPAddress.IsLoopback(address);
+    }
 }

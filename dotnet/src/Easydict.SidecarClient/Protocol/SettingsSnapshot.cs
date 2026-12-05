@@ -164,6 +164,14 @@ public sealed class SettingsSnapshot
     [JsonPropertyName("proxyBypassChina")]
     public bool? ProxyBypassChina { get; init; }
 
+    /// <summary>
+    /// Anchored regular expressions matching <c>scheme://host[:port]</c> that must go direct even
+    /// when the proxy is enabled. The host builds them from the same rules its own HTTP stack uses,
+    /// so a worker that talks to the network directly (the Copilot sidecar) bypasses the same hosts.
+    /// </summary>
+    [JsonPropertyName("proxyBypassList")]
+    public IReadOnlyList<string>? ProxyBypassList { get; init; }
+
     // ── Long-doc specifics ──────────────────────────────────────────────────
 
     [JsonPropertyName("longDocMaxConcurrency")]

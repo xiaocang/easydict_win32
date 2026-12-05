@@ -39,6 +39,18 @@ public static class ProxyBypassRules
 
     public static WebProxy Create(Uri proxyUri, bool bypassLocal, bool bypassChinaMainland)
     {
+        return CreateCore(proxyUri, bypassLocal, bypassChinaMainland);
+    }
+
+    /// <summary>
+    /// The bypass patterns in the form a worker that resolves its own proxies needs: anchored
+    /// regular expressions matched against <c>scheme://host[:port]</c>.
+    /// </summary>
+    public static IReadOnlyList<string> BuildBypassList(bool bypassChinaMainland)
+        => bypassChinaMainland ? ChinaMainlandBypassList : [];
+
+    private static WebProxy CreateCore(Uri proxyUri, bool bypassLocal, bool bypassChinaMainland)
+    {
         var proxy = new WebProxy(proxyUri)
         {
             BypassProxyOnLocal = bypassLocal

@@ -1,9 +1,11 @@
 using System.Globalization;
+using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Services;
 using Easydict.TranslationService.Services.AgentCli;
 using Easydict.TranslationService.Services.ModelCatalog;
 using Easydict.WinUI.Models;
+using Easydict.WinUI.Services.Workers;
 
 namespace Easydict.WinUI.Services;
 
@@ -24,13 +26,18 @@ internal static class AiProfileTranslationServiceFactory
             throw new InvalidOperationException($"Unknown AI provider type '{profile.ProviderType}'.");
         }
 
-        return Create(profile, fieldId => settings.GetAiServiceProfileSecret(profile.ProfileId, fieldId), httpClient);
+        return Create(
+            profile,
+            fieldId => settings.GetAiServiceProfileSecret(profile.ProfileId, fieldId),
+            httpClient,
+            WorkerSpawner.BuildSnapshot(settings));
     }
 
     internal static ITranslationService Create(
         AiServiceProfile profile,
         Func<string, string?> getSecret,
-        HttpClient httpClient)
+        HttpClient httpClient,
+        SettingsSnapshot? settingsSnapshot = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(getSecret);
@@ -41,7 +48,7 @@ internal static class AiProfileTranslationServiceFactory
             throw new InvalidOperationException($"Unknown AI profile provider '{profile.ProviderType}'.");
         }
 
-        var inner = CreateConfiguredProvider(provider, profile, getSecret, httpClient);
+        var inner = CreateConfiguredProvider(provider, profile, getSecret, httpClient, settingsSnapshot);
         // A provider can list models without offering grammar correction (Copilot's worker returns the
         // account's model ids but implements no correction RPC). Handle that shape before the grammar
         // path, which would otherwise require an IGrammarCorrectionService the provider does not have.
@@ -109,7 +116,8 @@ internal static class AiProfileTranslationServiceFactory
         AiProviderDefinition provider,
         AiServiceProfile profile,
         Func<string, string?> getSecret,
-        HttpClient httpClient)
+        HttpClient httpClient,
+        SettingsSnapshot? settingsSnapshot)
     {
         string Value(string id)
         {
@@ -215,7 +223,9 @@ internal static class AiProfileTranslationServiceFactory
             }
             case "copilot":
             {
-                return new Workers.CopilotWorkerClient(Value("model"));
+                return new Workers.CopilotWorkerClient(
+                    Value("model"),
+                    settingsSnapshot ?? new SettingsSnapshot());
             }
             case "claude-code":
             {

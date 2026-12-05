@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Easydict.SidecarClient;
 using Easydict.SidecarClient.Protocol;
+using Easydict.TranslationService.Services;
 using Easydict.OpenVINO.Services;
 using Easydict.WinUI.Models;
 
@@ -303,6 +304,7 @@ internal sealed class WorkerSpawner
             ProxyUri = settings.ProxyUri,
             ProxyBypassLocal = settings.ProxyBypassLocal,
             ProxyBypassChina = settings.ProxyBypassChina,
+            ProxyBypassList = ProxyBypassRules.BuildBypassList(settings.ProxyBypassChina),
 
             // Long-doc specifics
             LongDocMaxConcurrency = settings.LongDocMaxConcurrency,

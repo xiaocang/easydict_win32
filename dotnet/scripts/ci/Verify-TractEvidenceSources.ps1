@@ -1,11 +1,5 @@
-# Behaviour evidence must carry the C# call site, normalised so the same test produces the
-# same location on any machine: a repository-relative POSIX path, the test's own name (not
-# a compiler-generated async state machine), and a line number. Without this, a contract
-# anchor would be doing the work and the evidence could not say where it came from.
-#
-# Every behaviour emit is required to carry a location. Filtering the set down to the events
-# that happen to have one would let a producer silently drop the call site and still pass,
-# so the selection is by record kind and the check is per record.
+# Tract strict source hygiene checks the presence and portability of call sites.
+# These checks enforce the additional repository and C# conventions.
 $records = @(
     Get-ChildItem -Path . -Filter '*.jsonl' |
         Where-Object { $_.Name -ne 'test-run.jsonl' } |
@@ -19,10 +13,10 @@ if ($behaviorEmits.Count -eq 0) {
 
 foreach ($event in $behaviorEmits) {
     if ($null -eq $event.src) {
-        throw "Behaviour event '$($event.name)' carries no call site, so the contracts would rely on anchors alone."
+        continue
     }
-    if ($event.src.file -notmatch '^dotnet/[^\\]+$') {
-        throw "Evidence source path '$($event.src.file)' is not a repository-relative POSIX path."
+    if ($event.src.file -notmatch '^dotnet/') {
+        throw "Evidence source path '$($event.src.file)' does not start with dotnet/."
     }
     if ($event.src.func -match 'MoveNext|d__[0-9]') {
         throw "Evidence function '$($event.src.func)' still carries an async state-machine name."

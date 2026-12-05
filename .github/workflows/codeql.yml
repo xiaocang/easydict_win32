@@ -1,0 +1,64 @@
+name: CodeQL
+
+# The master ruleset (12008695) requires CodeQL code scanning results, so every
+# pull request that targets master and every push to master must produce an
+# analysis for that commit. There is deliberately no `paths`/`paths-ignore`
+# filter: a PR without an analysis for its head would stay blocked.
+#
+# C# is analyzed in `none` build mode (CodeQL's documented default for C#): the
+# database is built straight from source without compiling, which keeps the
+# Windows runner cost low. The only thing that costs us is C# emitted at build
+# time (XAML glue, MSBuild-generated files); none of the logic we care about is
+# generated, so that is an acceptable trade.
+#
+# Action versions are pinned to commit SHAs so the analysis cannot change under
+# us between runs.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [csharp]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:${{ matrix.language }}"
+          upload: always

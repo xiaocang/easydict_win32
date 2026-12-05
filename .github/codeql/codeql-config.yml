@@ -1,0 +1,8 @@
+name: "Easydict CodeQL config"
+
+# Vendored sources that are compiled into the app but are not maintained here.
+# Alerting on them would block master with findings nobody in this repo can fix.
+paths-ignore:
+  - lib/PdfPig
+  - dotnet/lib/MDict.CSharp
+  - ref/PDFMathTranslate

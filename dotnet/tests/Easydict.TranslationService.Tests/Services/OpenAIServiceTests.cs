@@ -60,7 +60,7 @@ public class OpenAIServiceTests
     public void AvailableModels_ContainsExpectedModels()
     {
         OpenAIService.AvailableModels.Should().Contain(OpenAIService.DefaultModel);
-        OpenAIService.AvailableModels.Should().Contain("gpt-5.4-mini");
+        OpenAIService.AvailableModels.Should().Contain("gpt-6-luna");
         OpenAIService.AvailableModels.Should().Contain("gpt-5.1");
         OpenAIService.AvailableModels.Should().Contain("gpt-5-mini");
         OpenAIService.AvailableModels.Should().Contain("gpt-5-nano");
@@ -138,7 +138,7 @@ public class OpenAIServiceTests
     [Fact]
     public async Task TranslateStreamAsync_UsesNoneReasoning_WithModernGpt5ResponsesModel()
     {
-        _service.Configure("sk-test", model: "gpt-5.4-mini", temperature: 0.3);
+        _service.Configure("sk-test", model: "gpt-5.1", temperature: 0.3);
         EnqueueResponsesStream("Hi");
 
         await ConsumeAsync(_service.TranslateStreamAsync(new TranslationRequest
@@ -149,6 +149,25 @@ public class OpenAIServiceTests
 
         var body = _mockHandler.LastRequestBody!;
         body.Should().Contain("\"temperature\":0.3");
+        body.Should().Contain("\"reasoning\":");
+        body.Should().Contain("\"effort\":\"none\"");
+    }
+
+    [Fact]
+    public async Task TranslateStreamAsync_UsesNoneReasoning_WithGpt6ResponsesModel()
+    {
+        // The app's default model is gpt-6-luna. A newer generation must still send the cheapest
+        // reasoning effort, otherwise every translation silently pays for default thinking.
+        _service.Configure("sk-test", model: OpenAIService.DefaultModel, temperature: 0.3);
+        EnqueueResponsesStream("Hi");
+
+        await ConsumeAsync(_service.TranslateStreamAsync(new TranslationRequest
+        {
+            Text = "Hello",
+            ToLanguage = Language.SimplifiedChinese
+        }));
+
+        var body = _mockHandler.LastRequestBody!;
         body.Should().Contain("\"reasoning\":");
         body.Should().Contain("\"effort\":\"none\"");
     }
@@ -193,7 +212,7 @@ public class OpenAIServiceTests
         _service.Configure(
             "sk-test",
             endpoint: OpenAIService.LegacyChatCompletionsEndpoint,
-            model: "gpt-5.4-mini",
+            model: "gpt-5.1",
             temperature: 0.3);
         _mockHandler.EnqueueStreamingResponse(new[] { """{"choices":[{"delta":{"content":"Hi"}}]}""" });
 

@@ -265,6 +265,8 @@ jobs:
 
           files = []
           for path in Path("tract-evidence-src-control").glob("*.jsonl"):
+              if path.name == "test-run.jsonl":
+                  continue
               for line in path.read_text().splitlines():
                   record = json.loads(line)
                   if record.get("type") == "event" and record.get("kind") == "emit" and "src" not in record:

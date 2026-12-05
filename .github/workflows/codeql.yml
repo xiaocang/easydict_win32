@@ -26,9 +26,13 @@ on:
 permissions:
   contents: read
 
+# Deliberately no `cancel-in-progress`: a cancelled run never uploads an
+# analysis, and the ruleset only accepts an analysis for the PR's head commit.
+# With cancellation on, two quick pushes could leave the head permanently
+# unanalyzed and therefore blocked.
 concurrency:
   group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   analyze:
@@ -61,4 +65,6 @@ jobs:
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{ matrix.language }}"
-          upload: always
+          # Fork PRs only get a read-only token, so uploading there fails the
+          # job. Analyze but skip the upload; same-repo PRs and pushes upload.
+          upload: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'never' || 'always' }}

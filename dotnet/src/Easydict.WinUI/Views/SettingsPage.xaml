@@ -930,16 +930,8 @@
                                         Header="Model"
                                         Width="280"
                                         IsEditable="True">
-                                    <ComboBoxItem Content="gpt-5-mini"
-                                            Tag="gpt-5-mini"/>
-                                    <ComboBoxItem Content="gpt-5-nano"
-                                            Tag="gpt-5-nano"/>
-                                    <ComboBoxItem Content="gpt-5"
-                                            Tag="gpt-5"/>
                                     <ComboBoxItem Content="gpt-4.1-mini"
                                             Tag="gpt-4.1-mini"/>
-                                    <ComboBoxItem Content="gpt-4.1-nano"
-                                            Tag="gpt-4.1-nano"/>
                                     <ComboBoxItem Content="gpt-4o-mini"
                                             Tag="gpt-4o-mini"/>
                                     <ComboBoxItem Content="gpt-4o"

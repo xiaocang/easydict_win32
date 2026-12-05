@@ -9676,7 +9676,15 @@ public sealed partial class SettingsPage : Page
         button.IsEnabled = false;
         try
         {
-            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            // Test the model currently in the control, not the saved value: clicking Test right after
+            // changing the dropdown (before Save) must exercise the new selection. The proxy snapshot is
+            // still built from live settings so a configured proxy keeps applying.
+            var testModel = GetEditableComboValue(
+                CopilotModelCombo,
+                _settings.CopilotModel ?? "gpt-6-luna");
+            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(
+                testModel,
+                WorkerSpawner.BuildCopilotSnapshot(_settings));
             var result = await copilot.TranslateAsync(new TranslationRequest
             {
                 Text = "Hello",

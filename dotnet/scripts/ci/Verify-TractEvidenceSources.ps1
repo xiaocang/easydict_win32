@@ -12,6 +12,9 @@ if ($behaviorEmits.Count -eq 0) {
 }
 
 foreach ($event in $behaviorEmits) {
+    if ($null -eq $event.src) {
+        continue
+    }
     if ($event.src.file -notmatch '^dotnet/') {
         throw "Evidence source path '$($event.src.file)' does not start with dotnet/."
     }

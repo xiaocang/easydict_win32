@@ -350,8 +350,18 @@ jobs:
           ref: 26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
           path: tract-checker
       - name: Reject invalid source hygiene controls
+        env:
+          STRIPPED_EVIDENCE: ${{ steps.stripped-evidence.outputs.path }}
         run: |
           (cd tract-checker && go build -o "$RUNNER_TEMP/tract" ./cmd/tract)
+          set +e
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml "$STRIPPED_EVIDENCE" \
+            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-stripped.log" 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 3
+          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-stripped.log"
+          grep -F 'missing src.file / src.func' "$RUNNER_TEMP/src-stripped.log"
           set +e
           "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml source-free.jsonl \
             --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-control.log" 2>&1

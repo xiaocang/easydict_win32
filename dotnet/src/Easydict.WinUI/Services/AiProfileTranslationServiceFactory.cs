@@ -42,6 +42,24 @@ internal static class AiProfileTranslationServiceFactory
         }
 
         var inner = CreateConfiguredProvider(provider, profile, getSecret, httpClient);
+        // A provider can list models without offering grammar correction (Copilot's worker returns the
+        // account's model ids but implements no correction RPC). Handle that shape before the grammar
+        // path, which would otherwise require an IGrammarCorrectionService the provider does not have.
+        if (provider.SupportsModelListing
+            && !provider.SupportsCorrection
+            && inner is IStreamTranslationService streamingInner
+            && inner is IModelCatalogProvider streamingCatalog)
+        {
+            return new ProfiledStreamingModelCatalogTranslationService(
+                streamingInner,
+                streamingCatalog,
+                profile.ServiceId,
+                profile.Name,
+                profile.ProfileId,
+                profile.ConfigurationRevision,
+                profile.IsEnabled);
+        }
+
         if (provider.SupportsModelListing && inner is IModelCatalogProvider catalog)
         {
             return new ProfiledModelCatalogTranslationService(

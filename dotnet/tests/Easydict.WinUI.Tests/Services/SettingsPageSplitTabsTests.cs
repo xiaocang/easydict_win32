@@ -171,6 +171,24 @@ public class SettingsPageSplitTabsTests
         codeBehind.Should().Contain("InitializeAiProfilesEditor()");
     }
 
+    /// <summary>
+    /// Issue #48: the Copilot account has no API key, so the profile editor (the UI users actually configure
+    /// services in) must offer a GitHub sign-in action and load the account's real model list afterwards. The
+    /// sign-in must be cancellable through the page lifetime and the provider must advertise model listing.
+    /// </summary>
+    [Fact]
+    public void SettingsPage_CopilotProfileEditorSignsInAndListsModels()
+    {
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        codeBehind.Should().Contain("InsertCopilotSignInSection(");
+        codeBehind.Should().Contain("OnCopilotProfileSignInClick");
+        codeBehind.Should().Contain("AiProfileCopilotSignInButton");
+        codeBehind.Should().Contain("copilot.LoginAsync(source.Token)");
+        codeBehind.Should().Contain("copilot.BeginLoginAsync(source.Token)");
+        codeBehind.Should().Contain("FillCopilotModelCombo(");
+    }
+
     [Fact]
     public void SettingsPage_UsesTopSquareTabsInsteadOfFloatingNavRail()
     {

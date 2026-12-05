@@ -261,6 +261,7 @@ public sealed partial class SettingsPage : Page
     private AiProfileDraft? _pendingAiProfileDraft;
     private bool _aiProfileEditorInitialized;
     private CancellationTokenSource? _aiProfileActionCts;
+    private CancellationTokenSource? _copilotOperationCts;
     private CancellationTokenSource? _magpieDiscoveryCts;
     private CancellationTokenSource? _aiRefinementPreviewCts;
     private ServiceQueryResult? _aiRefinementPreviewResult;
@@ -268,6 +269,10 @@ public sealed partial class SettingsPage : Page
 
     /// <summary>Inline "remote gateway needs a key" message created with the scope selector, if any.</summary>
     private TextBlock? _magpieRemoteKeyErrorText;
+
+    /// <summary>Copilot profile editor controls created for the currently selected provider.</summary>
+    private Button? _copilotProfileSignInButton;
+    private TextBlock? _copilotProfileStatusText;
     private bool _isBuildingAiProfileEditor;
     private ContentControl? _aiProfileEditorHost;
     private StackPanel? _aiProfileCustomPromptRow;
@@ -867,6 +872,7 @@ public sealed partial class SettingsPage : Page
             "zhipu" => "Zhipu",
             "kimi" => "Kimi",
             "github" => ServiceIconAssetResolver.GitHubOnLightIconName,
+            "copilot" => ServiceIconAssetResolver.GitHubOnLightIconName,
             "custom-openai" => "CustomOpenAI",
             "magpie" => "Magpie",
             "openrouter" => "OpenRouter",
@@ -1223,6 +1229,9 @@ public sealed partial class SettingsPage : Page
     private void RenderAiProfileEditor(AiProfileDraft? draft)
     {
         _isBuildingAiProfileEditor = true;
+        CancelCopilotOperation();
+        _copilotProfileSignInButton = null;
+        _copilotProfileStatusText = null;
         try
         {
             SetAiProfileEditorCard(draft);
@@ -1280,6 +1289,13 @@ public sealed partial class SettingsPage : Page
             if (string.Equals(draft.ProviderType, "magpie", StringComparison.Ordinal))
             {
                 InsertMagpieScopeSelector(draft);
+            }
+
+            // Copilot has no API key: the account is authorized through GitHub device code. The editor needs
+            // a visible sign-in button and, once signed in, the account's real model list (issue #48).
+            if (string.Equals(draft.ProviderType, "copilot", StringComparison.Ordinal))
+            {
+                InsertCopilotSignInSection(draft);
             }
         }
         finally
@@ -1696,6 +1712,249 @@ public sealed partial class SettingsPage : Page
             : draft.SecretEdits.GetValueOrDefault("apiKey")
                 ?? (draft.ProfileId is null ? null : _settings.GetAiServiceProfileSecret(draft.ProfileId, "apiKey"));
 
+    /// <summary>
+    /// Adds the GitHub sign-in row to a Copilot profile. Copilot has no API key, so the account is
+    /// authorized with a device code; after that the worker's model list fills the model dropdown (issue #48).
+    /// </summary>
+    private void InsertCopilotSignInSection(AiProfileDraft draft)
+    {
+        if (AiProfileFieldsPanel is null) return;
+
+        var row = new StackPanel { Spacing = 8 };
+
+        var status = new TextBlock
+        {
+            Text = AiProfileText("CopilotStatusChecking", "Checking GitHub sign-in…"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        };
+        AutomationProperties.SetAutomationId(status, "AiProfileCopilotStatus");
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var signIn = new Button
+        {
+            Content = AiProfileText("CopilotSignIn", "Sign in with GitHub"),
+            Tag = draft,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        AutomationProperties.SetAutomationId(signIn, "AiProfileCopilotSignInButton");
+        signIn.Click += OnCopilotProfileSignInClick;
+
+        // The generic "Refresh models" action already lights up for Copilot now that the provider
+        // advertises model listing; a second button here would duplicate it.
+        buttons.Children.Add(signIn);
+        row.Children.Add(status);
+        row.Children.Add(buttons);
+
+        _copilotProfileSignInButton = signIn;
+        _copilotProfileStatusText = status;
+        AiProfileFieldsPanel.Children.Insert(0, row);
+
+        // Probe the existing keychain credential so an already-signed-in machine shows the real
+        // model list without forcing another device-code round trip.
+        _ = ProbeCopilotSignInAsync(draft);
+    }
+
+    private async Task ProbeCopilotSignInAsync(AiProfileDraft draft)
+    {
+        var source = BeginCopilotOperation();
+        try
+        {
+            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            var status = await copilot.LoginAsync(source.Token);
+            if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
+            ApplyCopilotSignInResult(draft, status.Authenticated, status.Login, status.Models);
+        }
+        catch (OperationCanceledException)
+        {
+            // The editor was rebuilt or the page unloaded; a newer probe owns the status text.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Copilot] sign-in probe failed: {ex.Message}");
+            if (ReferenceEquals(_selectedAiProfileDraft, draft))
+            {
+                SetCopilotProfileStatus(
+                    AiProfileText("CopilotNotSignedIn", "Not signed in. Sign in with GitHub to load Copilot models."),
+                    isSuccess: false);
+            }
+        }
+        finally
+        {
+            EndCopilotOperation(source);
+        }
+    }
+
+    private async void OnCopilotProfileSignInClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: AiProfileDraft draft } button) return;
+        if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
+
+        var source = BeginCopilotOperation();
+        button.IsEnabled = false;
+        SetCopilotProfileStatus(AiProfileText("CopilotStarting", "Starting GitHub sign-in…"), isSuccess: null);
+        await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+        try
+        {
+            var began = await copilot.BeginLoginAsync(source.Token);
+            if (!string.IsNullOrWhiteSpace(began.VerificationUri))
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = began.VerificationUri,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[Copilot] could not open browser: {ex.Message}");
+                }
+            }
+
+            var codeText = string.IsNullOrWhiteSpace(began.UserCode)
+                ? string.Empty
+                : $" Device code: {began.UserCode}.";
+            SetCopilotProfileStatus(
+                $"Waiting for GitHub authorization.{codeText}",
+                isSuccess: null);
+
+            var interval = began.Interval > 0 ? began.Interval : 5;
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(began.ExpiresIn > 0 ? began.ExpiresIn : 900);
+            var advanced = await Easydict.WinUI.Services.Workers.CopilotLoginPoller.WaitForAuthenticationAsync(
+                copilot.AdvanceLoginAsync,
+                TimeSpan.FromSeconds(interval),
+                deadline,
+                source.Token,
+                _ => SetCopilotProfileStatus(
+                    $"Waiting for GitHub authorization.{codeText}",
+                    isSuccess: null));
+
+            if (advanced is null)
+            {
+                await copilot.CancelLoginAsync(CancellationToken.None);
+                SetCopilotProfileStatus(AiProfileText("CopilotTimedOut", "Sign-in timed out."), isSuccess: false);
+                return;
+            }
+
+            if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
+            ApplyCopilotSignInResult(draft, advanced.Authenticated, advanced.Login, advanced.Models);
+        }
+        catch (OperationCanceledException)
+        {
+            try { await copilot.CancelLoginAsync(CancellationToken.None); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Copilot] cancel failed: {ex.Message}"); }
+        }
+        catch (Exception ex)
+        {
+            SetCopilotProfileStatus(
+                $"Sign-in failed: {ex.Message}",
+                isSuccess: false);
+        }
+        finally
+        {
+            button.IsEnabled = true;
+            EndCopilotOperation(source);
+        }
+    }
+
+    private void ApplyCopilotSignInResult(
+        AiProfileDraft draft,
+        bool authenticated,
+        string? login,
+        IReadOnlyList<Easydict.WinUI.Services.Workers.CopilotWorkerClient.CopilotModel> models)
+    {
+        if (!authenticated)
+        {
+            SetCopilotProfileStatus(
+                AiProfileText("CopilotNotSignedIn", "Not signed in. Sign in with GitHub to load Copilot models."),
+                isSuccess: false);
+            return;
+        }
+
+        if (models.Count > 0)
+        {
+            FillCopilotModelCombo(draft, models);
+            var accountSuffix = string.IsNullOrWhiteSpace(login) ? string.Empty : $" as {login}";
+            SetCopilotProfileStatus(
+                string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    AiProfileText("CopilotSignedInWithModels", "Signed in{0}. Loaded {1} models."),
+                    accountSuffix,
+                    models.Count),
+                isSuccess: true);
+        }
+        else
+        {
+            SetCopilotProfileStatus(
+                AiProfileText("CopilotSignedInNoModels", "Signed in, but no models were returned."),
+                isSuccess: false);
+        }
+    }
+
+    /// <summary>
+    /// Repopulates the model dropdown from the account's live list but keeps the profile's saved model
+    /// selected (or typed in) until the user picks another one, matching the refresh behaviour of other
+    /// providers: a saved model that is no longer offered stays visible instead of being cleared silently.
+    /// </summary>
+    private void FillCopilotModelCombo(
+        AiProfileDraft draft,
+        IReadOnlyList<Easydict.WinUI.Services.Workers.CopilotWorkerClient.CopilotModel> models)
+    {
+        if (!_aiProfileFieldControls.TryGetValue("model", out var control) || control is not ComboBox combo)
+        {
+            return;
+        }
+
+        var savedModel = draft.Configuration.GetValueOrDefault("model")
+            ?? draft.Provider.Fields.First(field => field.Id == "model").DefaultValue;
+        var current = GetEditableComboValue(combo, savedModel);
+
+        combo.Items.Clear();
+        foreach (var model in models)
+        {
+            combo.Items.Add(new ComboBoxItem { Content = model.Id, Tag = model.Id });
+        }
+
+        var pick = !string.IsNullOrWhiteSpace(current)
+            && models.Any(model => string.Equals(model.Id, current, StringComparison.Ordinal))
+                ? current
+                : models[0].Id;
+        SetEditableComboValue(combo, pick);
+    }
+
+    private CancellationTokenSource BeginCopilotOperation()
+    {
+        CancelCopilotOperation();
+        var source = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _copilotOperationCts = source;
+        return source;
+    }
+
+    private void EndCopilotOperation(CancellationTokenSource source)
+    {
+        if (ReferenceEquals(_copilotOperationCts, source))
+        {
+            _copilotOperationCts = null;
+        }
+
+        source.Dispose();
+    }
+
+    private void SetCopilotProfileStatus(string text, bool? isSuccess)
+    {
+        if (_copilotProfileStatusText is null) return;
+        _copilotProfileStatusText.Text = text;
+        _copilotProfileStatusText.Foreground = isSuccess switch
+        {
+            true => (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"],
+            false => (Brush)Application.Current.Resources["SystemFillColorCautionBrush"],
+            _ => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        };
+    }
+
     /// <summary>Walks up from a field control to the row that was added to the fields panel.</summary>
     private FrameworkElement? FindAiProfileFieldRow(UIElement control)
     {
@@ -2036,6 +2295,13 @@ public sealed partial class SettingsPage : Page
         catch (ObjectDisposedException) { }
         try { _magpieDiscoveryCts?.Cancel(); }
         catch (ObjectDisposedException) { }
+    }
+
+    private void CancelCopilotOperation()
+    {
+        try { _copilotOperationCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        _copilotOperationCts = null;
     }
 
     private async void OnDeleteAiProfileClick(object sender, RoutedEventArgs e)

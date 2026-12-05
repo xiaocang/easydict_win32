@@ -5,10 +5,11 @@ using Easydict.SidecarClient;
 using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
+using Easydict.TranslationService.Services.ModelCatalog;
 
 namespace Easydict.WinUI.Services.Workers;
 
-internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposable, IAsyncDisposable
+internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCatalogProvider, IDisposable, IAsyncDisposable
 {
     private const string WorkerSubdir = "copilot";
     private const string WorkerExeName = "Easydict.Workers.Copilot.exe";
@@ -113,6 +114,19 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IDisposab
             timeoutMs: 30_000,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return result?.Models?.Select(model => model.Id).ToArray() ?? [];
+    }
+
+    /// <summary>
+    /// The Copilot sidecar has no HTTP catalog endpoint; model ids come over the worker's JSONL
+    /// protocol through <see cref="ListModelsAsync"/>. The settings editor only uses the value for
+    /// telemetry, so a descriptive placeholder is enough to satisfy <see cref="IModelCatalogProvider"/>.
+    /// </summary>
+    public string ModelsEndpoint => "copilot://worker/list_models";
+
+    public async Task<IReadOnlyList<ModelCatalogEntry>> FetchModelsAsync(CancellationToken cancellationToken = default)
+    {
+        var ids = await ListModelsAsync(cancellationToken).ConfigureAwait(false);
+        return ids.Select(id => new ModelCatalogEntry(id, null, false, null)).ToArray();
     }
 
     public async Task<CopilotLoginResult> LoginAsync(CancellationToken cancellationToken = default)

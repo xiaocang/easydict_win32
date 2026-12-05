@@ -1985,6 +1985,7 @@ public sealed partial class SettingsPage : Page
         {
             // Signed in but the account exposes no models: keep the dropdown inert rather than letting the
             // user pick the stale default value.
+            HideCopilotProfileDeviceCode();
             SetCopilotModelSelectionEnabled(false);
             SetCopilotProfileStatus(
                 AiProfileText("CopilotSignedInNoModels", "Signed in, but no models were returned."),
@@ -2093,21 +2094,35 @@ public sealed partial class SettingsPage : Page
     {
         var code = _copilotProfileDeviceCodeText?.Text;
         if (string.IsNullOrWhiteSpace(code)) return;
-        CopyToClipboard(code);
-        SetCopilotProfileStatus(AiProfileText("CopilotCodeCopied", "Device code copied to the clipboard."), isSuccess: null);
+        if (TryCopyToClipboard(code))
+        {
+            SetCopilotProfileStatus(
+                AiProfileText("CopilotCodeCopied", "Device code copied to the clipboard."),
+                isSuccess: true);
+        }
+        else
+        {
+            SetCopilotProfileStatus(
+                AiProfileText(
+                    "CopilotCodeCopyFailed",
+                    "Couldn't copy automatically. Select the code above and copy it manually."),
+                isSuccess: false);
+        }
     }
 
-    private static void CopyToClipboard(string text)
+    private bool TryCopyToClipboard(string text)
     {
         try
         {
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
             package.SetText(text);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            return true;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[Copilot] clipboard copy failed: {ex.Message}");
+            return false;
         }
     }
 
@@ -2922,6 +2937,14 @@ public sealed partial class SettingsPage : Page
                     modelFieldCombo,
                     draft.Configuration.GetValueOrDefault("model") ?? string.Empty);
                 ReplaceEditableComboOptions(modelFieldCombo, models, selectedModel);
+            }
+
+            // The Copilot dropdown starts disabled until a real signed-in list arrives; a manual refresh is
+            // one such source, so a login that returned no models can still become selectable once refreshed.
+            if (string.Equals(draft.ProviderType, "copilot", StringComparison.Ordinal)
+                && ReferenceEquals(_selectedAiProfileDraft, draft))
+            {
+                SetCopilotModelSelectionEnabled(true);
             }
 
             var loadedMessage = string.Format(
@@ -9623,8 +9646,16 @@ public sealed partial class SettingsPage : Page
     private void OnCopyCopilotDeviceCodeClick(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(CopilotDeviceCodeText.Text)) return;
-        CopyToClipboard(CopilotDeviceCodeText.Text);
-        CopilotStatusText.Text = "Device code copied to the clipboard.";
+        if (TryCopyToClipboard(CopilotDeviceCodeText.Text))
+        {
+            CopilotStatusText.Text = "Device code copied to the clipboard.";
+            CopilotStatusText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        }
+        else
+        {
+            CopilotStatusText.Text = "Couldn't copy automatically. Select the code and copy it manually.";
+            CopilotStatusText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+        }
     }
 
     private static async Task TryCancelCopilotLoginAsync(Easydict.WinUI.Services.Workers.CopilotWorkerClient copilot)

@@ -253,10 +253,13 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
             return $"{direction.BuildInstruction()}\n{request.Text}";
         }
 
-        var target = request.ToLanguage.ToIso639();
+        // Use display names, not ISO codes: ToIso639 collapses distinct languages onto one code
+        // (ClassicalChinese and SimplifiedChinese both become "zh-CN"), so an explicit target like
+        // Classical Chinese would silently translate as Simplified. Display names keep them distinct.
+        var target = request.ToLanguage.GetDisplayName();
         var source = request.FromLanguage == Language.Auto
             ? "the detected source language"
-            : request.FromLanguage.ToIso639();
+            : request.FromLanguage.GetDisplayName();
         return $"Translate the following text from {source} to {target}. Return only the translated text, with no quotes or explanation:\n{request.Text}";
     }
 

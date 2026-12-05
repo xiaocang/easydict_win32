@@ -40,7 +40,7 @@ public sealed class CopilotWorkerClientTests
 
         var prompt = CopilotWorkerClient.BuildPrompt(request);
 
-        prompt.Should().Contain("from en to ja");
+        prompt.Should().Contain("from English to Japanese");
         prompt.Should().Contain("Return only the translated text");
         prompt.Should().EndWith("hello world");
     }
@@ -57,8 +57,24 @@ public sealed class CopilotWorkerClientTests
 
         var prompt = CopilotWorkerClient.BuildPrompt(request);
 
-        prompt.Should().Contain("from et to sk");
+        prompt.Should().Contain("from Estonian to Slovak");
         prompt.Should().NotContain("to en");
+    }
+
+    [Fact]
+    public void BuildPrompt_KeepsClassicalChineseDistinctFromSimplified()
+    {
+        var request = new TranslationRequest
+        {
+            Text = "学而时习之",
+            FromLanguage = Language.ClassicalChinese,
+            ToLanguage = Language.English
+        };
+
+        var prompt = CopilotWorkerClient.BuildPrompt(request);
+
+        prompt.Should().Contain("from Classical Chinese to English");
+        prompt.Should().NotContain("zh-CN");
     }
 
     [Fact]

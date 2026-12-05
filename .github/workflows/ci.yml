@@ -361,7 +361,7 @@ jobs:
           set -e
           test "$status" -eq 3
           grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-stripped.log"
-          grep -F 'missing src.file / src.func' "$RUNNER_TEMP/src-stripped.log"
+          grep -E 'missing (both )?src[.]file( /| and) src[.]func' "$RUNNER_TEMP/src-stripped.log"
           set +e
           "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml source-free.jsonl \
             --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-control.log" 2>&1

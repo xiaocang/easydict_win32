@@ -73,10 +73,11 @@ public static class AiProviderCatalog
             Field("model", nameof(SettingsService.KimiModel), "kimi-k2-turbo-preview",
                 "kimi-k2-turbo-preview", "kimi-k2-0905-preview", "kimi-latest", "moonshot-v1-8k")),
         // SupportsModelListing is true: the worker's copilot.list_models returns the signed-in account's
-        // models, and the settings editor refreshes them once a device-code sign-in completes.
+        // models, and the settings editor refreshes them once a device-code sign-in completes. The field
+        // ships only the default value — no static option list — because those ids are account-specific and
+        // an unauthenticated user must not see a fake catalog of "available" models.
         Provider("copilot", "copilot", "GitHub Copilot", true, false, true,
-            Field("model", nameof(SettingsService.CopilotModel), "gpt-6-luna",
-                "gpt-6-luna", "gpt-6.1-terra", "gpt-5.6-luna", "claude-sonnet-5", "claude-haiku-4.5")),
+            Field("model", nameof(SettingsService.CopilotModel), "gpt-6-luna")),
         Provider("custom-openai", "custom-openai", "Custom OpenAI", true, true, false,
             Field("endpoint", nameof(SettingsService.CustomOpenAIEndpoint), ""),
             Secret("apiKey", nameof(SettingsService.CustomOpenAIApiKey)),

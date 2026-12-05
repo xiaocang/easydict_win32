@@ -1919,19 +1919,16 @@ public sealed partial class SettingsPage : Page
 
         var savedModel = draft.Configuration.GetValueOrDefault("model")
             ?? draft.Provider.Fields.First(field => field.Id == "model").DefaultValue;
-        var current = GetEditableComboValue(combo, savedModel);
 
-        combo.Items.Clear();
-        foreach (var model in models)
-        {
-            combo.Items.Add(new ComboBoxItem { Content = model.Id, Tag = model.Id });
-        }
-
-        var pick = !string.IsNullOrWhiteSpace(current)
-            && models.Any(model => string.Equals(model.Id, current, StringComparison.Ordinal))
-                ? current
-                : models[0].Id;
-        SetEditableComboValue(combo, pick);
+        // Reuse the shared catalog filler: it repopulates the dropdown and re-selects the saved model, and
+        // when that model is no longer offered it sets the text directly instead of selecting another item.
+        // Selecting items[0] here would raise SelectionChanged and overwrite the draft, defeating the
+        // "keep the saved model until the user picks another" rule.
+        var entries = models
+            .Select(model => new Easydict.TranslationService.Services.ModelCatalog.ModelCatalogEntry(
+                model.Id, null, false, null))
+            .ToArray();
+        ReplaceEditableComboOptions(combo, entries, savedModel);
     }
 
     private CancellationTokenSource BeginCopilotOperation()

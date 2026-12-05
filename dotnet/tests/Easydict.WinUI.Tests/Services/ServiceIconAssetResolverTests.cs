@@ -14,6 +14,7 @@ public sealed class ServiceIconAssetResolverTests
     [InlineData("custom-openai", "CustomOpenAI")]
     [InlineData("codex", "codex")]
     [InlineData("claude-code", "claude-code")]
+    [InlineData("copilot", "GitHub")]
     public void ProviderServiceIdsResolveToShippedIconNames(string serviceId, string expected)
     {
         ServiceIconAssetResolver.ResolveProviderIconName(serviceId).Should().Be(expected);

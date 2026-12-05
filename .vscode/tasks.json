@@ -63,6 +63,7 @@
             "dependsOrder": "sequence",
             "args": [
                 "build",
+                "-p:EnableProjectDataOnBuild=false",
                 "${workspaceFolder}/dotnet/src/Easydict.WinUI/Easydict.WinUI.csproj",
                 "-p:Platform=x64",
                 "-p:BuildWorkerOutputs=true",
@@ -91,6 +92,7 @@
             "dependsOrder": "sequence",
             "args": [
                 "build",
+                "-p:EnableProjectDataOnBuild=false",
                 "${workspaceFolder}/dotnet/src/Easydict.WinUI/Easydict.WinUI.csproj",
                 "-p:Platform=x64",
                 "-p:BuildWorkerOutputs=true",

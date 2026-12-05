@@ -57,4 +57,22 @@ public class ProxyBypassRulesTests
 
         proxy.IsBypassed(new Uri("http://localhost:11434/v1")).Should().BeFalse();
     }
+
+    [Fact]
+    public void BuildBypassList_PreservesChinaPatternsForSidecar()
+    {
+        var list = ProxyBypassRules.BuildBypassList(bypassChinaMainland: true);
+
+        list.Should().NotBeEmpty();
+        list.Should().Contain(pattern =>
+            System.Text.RegularExpressions.Regex.IsMatch(
+                "https://api.deepseek.com",
+                pattern,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        list.Should().NotContain(pattern =>
+            System.Text.RegularExpressions.Regex.IsMatch(
+                "https://notdeepseek.com",
+                pattern,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+    }
 }

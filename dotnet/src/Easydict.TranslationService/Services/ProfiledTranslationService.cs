@@ -262,3 +262,30 @@ public sealed class ProfiledModelCatalogTranslationService : ProfiledStreamingGr
         return _catalogProvider.FetchModelsAsync(cancellationToken);
     }
 }
+
+/// <summary>Profile wrapper for a streaming provider that lists models but does not correct grammar.</summary>
+public sealed class ProfiledStreamingModelCatalogTranslationService : ProfiledStreamingTranslationService, IModelCatalogProvider
+{
+    private readonly IModelCatalogProvider _catalogProvider;
+
+    public ProfiledStreamingModelCatalogTranslationService(
+        IStreamTranslationService streamService,
+        IModelCatalogProvider catalogProvider,
+        string serviceId,
+        string displayName,
+        string profileId,
+        int configurationRevision,
+        bool isEnabled = true)
+        : base(streamService, serviceId, displayName, profileId, configurationRevision, isEnabled)
+    {
+        _catalogProvider = catalogProvider;
+    }
+
+    public string ModelsEndpoint => _catalogProvider.ModelsEndpoint;
+
+    public Task<IReadOnlyList<ModelCatalogEntry>> FetchModelsAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureEnabled();
+        return _catalogProvider.FetchModelsAsync(cancellationToken);
+    }
+}

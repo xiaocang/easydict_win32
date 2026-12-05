@@ -5,6 +5,7 @@ using System.Text.Json;
 using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
+using Easydict.TranslationService.Services;
 using Easydict.TranslationService.Services.ModelCatalog;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
@@ -18,6 +19,49 @@ namespace Easydict.WinUI.Tests.Services;
 [Collection("SettingsService")]
 public sealed class AiProfileTranslationServiceFactoryTests
 {
+    [Fact]
+    public void CopilotProviderReplacesRetiredGitHubModelsEntry()
+    {
+        AiProviderCatalog.All.Should().NotContain(provider => provider.Id == "github");
+        var copilot = AiProviderCatalog.All.Single(provider => provider.Id == "copilot");
+
+        copilot.DisplayName.Should().Be("GitHub Copilot");
+        copilot.RequiresApiKey.Should().BeFalse();
+        copilot.SupportsStreaming.Should().BeTrue();
+        copilot.SupportsCorrection.Should().BeFalse();
+        copilot.SupportsModelListing.Should().BeTrue(
+            "the worker lists the signed-in account's models and the editor now refreshes them");
+        copilot.Fields.Single(field => field.Id == "model").DefaultValue.Should().Be("gpt-6-luna");
+        copilot.Fields.Should().NotContain(field => field.IsSecret);
+    }
+
+    [Fact]
+    public void CopilotProfileCreatesStreamingWorkerClient()
+    {
+        var profile = new AiServiceProfile
+        {
+            ProfileId = Guid.NewGuid().ToString("N"),
+            ServiceId = $"ai-profile:{Guid.NewGuid():N}",
+            ProviderType = "copilot",
+            Name = "Copilot work",
+            Configuration = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["model"] = "claude-sonnet-5"
+            }
+        };
+        using var client = new HttpClient();
+
+        var service = AiProfileTranslationServiceFactory.Create(profile, _ => null, client);
+
+        service.Should().BeOfType<ProfiledStreamingModelCatalogTranslationService>();
+        service.Should().BeAssignableTo<IStreamTranslationService>();
+        service.Should().NotBeAssignableTo<IGrammarCorrectionService>();
+        service.Should().BeAssignableTo<IModelCatalogProvider>(
+            "Copilot exposes the account model list once signed in");
+        service.ServiceId.Should().Be(profile.ServiceId);
+        service.DisplayName.Should().Be(profile.Name);
+    }
+
     [Theory]
     [InlineData("http://localhost:11434/v1/chat/completions", "http://localhost:11434/api/tags")]
     [InlineData("https://ollama.example/proxy/v1/chat/completions", "https://ollama.example/proxy/api/tags")]
@@ -303,6 +347,42 @@ public sealed class AiProfileTranslationServiceFactoryTests
         snapshotProfile.Configuration["endpoint"].Should().Be("https://longdoc.invalid/v1/chat/completions");
         snapshotProfile.Configuration["model"].Should().Be("longdoc-model");
         snapshotProfile.Secrets["apiKey"].Should().Be("synthetic-longdoc-key");
+    }
+
+    [Fact]
+    public void CopilotSnapshotCarriesOnlyProxyFields()
+    {
+        using var directory = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(directory.Path, "settings.json"), "{}");
+        var settings = CreateSettings(directory.Path);
+        CreateOpenAiProfile(
+            settings,
+            "Leak check",
+            "https://leak.invalid/v1/chat/completions",
+            "leak-model",
+            "synthetic-leak-key");
+        settings.ProxyEnabled = true;
+        settings.ProxyUri = "http://127.0.0.1:7890";
+        settings.ProxyBypassLocal = true;
+        settings.ProxyBypassChina = true;
+
+        var snapshot = WorkerSpawner.BuildCopilotSnapshot(settings);
+        var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        });
+
+        snapshot.ProxyEnabled.Should().BeTrue();
+        snapshot.ProxyUri.Should().Be("http://127.0.0.1:7890");
+        snapshot.AiServiceProfiles.Should().BeNull();
+        snapshot.OpenAIApiKey.Should().BeNull();
+        snapshot.DeepLApiKey.Should().BeNull();
+        snapshot.GeminiApiKey.Should().BeNull();
+        json.Should().NotContain("synthetic-leak-key");
+        json.Should().NotContain("leak.invalid");
+        json.Should().NotContain("apiKey");
+        json.Should().Contain("\"proxyUri\":\"http://127.0.0.1:7890\"");
     }
 
     private static AiServiceProfile CreateOpenAiProfile(

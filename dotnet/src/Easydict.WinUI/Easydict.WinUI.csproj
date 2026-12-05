@@ -395,6 +395,11 @@
                         ReferenceOutputAssembly="false"
                         OutputItemType="WorkerOutput"
                         SetTargetFramework="TargetFramework=net8.0-windows10.0.22621.0" />
+      <ProjectReference Include="..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj"
+                        Condition="'$(BuildWorkerOutputs)' != 'false'"
+                        ReferenceOutputAssembly="false"
+                        OutputItemType="WorkerOutput"
+                        SetTargetFramework="TargetFramework=net8.0" />
     </ItemGroup>
 
     <!-- Copy worker build outputs into $(TargetDir)workers\<kind>\ so dev runs from
@@ -419,7 +424,11 @@
                                      Condition="'$(Platform)' == '' OR '$(Platform)' == 'AnyCPU'" />
         <_OcrWorkerFilesPlatform Include="..\Easydict.Workers.Ocr\bin\$(Platform)\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
                                      Condition="'$(Platform)' != '' AND '$(Platform)' != 'AnyCPU'" />
+        <_CopilotWorkerFilesPlatform Include="..\Easydict.Workers.Copilot\bin\$(Platform)\$(Configuration)\net8.0\**\*.*"
+                                     Condition="'$(Platform)' != '' AND '$(Platform)' != 'AnyCPU'" />
         <_OcrWorkerFilesAnyCpu  Include="..\Easydict.Workers.Ocr\bin\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+                                     Condition="'$(Platform)' == '' OR '$(Platform)' == 'AnyCPU'" />
+        <_CopilotWorkerFilesAnyCpu Include="..\Easydict.Workers.Copilot\bin\$(Configuration)\net8.0\**\*.*"
                                      Condition="'$(Platform)' == '' OR '$(Platform)' == 'AnyCPU'" />
         <_LongDocWorkerFilesPlatformX64 Include="..\Easydict.Workers.LongDoc\bin\x64\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
                                         Condition="'$(Platform)' == 'x64'" />
@@ -440,6 +449,10 @@
             DestinationFiles="@(_OcrWorkerFilesPlatform->'$(TargetDir)workers\ocr\%(RecursiveDir)%(Filename)%(Extension)');@(_OcrWorkerFilesAnyCpu->'$(TargetDir)workers\ocr\%(RecursiveDir)%(Filename)%(Extension)');@(_OcrWorkerFilesPlatformX64->'$(TargetDir)workers\ocr\%(RecursiveDir)%(Filename)%(Extension)')"
             SkipUnchangedFiles="true"
             Condition="'@(_OcrWorkerFilesPlatform)@(_OcrWorkerFilesAnyCpu)@(_OcrWorkerFilesPlatformX64)' != ''" />
+      <Copy SourceFiles="@(_CopilotWorkerFilesPlatform);@(_CopilotWorkerFilesAnyCpu)"
+            DestinationFiles="@(_CopilotWorkerFilesPlatform->'$(TargetDir)workers\copilot\%(RecursiveDir)%(Filename)%(Extension)');@(_CopilotWorkerFilesAnyCpu->'$(TargetDir)workers\copilot\%(RecursiveDir)%(Filename)%(Extension)')"
+            SkipUnchangedFiles="true"
+            Condition="'@(_CopilotWorkerFilesPlatform)@(_CopilotWorkerFilesAnyCpu)' != ''" />
     </Target>
 
     <PropertyGroup>
@@ -469,6 +482,8 @@
             Condition="Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.LocalAi\Easydict.Workers.LocalAi.csproj') and '$(_WorkerRid)' != 'win-x86'" />
       <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\Easydict.Workers.Ocr\Easydict.Workers.Ocr.csproj&quot; --configuration $(Configuration) --runtime $(_WorkerRid) $(_WorkerPublishArgs) --output &quot;$(PublishDir)workers\ocr&quot; -p:Platform=$(_WorkerPublishPlatform) -p:PublishReadyToRun=false"
             Condition="Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Ocr\Easydict.Workers.Ocr.csproj') and '$(_WorkerRid)' != 'win-x86'" />
+      <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj&quot; --configuration $(Configuration) --runtime $(_WorkerRid) $(_WorkerPublishArgs) --output &quot;$(PublishDir)workers\copilot&quot; -p:Platform=$(_WorkerPublishPlatform) -p:PublishReadyToRun=false"
+              Condition="Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj') and '$(_WorkerRid)' != 'win-x86'" />
       <Warning Condition="'$(_WorkerRid)' == 'win-x86'" Text="[Workers] win-x86 has no workers (ONNX Runtime lacks a stable x86 runtime). Host will fall back to in-proc paths." />
     </Target>
 
@@ -481,6 +496,8 @@
              Text="Worker publish failed: $(PublishDir)workers\longdoc\Easydict.Workers.LongDoc.exe not found." />
       <Error Condition="!Exists('$(PublishDir)workers\localai\Easydict.Workers.LocalAi.exe')"
              Text="Worker publish failed: $(PublishDir)workers\localai\Easydict.Workers.LocalAi.exe not found." />
+        <Error Condition="!Exists('$(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe')"
+               Text="Worker publish failed: $(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe not found." />
     </Target>
 
     <!-- FlaUI for proper UI Automation text selection -->

@@ -154,6 +154,42 @@ public class SettingsPageSplitTabsTests
     ];
 
     [Fact]
+    public void SettingsPage_CopilotExpanderRemainsVisibleForLogin()
+    {
+        var xaml = File.ReadAllText(SettingsPageXamlPath);
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        xaml.Should().Contain("Tag=\"Copilot\"");
+        xaml.Should().Contain("AutomationProperties.AutomationId=\"CopilotExpander\"");
+        xaml.Should().Contain("x:Name=\"CopilotLoginButton\"");
+        xaml.Should().Contain("x:Name=\"CopilotStatusText\"");
+        xaml.Should().Contain("x:Name=\"CopilotModelCombo\"");
+        xaml.Should().Contain("Click=\"OnCopilotLoginClick\"");
+        codeBehind.Should().Contain("BeginLoginAsync(lifetimeToken)");
+        codeBehind.Should().Contain("copilot.AdvanceLoginAsync");
+        codeBehind.Should().Contain("CancelLoginAsync(CancellationToken.None)");
+        codeBehind.Should().Contain("InitializeAiProfilesEditor()");
+    }
+
+    /// <summary>
+    /// Issue #48: the Copilot account has no API key, so the profile editor (the UI users actually configure
+    /// services in) must offer a GitHub sign-in action and load the account's real model list afterwards. The
+    /// sign-in must be cancellable through the page lifetime and the provider must advertise model listing.
+    /// </summary>
+    [Fact]
+    public void SettingsPage_CopilotProfileEditorSignsInAndListsModels()
+    {
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        codeBehind.Should().Contain("InsertCopilotSignInSection(");
+        codeBehind.Should().Contain("OnCopilotProfileSignInClick");
+        codeBehind.Should().Contain("AiProfileCopilotSignInButton");
+        codeBehind.Should().Contain("copilot.LoginAsync(source.Token)");
+        codeBehind.Should().Contain("copilot.BeginLoginAsync(source.Token)");
+        codeBehind.Should().Contain("FillCopilotModelCombo(");
+    }
+
+    [Fact]
     public void SettingsPage_UsesTopSquareTabsInsteadOfFloatingNavRail()
     {
         var xaml = File.ReadAllText(SettingsPageXamlPath);
@@ -585,6 +621,10 @@ public class SettingsPageSplitTabsTests
             {
                 xaml.Should().Contain($"Source=\"ms-appx:///Assets/ServiceIcons/{assetName}.png\"");
             }
+            else if (assetName == "GitHub")
+            {
+                xaml.Should().Contain("Tag=\"Copilot\"");
+            }
             else
             {
                 xaml.Should().Contain($"Tag=\"{assetName}\"");
@@ -599,7 +639,6 @@ public class SettingsPageSplitTabsTests
     }
 
     [Theory]
-    [InlineData("GitHubModels")]
     [InlineData("OpenRouter")]
     [InlineData("OrcaRouter")]
     public void SettingsPage_FreeModelServicesShowLocalizedHeaderBadge(string serviceName)
@@ -712,7 +751,6 @@ public class SettingsPageSplitTabsTests
             ["groq"] = "x:Name=\"GroqKeyBox\"",
             ["zhipu"] = "x:Name=\"ZhipuKeyBox\"",
             ["kimi"] = "x:Name=\"KimiKeyBox\"",
-            ["github"] = "x:Name=\"GitHubModelsTokenBox\"",
             ["gemini"] = "x:Name=\"GeminiKeyBox\"",
             ["doubao"] = "x:Name=\"DoubaoKeyBox\"",
             ["caiyun"] = "x:Name=\"CaiyunKeyBox\"",
@@ -730,6 +768,7 @@ public class SettingsPageSplitTabsTests
         using var manager = new TranslationManager();
         var servicesRequiringConfiguration = manager.Services.Values
             .Where(service => service.RequiresApiKey)
+            .Where(service => !string.Equals(service.ServiceId, "github", StringComparison.OrdinalIgnoreCase))
             .Select(service => service.ServiceId)
             .ToList();
 

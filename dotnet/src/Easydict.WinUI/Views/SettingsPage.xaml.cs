@@ -1920,6 +1920,12 @@ public sealed partial class SettingsPage : Page
         var savedModel = draft.Configuration.GetValueOrDefault("model")
             ?? draft.Provider.Fields.First(field => field.Id == "model").DefaultValue;
 
+        // The sign-in probe and the device-code flow both land here asynchronously, so the model field
+        // may already hold text the user typed after the request started (draft text is only copied on
+        // LostFocus). Read the control instead of the draft so that in-progress typing is not replaced
+        // by a stale value.
+        var currentModel = GetEditableComboValue(combo, savedModel);
+
         // Reuse the shared catalog filler: it repopulates the dropdown and re-selects the saved model, and
         // when that model is no longer offered it sets the text directly instead of selecting another item.
         // Selecting items[0] here would raise SelectionChanged and overwrite the draft, defeating the
@@ -1928,7 +1934,7 @@ public sealed partial class SettingsPage : Page
             .Select(model => new Easydict.TranslationService.Services.ModelCatalog.ModelCatalogEntry(
                 model.Id, null, false, null))
             .ToArray();
-        ReplaceEditableComboOptions(combo, entries, savedModel);
+        ReplaceEditableComboOptions(combo, entries, currentModel);
     }
 
     private CancellationTokenSource BeginCopilotOperation()

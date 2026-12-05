@@ -1,10 +1,9 @@
-# Negative control for the call-site verification.
+# Negative control for Tract strict source hygiene.
 #
 # The verification requires every behaviour emit to carry a normalised call site. A check
 # that only looked at the events which already have one would pass even if a producer
 # stopped recording locations entirely, so this control copies the evidence and removes the
-# `src` of exactly one behaviour emit. The verification must then fail; if it passes, the
-# rule has stopped being enforced.
+# `src` of exactly one behaviour emit. Tract must then reject that evidence.
 #
 # Without the tampering the copied evidence must pass, so a failure in the control step
 # means the control itself broke rather than the rule working.

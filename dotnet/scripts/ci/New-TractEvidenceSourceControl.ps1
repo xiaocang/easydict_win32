@@ -89,7 +89,7 @@ if ($GitHubOutput) {
     if (-not $env:GITHUB_OUTPUT) {
         throw 'GITHUB_OUTPUT is required when GitHubOutput is set.'
     }
-    "file=$strippedFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+    [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "file=$strippedFile`n", [Text.UTF8Encoding]::new($false))
 }
 
 Write-Host "Wrote source-stripped evidence to '$OutputDirectory'."

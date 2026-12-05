@@ -259,7 +259,7 @@ jobs:
           name: tract-evidence-src-control
           path: tract-evidence-src-control
       - name: Reject evidence without a call site
-        uses: xiaocang/tract@26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence-src-control/${{ needs.tract-evidence.outputs.stripped-file }}
@@ -269,7 +269,7 @@ jobs:
       - name: Create the Tract report directory
         run: mkdir -p tract-report
       - name: Check Settings behavior
-        uses: xiaocang/tract@26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence/settings.jsonl
@@ -277,7 +277,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/settings.svg
       - name: Check Settings no-op save behavior
-        uses: xiaocang/tract@26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-evidence/settings-noop-save.jsonl
@@ -285,7 +285,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/settings-noop-save.svg
       - name: Check translation behavior
-        uses: xiaocang/tract@26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/translation.tract.yaml
           evidence: tract-evidence/translation.jsonl
@@ -293,7 +293,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/translation.svg
       - name: Check translation cache behavior
-        uses: xiaocang/tract@26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/translation-cache.tract.yaml
           evidence: tract-evidence/translation-cache.jsonl
@@ -301,7 +301,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/translation-cache.svg
       - name: Check saved items behavior
-        uses: xiaocang/tract@26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/saved-items.tract.yaml
           evidence: tract-evidence/saved-items.jsonl
@@ -313,7 +313,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: xiaocang/tract
-          ref: 26a5f8f3d4138fed1fcb94dacd4a21e4502ba942
+          ref: 35e7b32676f8270c1afe6a12e60823b5f8aeaf27
           path: tract-checker
       - name: Reject invalid source hygiene controls
         env:
@@ -339,7 +339,6 @@ jobs:
           set -e
           test "$status" -eq 3
           grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-control.log"
-          # The pinned Tract version uses "missing src.file / src.func" when both are missing.
           grep -E 'missing src[.]file$' "$RUNNER_TEMP/src-control.log"
           set +e
           "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-traversal.jsonl \

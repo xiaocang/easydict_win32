@@ -1,4 +1,5 @@
 using Easydict.TranslationService.Models;
+using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.Workers;
 using FluentAssertions;
 using Xunit;
@@ -58,6 +59,31 @@ public sealed class CopilotWorkerClientTests
 
         prompt.Should().Contain("from et to sk");
         prompt.Should().NotContain("to en");
+    }
+
+    [Fact]
+    public void SettingsSnapshotFactory_TracksProxyChangesWithoutAppRestart()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "easydict-copilot-proxy-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "settings.json"), "{}");
+            var settings = new SettingsService(directory);
+            using var client = new CopilotWorkerClient(settings);
+
+            client.CurrentSettingsSnapshot.ProxyEnabled.Should().BeFalse();
+
+            settings.ProxyEnabled = true;
+            settings.ProxyUri = "http://127.0.0.1:7890";
+
+            client.CurrentSettingsSnapshot.ProxyEnabled.Should().BeTrue();
+            client.CurrentSettingsSnapshot.ProxyUri.Should().Be("http://127.0.0.1:7890");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]

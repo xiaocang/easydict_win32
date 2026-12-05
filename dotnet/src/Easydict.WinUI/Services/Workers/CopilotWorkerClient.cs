@@ -17,6 +17,7 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
     private readonly WorkerSpawner _spawner = new();
     private readonly Func<string?> _modelProvider;
     private readonly SettingsSnapshot _settingsSnapshot;
+    private readonly Func<SettingsSnapshot>? _settingsSnapshotFactory;
     private bool _disposed;
     private SidecarClient.SidecarClient? _loginClient;
 
@@ -24,6 +25,9 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
     {
         _modelProvider = () => settings.CopilotModel;
         _settingsSnapshot = WorkerSpawner.BuildCopilotSnapshot(settings);
+        // Resolve per spawn so a proxy change (ReconfigureProxy rebuilds the manager
+        // but reuses this client) reaches the worker without an app restart.
+        _settingsSnapshotFactory = () => WorkerSpawner.BuildCopilotSnapshot(settings);
     }
 
     /// <summary>Creates the profile-scoped client that pins one model from the profile configuration.</summary>
@@ -37,6 +41,8 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
         _modelProvider = () => model;
         _settingsSnapshot = settingsSnapshot;
     }
+
+    internal SettingsSnapshot CurrentSettingsSnapshot => _settingsSnapshotFactory?.Invoke() ?? _settingsSnapshot;
 
     public string ServiceId => "copilot";
     public string DisplayName => "GitHub Copilot";
@@ -236,7 +242,7 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
             "copilot",
             WorkerSubdir,
             WorkerExeName,
-            _settingsSnapshot,
+            CurrentSettingsSnapshot,
             cancellationToken).ConfigureAwait(false);
     }
 

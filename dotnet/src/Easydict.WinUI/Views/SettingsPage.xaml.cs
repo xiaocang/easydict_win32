@@ -22,6 +22,7 @@ using Easydict.WindowsAI.Services;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.SavedItems;
+using Easydict.WinUI.Services.Workers;
 using Easydict.SidecarClient.Protocol;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -2659,7 +2660,8 @@ public sealed partial class SettingsPage : Page
                     : draft.ProfileId is null
                         ? null
                         : _settings.GetAiServiceProfileSecret(draft.ProfileId, fieldId),
-            TranslationManagerService.Instance.Manager.SharedHttpClient);
+            TranslationManagerService.Instance.Manager.SharedHttpClient,
+            WorkerSpawner.BuildCopilotSnapshot(_settings));
     }
 
     private CancellationTokenSource BeginAiProfileAction(AiProfileDraft draft, string status, AiProfileActionKind kind)

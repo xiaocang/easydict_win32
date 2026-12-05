@@ -30,7 +30,7 @@ internal static class AiProfileTranslationServiceFactory
             profile,
             fieldId => settings.GetAiServiceProfileSecret(profile.ProfileId, fieldId),
             httpClient,
-            WorkerSpawner.BuildSnapshot(settings));
+            WorkerSpawner.BuildCopilotSnapshot(settings));
     }
 
     internal static ITranslationService Create(

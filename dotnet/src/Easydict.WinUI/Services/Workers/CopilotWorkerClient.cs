@@ -23,7 +23,7 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
     public CopilotWorkerClient(SettingsService settings)
     {
         _modelProvider = () => settings.CopilotModel;
-        _settingsSnapshot = WorkerSpawner.BuildSnapshot(settings);
+        _settingsSnapshot = WorkerSpawner.BuildCopilotSnapshot(settings);
     }
 
     /// <summary>Creates the profile-scoped client that pins one model from the profile configuration.</summary>

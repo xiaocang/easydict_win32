@@ -349,6 +349,42 @@ public sealed class AiProfileTranslationServiceFactoryTests
         snapshotProfile.Secrets["apiKey"].Should().Be("synthetic-longdoc-key");
     }
 
+    [Fact]
+    public void CopilotSnapshotCarriesOnlyProxyFields()
+    {
+        using var directory = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(directory.Path, "settings.json"), "{}");
+        var settings = CreateSettings(directory.Path);
+        CreateOpenAiProfile(
+            settings,
+            "Leak check",
+            "https://leak.invalid/v1/chat/completions",
+            "leak-model",
+            "synthetic-leak-key");
+        settings.ProxyEnabled = true;
+        settings.ProxyUri = "http://127.0.0.1:7890";
+        settings.ProxyBypassLocal = true;
+        settings.ProxyBypassChina = true;
+
+        var snapshot = WorkerSpawner.BuildCopilotSnapshot(settings);
+        var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        });
+
+        snapshot.ProxyEnabled.Should().BeTrue();
+        snapshot.ProxyUri.Should().Be("http://127.0.0.1:7890");
+        snapshot.AiServiceProfiles.Should().BeNull();
+        snapshot.OpenAIApiKey.Should().BeNull();
+        snapshot.DeepLApiKey.Should().BeNull();
+        snapshot.GeminiApiKey.Should().BeNull();
+        json.Should().NotContain("synthetic-leak-key");
+        json.Should().NotContain("leak.invalid");
+        json.Should().NotContain("apiKey");
+        json.Should().Contain("\"proxyUri\":\"http://127.0.0.1:7890\"");
+    }
+
     private static AiServiceProfile CreateOpenAiProfile(
         SettingsService settings,
         string name,

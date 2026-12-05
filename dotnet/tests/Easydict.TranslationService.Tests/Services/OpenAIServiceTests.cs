@@ -57,16 +57,30 @@ public class OpenAIServiceTests
     }
 
     [Fact]
-    public void AvailableModels_ContainsExpectedModels()
+    public void AvailableModels_ExcludesRetiredRecommendations()
     {
         OpenAIService.AvailableModels.Should().Contain(OpenAIService.DefaultModel);
         OpenAIService.AvailableModels.Should().Contain("gpt-6-luna");
         OpenAIService.AvailableModels.Should().Contain("gpt-5.1");
-        OpenAIService.AvailableModels.Should().Contain("gpt-5-mini");
-        OpenAIService.AvailableModels.Should().Contain("gpt-5-nano");
-        OpenAIService.AvailableModels.Should().Contain("gpt-5");
+        OpenAIService.AvailableModels.Should().Contain("gpt-4.1-mini");
         OpenAIService.AvailableModels.Should().Contain("gpt-4o-mini");
         OpenAIService.AvailableModels.Should().Contain("gpt-4o");
+        OpenAIService.AvailableModels.Should().NotContain(new[]
+        {
+            "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1-nano"
+        });
+    }
+
+    [Theory]
+    [InlineData("gpt-5")]
+    [InlineData("gpt-5-mini")]
+    [InlineData("gpt-5-nano")]
+    [InlineData("gpt-4.1-nano")]
+    public void Configure_KeepsSavedModelAvailable(string model)
+    {
+        _service.Configure("sk-test", model: model);
+
+        _service.Model.Should().Be(model);
     }
 
     [Fact]

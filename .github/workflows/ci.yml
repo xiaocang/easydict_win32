@@ -198,6 +198,8 @@ jobs:
   tract-evidence:
     needs: [build-and-test, winui-tests]
     runs-on: windows-latest
+    outputs:
+      stripped-file: ${{ steps.source-control.outputs.file }}
     permissions:
       contents: read
     steps:
@@ -221,20 +223,16 @@ jobs:
         working-directory: dotnet/TestResults/tract-evidence
         run: ../../scripts/ci/Verify-TractEvidenceSources.ps1
       - name: Generate the call-site negative control
+        id: source-control
         shell: pwsh
         working-directory: dotnet
-        run: ./scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory TestResults/tract-evidence -OutputDirectory TestResults/tract-evidence-src-control
-      - name: Control - evidence without a call site must be rejected
-        id: src-control
-        shell: pwsh
-        working-directory: dotnet/TestResults/tract-evidence-src-control
-        continue-on-error: true
-        run: ../../scripts/ci/Verify-TractEvidenceSources.ps1
-      - name: Fail unless the call-site verification rejected the control
-        if: steps.src-control.outcome != 'failure'
-        run: |
-          echo "::error::the call-site verification accepted evidence whose call site was removed, so it would pass even if no location were recorded"
-          exit 1
+        run: ./scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory TestResults/tract-evidence -OutputDirectory TestResults/tract-evidence-src-control -GitHubOutput -EmitVariants
+      - name: Upload the call-site negative control
+        uses: actions/upload-artifact@v4
+        with:
+          name: tract-evidence-src-control
+          path: dotnet/TestResults/tract-evidence-src-control/*.jsonl
+          if-no-files-found: error
       - name: Upload Tract evidence
         uses: actions/upload-artifact@v4
         with:
@@ -255,43 +253,109 @@ jobs:
         with:
           name: tract-evidence
           path: tract-evidence
+      - name: Download the call-site negative control
+        uses: actions/download-artifact@v4
+        with:
+          name: tract-evidence-src-control
+          path: tract-evidence-src-control
+      - name: Reject evidence without a call site
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/settings.tract.yaml
+          evidence: tract-evidence-src-control/${{ needs.tract-evidence.outputs.stripped-file }}
+          dialect-dir: dialects
+          src-hygiene: strict
+          expect-exit-code: '3'
       - name: Create the Tract report directory
         run: mkdir -p tract-report
       - name: Check Settings behavior
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence/settings.jsonl
+          src-hygiene: strict
           dialect-dir: dialects
           svg: tract-report/settings.svg
       - name: Check Settings no-op save behavior
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-evidence/settings-noop-save.jsonl
+          src-hygiene: strict
           dialect-dir: dialects
           svg: tract-report/settings-noop-save.svg
       - name: Check translation behavior
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/translation.tract.yaml
           evidence: tract-evidence/translation.jsonl
+          src-hygiene: strict
           dialect-dir: dialects
           svg: tract-report/translation.svg
       - name: Check translation cache behavior
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/translation-cache.tract.yaml
           evidence: tract-evidence/translation-cache.jsonl
+          src-hygiene: strict
           dialect-dir: dialects
           svg: tract-report/translation-cache.svg
       - name: Check saved items behavior
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:
           contract: contracts/saved-items.tract.yaml
           evidence: tract-evidence/saved-items.jsonl
+          src-hygiene: strict
           dialect-dir: dialects
           svg: tract-report/saved-items.svg
+
+      - name: Checkout Tract for source hygiene controls
+        uses: actions/checkout@v4
+        with:
+          repository: xiaocang/tract
+          ref: 35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+          path: tract-checker
+      - name: Reject invalid source hygiene controls
+        env:
+          STRIPPED_FILE: ${{ needs.tract-evidence.outputs.stripped-file }}
+        run: |
+          (cd tract-checker && go build -o "$RUNNER_TEMP/tract" ./cmd/tract)
+          for variant in free traversal no-function; do
+            "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml \
+              "tract-evidence-src-control/source-$variant.jsonl" --dialect-dir dialects
+          done
+          set +e
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml "tract-evidence-src-control/$STRIPPED_FILE" \
+            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-stripped.log" 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 3
+          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-stripped.log"
+          grep -E 'missing (both )?src[.]file( /| and) src[.]func' "$RUNNER_TEMP/src-stripped.log"
+          set +e
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-free.jsonl \
+            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-control.log" 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 3
+          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-control.log"
+          grep -E 'missing src[.]file$' "$RUNNER_TEMP/src-control.log"
+          set +e
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-traversal.jsonl \
+            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-traversal.log" 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 3
+          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-traversal.log"
+          grep -F 'contains a . or .. segment' "$RUNNER_TEMP/src-traversal.log"
+          set +e
+          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-no-function.jsonl \
+            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-function.log" 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 3
+          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-function.log"
+          grep -F 'missing src.func' "$RUNNER_TEMP/src-function.log"
 
       # Negative control: the Settings no-op save contract must reject a rewrite that keeps
       # identical bytes but moves the modification time, otherwise its name overstates what

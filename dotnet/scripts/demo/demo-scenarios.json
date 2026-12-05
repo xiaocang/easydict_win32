@@ -18,6 +18,12 @@
     "maxSeconds": 40
   },
   {
+    "name": "openai-model-refresh",
+    "description": "Refreshing the OpenAI profile replaces the stale built-in model list with the ids the configured endpoint returns, keeping the saved model selected",
+    "testFilter": "FullyQualifiedName~OpenAIModelRefresh_FillsProfileEditorFromLiveCatalog",
+    "maxSeconds": 90
+  },
+  {
     "name": "overlay-real-paper-export",
     "description": "Exports the bundled paper with an offline fixed translator, verifies the PDF, and displays the result in Edge",
     "testFilter": "FullyQualifiedName~PdfOverlayExportDemo_ExportsAndDisplaysOfflineFixedInput",

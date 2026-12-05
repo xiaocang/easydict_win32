@@ -262,6 +262,15 @@ public sealed partial class SettingsPage : Page
     private bool _aiProfileEditorInitialized;
     private CancellationTokenSource? _aiProfileActionCts;
     private CancellationTokenSource? _copilotOperationCts;
+    private AiProfileActionKind _aiProfileActionKind;
+
+    /// <summary>Which AI-profile action owns <see cref="_aiProfileActionCts"/>, and so which edits interrupt it.</summary>
+    private enum AiProfileActionKind
+    {
+        None,
+        Test,
+        RefreshModels,
+    }
     private CancellationTokenSource? _magpieDiscoveryCts;
     private CancellationTokenSource? _aiRefinementPreviewCts;
     private ServiceQueryResult? _aiRefinementPreviewResult;
@@ -2109,7 +2118,13 @@ public sealed partial class SettingsPage : Page
             draft.Configuration[fieldId] = toggle.IsOn ? "true" : "false";
         }
 
-        CancelAiProfileAction();
+        // A running action is cancelled when an edit changes what its request describes. The single exception is
+        // the model during a catalog refresh (see AiProfileFieldAffectsRunningAction).
+        if (AiProfileFieldAffectsRunningAction(fieldId, _aiProfileActionKind))
+        {
+            CancelAiProfileAction();
+        }
+
         if (fieldId == "promptStyle") UpdateAiProfileCustomPromptVisibility(draft);
         RefreshAiProfileListLabels();
         if (!ReferenceEquals(draft, _pendingAiProfileDraft))
@@ -2288,6 +2303,16 @@ public sealed partial class SettingsPage : Page
 
     private void OnCancelAiProfileActionClick(object sender, RoutedEventArgs e)
         => CancelAiProfileAction();
+
+    /// <summary>
+    /// Fields whose edit changes what a running AI-profile request describes. Every field does, with one
+    /// exception: the model, while the catalog is being fetched. The answer lists what the endpoint offers and
+    /// must carry a model typed meanwhile forward, and focusing "Refresh models" makes the model combo lose
+    /// focus, which reports a model change and would cancel the refresh it had just started. A test sends the
+    /// model, so editing it still cancels the test.
+    /// </summary>
+    private static bool AiProfileFieldAffectsRunningAction(string fieldId, AiProfileActionKind actionKind)
+        => !(fieldId is "model" && actionKind == AiProfileActionKind.RefreshModels);
 
     private void CancelAiProfileAction()
     {
@@ -2634,13 +2659,14 @@ public sealed partial class SettingsPage : Page
             TranslationManagerService.Instance.Manager.SharedHttpClient);
     }
 
-    private CancellationTokenSource BeginAiProfileAction(AiProfileDraft draft, string status)
+    private CancellationTokenSource BeginAiProfileAction(AiProfileDraft draft, string status, AiProfileActionKind kind)
     {
         CancelAiProfileAction();
         _aiProfileActionCts?.Dispose();
         var source = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         source.CancelAfter(TimeSpan.FromSeconds(20));
         _aiProfileActionCts = source;
+        _aiProfileActionKind = kind;
         AiProfileActionStatusText.Text = status;
         AiProfileActionProgressRing.Visibility = Visibility.Visible;
         AiProfileActionProgressRing.IsActive = true;
@@ -2655,6 +2681,7 @@ public sealed partial class SettingsPage : Page
         var isCurrent = ReferenceEquals(_aiProfileActionCts, source);
         var isSelected = _selectedAiProfileDraft?.DraftKey == draft.DraftKey;
         if (isCurrent) _aiProfileActionCts = null;
+        if (isCurrent) _aiProfileActionKind = AiProfileActionKind.None;
         source.Dispose();
         if (!isCurrent || !isSelected) return;
 
@@ -2677,7 +2704,7 @@ public sealed partial class SettingsPage : Page
         }
 
         UpdateAiProfileListLabelsAndDirtyState();
-        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileTesting", "Testing…"));
+        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileTesting", "Testing…"), AiProfileActionKind.Test);
         try
         {
             var service = CreateRuntimeServiceForAiProfileDraft(draft);
@@ -2709,7 +2736,10 @@ public sealed partial class SettingsPage : Page
         var draft = _selectedAiProfileDraft;
         if (draft is null || !draft.Provider.SupportsModelListing) return;
         UpdateAiProfileListLabelsAndDirtyState();
-        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileLoadingModels", "Loading models…"));
+        var source = BeginAiProfileAction(draft, AiProfileText("AiProfileLoadingModels", "Loading models…"), AiProfileActionKind.RefreshModels);
+        // What this request describes. The answer may only be applied while it still describes the editor:
+        // switching profile, gateway or account while it runs makes it an answer to another question.
+        var catalogSource = AiProfileCatalogSource(draft);
         try
         {
             var service = CreateRuntimeServiceForAiProfileDraft(draft);
@@ -2720,6 +2750,13 @@ public sealed partial class SettingsPage : Page
             }
 
             var models = await catalog.FetchModelsAsync(source.Token);
+            if (!IsAiProfileCatalogSourceCurrent(draft, catalogSource, source))
+            {
+                // End without a status: the request belongs to a configuration the user has left.
+                EndAiProfileAction(draft, source, string.Empty);
+                return;
+            }
+
             if (models.Count == 0)
             {
                 EndAiProfileAction(draft, source, AiProfileText("AiProfileModelPickerEmpty", "No models were returned."));
@@ -2729,16 +2766,24 @@ public sealed partial class SettingsPage : Page
             // Fill the editor's own model control and leave the choice there: the dialog-based picker was the
             // duplicated "pick a model again" step reported in task #9. A saved model that is no longer offered
             // stays visible instead of being cleared silently.
+            // The value to keep is read from the control when the list is applied, not captured before the
+            // request, so a model typed while the catalog was loading survives the replacement.
             if (_aiProfileFieldControls.TryGetValue("model", out var modelField) && modelField is ComboBox modelFieldCombo)
             {
-                ReplaceEditableComboOptions(modelFieldCombo, models, draft.Configuration.GetValueOrDefault("model") ?? string.Empty);
+                var selectedModel = GetEditableComboValue(
+                    modelFieldCombo,
+                    draft.Configuration.GetValueOrDefault("model") ?? string.Empty);
+                ReplaceEditableComboOptions(modelFieldCombo, models, selectedModel);
             }
 
             var loadedMessage = string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
                 AiProfileText("AiProfileModelsLoaded", "Loaded {0} models."),
                 models.Count);
-            var savedModel = draft.Configuration.GetValueOrDefault("model");
+            var savedModel = _aiProfileFieldControls.TryGetValue("model", out var currentModelField)
+                && currentModelField is ComboBox currentModelCombo
+                    ? GetEditableComboValue(currentModelCombo, string.Empty)
+                    : draft.Configuration.GetValueOrDefault("model");
             if (!string.IsNullOrWhiteSpace(savedModel)
                 && !models.Any(model => string.Equals(model.Id, savedModel, StringComparison.Ordinal)))
             {
@@ -2754,8 +2799,49 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex)
         {
+            if (!IsAiProfileCatalogSourceCurrent(draft, catalogSource, source))
+            {
+                EndAiProfileAction(draft, source, string.Empty);
+                return;
+            }
+
             EndAiProfileAction(draft, source, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Identity of the configuration a model-catalog request was issued for: the profile, its endpoint and
+    /// its API key. A catalog belongs to one account on one host, so an answer that arrives after any of
+    /// those changed must not be shown — it would present one account's models under another. The key is
+    /// compared by hash; the plaintext never leaves this method.
+    /// </summary>
+    private string AiProfileCatalogSource(AiProfileDraft draft)
+    {
+        var endpoint = (draft.Configuration.GetValueOrDefault("endpoint") ?? string.Empty).Trim();
+        var apiKey = draft.ClearedSecretFields.Contains("apiKey")
+            ? string.Empty
+            : draft.SecretEdits.TryGetValue("apiKey", out var editedSecret)
+                ? editedSecret
+                : draft.ProfileId is null
+                    ? string.Empty
+                    : _settings.GetAiServiceProfileSecret(draft.ProfileId, "apiKey") ?? string.Empty;
+        var identity = draft.DraftKey + "\n" + endpoint + "\n" + apiKey;
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity));
+        return Convert.ToHexString(hash);
+    }
+
+    private bool IsAiProfileCatalogSourceCurrent(
+        AiProfileDraft draft,
+        string source,
+        CancellationTokenSource tokenSource)
+    {
+        // The token source, not only the values, is the identity of the request: switching to another
+        // profile and back (or changing the endpoint and changing it back) restores the same profile and
+        // the same fingerprint, but that answer belongs to a run the user has already abandoned.
+        return ReferenceEquals(_aiProfileActionCts, tokenSource)
+            && !tokenSource.IsCancellationRequested
+            && ReferenceEquals(_selectedAiProfileDraft, draft)
+            && string.Equals(AiProfileCatalogSource(draft), source, StringComparison.Ordinal);
     }
 
     private void UpdateAiProfileListLabelsAndDirtyState()

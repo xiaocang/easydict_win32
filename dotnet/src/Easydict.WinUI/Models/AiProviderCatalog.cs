@@ -76,7 +76,7 @@ public static class AiProviderCatalog
         // models, and the settings editor refreshes them once a device-code sign-in completes. The field
         // ships only the default value — no static option list — because those ids are account-specific and
         // an unauthenticated user must not see a fake catalog of "available" models.
-        Provider("copilot", "copilot", "GitHub Copilot", true, false, true,
+        Provider("copilot", "copilot", "GitHub Copilot", true, true, true,
             Field("model", nameof(SettingsService.CopilotModel), "gpt-6-luna")),
         Provider("custom-openai", "custom-openai", "Custom OpenAI", true, true, false,
             Field("endpoint", nameof(SettingsService.CustomOpenAIEndpoint), ""),

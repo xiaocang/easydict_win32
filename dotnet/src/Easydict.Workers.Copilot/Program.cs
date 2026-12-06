@@ -18,7 +18,7 @@ await WriteEventAsync(WorkerEvents.Ready, new ReadyEventData
     WorkerKind = "copilot",
     WorkerVersion = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0",
     ProtocolVersion = WorkerProtocolVersion.Current,
-    Capabilities = [WorkerMethods.Configure, WorkerMethods.Cancel, WorkerMethods.Shutdown, "copilot.login", "copilot.login.begin", "copilot.login.advance", "copilot.login.cancel", "copilot.logout", "copilot.list_models", "copilot.translate"]
+    Capabilities = [WorkerMethods.Configure, WorkerMethods.Cancel, WorkerMethods.Shutdown, "copilot.login", "copilot.login.begin", "copilot.login.advance", "copilot.login.cancel", "copilot.logout", "copilot.list_models", "copilot.complete", "copilot.translate"]
 });
 
 using var reader = new StreamReader(Console.OpenStandardInput(), leaveOpen: true);
@@ -250,6 +250,28 @@ while (await reader.ReadLineAsync() is { } line)
                 throw new InvalidOperationException("Copilot is not signed in");
             var models = await client.ListModelsAsync();
             result = new { models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray() };
+        }
+        else if (request.Method == "copilot.complete")
+        {
+            if (request.Params is not JsonElement completeJson)
+                throw new InvalidOperationException("copilot.complete requires params");
+            var prompt = completeJson.TryGetProperty("prompt", out var promptJson)
+                ? promptJson.GetString()
+                : null;
+            if (string.IsNullOrWhiteSpace(prompt)) throw new InvalidOperationException("prompt is required");
+            var model = completeJson.TryGetProperty("model", out var completeModelJson)
+                ? completeModelJson.GetString() ?? "auto"
+                : "auto";
+
+            client ??= CreateClient();
+            await client.StartAsync();
+            await using var completion = await client.CreateSessionAsync(new CreateSessionOptions
+            {
+                Model = model,
+                Tools = new SessionToolOptions { AvailableTools = new ToolSet() }
+            });
+            var response = await completion.SendAndWaitAsync(prompt);
+            result = new { text = response?.Data.Content ?? string.Empty };
         }
         else if (request.Method == "copilot.translate")
         {

@@ -28,7 +28,8 @@ public sealed class AiProfileTranslationServiceFactoryTests
         copilot.DisplayName.Should().Be("GitHub Copilot");
         copilot.RequiresApiKey.Should().BeFalse();
         copilot.SupportsStreaming.Should().BeTrue();
-        copilot.SupportsCorrection.Should().BeFalse();
+        copilot.SupportsCorrection.Should().BeTrue(
+            "the worker's completion path backs the shared grammar-correction prompt");
         copilot.SupportsModelListing.Should().BeTrue(
             "the worker lists the signed-in account's models and the editor now refreshes them");
         copilot.Fields.Single(field => field.Id == "model").DefaultValue.Should().Be("gpt-6-luna");
@@ -53,9 +54,11 @@ public sealed class AiProfileTranslationServiceFactoryTests
 
         var service = AiProfileTranslationServiceFactory.Create(profile, _ => null, client);
 
-        service.Should().BeOfType<ProfiledStreamingModelCatalogTranslationService>();
+        service.Should().BeOfType<ProfiledModelCatalogTranslationService>();
         service.Should().BeAssignableTo<IStreamTranslationService>();
-        service.Should().NotBeAssignableTo<IGrammarCorrectionService>();
+        service.Should().BeAssignableTo<IGrammarCorrectionService>();
+        service.ContextTranslation.Should().NotBeNull(
+            "the result card offers context editing for Copilot profiles");
         service.Should().BeAssignableTo<IModelCatalogProvider>(
             "Copilot exposes the account model list once signed in");
         service.ServiceId.Should().Be(profile.ServiceId);

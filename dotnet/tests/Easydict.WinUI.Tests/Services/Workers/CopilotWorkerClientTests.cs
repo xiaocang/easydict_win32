@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Easydict.Testing;
+using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.Workers;
@@ -12,6 +13,46 @@ namespace Easydict.WinUI.Tests.Services.Workers;
 
 public sealed class CopilotWorkerClientTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void BuildGrammarPrompt_UsesSharedCorrectionRulesAndKeepsTheLanguage()
+    {
+        var request = new GrammarCorrectionRequest
+        {
+            Text = "She go to school yesterday.",
+            Language = Language.English,
+            IncludeExplanations = true
+        };
+
+        var prompt = CopilotWorkerClient.BuildGrammarPrompt(request);
+
+        prompt.Should().Contain("grammar correction expert");
+        prompt.Should().Contain("NEVER translate the text");
+        prompt.Should().Contain("MUST remain in English");
+        prompt.Should().Contain("She go to school yesterday.");
+        Observe("copilot.correction.prompt.expected", prompt);
+        Observe("copilot.correction.prompt.actual", CopilotWorkerClient.BuildGrammarPrompt(request));
+    }
+
+    [Fact]
+    public void BuildContextPrompt_CarriesSourceTranslationContextAndTargetLanguage()
+    {
+        var request = new TranslationRefinementRequest(
+            SourceText: "The bank is closed.",
+            TranslatedText: "银行关门了。",
+            TargetLanguage: Language.SimplifiedChinese,
+            Context: "This is about a river bank, not a financial institution.");
+
+        var prompt = CopilotWorkerClient.BuildContextPrompt(request);
+
+        prompt.Should().Contain("Revise the translation");
+        prompt.Should().Contain("TargetLanguage: Chinese (Simplified)");
+        prompt.Should().Contain("The bank is closed.");
+        prompt.Should().Contain("银行关门了。");
+        prompt.Should().Contain("river bank");
+        Observe("copilot.context.prompt.expected", prompt);
+        Observe("copilot.context.prompt.actual", CopilotWorkerClient.BuildContextPrompt(request));
+    }
+
     [Fact]
     public void BuildPrompt_UsesAutomaticDirectionInsteadOfAutoTarget()
     {

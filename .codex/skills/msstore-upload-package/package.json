@@ -1,0 +1,7 @@
+{
+  "name": "msstore-upload-package",
+  "private": true,
+  "dependencies": {
+    "playwright-core": "1.64.1"
+  }
+}

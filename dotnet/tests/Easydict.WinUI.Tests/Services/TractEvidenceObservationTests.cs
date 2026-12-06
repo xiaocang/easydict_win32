@@ -12,6 +12,16 @@ namespace Easydict.WinUI.Tests.Services;
 /// </summary>
 public class TractEvidenceObservationTests
 {
+    [Fact]
+    public void Assembly_EmbedsTheSharedFieldList()
+    {
+        // The helper falls back to contracts/tract-evidence-fields.json on disk, which makes a
+        // broken <EmbeddedResource> entry pass locally. Assert the resource itself is embedded so
+        // a missing LogicalName fails here instead of only in a differently-laid-out CI checkout.
+        typeof(TractEvidenceObservation).Assembly.GetManifestResourceNames()
+            .Should().Contain("Easydict.Testing.tract-evidence-fields.json");
+    }
+
     [Theory]
     [InlineData(@"C:\Users\someone\src\easydict\dotnet\tests\Easydict.WinUI.Tests\Services\SettingsServiceTests.cs",
         "dotnet/tests/Easydict.WinUI.Tests/Services/SettingsServiceTests.cs")]

@@ -22,11 +22,17 @@ facts:
 invariants:
   - id: loading_phase_was_observed
     assert: "loading_samples > 0"
+  - id: title_height_range_is_ordered
+    assert: "title_height_max >= title_height_min"
   - id: title_row_height_stable
     assert: "title_height_max - title_height_min <= 2"
+  - id: scroll_top_range_is_ordered
+    assert: "scroll_top_max >= scroll_top_min"
   - id: scroll_top_stable_while_loading
     assert: "scroll_top_max - scroll_top_min <= 2"
   - id: favorite_button_stays_in_layout
     assert: "favorite_missing_while_loading_samples == 0 and favorite_present_while_loading_samples > 0"
+  - id: item_height_range_is_ordered
+    assert: "item_height_max >= item_height_min"
   - id: streaming_result_visibly_grows
     assert: "item_height_max - item_height_min > 10"

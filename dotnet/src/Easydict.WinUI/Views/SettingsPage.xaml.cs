@@ -1868,11 +1868,7 @@ public sealed partial class SettingsPage : Page
         {
             await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
             var status = await copilot.LoginAsync(source.Token);
-            if (!ReferenceEquals(_copilotOperationCts, source)
-                || !ReferenceEquals(_selectedAiProfileDraft, draft))
-            {
-                return;
-            }
+            if (!IsCurrentCopilotOperation(source, draft)) return;
             ApplyCopilotSignInResult(draft, status.Authenticated, status.Login, status.Models);
         }
         catch (OperationCanceledException)
@@ -1882,8 +1878,7 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Copilot] sign-in probe failed: {ex.Message}");
-            if (ReferenceEquals(_copilotOperationCts, source)
-                && ReferenceEquals(_selectedAiProfileDraft, draft))
+            if (IsCurrentCopilotOperation(source, draft))
             {
                 ApplyCopilotAuthState(authenticated: false, hasModels: false);
                 SetCopilotProfileStatus(
@@ -1911,6 +1906,11 @@ public sealed partial class SettingsPage : Page
         try
         {
             var began = await copilot.BeginLoginAsync(source.Token);
+            if (!IsCurrentCopilotOperation(source, draft))
+            {
+                await TryCancelCopilotLoginAsync(copilot);
+                return;
+            }
             if (!string.IsNullOrWhiteSpace(began.VerificationUri))
             {
                 try
@@ -1942,19 +1942,28 @@ public sealed partial class SettingsPage : Page
                 TimeSpan.FromSeconds(interval),
                 deadline,
                 source.Token,
-                _ => SetCopilotProfileStatus(
-                    $"Waiting for GitHub authorization.{codeText}",
-                    isSuccess: null));
+                _ =>
+                {
+                    if (IsCurrentCopilotOperation(source, draft))
+                    {
+                        SetCopilotProfileStatus(
+                            $"Waiting for GitHub authorization.{codeText}",
+                            isSuccess: null);
+                    }
+                });
 
             if (advanced is null)
             {
                 await copilot.CancelLoginAsync(CancellationToken.None);
-                HideCopilotProfileDeviceCode();
-                SetCopilotProfileStatus(AiProfileText("CopilotTimedOut", "Sign-in timed out."), isSuccess: false);
+                if (IsCurrentCopilotOperation(source, draft))
+                {
+                    HideCopilotProfileDeviceCode();
+                    SetCopilotProfileStatus(AiProfileText("CopilotTimedOut", "Sign-in timed out."), isSuccess: false);
+                }
                 return;
             }
 
-            if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
+            if (!IsCurrentCopilotOperation(source, draft)) return;
             ApplyCopilotSignInResult(draft, advanced.Authenticated, advanced.Login, advanced.Models);
         }
         catch (OperationCanceledException)
@@ -1964,17 +1973,19 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex)
         {
-            HideCopilotProfileDeviceCode();
-            SetCopilotProfileStatus(
-                $"Sign-in failed: {ex.Message}",
-                isSuccess: false);
+            if (IsCurrentCopilotOperation(source, draft))
+            {
+                HideCopilotProfileDeviceCode();
+                SetCopilotProfileStatus(
+                    $"Sign-in failed: {ex.Message}",
+                    isSuccess: false);
+            }
         }
         finally
         {
             // A newer operation (or another selected provider) owns the controls now; the
             // cancelled flow must not overwrite its state on the way out.
-            if (ReferenceEquals(_copilotOperationCts, source)
-                && ReferenceEquals(_selectedAiProfileDraft, draft))
+            if (IsCurrentCopilotOperation(source, draft))
             {
                 ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
             }
@@ -1982,11 +1993,21 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    /// <summary>
+    /// A flow may only touch the editor while it still owns the operation slot and the same
+    /// draft is selected; otherwise a cancelled or superseded flow would overwrite newer state.
+    /// </summary>
+    private bool IsCurrentCopilotOperation(CancellationTokenSource source, AiProfileDraft draft)
+        => ReferenceEquals(_copilotOperationCts, source)
+            && ReferenceEquals(_selectedAiProfileDraft, draft);
+
     private async void OnCopilotProfileSignOutClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: AiProfileDraft draft } button) return;
         if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
         if (!await ConfirmCopilotSignOutAsync()) return;
+        // The dialog is async: the user may have switched provider while it was open.
+        if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
 
         var source = BeginCopilotOperation();
         button.IsEnabled = false;
@@ -1997,11 +2018,7 @@ public sealed partial class SettingsPage : Page
         {
             await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
             var result = await copilot.LogoutAsync(source.Token);
-            if (!ReferenceEquals(_copilotOperationCts, source)
-                || !ReferenceEquals(_selectedAiProfileDraft, draft))
-            {
-                return;
-            }
+            if (!IsCurrentCopilotOperation(source, draft)) return;
             if (!result.Authenticated)
             {
                 ApplyCopilotAuthState(authenticated: false, hasModels: false);
@@ -2020,16 +2037,14 @@ public sealed partial class SettingsPage : Page
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(_copilotOperationCts, source)
-                && ReferenceEquals(_selectedAiProfileDraft, draft))
+            if (IsCurrentCopilotOperation(source, draft))
             {
                 ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
             }
         }
         catch (Exception ex)
         {
-            if (ReferenceEquals(_copilotOperationCts, source)
-                && ReferenceEquals(_selectedAiProfileDraft, draft))
+            if (IsCurrentCopilotOperation(source, draft))
             {
                 ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
                 SetCopilotProfileStatus(

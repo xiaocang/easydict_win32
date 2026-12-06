@@ -66,12 +66,18 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        await using var client = await SpawnAsync(cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (request.TimeoutMs > 0)
+        {
+            timeout.CancelAfter(request.TimeoutMs);
+        }
 
+        var effectiveToken = timeout.Token;
         try
         {
+            await using var client = await SpawnAsync(effectiveToken).ConfigureAwait(false);
             string? activeRequestId = null;
-            using var cancelRegistration = cancellationToken.Register(() =>
+            using var cancelRegistration = effectiveToken.Register(() =>
             {
                 if (activeRequestId is null) return;
                 _ = client.SendRequestAsync(
@@ -84,7 +90,7 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
                 "copilot.translate",
                 new { prompt = BuildPrompt(request), model = _modelProvider() ?? "gpt-6-luna" },
                 timeoutMs: 0,
-                cancellationToken: cancellationToken,
+                cancellationToken: effectiveToken,
                 onRequestId: requestId => activeRequestId = requestId).ConfigureAwait(false);
 
             return new TranslationResult
@@ -94,6 +100,14 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
                 TargetLanguage = request.ToLanguage,
                 DetectedLanguage = Language.Auto,
                 ServiceName = DisplayName,
+            };
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TranslationException("Copilot translation timed out")
+            {
+                ErrorCode = TranslationErrorCode.Timeout,
+                ServiceId = ServiceId,
             };
         }
         catch (SidecarErrorException ex)

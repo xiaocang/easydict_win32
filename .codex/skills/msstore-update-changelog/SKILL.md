@@ -13,3 +13,10 @@ description: Update and verify the localized What's new fields of a Microsoft St
 6. Report which locales are verified and which still need attention. Get separate authorization for certification.
 
 A reusable browser profile can support a headless read-only preflight. Use an authenticated session with a visible browser if an editor needs human sign-in or if the automated save and read-back path has not been verified for that draft.
+
+Use [the notes template](references/notes-template.md) for the offline copy.
+The optional `scripts/msstore-notes.cjs` helper uses the sibling upload skill's pinned dependency. Run `npm ci --prefix ../msstore-upload-package` from this skill directory.
+
+- Learn a confirmed listing link with `node scripts/msstore-notes.cjs --learn-url "<listing URL>"`. The helper stores only the locale mapping under `%LOCALAPPDATA%`.
+- Open the verified locale tab in a dedicated human-authenticated Edge session with a loopback debugging port. Run `node scripts/msstore-notes.cjs --cdp <port> --url "<listing URL>" --lang <locale> --notes <file>` to compare the current field with the offline copy. To reuse a cached mapping, replace `--url` with `--app <product ID> --submission <current submission ID>`.
+- Add `--write` to fill the field. Save manually in that tab, reopen the locale, and rerun without `--write` to check persistence.

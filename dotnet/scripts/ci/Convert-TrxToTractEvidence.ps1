@@ -20,6 +20,12 @@ if (-not (Test-Path -LiteralPath $fieldsPath -PathType Leaf)) {
     throw "Tract evidence field list not found: $fieldsPath"
 }
 $fieldTypes = Get-Content -LiteralPath $fieldsPath -Raw | ConvertFrom-Json
+$unknownFieldTypes = @($fieldTypes.PSObject.Properties |
+    Where-Object { $_.Value -ne 'sha256' -and $_.Value -ne 'number' })
+if ($unknownFieldTypes.Count -gt 0) {
+    $names = ($unknownFieldTypes | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', '
+    throw "Tract evidence field list has unknown type(s): $names (expected sha256 or number)."
+}
 $allowedFields = @($fieldTypes.PSObject.Properties | Where-Object { $_.Value -eq 'sha256' } | ForEach-Object { $_.Name })
 $allowedMeasurementFields = @($fieldTypes.PSObject.Properties | Where-Object { $_.Value -eq 'number' } | ForEach-Object { $_.Name })
 

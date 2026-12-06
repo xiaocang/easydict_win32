@@ -89,17 +89,18 @@ public sealed class QuickResultJitterDemoTests
 
             var titleHeights = new List<int>();
             var itemHeights = new List<int>();
-            var loadingScrollTops = new List<int>();
-            var favoritePresentWhileLoading = 0;
-            var favoriteMissingWhileLoading = 0;
-            var sawGrowingItem = false;
+            // Each mid-stream poll: how much text had streamed, where the scroll top was, and
+            // whether the favorite button still occupied the title row. The item height only
+            // steps up at line wraps, so text length is the continuous loading-phase signal.
+            var samples = new List<(int TextLength, int ScrollTop, bool FavoritePresent)>();
 
-            for (var step = 0; step < 120; step++)
+            for (var step = 0; step < 400; step++)
             {
                 var title = Find(window, "ResultsTitleText");
                 var scroll = Find(window, "QuickResultsScrollViewer");
                 var item = Find(window, "ServiceResultItem_ollama");
                 var favorite = Find(window, "CurrentQueryFavoriteButton");
+                var resultText = Find(window, "ResultText");
 
                 if (title is not null)
                 {
@@ -108,26 +109,12 @@ public sealed class QuickResultJitterDemoTests
 
                 if (item is not null)
                 {
-                    var height = item.BoundingRectangle.Height;
-                    itemHeights.Add(height);
-                    var growing = itemHeights.Count > 1 && height > itemHeights[^2];
-                    if (growing)
+                    itemHeights.Add(item.BoundingRectangle.Height);
+
+                    var streamedTextLength = (resultText?.Name ?? string.Empty).Length;
+                    if (streamedTextLength > 0 && scroll is not null)
                     {
-                        sawGrowingItem = true;
-                        if (scroll is not null)
-                        {
-                            loadingScrollTops.Add(scroll.BoundingRectangle.Top);
-                        }
-                        // While the result is still streaming the favorite button must stay in the
-                        // layout. Before the fix it was Collapsed here, which shrank the title row.
-                        if (favorite is null)
-                        {
-                            favoriteMissingWhileLoading++;
-                        }
-                        else
-                        {
-                            favoritePresentWhileLoading++;
-                        }
+                        samples.Add((streamedTextLength, scroll.BoundingRectangle.Top, favorite is not null));
                     }
                 }
 
@@ -135,9 +122,16 @@ public sealed class QuickResultJitterDemoTests
             }
 
             itemHeights.Should().NotBeEmpty("the ollama result item must appear while recording");
-            sawGrowingItem.Should().BeTrue("the streaming text must grow, otherwise no loading window was captured");
             itemHeights.Max().Should().BeGreaterThan(itemHeights.Min() + 10,
                 "the streaming text must visibly grow");
+
+            // A poll is mid-stream when it saw some text but not the final text yet. Requiring
+            // several such polls stops the stability checks below from becoming single-point.
+            var finalTextLength = samples.Count > 0 ? samples.Max(sample => sample.TextLength) : 0;
+            var loadingSamples = samples.Where(sample => sample.TextLength < finalTextLength).ToList();
+            var loadingScrollTops = loadingSamples.Select(sample => sample.ScrollTop).ToList();
+            var favoritePresentWhileLoading = loadingSamples.Count(sample => sample.FavoritePresent);
+            var favoriteMissingWhileLoading = loadingSamples.Count(sample => !sample.FavoritePresent);
 
             titleHeights.Should().NotBeEmpty();
             (titleHeights.Max() - titleHeights.Min()).Should().BeLessThanOrEqualTo(2,
@@ -147,7 +141,9 @@ public sealed class QuickResultJitterDemoTests
             favoriteMissingWhileLoading.Should().Be(0,
                 "the favorite button must stay in the layout while the result is loading");
 
-            loadingScrollTops.Should().NotBeEmpty();
+            loadingSamples.Count.Should().BeGreaterThanOrEqualTo(5,
+                "the loading phase must be sampled at least five times; a single sample would make " +
+                "the stability checks below a one-point observation");
             (loadingScrollTops.Max() - loadingScrollTops.Min()).Should().BeLessThanOrEqualTo(2,
                 "the results scroll top must not jitter while the result loads");
 
@@ -160,7 +156,7 @@ public sealed class QuickResultJitterDemoTests
                     ["scroll_top_max"] = loadingScrollTops.Max(),
                     ["item_height_min"] = itemHeights.Min(),
                     ["item_height_max"] = itemHeights.Max(),
-                    ["loading_samples"] = loadingScrollTops.Count,
+                    ["loading_samples"] = loadingSamples.Count,
                     ["favorite_present_while_loading_samples"] = favoritePresentWhileLoading,
                     ["favorite_missing_while_loading_samples"] = favoriteMissingWhileLoading,
                 });
@@ -227,7 +223,9 @@ public sealed class QuickResultJitterDemoTests
     private sealed class SlowStreamingOllamaServer : IDisposable
     {
         private const string Reply =
-            "这是用于观察布局抖动的长翻译结果。加载动画运行期间，卡片会逐字增长，随后切换到可点词的富文本显示。";
+            "这是用于观察布局抖动的长翻译结果。加载动画运行期间，卡片会逐字增长，随后切换到可点词的富文本显示。" +
+            "这一段故意拉长，让流式加载持续数秒，好让 CI 在加载阶段稳定采到多帧而不是只采到一帧。" +
+            "只有当采样次数足够多，标题行高度和滚动区上沿的稳定性断言才不是单点检查。";
 
         private readonly HttpListener _listener = new();
         private readonly CancellationTokenSource _cts = new();
@@ -333,7 +331,7 @@ public sealed class QuickResultJitterDemoTests
                     var data = Encoding.UTF8.GetBytes($"data: {frame}\n\n");
                     stream.Write(data);
                     stream.Flush();
-                    Thread.Sleep(60);
+                    Thread.Sleep(120);
                 }
 
                 var done = Encoding.UTF8.GetBytes("data: [DONE]\n\n");

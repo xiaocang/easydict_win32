@@ -21,7 +21,7 @@ facts:
   favorite_missing_while_loading_samples: {from: quick_result.jitter.summary, path: favorite_missing_while_loading_samples}
 invariants:
   - id: loading_phase_was_observed
-    assert: "loading_samples > 0"
+    assert: "loading_samples >= 5"
   - id: title_height_range_is_ordered
     assert: "title_height_max >= title_height_min"
   - id: title_row_height_stable
@@ -31,7 +31,7 @@ invariants:
   - id: scroll_top_stable_while_loading
     assert: "scroll_top_max - scroll_top_min <= 2"
   - id: favorite_button_stays_in_layout
-    assert: "favorite_missing_while_loading_samples == 0 and favorite_present_while_loading_samples > 0"
+    assert: "favorite_missing_while_loading_samples == 0 and favorite_present_while_loading_samples >= 5"
   - id: item_height_range_is_ordered
     assert: "item_height_max >= item_height_min"
   - id: streaming_result_visibly_grows

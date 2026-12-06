@@ -32,8 +32,7 @@ public static class TractEvidenceObservation
 
     private static (HashSet<string> Sha256, HashSet<string> Number) LoadFieldTypes()
     {
-        using var stream = typeof(TractEvidenceObservation).Assembly.GetManifestResourceStream(FieldsResourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{FieldsResourceName}' is missing.");
+        using var stream = OpenFieldList();
         using var document = JsonDocument.Parse(stream);
         var sha256 = new HashSet<string>(StringComparer.Ordinal);
         var number = new HashSet<string>(StringComparer.Ordinal);
@@ -55,6 +54,29 @@ public static class TractEvidenceObservation
         }
 
         return (sha256, number);
+    }
+
+    private static Stream OpenFieldList()
+    {
+        var embedded = typeof(TractEvidenceObservation).Assembly.GetManifestResourceStream(FieldsResourceName);
+        if (embedded is not null)
+        {
+            return embedded;
+        }
+
+        // Fallback for a test project that links this file but not the resource:
+        // the repository checkout still has contracts/tract-evidence-fields.json.
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "contracts", "tract-evidence-fields.json");
+            if (File.Exists(candidate))
+            {
+                return File.OpenRead(candidate);
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Embedded resource '{FieldsResourceName}' is missing and no contracts/tract-evidence-fields.json was found above '{AppContext.BaseDirectory}'.");
     }
 
     /// <summary>

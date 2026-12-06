@@ -1,5 +1,7 @@
 # EasyDict's Tract dialect: the WinUI test-runtime conventions that repeat across contracts.
 #
+# Field semantics and the evidence privacy constraint live in contracts/README.md.
+#
 # A dialect carries what belongs to the runtime, not to one contract: here that is the
 # per-domain snapshot names EasyDict's tests emit, so a contract states the behaviour and
 # leaves the event plumbing here. Every sugar expands to a kernel primitive; none of them

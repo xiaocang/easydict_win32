@@ -13,6 +13,16 @@ $ErrorActionPreference = 'Stop'
 $ResultsRoot = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ResultsRoot))
 $EvidenceDirectory = [IO.Path]::GetFullPath((Join-Path (Get-Location) $EvidenceDirectory))
 
+# One field list shared with the C# test helper, so a new field cannot be added on
+# only one side. sha256 fields are privacy hashes; number fields are live measurements.
+$fieldsPath = Join-Path $PSScriptRoot '..\..\..\contracts\tract-evidence-fields.json'
+if (-not (Test-Path -LiteralPath $fieldsPath -PathType Leaf)) {
+    throw "Tract evidence field list not found: $fieldsPath"
+}
+$fieldTypes = Get-Content -LiteralPath $fieldsPath -Raw | ConvertFrom-Json
+$allowedFields = @($fieldTypes.PSObject.Properties | Where-Object { $_.Value -eq 'sha256' } | ForEach-Object { $_.Name })
+$allowedMeasurementFields = @($fieldTypes.PSObject.Properties | Where-Object { $_.Value -eq 'number' } | ForEach-Object { $_.Name })
+
 # Every behavior scope is fed by exactly one executed test method. The table is the
 # single place that ties a contract scope to its backing test, so a renamed or
 # removed test fails the conversion instead of silently producing empty evidence.
@@ -130,32 +140,6 @@ if ($Scopes.Count -gt 0) {
 else {
     $behaviorScopes = @($behaviorScopes | Where-Object { $_.Default -ne $false })
 }
-
-$allowedFields = @(
-    'fingerprint',
-    'translated_text_fingerprint',
-    'api_key',
-    'endpoint',
-    'model',
-    'contents',
-    'last_write_time',
-    'sign_in_enabled',
-    'sign_out_visible',
-    'model_selectable',
-    'device_code_visible'
-)
-
-$allowedMeasurementFields = @(
-    'title_height_min',
-    'title_height_max',
-    'scroll_top_min',
-    'scroll_top_max',
-    'item_height_min',
-    'item_height_max',
-    'loading_samples',
-    'favorite_present_while_loading_samples',
-    'favorite_missing_while_loading_samples'
-)
 
 function ConvertTo-JsonLine([object]$Record) {
     ConvertTo-Json -InputObject $Record -Depth 20 -Compress

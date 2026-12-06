@@ -18,38 +18,44 @@ namespace Easydict.Testing;
 /// </remarks>
 public static class TractEvidenceObservation
 {
-    /// <summary>Fingerprint fields a test may publish. Values are SHA-256, never plaintext.</summary>
-    private static readonly HashSet<string> AllowedFields = new(StringComparer.Ordinal)
-    {
-        "fingerprint",
-        "translated_text_fingerprint",
-        "api_key",
-        "endpoint",
-        "model",
-        "contents",
-        "last_write_time",
-        "sign_in_enabled",
-        "sign_out_visible",
-        "model_selectable",
-        "device_code_visible",
-    };
+    private const string FieldsResourceName = "Easydict.Testing.tract-evidence-fields.json";
 
     /// <summary>
-    /// Numeric measurements a UI test may publish. Unlike the fingerprint fields these
-    /// carry the observed value itself, so a contract can compare a delta or a bound.
+    /// The field allowlist is shared with the PowerShell TRX converter so the two
+    /// sides cannot drift. Values marked <c>sha256</c> are privacy hashes, never plaintext.
     /// </summary>
-    private static readonly HashSet<string> AllowedMeasurementFields = new(StringComparer.Ordinal)
+    private static readonly (HashSet<string> Sha256, HashSet<string> Number) FieldTypes = LoadFieldTypes();
+
+    private static readonly HashSet<string> AllowedFields = FieldTypes.Sha256;
+
+    private static readonly HashSet<string> AllowedMeasurementFields = FieldTypes.Number;
+
+    private static (HashSet<string> Sha256, HashSet<string> Number) LoadFieldTypes()
     {
-        "title_height_min",
-        "title_height_max",
-        "scroll_top_min",
-        "scroll_top_max",
-        "item_height_min",
-        "item_height_max",
-        "loading_samples",
-        "favorite_present_while_loading_samples",
-        "favorite_missing_while_loading_samples",
-    };
+        using var stream = typeof(TractEvidenceObservation).Assembly.GetManifestResourceStream(FieldsResourceName)
+            ?? throw new InvalidOperationException($"Embedded resource '{FieldsResourceName}' is missing.");
+        using var document = JsonDocument.Parse(stream);
+        var sha256 = new HashSet<string>(StringComparer.Ordinal);
+        var number = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            var type = property.Value.GetString();
+            switch (type)
+            {
+                case "sha256":
+                    sha256.Add(property.Name);
+                    break;
+                case "number":
+                    number.Add(property.Name);
+                    break;
+                default:
+                    throw new InvalidOperationException(
+                        $"Tract evidence field '{property.Name}' has unknown type '{type}'.");
+            }
+        }
+
+        return (sha256, number);
+    }
 
     /// <summary>
     /// Publishes one fingerprint under one event name: the common case, where a single

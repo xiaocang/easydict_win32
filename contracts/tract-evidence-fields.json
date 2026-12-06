@@ -1,0 +1,22 @@
+{
+  "api_key": "sha256",
+  "contents": "sha256",
+  "device_code_visible": "sha256",
+  "endpoint": "sha256",
+  "fingerprint": "sha256",
+  "last_write_time": "sha256",
+  "model": "sha256",
+  "model_selectable": "sha256",
+  "sign_in_enabled": "sha256",
+  "sign_out_visible": "sha256",
+  "translated_text_fingerprint": "sha256",
+  "favorite_missing_while_loading_samples": "number",
+  "favorite_present_while_loading_samples": "number",
+  "item_height_max": "number",
+  "item_height_min": "number",
+  "loading_samples": "number",
+  "scroll_top_max": "number",
+  "scroll_top_min": "number",
+  "title_height_max": "number",
+  "title_height_min": "number"
+}

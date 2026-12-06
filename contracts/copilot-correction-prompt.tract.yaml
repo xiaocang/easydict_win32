@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: copilot.correction.prompt
+description: "When Copilot corrects grammar, its prompt MUST use the shared correction rules, preserve the source language and honor the explanation format."
+invariants:
+  - id: correction_prompt_preserves_language_and_format
+    preserve: [fingerprint]
+    from: copilot.correction.prompt.expected
+    to: copilot.correction.prompt.actual

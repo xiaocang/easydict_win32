@@ -26,3 +26,7 @@ rules:
     description: "When adding an AI profile from Settings, Confirm profile MUST follow the configuration fields and use the shared accent style, aligned with its save hint."
   - id: device_code_copy_feedback_matches_clipboard_result
     description: "When copying a Copilot device code, Settings MUST report success only when copying succeeds and keep the code visible for manual copying on failure."
+  - id: correction_prompt_preserves_language_and_format
+    description: "When Copilot corrects grammar, its prompt MUST use the shared correction rules, preserve the source language and honor the explanation format."
+  - id: context_prompt_preserves_refinement_inputs
+    description: "When Copilot revises a translation with context, its prompt MUST carry the source, current translation, target language and user context."

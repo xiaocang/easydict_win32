@@ -94,6 +94,16 @@ $behaviorScopes = @(
         FileName = 'copilot-device-copy.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.SettingsPageSplitTabsTests.SettingsPage_DeviceCodeCopyFeedbackFollowsClipboardResult'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.correction.prompt'
+        FileName = 'copilot-correction-prompt.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildGrammarPrompt_UsesSharedCorrectionRulesAndKeepsTheLanguage'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.context.prompt'
+        FileName = 'copilot-context-prompt.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildContextPrompt_CarriesSourceTranslationContextAndTargetLanguage'
+    }
 )
 
 $allowedFields = @(

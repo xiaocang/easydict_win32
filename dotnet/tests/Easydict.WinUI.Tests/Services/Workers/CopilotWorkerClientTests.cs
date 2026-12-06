@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Easydict.Testing;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
@@ -29,8 +30,9 @@ public sealed class CopilotWorkerClientTests(ITestOutputHelper output)
         prompt.Should().Contain("NEVER translate the text");
         prompt.Should().Contain("MUST remain in English");
         prompt.Should().Contain("She go to school yesterday.");
-        Observe("copilot.correction.prompt.expected", prompt);
-        Observe("copilot.correction.prompt.actual", CopilotWorkerClient.BuildGrammarPrompt(request));
+        Observe("copilot.correction.prompt.expected",
+            $"{Easydict.TranslationService.Services.GrammarCorrectionPromptResources.SystemPromptWithExplanation}\n\nCorrect the grammar in the following English text. The result MUST remain in English:\n\n{request.Text}".Replace("\r\n", "\n"));
+        Observe("copilot.correction.prompt.actual", prompt.Replace("\r\n", "\n"));
     }
 
     [Fact]
@@ -49,8 +51,12 @@ public sealed class CopilotWorkerClientTests(ITestOutputHelper output)
         prompt.Should().Contain("The bank is closed.");
         prompt.Should().Contain("银行关门了。");
         prompt.Should().Contain("river bank");
-        Observe("copilot.context.prompt.expected", prompt);
-        Observe("copilot.context.prompt.actual", CopilotWorkerClient.BuildContextPrompt(request));
+        var payloadStart = prompt.IndexOf("\n\n", StringComparison.Ordinal);
+        payloadStart.Should().BeGreaterThanOrEqualTo(0);
+        var payload = JsonSerializer.Deserialize<TranslationRefinementRequest>(prompt[(payloadStart + 2)..]);
+        payload.Should().Be(request);
+        Observe("copilot.context.prompt.expected", JsonSerializer.Serialize(request));
+        Observe("copilot.context.prompt.actual", JsonSerializer.Serialize(payload));
     }
 
     [Fact]

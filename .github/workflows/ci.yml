@@ -391,6 +391,21 @@ jobs:
           src-hygiene: strict
           svg: tract-report/copilot-device-copy.svg
 
+      - name: Check Copilot correction prompt
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-correction-prompt.tract.yaml
+          evidence: tract-evidence/copilot-correction-prompt.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-correction-prompt.svg
+      - name: Check Copilot context prompt
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-context-prompt.tract.yaml
+          evidence: tract-evidence/copilot-context-prompt.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-context-prompt.svg
+
       - name: Checkout Tract for source hygiene controls
         uses: actions/checkout@v4
         with:

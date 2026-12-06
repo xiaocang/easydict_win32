@@ -1,0 +1,9 @@
+# Executable counterpart: quick-result-jitter.tract.yaml
+spec: tract-behavior/0.1
+kind: behavior
+domain: translation_ui
+rules:
+  - id: keep_quick_result_loading_layout_stable
+    description: "While a quick translation result streams, the result title row height, the results scroll top and the favorite button's layout slot MUST stay stable."
+  - id: keep_quick_result_streaming_observable
+    description: "While a quick translation result streams, the result item height MUST visibly grow so the loading phase is actually observed."

@@ -35,6 +35,23 @@ public static class TractEvidenceObservation
     };
 
     /// <summary>
+    /// Numeric measurements a UI test may publish. Unlike the fingerprint fields these
+    /// carry the observed value itself, so a contract can compare a delta or a bound.
+    /// </summary>
+    private static readonly HashSet<string> AllowedMeasurementFields = new(StringComparer.Ordinal)
+    {
+        "title_height_min",
+        "title_height_max",
+        "scroll_top_min",
+        "scroll_top_max",
+        "item_height_min",
+        "item_height_max",
+        "loading_samples",
+        "favorite_present_while_loading_samples",
+        "favorite_missing_while_loading_samples",
+    };
+
+    /// <summary>
     /// Publishes one fingerprint under one event name: the common case, where a single
     /// value crosses a single boundary.
     /// </summary>
@@ -85,6 +102,44 @@ public static class TractEvidenceObservation
             callerLineNumber);
     }
 
+    /// <summary>
+    /// Publishes numeric measurements as one event. The contract reads these as typed
+    /// numbers, so it can assert a bound such as "the title row moved at most 2 px".
+    /// </summary>
+    public static void WriteMeasurements(
+        ITestOutputHelper output,
+        string eventName,
+        IReadOnlyDictionary<string, long> measurements,
+        [CallerFilePath] string callerFilePath = "",
+        [CallerMemberName] string callerMemberName = "",
+        [CallerLineNumber] int callerLineNumber = 0)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(measurements);
+        if (measurements.Count == 0)
+        {
+            throw new ArgumentException("A measurement observation needs at least one field.", nameof(measurements));
+        }
+
+        var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var (field, value) in measurements)
+        {
+            if (!AllowedMeasurementFields.Contains(field))
+            {
+                throw new ArgumentException($"The measurement field '{field}' is not allowlisted.", nameof(measurements));
+            }
+
+            if (value < 0)
+            {
+                throw new ArgumentException("Measurement values must be non-negative integers.", nameof(measurements));
+            }
+
+            values[field] = value;
+        }
+
+        WriteMarker(output, eventName, values, callerFilePath, callerMemberName, callerLineNumber);
+    }
+
     private static void WriteObservation(
         ITestOutputHelper output,
         string eventName,
@@ -108,10 +163,28 @@ public static class TractEvidenceObservation
             }
         }
 
+        var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var (field, value) in fingerprints)
+        {
+            values[field] = value;
+        }
+
+        WriteMarker(output, eventName, values, callerFilePath, callerMemberName, callerLineNumber);
+    }
+
+    private static void WriteMarker(
+        ITestOutputHelper output,
+        string eventName,
+        IReadOnlyDictionary<string, object> values,
+        string callerFilePath,
+        string callerMemberName,
+        int callerLineNumber)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventName);
         output.WriteLine("TRACT_OBSERVATION " + JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["event_name"] = eventName,
-            ["values"] = fingerprints,
+            ["values"] = values,
             ["src"] = new Dictionary<string, object>
             {
                 ["file"] = NormalizeSourcePath(callerFilePath),

@@ -446,3 +446,87 @@ jobs:
           } else {
             Write-Host "Package already uninstalled"
           }
+
+  # The recording is for people; this job turns the same UIA run into a permanent
+  # Tract contract so a future regression fails CI without anyone watching a GIF.
+  tract-quick-result-jitter:
+    name: Tract (quick result jitter)
+    runs-on: windows-latest
+    needs: [ui-automation]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download Core & Settings UIA results
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-automation-test-results-core-settings-darkmode
+          path: dotnet/TractInput/ui
+
+      - name: Convert the quick result UIA test into Tract evidence
+        shell: pwsh
+        working-directory: dotnet
+        run: |
+          ./scripts/ci/Convert-TrxToTractEvidence.ps1 `
+            -ResultsRoot TractInput/ui `
+            -EvidenceDirectory TestResults/tract-evidence `
+            -Scopes quick_result.jitter
+
+      - name: Generate quick result jitter negative controls
+        shell: pwsh
+        working-directory: dotnet
+        run: |
+          ./scripts/ci/New-QuickResultJitterNegativeControl.ps1 `
+            -OutputDirectory TestResults/tract-negative-control
+
+      - name: Create the Tract report directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path tract-report | Out-Null
+
+      - name: Check the quick result jitter contract
+        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        with:
+          contract: contracts/quick-result-jitter.tract.yaml
+          evidence: dotnet/TestResults/tract-evidence/quick-result-jitter.jsonl
+          dialect-dir: dialects
+          src-hygiene: strict
+          svg: tract-report/quick-result-jitter.svg
+
+      - name: Control - the pre-fix 8px jitter must fail
+        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        with:
+          contract: contracts/quick-result-jitter.tract.yaml
+          evidence: dotnet/TestResults/tract-negative-control/pre-fix-8px.jsonl
+          dialect-dir: dialects
+          src-hygiene: strict
+          expect-exit-code: '1'
+
+      - name: Control - a missing measurement must be insufficient
+        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        with:
+          contract: contracts/quick-result-jitter.tract.yaml
+          evidence: dotnet/TestResults/tract-negative-control/missing-measurement.jsonl
+          dialect-dir: dialects
+          src-hygiene: strict
+          expect-exit-code: '2'
+
+      - name: Control - a missing summary must be insufficient
+        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        with:
+          contract: contracts/quick-result-jitter.tract.yaml
+          evidence: dotnet/TestResults/tract-negative-control/missing-summary.jsonl
+          dialect-dir: dialects
+          src-hygiene: strict
+          expect-exit-code: '2'
+
+      - name: Upload Tract evidence and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tract-quick-result-jitter
+          path: |
+            dotnet/TestResults/tract-evidence/
+            dotnet/TestResults/tract-negative-control/
+            tract-report/
+          if-no-files-found: warn

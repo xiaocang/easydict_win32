@@ -28,6 +28,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\TractEvidenceObservation.cs" Link="Infrastructure\TractEvidenceObservation.cs" />
     <None Include="Baselines\**\*" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\src\Easydict.Workers.LongDoc\Easydict.Workers.LongDoc.csproj" />
   </ItemGroup>

@@ -1,0 +1,32 @@
+# Behaviour: quick-result-jitter.behavior.yaml -> keep_quick_result_loading_layout_stable
+# and keep_quick_result_streaming_observable
+# Evidence: QuickResultJitterDemoTests.QuickResult_BothAiSwitchesOn_LoadingKeepsTitleRowAndScrollTopStable
+#
+# The UI test samples the live automation tree while a slow streaming translation grows.
+# Its summary event carries the observed extrema, so the contract can state the tolerance
+# instead of hashing a value. A missing summary event makes every fact unknown, which is
+# INSUF rather than PASS.
+spec: tract/0.1
+scope: quick_result.jitter
+description: A quick result that streams with both AI refinement switches on keeps its title row and scroll top stable, keeps the favorite button in the layout, and visibly grows.
+facts:
+  title_height_min: {from: quick_result.jitter.summary, path: title_height_min}
+  title_height_max: {from: quick_result.jitter.summary, path: title_height_max}
+  scroll_top_min: {from: quick_result.jitter.summary, path: scroll_top_min}
+  scroll_top_max: {from: quick_result.jitter.summary, path: scroll_top_max}
+  item_height_min: {from: quick_result.jitter.summary, path: item_height_min}
+  item_height_max: {from: quick_result.jitter.summary, path: item_height_max}
+  loading_samples: {from: quick_result.jitter.summary, path: loading_samples}
+  favorite_present_while_loading_samples: {from: quick_result.jitter.summary, path: favorite_present_while_loading_samples}
+  favorite_missing_while_loading_samples: {from: quick_result.jitter.summary, path: favorite_missing_while_loading_samples}
+invariants:
+  - id: loading_phase_was_observed
+    assert: "loading_samples > 0"
+  - id: title_row_height_stable
+    assert: "title_height_max - title_height_min <= 2"
+  - id: scroll_top_stable_while_loading
+    assert: "scroll_top_max - scroll_top_min <= 2"
+  - id: favorite_button_stays_in_layout
+    assert: "favorite_missing_while_loading_samples == 0 and favorite_present_while_loading_samples > 0"
+  - id: streaming_result_visibly_grows
+    assert: "item_height_max - item_height_min > 10"

@@ -2,11 +2,13 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Easydict.Testing;
 using Easydict.UIAutomation.Tests.Infrastructure;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Tools;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 using static Easydict.UIAutomation.Tests.Tests.SavedItemsVisualTests;
 
 namespace Easydict.UIAutomation.Tests.Tests;
@@ -25,6 +27,13 @@ public sealed class QuickResultJitterDemoTests
     // Long enough to stream for several seconds so the loading phase is actually observable.
     private const string SourceText =
         "The quick brown fox jumps over the lazy dog while the card grows line by line during loading.";
+
+    private readonly ITestOutputHelper _output;
+
+    public QuickResultJitterDemoTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
 
     [Fact]
     public void QuickResult_BothAiSwitchesOn_LoadingKeepsTitleRowAndScrollTopStable()
@@ -81,7 +90,8 @@ public sealed class QuickResultJitterDemoTests
             var titleHeights = new List<int>();
             var itemHeights = new List<int>();
             var loadingScrollTops = new List<int>();
-            var favoriteMissingWhileLoading = false;
+            var favoritePresentWhileLoading = 0;
+            var favoriteMissingWhileLoading = 0;
             var sawGrowingItem = false;
 
             for (var step = 0; step < 120; step++)
@@ -104,15 +114,19 @@ public sealed class QuickResultJitterDemoTests
                     if (growing)
                     {
                         sawGrowingItem = true;
+                        if (scroll is not null)
+                        {
+                            loadingScrollTops.Add(scroll.BoundingRectangle.Top);
+                        }
                         // While the result is still streaming the favorite button must stay in the
                         // layout. Before the fix it was Collapsed here, which shrank the title row.
                         if (favorite is null)
                         {
-                            favoriteMissingWhileLoading = true;
+                            favoriteMissingWhileLoading++;
                         }
-                        if (scroll is not null)
+                        else
                         {
-                            loadingScrollTops.Add(scroll.BoundingRectangle.Top);
+                            favoritePresentWhileLoading++;
                         }
                     }
                 }
@@ -130,12 +144,26 @@ public sealed class QuickResultJitterDemoTests
                 "the results title row must keep a constant height for the whole session; " +
                 "a Collapsed favorite button used to shrink it by about 8px while loading");
 
-            favoriteMissingWhileLoading.Should().BeFalse(
+            favoriteMissingWhileLoading.Should().Be(0,
                 "the favorite button must stay in the layout while the result is loading");
 
             loadingScrollTops.Should().NotBeEmpty();
             (loadingScrollTops.Max() - loadingScrollTops.Min()).Should().BeLessThanOrEqualTo(2,
                 "the results scroll top must not jitter while the result loads");
+
+            TractEvidenceObservation.WriteMeasurements(_output, "quick_result.jitter.summary",
+                new Dictionary<string, long>(StringComparer.Ordinal)
+                {
+                    ["title_height_min"] = titleHeights.Min(),
+                    ["title_height_max"] = titleHeights.Max(),
+                    ["scroll_top_min"] = loadingScrollTops.Min(),
+                    ["scroll_top_max"] = loadingScrollTops.Max(),
+                    ["item_height_min"] = itemHeights.Min(),
+                    ["item_height_max"] = itemHeights.Max(),
+                    ["loading_samples"] = loadingScrollTops.Count,
+                    ["favorite_present_while_loading_samples"] = favoritePresentWhileLoading,
+                    ["favorite_missing_while_loading_samples"] = favoriteMissingWhileLoading,
+                });
 
             PauseForRecording(400);
             FinishRecordingBeforeClosingApp();

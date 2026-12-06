@@ -3,10 +3,15 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ResultsRoot,
     [Parameter(Mandatory = $true)]
-    [string]$EvidenceDirectory
+    [string]$EvidenceDirectory,
+    # Restrict the conversion to these behavior scopes. Empty means every scope below,
+    # which keeps the existing unit-test job unchanged.
+    [string[]]$Scopes = @()
 )
 
 $ErrorActionPreference = 'Stop'
+$ResultsRoot = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ResultsRoot))
+$EvidenceDirectory = [IO.Path]::GetFullPath((Join-Path (Get-Location) $EvidenceDirectory))
 
 # Every behavior scope is fed by exactly one executed test method. The table is the
 # single place that ties a contract scope to its backing test, so a renamed or
@@ -104,7 +109,21 @@ $behaviorScopes = @(
         FileName = 'copilot-context-prompt.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildContextPrompt_CarriesSourceTranslationContextAndTargetLanguage'
     }
+    [pscustomobject]@{
+        Scope    = 'quick_result.jitter'
+        FileName = 'quick-result-jitter.jsonl'
+        Test     = 'Easydict.UIAutomation.Tests.Tests.QuickResultJitterDemoTests.QuickResult_BothAiSwitchesOn_LoadingKeepsTitleRowAndScrollTopStable'
+    }
 )
+
+if ($Scopes.Count -gt 0) {
+    $knownScopes = @($behaviorScopes | ForEach-Object { $_.Scope })
+    $unknownScopes = @($Scopes | Where-Object { $_ -notin $knownScopes })
+    if ($unknownScopes.Count -gt 0) {
+        throw "Unknown Tract behavior scope(s): $($unknownScopes -join ', ')."
+    }
+    $behaviorScopes = @($behaviorScopes | Where-Object { $Scopes -contains $_.Scope })
+}
 
 $allowedFields = @(
     'fingerprint',
@@ -118,6 +137,18 @@ $allowedFields = @(
     'sign_out_visible',
     'model_selectable',
     'device_code_visible'
+)
+
+$allowedMeasurementFields = @(
+    'title_height_min',
+    'title_height_max',
+    'scroll_top_min',
+    'scroll_top_max',
+    'item_height_min',
+    'item_height_max',
+    'loading_samples',
+    'favorite_present_while_loading_samples',
+    'favorite_missing_while_loading_samples'
 )
 
 function ConvertTo-JsonLine([object]$Record) {
@@ -252,6 +283,16 @@ foreach ($trxFile in $trxFiles) {
             $values = [ordered]@{}
             foreach ($property in $marker.values.PSObject.Properties) {
                 $field = [string]$property.Name
+                if ($allowedMeasurementFields -contains $field) {
+                    if ($property.Value -isnot [int] -and $property.Value -isnot [long]) {
+                        throw "Invalid Tract measurement '$field' in '$testName': expected an integer."
+                    }
+                    if ([long]$property.Value -lt 0) {
+                        throw "Invalid Tract measurement '$field' in '$testName': expected a non-negative integer."
+                    }
+                    $values[$field] = [long]$property.Value
+                    continue
+                }
                 $sha256 = [string]$property.Value
                 if ($allowedFields -notcontains $field) {
                     throw "Unapproved Tract evidence field '$field' in '$testName'."
@@ -355,7 +396,7 @@ foreach ($scope in $behaviorScopes) {
 }
 
 Write-Host "Converted $($testResults.Count) TRX test results into test-run.jsonl."
-Write-Host "Created $($behaviorScopes.Count) behavior traces from xUnit-captured SHA-256 observations:"
+Write-Host "Created $($behaviorScopes.Count) behavior traces from xUnit-captured observations:"
 foreach ($scope in $behaviorScopes) {
     Write-Host "  $($scope.Scope) <- $($scope.Test) ($($eventsByScope[$scope.Scope].Count) event(s))"
 }

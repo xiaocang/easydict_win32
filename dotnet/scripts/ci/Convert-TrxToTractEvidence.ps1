@@ -84,6 +84,11 @@ $behaviorScopes = @(
         FileName = 'copilot-auth-device.jsonl'
         Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.DeviceCode_CollapsesWhenAuthorizationFinishes'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.profile.confirm'
+        FileName = 'copilot-profile-confirm.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.SettingsPageSplitTabsTests.SettingsPage_ProfileConfirmationFollowsTheFieldsAndUsesAccentStyle'
+    }
 )
 
 $allowedFields = @(

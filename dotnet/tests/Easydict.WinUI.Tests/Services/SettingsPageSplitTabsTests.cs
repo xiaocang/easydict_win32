@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using Easydict.Testing;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Easydict.TranslationService;
@@ -6,11 +9,12 @@ using Easydict.WinUI.Views;
 using FluentAssertions;
 using Microsoft.UI.Xaml;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services;
 
 [Trait("Category", "WinUI")]
-public class SettingsPageSplitTabsTests
+public class SettingsPageSplitTabsTests(ITestOutputHelper output)
 {
     private static readonly string ProjectRoot = FindProjectRoot();
     private static readonly string SettingsPageXamlPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "SettingsPage.xaml");
@@ -211,6 +215,28 @@ public class SettingsPageSplitTabsTests
         worker.Should().Contain("copilot.logout");
         worker.Should().Contain("LogoutCurrentAsync");
         worker.Should().Contain("UseLoggedInUser = false");
+    }
+
+    [Fact]
+    public void SettingsPage_ProfileConfirmationFollowsTheFieldsAndUsesAccentStyle()
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var document = XDocument.Load(SettingsPageXamlPath);
+        var fields = document.Descendants().Single(node => (string?)node.Attribute(xaml + "Name") == "AiProfileFieldsPanel");
+        var confirm = document.Descendants().Single(node => (string?)node.Attribute(xaml + "Name") == "AiProfileCommitPendingButton");
+        var actions = confirm.Parent!;
+        var hint = actions.Elements().Single(node => (string?)node.Attribute(xaml + "Name") == "AiProfileCommitHintText");
+        var afterFields = fields.ElementsAfterSelf().Contains(actions);
+        var accent = (string?)confirm.Attribute("Style");
+        var aligned = (string?)confirm.Attribute("VerticalAlignment") == "Center"
+            && (string?)hint.Attribute("VerticalAlignment") == "Center";
+        var label = (string?)confirm.Attribute("Content");
+
+        static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.profile.confirm.expected", "fingerprint",
+            Fingerprint("True|{StaticResource SettingsAccentButtonStyle}|True|Confirm profile"));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.profile.confirm.actual", "fingerprint",
+            Fingerprint($"{afterFields}|{accent}|{aligned}|{label}"));
     }
 
     [Fact]

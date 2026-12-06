@@ -375,6 +375,14 @@ jobs:
           src-hygiene: strict
           svg: tract-report/copilot-auth-device.svg
 
+      - name: Check shared AI profile confirmation
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-profile-confirm.tract.yaml
+          evidence: tract-evidence/copilot-profile-confirm.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-profile-confirm.svg
+
       - name: Checkout Tract for source hygiene controls
         uses: actions/checkout@v4
         with:

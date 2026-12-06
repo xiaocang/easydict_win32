@@ -22,3 +22,5 @@ rules:
     description: "When an authenticated account has no models, Settings MUST disable the picker and enable it after refresh returns models."
   - id: device_code_visible_only_while_authorizing
     description: "When device authorization completes, Settings MUST hide the device code, including when the account has no models."
+  - id: confirm_profile_follows_configuration_fields
+    description: "When adding an AI profile from Settings, Confirm profile MUST follow the configuration fields and use the shared accent style, aligned with its save hint."

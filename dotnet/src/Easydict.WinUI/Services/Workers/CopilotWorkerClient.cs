@@ -131,7 +131,25 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var prompt = BuildGrammarPrompt(request);
-        var text = await CompleteAsync(prompt, cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (request.TimeoutMs > 0)
+        {
+            timeout.CancelAfter(request.TimeoutMs);
+        }
+
+        string text;
+        try
+        {
+            text = await CompleteAsync(prompt, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TranslationException("Grammar correction timed out")
+            {
+                ErrorCode = TranslationErrorCode.Timeout,
+                ServiceId = ServiceId,
+            };
+        }
         yield return text;
     }
 

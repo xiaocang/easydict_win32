@@ -294,6 +294,11 @@ public sealed partial class SettingsPage : Page
     private bool _copilotHasModels;
     /// <summary>A legacy-expander sign-in is running; its own status must win over the expand probe.</summary>
     private bool _legacyCopilotSignInActive;
+    /// <summary>
+    /// Incremented by every explicit sign-in/sign-out on either entry point. An async probe may
+    /// only publish its result if no explicit action happened while it was in flight.
+    /// </summary>
+    private int _copilotAuthEpoch;
     private bool _isBuildingAiProfileEditor;
     private ContentControl? _aiProfileEditorHost;
     private StackPanel? _aiProfileCustomPromptRow;
@@ -1864,11 +1869,12 @@ public sealed partial class SettingsPage : Page
     private async Task ProbeCopilotSignInAsync(AiProfileDraft draft)
     {
         var source = BeginCopilotOperation();
+        var epoch = _copilotAuthEpoch;
         try
         {
             await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
             var status = await copilot.LoginAsync(source.Token);
-            if (!IsCurrentCopilotOperation(source, draft)) return;
+            if (!IsCurrentCopilotOperation(source, draft) || epoch != _copilotAuthEpoch) return;
             ApplyCopilotSignInResult(draft, status.Authenticated, status.Login, status.Models);
         }
         catch (OperationCanceledException)
@@ -1878,7 +1884,7 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Copilot] sign-in probe failed: {ex.Message}");
-            if (IsCurrentCopilotOperation(source, draft))
+            if (IsCurrentCopilotOperation(source, draft) && epoch == _copilotAuthEpoch)
             {
                 ApplyCopilotAuthState(authenticated: false, hasModels: false);
                 SetCopilotProfileStatus(
@@ -1897,6 +1903,7 @@ public sealed partial class SettingsPage : Page
         if (sender is not Button { Tag: AiProfileDraft draft } button) return;
         if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
 
+        _copilotAuthEpoch++;
         var source = BeginCopilotOperation();
         button.IsEnabled = false;
         ApplyCopilotAuthState(authenticated: false, hasModels: false, busy: true);
@@ -2009,6 +2016,7 @@ public sealed partial class SettingsPage : Page
         // The dialog is async: the user may have switched provider while it was open.
         if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
 
+        _copilotAuthEpoch++;
         var source = BeginCopilotOperation();
         button.IsEnabled = false;
         ApplyCopilotAuthState(authenticated: true, hasModels: _copilotHasModels, busy: true);
@@ -9694,6 +9702,7 @@ public sealed partial class SettingsPage : Page
     private async void OnCopilotLoginClick(object sender, RoutedEventArgs e)
     {
         var button = CopilotLoginButton;
+        _copilotAuthEpoch++;
         _legacyCopilotSignInActive = true;
         button.IsEnabled = false;
         ApplyCopilotAuthState(authenticated: false, hasModels: false, busy: true);
@@ -9787,12 +9796,13 @@ public sealed partial class SettingsPage : Page
     private async void OnCopilotExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
     {
         if (_legacyCopilotSignInActive) return;
+        var epoch = _copilotAuthEpoch;
         try
         {
             await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
             var status = await copilot.LoginAsync(_lifetimeCts.Token);
             // A device-code flow may have started while the probe was in flight; its status is newer.
-            if (_legacyCopilotSignInActive) return;
+            if (_legacyCopilotSignInActive || epoch != _copilotAuthEpoch || _copilotOperationCts is not null) return;
             ApplyCopilotAuthState(status.Authenticated, status.Models.Length > 0);
             if (!status.Authenticated)
             {
@@ -9820,6 +9830,7 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Copilot] auth probe failed: {ex.Message}");
+            if (_legacyCopilotSignInActive || epoch != _copilotAuthEpoch || _copilotOperationCts is not null) return;
             SetLegacyCopilotStatus("Couldn't check GitHub sign-in", isSuccess: false);
         }
     }
@@ -9828,6 +9839,7 @@ public sealed partial class SettingsPage : Page
     {
         if (!await ConfirmCopilotSignOutAsync()) return;
 
+        _copilotAuthEpoch++;
         var source = BeginCopilotOperation();
         ApplyCopilotAuthState(authenticated: true, hasModels: _copilotHasModels, busy: true);
         SetLegacyCopilotStatus("Signing out…", isSuccess: null);

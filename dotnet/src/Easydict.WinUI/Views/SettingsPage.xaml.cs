@@ -292,8 +292,6 @@ public sealed partial class SettingsPage : Page
     /// <summary>Last observed Copilot auth state, shared by the profile editor and the legacy expander.</summary>
     private bool _copilotAuthenticated;
     private bool _copilotHasModels;
-    /// <summary>A legacy-expander sign-in is running; its own status must win over the expand probe.</summary>
-    private bool _legacyCopilotSignInActive;
     private bool _isBuildingAiProfileEditor;
     private ContentControl? _aiProfileEditorHost;
     private StackPanel? _aiProfileCustomPromptRow;
@@ -9694,7 +9692,6 @@ public sealed partial class SettingsPage : Page
     private async void OnCopilotLoginClick(object sender, RoutedEventArgs e)
     {
         var button = CopilotLoginButton;
-        _legacyCopilotSignInActive = true;
         button.IsEnabled = false;
         ApplyCopilotAuthState(authenticated: false, hasModels: false, busy: true);
         CopilotStatusText.Text = "Starting GitHub sign-in…";
@@ -9779,48 +9776,7 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            _legacyCopilotSignInActive = false;
             ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
-        }
-    }
-
-    private async void OnCopilotExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
-    {
-        if (_legacyCopilotSignInActive) return;
-        try
-        {
-            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
-            var status = await copilot.LoginAsync(_lifetimeCts.Token);
-            // A device-code flow may have started while the probe was in flight; its status is newer.
-            if (_legacyCopilotSignInActive) return;
-            ApplyCopilotAuthState(status.Authenticated, status.Models.Length > 0);
-            if (!status.Authenticated)
-            {
-                SetLegacyCopilotStatus("Not signed in", isSuccess: false);
-                return;
-            }
-
-            CopilotModelCombo.Items.Clear();
-            foreach (var model in status.Models)
-            {
-                CopilotModelCombo.Items.Add(new ComboBoxItem { Content = model.Id, Tag = model.Id });
-            }
-            var saved = GetEditableComboValue(CopilotModelCombo, _settings.CopilotModel);
-            if (status.Models.Any(model => model.Id == saved))
-            {
-                SetEditableComboValue(CopilotModelCombo, saved);
-            }
-            SetLegacyCopilotStatus(
-                string.IsNullOrWhiteSpace(status.Login) ? "Signed in" : $"Signed in as {status.Login}",
-                isSuccess: true);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[Copilot] auth probe failed: {ex.Message}");
-            SetLegacyCopilotStatus("Couldn't check GitHub sign-in", isSuccess: false);
         }
     }
 

@@ -55,6 +55,8 @@ $behaviorScopes = @(
     [pscustomobject]@{
         Scope    = 'copilot.longdoc'
         FileName = 'copilot-longdoc.jsonl'
+        # The LongDoc regression job also runs this test. Use the main WinUI result once.
+        ResultFile = 'winui-test-results.trx'
         Test     = 'Easydict.WinUI.Tests.Services.LongDocumentServiceSupportTests.IsSupported_ExcludesCopilotServicesFromDocumentTranslation'
     }
 )
@@ -180,7 +182,9 @@ foreach ($trxFile in $trxFiles) {
             Source = [IO.Path]::GetFileName($trxFile.Directory.Parent.Name)
         })
 
-        $behaviorScope = $behaviorScopes | Where-Object { $_.Test -eq $testName } | Select-Object -First 1
+        $behaviorScope = $behaviorScopes | Where-Object {
+            $_.Test -eq $testName -and (-not $_.ResultFile -or $_.ResultFile -eq $trxFile.Name)
+        } | Select-Object -First 1
         if ($null -eq $behaviorScope) { continue }
         if ($outcome -ne 'passed') {
             throw "Behavior evidence test did not pass: $testName ($outcome)."

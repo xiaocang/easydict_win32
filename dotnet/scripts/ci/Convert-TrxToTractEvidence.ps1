@@ -89,6 +89,11 @@ $behaviorScopes = @(
         FileName = 'copilot-profile-confirm.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.SettingsPageSplitTabsTests.SettingsPage_ProfileConfirmationFollowsTheFieldsAndUsesAccentStyle'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.device.copy'
+        FileName = 'copilot-device-copy.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.SettingsPageSplitTabsTests.SettingsPage_DeviceCodeCopyFeedbackFollowsClipboardResult'
+    }
 )
 
 $allowedFields = @(

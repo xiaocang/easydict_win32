@@ -240,6 +240,26 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void SettingsPage_DeviceCodeCopyFeedbackFollowsClipboardResult()
+    {
+        var source = File.ReadAllText(SettingsPageCodeBehindPath);
+        static string Body(string source, string handler) => Regex.Match(source,
+            $@"(?ms)^    private void {handler}\([^\r\n]*\)\s*\{{(?<body>.*?)^    \}}").Groups["body"].Value;
+        static bool HasFeedback(string handler, string success, string failure)
+        {
+            var pattern = $@"(?s)if \(TryCopyToClipboard\([^\r\n]+\)\)\s*\{{[^}}]*{Regex.Escape(success)}[^}}]*\}}\s*else\s*\{{[^}}]*{Regex.Escape(failure)}";
+            return Regex.IsMatch(handler, pattern) && !handler.Contains("HideCopilot", StringComparison.Ordinal);
+        }
+
+        var profile = HasFeedback(Body(source, "CopyCopilotDeviceCode"), "CopilotCodeCopied", "CopilotCodeCopyFailed");
+        var legacy = HasFeedback(Body(source, "OnCopyCopilotDeviceCodeClick"),
+            "Device code copied to the clipboard.", "Select the code and copy it manually.");
+        static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.device.copy.expected", "fingerprint", Fingerprint("True|True"));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.device.copy.actual", "fingerprint", Fingerprint($"{profile}|{legacy}"));
+    }
+
+    [Fact]
     public void SettingsPage_UsesTopSquareTabsInsteadOfFloatingNavRail()
     {
         var xaml = File.ReadAllText(SettingsPageXamlPath);

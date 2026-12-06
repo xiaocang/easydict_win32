@@ -383,6 +383,14 @@ jobs:
           src-hygiene: strict
           svg: tract-report/copilot-profile-confirm.svg
 
+      - name: Check Copilot device code copy feedback
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-device-copy.tract.yaml
+          evidence: tract-evidence/copilot-device-copy.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-device-copy.svg
+
       - name: Checkout Tract for source hygiene controls
         uses: actions/checkout@v4
         with:

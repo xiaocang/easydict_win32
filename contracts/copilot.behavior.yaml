@@ -24,3 +24,5 @@ rules:
     description: "When device authorization completes, Settings MUST hide the device code, including when the account has no models."
   - id: confirm_profile_follows_configuration_fields
     description: "When adding an AI profile from Settings, Confirm profile MUST follow the configuration fields and use the shared accent style, aligned with its save hint."
+  - id: device_code_copy_feedback_matches_clipboard_result
+    description: "When copying a Copilot device code, Settings MUST report success only when copying succeeds and keep the code visible for manual copying on failure."

@@ -113,6 +113,9 @@ $behaviorScopes = @(
         Scope    = 'quick_result.jitter'
         FileName = 'quick-result-jitter.jsonl'
         Test     = 'Easydict.UIAutomation.Tests.Tests.QuickResultJitterDemoTests.QuickResult_BothAiSwitchesOn_LoadingKeepsTitleRowAndScrollTopStable'
+        # This test lives in the UI Automation workflow, not in the unit-test jobs
+        # that feed the default ci.yml conversion.
+        Default  = $false
     }
 )
 
@@ -123,6 +126,9 @@ if ($Scopes.Count -gt 0) {
         throw "Unknown Tract behavior scope(s): $($unknownScopes -join ', ')."
     }
     $behaviorScopes = @($behaviorScopes | Where-Object { $Scopes -contains $_.Scope })
+}
+else {
+    $behaviorScopes = @($behaviorScopes | Where-Object { $_.Default -ne $false })
 }
 
 $allowedFields = @(

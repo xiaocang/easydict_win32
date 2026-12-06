@@ -1,0 +1,32 @@
+spec: tract-behavior/0.1
+kind: behavior
+domain: copilot
+rules:
+  - id: automatic_prompt_preserves_language_pair
+    description: "When automatic direction is configured, the Copilot prompt MUST include the language pair and both translation directions."
+  - id: explicit_prompt_preserves_source_language
+    description: "When the source is explicitly Classical Chinese, the Copilot prompt MUST identify it as Classical Chinese."
+  - id: explicit_prompt_preserves_target_language
+    description: "When the target is explicitly Classical Chinese, the Copilot prompt MUST identify it as Classical Chinese."
+  - id: new_worker_uses_current_proxy
+    description: "When proxy settings change, an existing Copilot client MUST use them when preparing a new worker spawn."
+  - id: exclude_copilot_from_long_document_selection
+    description: "When long-document translation lists providers, it MUST exclude legacy and profile-based Copilot entries while retaining unrelated supported providers."
+  - id: cancelled_sign_out_keeps_signed_in_controls
+    description: "When the user cancels sign-out, the Copilot settings controls MUST retain their signed-in state."
+  - id: failed_sign_out_keeps_signed_in_controls
+    description: "When Copilot remains authenticated after a failed sign-out, the settings controls MUST retain their signed-in state."
+  - id: successful_sign_out_restores_signed_out_controls
+    description: "When Copilot sign-out succeeds, Settings MUST enable sign-in, hide sign-out and disable model selection."
+  - id: authenticated_model_picker_requires_models
+    description: "When an authenticated account has no models, Settings MUST disable the picker and enable it after refresh returns models."
+  - id: device_code_visible_only_while_authorizing
+    description: "When device authorization completes, Settings MUST hide the device code, including when the account has no models."
+  - id: confirm_profile_follows_configuration_fields
+    description: "When adding an AI profile from Settings, Confirm profile MUST follow the configuration fields and use the shared accent style, aligned with its save hint."
+  - id: device_code_copy_feedback_matches_clipboard_result
+    description: "When copying a Copilot device code, Settings MUST report success only when copying succeeds and keep the code visible for manual copying on failure."
+  - id: correction_prompt_preserves_language_and_format
+    description: "When Copilot corrects grammar, its prompt MUST use the shared correction rules, preserve the source language and honor the explanation format."
+  - id: context_prompt_preserves_refinement_inputs
+    description: "When Copilot revises a translation with context, its prompt MUST carry the source, current translation, target language and user context."

@@ -234,4 +234,53 @@ public sealed class LongDocWorkerTranslationManagerFactoryTests
             serviceId: "openai"));
         error.Message.Should().Contain("Unknown service: openai");
     }
+
+    [Fact]
+    public void Build_SkipsCopilotProfileWithoutBreakingOtherProfiles()
+    {
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            AiServiceProfiles =
+            [
+                new AiServiceProfileSnapshot
+                {
+                    ProfileId = "longdoc-copilot",
+                    ServiceId = "ai-profile:longdoc-copilot",
+                    ProviderType = "copilot",
+                    LegacyServiceId = "copilot",
+                    Name = "Copilot",
+                    IsEnabled = true,
+                    ConfigurationRevision = 1,
+                    Configuration = new Dictionary<string, string> { ["model"] = "gpt-6-luna" },
+                    Secrets = new Dictionary<string, string>(),
+                    SupportsStreaming = true,
+                    SupportsCorrection = false
+                },
+                new AiServiceProfileSnapshot
+                {
+                    ProfileId = "longdoc-openai-work",
+                    ServiceId = "ai-profile:longdoc-openai-work",
+                    ProviderType = "openai",
+                    LegacyServiceId = "openai",
+                    Name = "Work account",
+                    IsEnabled = true,
+                    ConfigurationRevision = 2,
+                    Configuration = new Dictionary<string, string>
+                    {
+                        ["endpoint"] = "https://worker.invalid/v1/chat/completions",
+                        ["model"] = "worker-model",
+                        ["temperature"] = "0.3",
+                        ["apiFormat"] = "ChatCompletions"
+                    },
+                    Secrets = new Dictionary<string, string> { ["apiKey"] = "profile-secret" },
+                    SupportsStreaming = true,
+                    SupportsCorrection = true
+                }
+            ]
+        });
+
+        manager.Services.Should().ContainKey("ai-profile:longdoc-openai-work");
+        manager.Services.Should().NotContainKey("ai-profile:longdoc-copilot");
+        manager.Services.Should().ContainKey("windows-local-ai");
+    }
 }

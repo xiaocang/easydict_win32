@@ -28,6 +28,10 @@ public static class TractEvidenceObservation
         "model",
         "contents",
         "last_write_time",
+        "sign_in_enabled",
+        "sign_out_visible",
+        "model_selectable",
+        "device_code_visible",
     };
 
     /// <summary>

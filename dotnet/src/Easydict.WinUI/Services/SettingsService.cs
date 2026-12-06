@@ -246,6 +246,9 @@ public sealed class SettingsService
     public string? GitHubModelsToken { get; set; }
     public string GitHubModelsModel { get; set; } = "gpt-4.1";
 
+    // GitHub Copilot sidecar settings
+    public string CopilotModel { get; set; } = "gpt-6-luna";
+
     // Custom OpenAI settings
     public string CustomOpenAIEndpoint { get; set; } = "";
     public string? CustomOpenAIApiKey { get; set; }
@@ -994,6 +997,9 @@ public sealed class SettingsService
         GitHubModelsToken = GetSensitiveSetting(nameof(GitHubModelsToken));
         GitHubModelsModel = GetValue(nameof(GitHubModelsModel), "gpt-4.1");
 
+        // GitHub Copilot sidecar settings
+        CopilotModel = GetValue(nameof(CopilotModel), "gpt-6-luna");
+
         // Custom OpenAI settings
         CustomOpenAIEndpoint = GetValue(nameof(CustomOpenAIEndpoint), "");
         CustomOpenAIApiKey = GetSensitiveSetting(nameof(CustomOpenAIApiKey));
@@ -1260,6 +1266,17 @@ public sealed class SettingsService
                 if (profiles is null)
                 {
                     throw new InvalidDataException("AI profile collection is null.");
+                }
+
+                // Retire providers whose service no longer exists before validation. Dropping only
+                // those entries keeps the remaining profiles loadable instead of failing the
+                // whole collection on one obsolete provider type.
+                var retiredProfileCount = profiles.RemoveAll(profile =>
+                    profile is not null && AiProviderCatalog.IsRetired(profile.ProviderType));
+                if (retiredProfileCount > 0)
+                {
+                    Debug.WriteLine(
+                        $"[SettingsService] Dropped {retiredProfileCount} profile(s) for retired AI providers.");
                 }
 
                 if (!ValidateAiServiceProfiles(profiles, out var validationError))
@@ -1962,6 +1979,9 @@ public sealed class SettingsService
         // GitHub Models settings
         SaveSensitiveSetting(nameof(GitHubModelsToken), GitHubModelsToken, preserveUnmigratedSensitiveSettings);
         _settings[nameof(GitHubModelsModel)] = GitHubModelsModel;
+
+        // GitHub Copilot sidecar settings
+        _settings[nameof(CopilotModel)] = CopilotModel;
 
         // Custom OpenAI settings
         _settings[nameof(CustomOpenAIEndpoint)] = CustomOpenAIEndpoint;

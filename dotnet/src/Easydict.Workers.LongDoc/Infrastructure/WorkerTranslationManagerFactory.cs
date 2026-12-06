@@ -173,39 +173,54 @@ internal static class WorkerTranslationManagerFactory
 
         foreach (var profile in snapshot.AiServiceProfiles)
         {
-            var inner = CreateProfileProvider(profile, manager.SharedHttpClient);
-            ITranslationService service = inner;
-            if (profile.SupportsStreaming && inner is IStreamTranslationService stream)
+            // Copilot runs as its own sidecar and has no in-worker adapter. Skipping it here, and
+            // tolerating any other unsupported profile, keeps unrelated document translation working.
+            if (string.Equals(profile.ProviderType, "copilot", StringComparison.Ordinal))
             {
-                service = profile.SupportsCorrection && inner is IGrammarCorrectionService grammar
-                    ? new ProfiledStreamingGrammarTranslationService(
-                        stream,
-                        grammar,
-                        profile.ServiceId,
-                        profile.Name,
-                        profile.ProfileId,
-                        profile.ConfigurationRevision,
-                        profile.IsEnabled)
-                    : new ProfiledStreamingTranslationService(
-                        stream,
+                continue;
+            }
+
+            try
+            {
+                var inner = CreateProfileProvider(profile, manager.SharedHttpClient);
+                ITranslationService service = inner;
+                if (profile.SupportsStreaming && inner is IStreamTranslationService stream)
+                {
+                    service = profile.SupportsCorrection && inner is IGrammarCorrectionService grammar
+                        ? new ProfiledStreamingGrammarTranslationService(
+                            stream,
+                            grammar,
+                            profile.ServiceId,
+                            profile.Name,
+                            profile.ProfileId,
+                            profile.ConfigurationRevision,
+                            profile.IsEnabled)
+                        : new ProfiledStreamingTranslationService(
+                            stream,
+                            profile.ServiceId,
+                            profile.Name,
+                            profile.ProfileId,
+                            profile.ConfigurationRevision,
+                            profile.IsEnabled);
+                }
+                else
+                {
+                    service = new ProfiledTranslationService(
+                        inner,
                         profile.ServiceId,
                         profile.Name,
                         profile.ProfileId,
                         profile.ConfigurationRevision,
                         profile.IsEnabled);
-            }
-            else
-            {
-                service = new ProfiledTranslationService(
-                    inner,
-                    profile.ServiceId,
-                    profile.Name,
-                    profile.ProfileId,
-                    profile.ConfigurationRevision,
-                    profile.IsEnabled);
-            }
+                }
 
-            manager.RegisterService(service);
+                manager.RegisterService(service);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[LongDoc] Skipped AI profile '{profile.ProfileId}': {ex.Message}");
+            }
         }
     }
 

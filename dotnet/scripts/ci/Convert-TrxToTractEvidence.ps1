@@ -37,6 +37,73 @@ $behaviorScopes = @(
         FileName = 'saved-items.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.prompt.automatic'
+        FileName = 'copilot-prompt-automatic.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildPrompt_UsesAutomaticDirectionInsteadOfAutoTarget'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.prompt.explicit'
+        FileName = 'copilot-prompt-explicit.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildPrompt_KeepsClassicalChineseDistinctFromSimplified'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.proxy'
+        FileName = 'copilot-proxy.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.SettingsSnapshotFactory_TracksProxyChangesWithoutAppRestart'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.longdoc'
+        FileName = 'copilot-longdoc.jsonl'
+        # The LongDoc regression job also runs this test. Use the main WinUI result once.
+        ResultFile = 'winui-test-results.trx'
+        Test     = 'Easydict.WinUI.Tests.Services.LongDocumentServiceSupportTests.IsSupported_ExcludesCopilotServicesFromDocumentTranslation'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.cancel'
+        FileName = 'copilot-auth-cancel.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.SignOut_Cancelled_KeepsSignedInState'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.failure'
+        FileName = 'copilot-auth-failure.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.SignOut_Failed_KeepsAccountSignedIn'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.success'
+        FileName = 'copilot-auth-success.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.SignOut_Succeeds_ReenablesSignInAndHidesSignOut'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.refresh'
+        FileName = 'copilot-auth-refresh.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.RefreshThatReturnsModels_EnablesModelPicker'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.device'
+        FileName = 'copilot-auth-device.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.DeviceCode_CollapsesWhenAuthorizationFinishes'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.profile.confirm'
+        FileName = 'copilot-profile-confirm.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.SettingsPageSplitTabsTests.SettingsPage_ProfileConfirmationFollowsTheFieldsAndUsesAccentStyle'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.device.copy'
+        FileName = 'copilot-device-copy.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.SettingsPageSplitTabsTests.SettingsPage_DeviceCodeCopyFeedbackFollowsClipboardResult'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.correction.prompt'
+        FileName = 'copilot-correction-prompt.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildGrammarPrompt_UsesSharedCorrectionRulesAndKeepsTheLanguage'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.context.prompt'
+        FileName = 'copilot-context-prompt.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildContextPrompt_CarriesSourceTranslationContextAndTargetLanguage'
+    }
 )
 
 $allowedFields = @(
@@ -46,7 +113,11 @@ $allowedFields = @(
     'endpoint',
     'model',
     'contents',
-    'last_write_time'
+    'last_write_time',
+    'sign_in_enabled',
+    'sign_out_visible',
+    'model_selectable',
+    'device_code_visible'
 )
 
 function ConvertTo-JsonLine([object]$Record) {
@@ -160,7 +231,9 @@ foreach ($trxFile in $trxFiles) {
             Source = [IO.Path]::GetFileName($trxFile.Directory.Parent.Name)
         })
 
-        $behaviorScope = $behaviorScopes | Where-Object { $_.Test -eq $testName } | Select-Object -First 1
+        $behaviorScope = $behaviorScopes | Where-Object {
+            $_.Test -eq $testName -and (-not $_.ResultFile -or $_.ResultFile -eq $trxFile.Name)
+        } | Select-Object -First 1
         if ($null -eq $behaviorScope) { continue }
         if ($outcome -ne 'passed') {
             throw "Behavior evidence test did not pass: $testName ($outcome)."

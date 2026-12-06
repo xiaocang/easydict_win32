@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using Easydict.Testing;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Easydict.TranslationService;
@@ -6,11 +9,12 @@ using Easydict.WinUI.Views;
 using FluentAssertions;
 using Microsoft.UI.Xaml;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services;
 
 [Trait("Category", "WinUI")]
-public class SettingsPageSplitTabsTests
+public class SettingsPageSplitTabsTests(ITestOutputHelper output)
 {
     private static readonly string ProjectRoot = FindProjectRoot();
     private static readonly string SettingsPageXamlPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "SettingsPage.xaml");
@@ -152,6 +156,108 @@ public class SettingsPageSplitTabsTests
     [
         ServiceIconAssetResolver.GitHubOnLightIconName
     ];
+
+    [Fact]
+    public void SettingsPage_CopilotExpanderRemainsVisibleForLogin()
+    {
+        var xaml = File.ReadAllText(SettingsPageXamlPath);
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        xaml.Should().Contain("Tag=\"Copilot\"");
+        xaml.Should().Contain("AutomationProperties.AutomationId=\"CopilotExpander\"");
+        xaml.Should().Contain("x:Name=\"CopilotLoginButton\"");
+        xaml.Should().Contain("x:Name=\"CopilotStatusText\"");
+        xaml.Should().Contain("x:Name=\"CopilotModelCombo\"");
+        xaml.Should().Contain("Click=\"OnCopilotLoginClick\"");
+        codeBehind.Should().Contain("BeginLoginAsync(lifetimeToken)");
+        codeBehind.Should().Contain("copilot.AdvanceLoginAsync");
+        codeBehind.Should().Contain("CancelLoginAsync(CancellationToken.None)");
+        codeBehind.Should().Contain("InitializeAiProfilesEditor()");
+    }
+
+    /// <summary>
+    /// Issue #48: the Copilot account has no API key, so the profile editor (the UI users actually configure
+    /// services in) must offer a GitHub sign-in action and load the account's real model list afterwards. The
+    /// sign-in must be cancellable through the page lifetime and the provider must advertise model listing.
+    /// </summary>
+    [Fact]
+    public void SettingsPage_CopilotProfileEditorSignsInAndListsModels()
+    {
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        codeBehind.Should().Contain("InsertCopilotSignInSection(");
+        codeBehind.Should().Contain("OnCopilotProfileSignInClick");
+        codeBehind.Should().Contain("AiProfileCopilotSignInButton");
+        codeBehind.Should().Contain("copilot.LoginAsync(source.Token)");
+        codeBehind.Should().Contain("copilot.BeginLoginAsync(source.Token)");
+        codeBehind.Should().Contain("FillCopilotModelCombo(");
+    }
+
+    /// <summary>
+    /// #48 follow-up: once signed in, the sign-in action must become inert and a confirmed
+    /// sign-out must be available in both the profile editor and the legacy expander.
+    /// </summary>
+    [Fact]
+    public void SettingsPage_CopilotSignInDisablesAfterAuthAndSignOutIsConfirmed()
+    {
+        var xaml = File.ReadAllText(SettingsPageXamlPath);
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+        var worker = File.ReadAllText(Path.Combine(
+            ProjectRoot, "src", "Easydict.Workers.Copilot", "Program.cs"));
+
+        xaml.Should().Contain("CopilotSignOutButton");
+        xaml.Should().Contain("OnCopilotSignOutClick");
+        codeBehind.Should().Contain("AiProfileCopilotSignOutButton");
+        codeBehind.Should().Contain("OnCopilotProfileSignOutClick");
+        codeBehind.Should().Contain("ConfirmCopilotSignOutAsync");
+        codeBehind.Should().Contain("copilot.LogoutAsync(source.Token)");
+        codeBehind.Should().Contain("ApplyCopilotAuthState");
+        worker.Should().Contain("copilot.logout");
+        worker.Should().Contain("LogoutCurrentAsync");
+        worker.Should().Contain("UseLoggedInUser = false");
+    }
+
+    [Fact]
+    public void SettingsPage_ProfileConfirmationFollowsTheFieldsAndUsesAccentStyle()
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var document = XDocument.Load(SettingsPageXamlPath);
+        var fields = document.Descendants().Single(node => (string?)node.Attribute(xaml + "Name") == "AiProfileFieldsPanel");
+        var confirm = document.Descendants().Single(node => (string?)node.Attribute(xaml + "Name") == "AiProfileCommitPendingButton");
+        var actions = confirm.Parent!;
+        var hint = actions.Elements().Single(node => (string?)node.Attribute(xaml + "Name") == "AiProfileCommitHintText");
+        var afterFields = fields.ElementsAfterSelf().Contains(actions);
+        var accent = (string?)confirm.Attribute("Style");
+        var aligned = (string?)confirm.Attribute("VerticalAlignment") == "Center"
+            && (string?)hint.Attribute("VerticalAlignment") == "Center";
+        var label = (string?)confirm.Attribute("Content");
+
+        static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.profile.confirm.expected", "fingerprint",
+            Fingerprint("True|{StaticResource SettingsAccentButtonStyle}|True|Confirm profile"));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.profile.confirm.actual", "fingerprint",
+            Fingerprint($"{afterFields}|{accent}|{aligned}|{label}"));
+    }
+
+    [Fact]
+    public void SettingsPage_DeviceCodeCopyFeedbackFollowsClipboardResult()
+    {
+        var source = File.ReadAllText(SettingsPageCodeBehindPath);
+        static string Body(string source, string handler) => Regex.Match(source,
+            $@"(?ms)^    private void {handler}\([^\r\n]*\)\s*\{{(?<body>.*?)^    \}}").Groups["body"].Value;
+        static bool HasFeedback(string handler, string success, string failure)
+        {
+            var pattern = $@"(?s)if \(TryCopyToClipboard\([^\r\n]+\)\)\s*\{{[^}}]*{Regex.Escape(success)}[^}}]*\}}\s*else\s*\{{[^}}]*{Regex.Escape(failure)}";
+            return Regex.IsMatch(handler, pattern) && !handler.Contains("HideCopilot", StringComparison.Ordinal);
+        }
+
+        var profile = HasFeedback(Body(source, "CopyCopilotDeviceCode"), "CopilotCodeCopied", "CopilotCodeCopyFailed");
+        var legacy = HasFeedback(Body(source, "OnCopyCopilotDeviceCodeClick"),
+            "Device code copied to the clipboard.", "Select the code and copy it manually.");
+        static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.device.copy.expected", "fingerprint", Fingerprint("True|True"));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.device.copy.actual", "fingerprint", Fingerprint($"{profile}|{legacy}"));
+    }
 
     [Fact]
     public void SettingsPage_UsesTopSquareTabsInsteadOfFloatingNavRail()
@@ -585,6 +691,10 @@ public class SettingsPageSplitTabsTests
             {
                 xaml.Should().Contain($"Source=\"ms-appx:///Assets/ServiceIcons/{assetName}.png\"");
             }
+            else if (assetName == "GitHub")
+            {
+                xaml.Should().Contain("Tag=\"Copilot\"");
+            }
             else
             {
                 xaml.Should().Contain($"Tag=\"{assetName}\"");
@@ -599,7 +709,6 @@ public class SettingsPageSplitTabsTests
     }
 
     [Theory]
-    [InlineData("GitHubModels")]
     [InlineData("OpenRouter")]
     [InlineData("OrcaRouter")]
     public void SettingsPage_FreeModelServicesShowLocalizedHeaderBadge(string serviceName)
@@ -712,7 +821,6 @@ public class SettingsPageSplitTabsTests
             ["groq"] = "x:Name=\"GroqKeyBox\"",
             ["zhipu"] = "x:Name=\"ZhipuKeyBox\"",
             ["kimi"] = "x:Name=\"KimiKeyBox\"",
-            ["github"] = "x:Name=\"GitHubModelsTokenBox\"",
             ["gemini"] = "x:Name=\"GeminiKeyBox\"",
             ["doubao"] = "x:Name=\"DoubaoKeyBox\"",
             ["caiyun"] = "x:Name=\"CaiyunKeyBox\"",
@@ -730,6 +838,7 @@ public class SettingsPageSplitTabsTests
         using var manager = new TranslationManager();
         var servicesRequiringConfiguration = manager.Services.Values
             .Where(service => service.RequiresApiKey)
+            .Where(service => !string.Equals(service.ServiceId, "github", StringComparison.OrdinalIgnoreCase))
             .Select(service => service.ServiceId)
             .ToList();
 

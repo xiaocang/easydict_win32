@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Easydict.SidecarClient;
 using Easydict.SidecarClient.Protocol;
+using Easydict.TranslationService.Services;
 using Easydict.OpenVINO.Services;
 using Easydict.WinUI.Models;
 
@@ -222,6 +223,18 @@ internal sealed class WorkerSpawner
     /// decrypted secrets here (DPAPI/AES happens in-process before crossing
     /// the pipe).
     /// </summary>
+    public static SettingsSnapshot BuildCopilotSnapshot(SettingsService settings)
+    {
+        return new SettingsSnapshot
+        {
+            ProxyEnabled = settings.ProxyEnabled,
+            ProxyUri = settings.ProxyUri,
+            ProxyBypassLocal = settings.ProxyBypassLocal,
+            ProxyBypassChina = settings.ProxyBypassChina,
+            ProxyBypassList = ProxyBypassRules.BuildBypassList(settings.ProxyBypassChina),
+        };
+    }
+
     public static SettingsSnapshot BuildSnapshot(SettingsService settings, bool includeAiServiceProfiles = false)
     {
         return new SettingsSnapshot
@@ -303,6 +316,7 @@ internal sealed class WorkerSpawner
             ProxyUri = settings.ProxyUri,
             ProxyBypassLocal = settings.ProxyBypassLocal,
             ProxyBypassChina = settings.ProxyBypassChina,
+            ProxyBypassList = ProxyBypassRules.BuildBypassList(settings.ProxyBypassChina),
 
             // Long-doc specifics
             LongDocMaxConcurrency = settings.LongDocMaxConcurrency,

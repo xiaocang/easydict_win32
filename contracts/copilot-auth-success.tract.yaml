@@ -1,0 +1,10 @@
+spec: tract/0.1
+scope: copilot.auth.success
+description: "When Copilot sign-out succeeds, Settings MUST enable sign-in, hide sign-out and disable model selection."
+invariants:
+  - id: successful_sign_out_restores_signed_out_controls
+    assert: >-
+      field(copilot.auth.after_sign_out_success, sign_in_enabled) == "B5BEA41B6C623F7C09F1BF24DCAE58EBAB3C0CDD90AD966BC43A45B44867E12B"
+      && field(copilot.auth.after_sign_out_success, sign_out_visible) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.after_sign_out_success, model_selectable) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.after_sign_out_success, device_code_visible) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"

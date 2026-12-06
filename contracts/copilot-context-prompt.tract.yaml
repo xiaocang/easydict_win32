@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: copilot.context.prompt
+description: "When Copilot revises a translation with context, its prompt MUST carry the source, current translation, target language and user context."
+invariants:
+  - id: context_prompt_preserves_refinement_inputs
+    preserve: [fingerprint]
+    from: copilot.context.prompt.expected
+    to: copilot.context.prompt.actual

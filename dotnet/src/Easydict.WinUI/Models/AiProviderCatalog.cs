@@ -72,10 +72,12 @@ public static class AiProviderCatalog
             Secret("apiKey", nameof(SettingsService.KimiApiKey)),
             Field("model", nameof(SettingsService.KimiModel), "kimi-k2-turbo-preview",
                 "kimi-k2-turbo-preview", "kimi-k2-0905-preview", "kimi-latest", "moonshot-v1-8k")),
-        Provider("github", "github", "GitHub Models", true, true, false,
-            Secret("token", nameof(SettingsService.GitHubModelsToken)),
-            Field("model", nameof(SettingsService.GitHubModelsModel), "gpt-4.1",
-                "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o", "gpt-4o-mini", "deepseek-v3-0324")),
+        // SupportsModelListing is true: the worker's copilot.list_models returns the signed-in account's
+        // models, and the settings editor refreshes them once a device-code sign-in completes. The field
+        // ships only the default value — no static option list — because those ids are account-specific and
+        // an unauthenticated user must not see a fake catalog of "available" models.
+        Provider("copilot", "copilot", "GitHub Copilot", true, true, true,
+            Field("model", nameof(SettingsService.CopilotModel), "gpt-6-luna")),
         Provider("custom-openai", "custom-openai", "Custom OpenAI", true, true, false,
             Field("endpoint", nameof(SettingsService.CustomOpenAIEndpoint), ""),
             Secret("apiKey", nameof(SettingsService.CustomOpenAIApiKey)),
@@ -124,6 +126,15 @@ public static class AiProviderCatalog
     private static readonly IReadOnlyDictionary<string, AiProviderDefinition> ById =
         Items.ToDictionary(provider => provider.Id, StringComparer.Ordinal);
 
+    /// <summary>
+    /// Providers whose service has been retired. Saved profiles for these types are removed during
+    /// load so an obsolete entry cannot invalidate the rest of the user's profile collection.
+    /// </summary>
+    private static readonly HashSet<string> RetiredProviderIds = new(StringComparer.Ordinal)
+    {
+        "github"
+    };
+
     public static IReadOnlyList<AiProviderDefinition> All => Items;
 
     public static bool TryGet(string? id, out AiProviderDefinition definition)
@@ -136,6 +147,9 @@ public static class AiProviderCatalog
         definition = null!;
         return false;
     }
+
+    /// <summary>True when the provider type belongs to a retired service and is no longer offered.</summary>
+    public static bool IsRetired(string? id) => id is not null && RetiredProviderIds.Contains(id);
 
     private static AiProviderDefinition Provider(
         string id,

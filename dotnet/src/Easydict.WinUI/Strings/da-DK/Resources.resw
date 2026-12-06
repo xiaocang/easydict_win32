@@ -1732,6 +1732,19 @@
   <data name="AiProfilesTitle" xml:space="preserve"><value>AI profiles</value></data>
   <data name="AiProfilesSubtitle" xml:space="preserve"><value>Choose a provider, then configure each account in its own profile.</value></data>
   <data name="AiProfileAdd" xml:space="preserve"><value>Add profile</value></data>
+  <data name="AiProfileConfirm" xml:space="preserve"><value>Confirm profile</value></data>
+  <data name="AiProfileConfirmHint" xml:space="preserve"><value>Confirm profile to add it here; press Save Settings to apply it.</value></data>
+  <data name="CopilotDeviceCodeHint" xml:space="preserve"><value>Enter this code on the GitHub page that just opened:</value></data>
+  <data name="CopilotCopyCode" xml:space="preserve"><value>Copy code</value></data>
+  <data name="CopilotCodeCopied" xml:space="preserve"><value>Device code copied to the clipboard.</value></data>
+  <data name="CopilotCodeCopyFailed" xml:space="preserve"><value>Couldn't copy automatically. Select the code above and copy it manually.</value></data>
+  <data name="CopilotSignOut" xml:space="preserve"><value>Log ud</value></data>
+  <data name="CopilotSigningOut" xml:space="preserve"><value>Logger ud…</value></data>
+  <data name="CopilotSignedOut" xml:space="preserve"><value>Logget ud af GitHub Copilot.</value></data>
+  <data name="CopilotSignOutBlocked" xml:space="preserve"><value>Kunne ikke logge ud: kontoen er stadig godkendt.</value></data>
+  <data name="CopilotSignOutFailed" xml:space="preserve"><value>Log ud mislykkedes: {0}</value></data>
+  <data name="CopilotSignOutConfirmTitle" xml:space="preserve"><value>Log ud af GitHub Copilot?</value></data>
+  <data name="CopilotSignOutConfirmMessage" xml:space="preserve"><value>Copilot-modeller holder op med at virke, indtil du logger ind igen.</value></data>
   <data name="AiProfileSelectProvider" xml:space="preserve"><value>Add AI Provider</value></data>
   <data name="AiProfileNone" xml:space="preserve"><value>Not set</value></data>
   <data name="AiProfileName" xml:space="preserve"><value>Profile name</value></data>

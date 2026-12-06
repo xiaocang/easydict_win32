@@ -474,33 +474,47 @@
                                             <StackPanel x:Name="AiProfileFieldsPanel" Spacing="10"/>
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <Button x:Name="AiProfileCommitPendingButton"
-                                                        Content="Add profile"
+                                                        Content="Confirm profile"
                                                         Click="OnAddAiProfileClick"
                                                         AutomationProperties.AutomationId="AddAiProfileButton"
+                                                        Style="{StaticResource SettingsAccentButtonStyle}"
+                                                        VerticalAlignment="Center"
                                                         Visibility="Collapsed"/>
+                                                <TextBlock x:Name="AiProfileCommitHintText"
+                                                           Text="Not saved yet — press Save Settings to apply."
+                                                           FontSize="12"
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           Visibility="Collapsed"/>
                                                 <Button x:Name="AiProfileConnectMagpieButton"
                                                         Content="Connect Magpie"
                                                         Click="OnConnectMagpieClick"
                                                         AutomationProperties.AutomationId="ConnectMagpieButton"
+                                                        VerticalAlignment="Center"
                                                         Visibility="Collapsed"/>
                                                 <Button x:Name="AiProfileCancelMagpieButton"
                                                         Content="Cancel"
                                                         Click="OnCancelMagpieDiscoveryClick"
+                                                        VerticalAlignment="Center"
                                                         Visibility="Collapsed"
                                                         AutomationProperties.AutomationId="CancelMagpieDiscoveryButton"/>
                                                 <Button x:Name="AiProfileTestButton"
                                                         Content="Test"
                                                         Click="OnTestAiProfileClick"
+                                                        VerticalAlignment="Center"
                                                         AutomationProperties.AutomationId="TestAiProfileButton"/>
                                                 <Button x:Name="AiProfileRefreshModelsButton"
                                                         Content="Refresh models"
                                                         Click="OnRefreshAiProfileModelsClick"
                                                         AutomationProperties.AutomationId="RefreshAiProfileModelsButton"
+                                                        VerticalAlignment="Center"
                                                         Visibility="Collapsed"/>
                                                 <Button x:Name="AiProfileCancelActionButton"
                                                         Content="Cancel"
                                                         Click="OnCancelAiProfileActionClick"
                                                         AutomationProperties.AutomationId="CancelAiProfileActionButton"
+                                                        VerticalAlignment="Center"
                                                         Visibility="Collapsed"/>
                                                 <ProgressRing x:Name="AiProfileActionProgressRing"
                                                               Width="18"
@@ -1247,89 +1261,88 @@
                         </Expander>
 
                         <!-- GitHub Models -->
-                        <Expander HorizontalAlignment="Stretch"
+                          <Expander x:Name="CopilotExpander"
+                                  AutomationProperties.AutomationId="CopilotExpander"
+                                  Expanding="OnCopilotExpanderExpanding"
+                                  HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
-                                Tag="GitHub">
+                                Tag="Copilot">
                             <Expander.Header>
                                 <Grid>
                                     <StackPanel Orientation="Horizontal"
                                             Spacing="8"
                                             HorizontalAlignment="Left">
-                                        <TextBlock Text="GitHub Models"
+                                        <TextBlock Text="GitHub Copilot"
                                                 FontWeight="SemiBold"
                                                 VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                        <Border Background="{ThemeResource AccentFillColorSecondaryBrush}"
-                                                CornerRadius="9"
-                                                Padding="7,1"
-                                                VerticalAlignment="Center">
-                                            <TextBlock x:Name="GitHubModelsFreeModelsBadgeText"
-                                                    Text="Free models"
-                                                    FontSize="11"
-                                                    FontWeight="SemiBold"
-                                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
-                                        </Border>
                                     </StackPanel>
-                                    <TextBlock x:Name="GitHubModelsStatusText"
-                                            Text="✓"
-                                            FontWeight="SemiBold"
-                                               Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                    <TextBlock x:Name="CopilotStatusText"
+                                              AutomationProperties.AutomationId="CopilotStatusText"
+                                            Text="Not signed in"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             HorizontalAlignment="Right"
-                                            Margin="0,0,8,0"
-                                               Visibility="Collapsed"/>
+                                            Margin="0,0,8,0"/>
                                 </Grid>
                             </Expander.Header>
                             <StackPanel Spacing="12"
                                     Padding="0,8">
-                                <StackPanel MaxWidth="350"
-                                            HorizontalAlignment="Left"
-                                            Spacing="4">
-                                    <TextBlock x:Name="GitHubModelsTokenHeaderText"
-                                               Text="GitHub Token"
-                                               FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                    <Grid>
-                                        <PasswordBox x:Name="GitHubModelsTokenBox"
-                                                     HorizontalAlignment="Stretch"
-                                                     Padding="12,5,40,5"
-                                                     PlaceholderText="ghp_..."
-                                                     PasswordRevealMode="Hidden"/>
-                                        <Button x:Name="GitHubModelsTokenRevealButton"
-                                                AutomationProperties.AutomationId="GitHubModelsTokenRevealButton"
-                                                Style="{StaticResource SettingsInlineIconButtonStyle}"
-                                                HorizontalAlignment="Right"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,6,0"
-                                                Tag="{Binding ElementName=GitHubModelsTokenBox}"
-                                                Click="OnPasswordRevealButtonClick">
-                                            <FontIcon Glyph="&#xE890;"
-                                                      FontSize="14"/>
-                                        </Button>
-                                    </Grid>
-                                </StackPanel>
-                                <ComboBox x:Name="GitHubModelsModelCombo"
+                                <ComboBox x:Name="CopilotModelCombo"
+                                          AutomationProperties.AutomationId="CopilotModelCombo"
                                         Header="Model"
                                         Width="280"
-                                        IsEditable="True">
-                                    <ComboBoxItem Content="gpt-4.1"
-                                            Tag="gpt-4.1"/>
-                                    <ComboBoxItem Content="gpt-4.1-mini"
-                                            Tag="gpt-4.1-mini"/>
-                                    <ComboBoxItem Content="gpt-4.1-nano"
-                                            Tag="gpt-4.1-nano"/>
-                                    <ComboBoxItem Content="gpt-4o"
-                                            Tag="gpt-4o"/>
-                                    <ComboBoxItem Content="gpt-4o-mini"
-                                            Tag="gpt-4o-mini"/>
-                                    <ComboBoxItem Content="deepseek-v3-0324"
-                                            Tag="deepseek-v3-0324"/>
+                                        IsEditable="True"
+                                        IsEnabled="False"
+                                        SelectionChanged="OnCopilotModelChanged">
                                 </ComboBox>
-                                <TextBlock Text="Use your GitHub personal access token. Get one from github.com/settings/tokens. You can type a custom model name."
+                                <TextBlock Text="Sign in with GitHub to use Copilot models. The SDK stores credentials in the system keychain; Easydict does not store an OAuth client secret or GitHub Models token."
                                            FontSize="12"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         TextWrapping="Wrap"/>
-                                <Button x:Name="TestGitHubModelsButton"
-                                        Content="Test"
-                                        Click="OnTestGitHubModels"
-                                        Padding="8,4"/>
+                                <Border x:Name="CopilotDeviceCodePanel"
+                                        AutomationProperties.AutomationId="CopilotDeviceCodePanel"
+                                        Visibility="Collapsed"
+                                        Padding="12"
+                                        CornerRadius="6"
+                                        BorderThickness="1"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Enter this code on the GitHub page that just opened:"
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                            <TextBlock x:Name="CopilotDeviceCodeText"
+                                                       AutomationProperties.AutomationId="CopilotDeviceCode"
+                                                       FontSize="22"
+                                                       FontFamily="Consolas"
+                                                       IsTextSelectionEnabled="True"
+                                                       VerticalAlignment="Center"/>
+                                            <Button x:Name="CopilotCopyCodeButton"
+                                                    AutomationProperties.AutomationId="CopilotCopyCodeButton"
+                                                    Content="Copy code"
+                                                    VerticalAlignment="Center"
+                                                    Click="OnCopyCopilotDeviceCodeClick"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="CopilotLoginButton"
+                                              AutomationProperties.AutomationId="CopilotLoginButton"
+                                            Content="Sign in with GitHub"
+                                            Click="OnCopilotLoginClick"
+                                            Padding="12,6"/>
+                                    <Button x:Name="CopilotSignOutButton"
+                                            AutomationProperties.AutomationId="CopilotSignOutButton"
+                                            Content="Sign out"
+                                            Visibility="Collapsed"
+                                            Click="OnCopilotSignOutClick"
+                                            Padding="12,6"/>
+                                    <Button x:Name="TestCopilotButton"
+                                            Content="Test"
+                                            Click="OnTestCopilot"
+                                            Padding="12,6"/>
+                                </StackPanel>
                             </StackPanel>
                         </Expander>
 

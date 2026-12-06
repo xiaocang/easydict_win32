@@ -119,6 +119,9 @@ internal static class ServiceIconAssetResolver
         "zhipu" => "Zhipu",
         "kimi" => "Kimi",
         "github" => "GitHub",
+        // The Copilot provider reuses the existing GitHub mark rather than shipping a Copilot-specific
+        // asset; without this line it fell through to "copilot", for which no icon file exists.
+        "copilot" => "GitHub",
         "custom-openai" => "CustomOpenAI",
         "magpie" => "Magpie",
         "openrouter" => "OpenRouter",

@@ -3765,9 +3765,9 @@ namespace Easydict.WinUI.Views
 #endif
         }
 
-        private static bool IsLongDocSupportedService(ITranslationService service)
+        private bool IsLongDocSupportedService(ITranslationService service)
         {
-            return LongDocumentServiceSupport.IsSupported(service);
+            return LongDocumentServiceSupport.IsSupported(service, _settings.AiServiceProfiles);
         }
 
         private bool TryGetSelectedLongDocServiceId(out string serviceId)

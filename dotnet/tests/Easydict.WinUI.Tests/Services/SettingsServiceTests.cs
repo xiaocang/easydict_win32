@@ -667,6 +667,36 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void AiProfiles_RetiredGitHubModelsProfileIsDroppedWithoutDisablingOtherProfiles()
+    {
+        using var testDirectory = new TemporaryDirectory();
+        var settingsPath = Path.Combine(testDirectory.Path, "settings.json");
+        const string profilesJson = "[" +
+            "{\"ProfileId\":\"legacy-github\",\"ServiceId\":\"github\",\"ProviderType\":\"github\"," +
+            "\"Name\":\"GitHub Models\",\"IsEnabled\":true,\"ConfigurationRevision\":0," +
+            "\"Configuration\":{\"model\":\"gpt-4.1\"}}," +
+            "{\"ProfileId\":\"work-openai\",\"ServiceId\":\"ai-profile:work-openai\",\"ProviderType\":\"openai\"," +
+            "\"Name\":\"Work\",\"IsEnabled\":true,\"ConfigurationRevision\":0," +
+            "\"Configuration\":{\"endpoint\":\"https://api.example/v1/chat/completions\"," +
+            "\"model\":\"gpt-5-mini\",\"temperature\":\"0.3\",\"apiFormat\":\"Auto\"}}]";
+        File.WriteAllText(settingsPath,
+            "{\"AiServiceProfilesSchemaVersion\":1,\"AiServiceProfiles\":" + profilesJson + "}");
+
+        var settings = CreateIsolatedSettingsService(testDirectory.Path);
+
+        settings.AiServiceProfilesLoadError.Should().BeNull();
+        settings.AiServiceProfiles.Should().ContainSingle(profile => profile.ProfileId == "work-openai");
+        settings.AiServiceProfiles.Should().NotContain(profile => profile.ProviderType == "github");
+
+        settings.Save();
+
+        using var saved = JsonDocument.Parse(File.ReadAllText(settingsPath));
+        saved.RootElement.GetProperty("AiServiceProfiles").EnumerateArray()
+            .Select(profile => profile.GetProperty("ProfileId").GetString())
+            .Should().Equal("work-openai");
+    }
+
+    [Fact]
     public void AiProfiles_UnknownSchemaDataSurvivesNormalSettingsSave()
     {
         using var testDirectory = new TemporaryDirectory();

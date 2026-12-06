@@ -1,0 +1,18 @@
+spec: tract/0.1
+scope: copilot.auth.device
+description: "When device authorization completes, Settings MUST hide the device code, including when the account has no models."
+invariants:
+  - id: device_code_visible_only_while_authorizing
+    assert: >-
+      field(copilot.auth.awaiting_device_code, sign_in_enabled) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.awaiting_device_code, sign_out_visible) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.awaiting_device_code, model_selectable) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.awaiting_device_code, device_code_visible) == "B5BEA41B6C623F7C09F1BF24DCAE58EBAB3C0CDD90AD966BC43A45B44867E12B"
+      && field(copilot.auth.after_sign_in_completed, sign_in_enabled) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.after_sign_in_completed, sign_out_visible) == "B5BEA41B6C623F7C09F1BF24DCAE58EBAB3C0CDD90AD966BC43A45B44867E12B"
+      && field(copilot.auth.after_sign_in_completed, model_selectable) == "B5BEA41B6C623F7C09F1BF24DCAE58EBAB3C0CDD90AD966BC43A45B44867E12B"
+      && field(copilot.auth.after_sign_in_completed, device_code_visible) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.after_sign_in_without_models, sign_in_enabled) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.after_sign_in_without_models, sign_out_visible) == "B5BEA41B6C623F7C09F1BF24DCAE58EBAB3C0CDD90AD966BC43A45B44867E12B"
+      && field(copilot.auth.after_sign_in_without_models, model_selectable) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.after_sign_in_without_models, device_code_visible) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"

@@ -66,6 +66,7 @@ public sealed class TranslationManagerService : IDisposable
     // is registered instead of _localAIService. Toggling the setting at runtime
     // requires an app restart (not auto-swappable).
     private Workers.LocalAiWorkerClient? _localAIWorkerClient;
+    private Workers.CopilotWorkerClient? _copilotWorkerClient;
 
     public static TranslationManagerService Instance => _instance.Value;
 
@@ -438,16 +439,11 @@ public sealed class TranslationManagerService : IDisposable
             }
         });
 
-        // Configure GitHub Models
-        _translationManager.ConfigureService("github", service =>
-        {
-            if (service is GitHubModelsService github)
-            {
-                github.Configure(
-                    _settings.GitHubModelsToken ?? "",
-                    model: _settings.GitHubModelsModel);
-            }
-        });
+        // GitHub Copilot replacement for the retired GitHub Models provider.
+        // The sidecar owns Copilot SDK credentials and runtime dependencies.
+        _copilotWorkerClient ??= new Workers.CopilotWorkerClient(_settings);
+        _translationManager.RegisterService(_copilotWorkerClient);
+        _translationManager.UnregisterService("github");
 
         // Configure Custom OpenAI
         _translationManager.ConfigureService("custom-openai", service =>
@@ -630,6 +626,13 @@ public sealed class TranslationManagerService : IDisposable
 
         foreach (var profile in _settings.AiServiceProfiles)
         {
+            // Defensive: a profile whose provider this build no longer offers must not acquire a
+            // runtime service (retired entries are normally dropped while the collection loads).
+            if (!AiProviderCatalog.TryGet(profile.ProviderType, out _))
+            {
+                continue;
+            }
+
             try
             {
                 _aiProfilePreviousServices.TryAdd(

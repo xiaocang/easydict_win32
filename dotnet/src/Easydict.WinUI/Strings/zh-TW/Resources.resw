@@ -1732,6 +1732,19 @@
   <data name="AiProfilesTitle" xml:space="preserve"><value>AI 服務設定</value></data>
   <data name="AiProfilesSubtitle" xml:space="preserve"><value>選擇服務類型，為每個帳戶建立獨立設定檔。</value></data>
   <data name="AiProfileAdd" xml:space="preserve"><value>新增設定檔</value></data>
+  <data name="AiProfileConfirm" xml:space="preserve"><value>Confirm profile</value></data>
+  <data name="AiProfileConfirmHint" xml:space="preserve"><value>Confirm profile to add it here; press Save Settings to apply it.</value></data>
+  <data name="CopilotDeviceCodeHint" xml:space="preserve"><value>Enter this code on the GitHub page that just opened:</value></data>
+  <data name="CopilotCopyCode" xml:space="preserve"><value>Copy code</value></data>
+  <data name="CopilotCodeCopied" xml:space="preserve"><value>Device code copied to the clipboard.</value></data>
+  <data name="CopilotCodeCopyFailed" xml:space="preserve"><value>Couldn't copy automatically. Select the code above and copy it manually.</value></data>
+  <data name="CopilotSignOut" xml:space="preserve"><value>登出</value></data>
+  <data name="CopilotSigningOut" xml:space="preserve"><value>正在登出…</value></data>
+  <data name="CopilotSignedOut" xml:space="preserve"><value>已登出 GitHub Copilot。</value></data>
+  <data name="CopilotSignOutBlocked" xml:space="preserve"><value>無法登出：帳號仍處於登入狀態。</value></data>
+  <data name="CopilotSignOutFailed" xml:space="preserve"><value>登出失敗：{0}</value></data>
+  <data name="CopilotSignOutConfirmTitle" xml:space="preserve"><value>登出 GitHub Copilot？</value></data>
+  <data name="CopilotSignOutConfirmMessage" xml:space="preserve"><value>重新登入前，Copilot 模型將無法使用。</value></data>
   <data name="AiProfileSelectProvider" xml:space="preserve"><value>新增 AI 服務提供者</value></data>
   <data name="AiProfileNone" xml:space="preserve"><value>未設定</value></data>
   <data name="AiProfileName" xml:space="preserve"><value>設定檔名稱</value></data>

@@ -2,6 +2,8 @@ name: ARM64 MSIX Smoke Test
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [master]
 
 permissions:
   contents: read
@@ -12,8 +14,126 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
 
 jobs:
+  arm64-msix-pr-package:
+    name: Package MSIX Artifact (ARM64)
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup WinApp CLI
+        uses: microsoft/setup-WinAppCli@v0.1
+
+      - name: Restore WinUI dependencies
+        working-directory: dotnet
+        shell: pwsh
+        run: dotnet restore src/Easydict.WinUI/Easydict.WinUI.csproj --runtime win-arm64
+
+      - name: Publish WinUI App (arm64)
+        working-directory: dotnet
+        shell: pwsh
+        run: |
+          dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj `
+            --configuration Release `
+            --runtime win-arm64 `
+            --self-contained true `
+            --no-restore `
+            --output ./publish-msix/arm64 `
+            -p:Platform=arm64 `
+            -p:BuildWorkerOutputs=false `
+            -p:PublishTrimmed=false
+
+      - name: Publish Copilot Worker (arm64)
+        working-directory: dotnet
+        shell: pwsh
+        run: |
+          dotnet publish src/Easydict.Workers.Copilot/Easydict.Workers.Copilot.csproj `
+            --configuration Release `
+            --runtime win-arm64 `
+            --no-self-contained `
+            --output ./publish-msix/arm64/workers/copilot `
+            -p:Platform=arm64 `
+            -p:PublishTrimmed=false
+
+      - name: Verify Copilot ARM64 runtime
+        shell: pwsh
+        run: |
+          $required = @(
+            "dotnet/publish-msix/arm64/workers/copilot/Easydict.Workers.Copilot.exe",
+            "dotnet/publish-msix/arm64/workers/copilot/runtimes/win-arm64/native/copilot-runtime.exe",
+            "dotnet/publish-msix/arm64/workers/copilot/runtimes/win-arm64/native/runtime.node"
+          )
+          $missing = @($required | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) { throw "Copilot ARM64 payload missing: $($missing -join ', ')" }
+
+      - name: Package ARM64 MSIX
+        shell: pwsh
+        run: |
+          dotnet/scripts/Package-Msix.ps1 `
+            -Platform "arm64" `
+            -PublishDir "dotnet/publish-msix/arm64" `
+            -ManifestPath "dotnet/src/Easydict.WinUI/Package.appxmanifest" `
+            -OutputMsixPath "dotnet/msix/Easydict-arm64-pr.msix" `
+            -VerifyTargetsizeIcons
+
+      - name: Verify ARM64 MSIX Copilot PE architecture
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $msix = Resolve-Path "dotnet/msix/Easydict-arm64-pr.msix"
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($msix.Path)
+          $temp = Join-Path $env:RUNNER_TEMP "arm64-msix-pe"
+          New-Item -ItemType Directory -Force -Path $temp | Out-Null
+          try {
+            $paths = @(
+              "workers/copilot/Easydict.Workers.Copilot.exe",
+              "workers/copilot/runtimes/win-arm64/native/copilot-runtime.exe",
+              "workers/copilot/runtimes/win-arm64/native/runtime.node"
+            )
+            foreach ($relativePath in $paths) {
+              $entry = $zip.Entries | Where-Object { $_.FullName -eq $relativePath } | Select-Object -First 1
+              if (-not $entry) { throw "Missing ARM64 Copilot artifact: $relativePath" }
+              $file = Join-Path $temp ([System.IO.Path]::GetFileName($relativePath))
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $file, $true)
+              $bytes = [System.IO.File]::ReadAllBytes($file)
+              if ($bytes.Length -lt 64) { throw "Invalid PE file: $relativePath" }
+              $peOffset = [BitConverter]::ToInt32($bytes, 60)
+              if ($peOffset + 6 -gt $bytes.Length) { throw "Invalid PE header: $relativePath" }
+              $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+              if ($machine -ne 43620) { throw "ARM64 architecture mismatch: $relativePath machine=0x$('{0:X4}' -f $machine)" }
+              Write-Host "ARM64 PE OK: $relativePath machine=0x$('{0:X4}' -f $machine)"
+            }
+          } finally {
+            $zip.Dispose()
+            Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload ARM64 MSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: easydict-arm64-pr-msix
+          path: dotnet/msix/Easydict-arm64-pr.msix
+          if-no-files-found: error
+
+      - name: Upload ARM64 publish artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: easydict-arm64-pr-publish
+          path: dotnet/publish-msix/arm64
+          if-no-files-found: error
+
   arm64-msix-smoke:
     name: Build + Launch MSIX (ARM64)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Windows, ARM64]
 
     steps:
@@ -119,6 +239,29 @@ jobs:
             -p:Platform=arm64 `
             -p:PublishTrimmed=false `
             -p:WindowsAppSDKSelfContained=false
+
+      - name: Publish Copilot Worker (arm64)
+        working-directory: dotnet
+        shell: pwsh
+        run: |
+          dotnet publish src/Easydict.Workers.Copilot/Easydict.Workers.Copilot.csproj `
+            --configuration Release `
+            --runtime win-arm64 `
+            --no-self-contained `
+            --output ./publish-msix/arm64/workers/copilot `
+            -p:Platform=arm64 `
+            -p:PublishTrimmed=false
+
+      - name: Verify Copilot ARM64 runtime
+        shell: pwsh
+        run: |
+          $required = @(
+            "dotnet/publish-msix/arm64/workers/copilot/Easydict.Workers.Copilot.exe",
+            "dotnet/publish-msix/arm64/workers/copilot/runtimes/win-arm64/native/copilot-runtime.exe",
+            "dotnet/publish-msix/arm64/workers/copilot/runtimes/win-arm64/native/runtime.node"
+          )
+          $missing = @($required | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) { throw "Copilot ARM64 payload missing: $($missing -join ', ')" }
 
       - name: Bundle .NET 8 Runtime (arm64)
         shell: pwsh

@@ -34,5 +34,11 @@
     "description": "Opening Settings no longer loads the Services tab data; the first open shows the configured values and leaving without touching the tab raises no unsaved-changes prompt",
     "testFilter": "FullyQualifiedName~ServicesTab_LoadsOnFirstOpenAndClosesCleanWithoutTouchingIt",
     "maxSeconds": 60
+  },
+  {
+    "name": "quick-card-jitter",
+    "description": "Both AI switches on: a slow streaming translation keeps the results title row height and scroll top stable while loading, instead of the ~8px jump from collapsing the favorite button",
+    "testFilter": "FullyQualifiedName~QuickResult_BothAiSwitchesOn_LoadingKeepsTitleRowAndScrollTopStable",
+    "maxSeconds": 60
   }
 ]

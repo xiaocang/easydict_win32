@@ -12,3 +12,13 @@ rules:
     description: "When proxy settings change, an existing Copilot client MUST use them when preparing a new worker spawn."
   - id: exclude_copilot_from_long_document_selection
     description: "When long-document translation lists providers, it MUST exclude legacy and profile-based Copilot entries while retaining unrelated supported providers."
+  - id: cancelled_sign_out_keeps_signed_in_controls
+    description: "When the user cancels sign-out, the Copilot settings controls MUST retain their signed-in state."
+  - id: failed_sign_out_keeps_signed_in_controls
+    description: "When Copilot remains authenticated after a failed sign-out, the settings controls MUST retain their signed-in state."
+  - id: successful_sign_out_restores_signed_out_controls
+    description: "When Copilot sign-out succeeds, Settings MUST enable sign-in, hide sign-out and disable model selection."
+  - id: authenticated_model_picker_requires_models
+    description: "When an authenticated account has no models, Settings MUST disable the picker and enable it after refresh returns models."
+  - id: device_code_visible_only_while_authorizing
+    description: "When device authorization completes, Settings MUST hide the device code, including when the account has no models."

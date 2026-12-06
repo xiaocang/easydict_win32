@@ -118,6 +118,11 @@ public class CopilotAuthStateTests
         Publish("copilot.auth.awaiting_device_code", waiting);
         Publish("copilot.auth.after_sign_in_completed", completed);
 
+        var completedWithoutModels = waiting.CompleteSignIn(authenticated: true, hasModels: false);
+        Publish("copilot.auth.after_sign_in_without_models", completedWithoutModels);
+        completedWithoutModels.ShowDeviceCode.Should().BeFalse();
+        completedWithoutModels.CanSelectModel.Should().BeFalse();
+
         waiting.ShowDeviceCode.Should().BeTrue();
         completed.ShowDeviceCode.Should().BeFalse();
         completed.CanSelectModel.Should().BeTrue();

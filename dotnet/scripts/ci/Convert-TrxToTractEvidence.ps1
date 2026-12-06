@@ -59,6 +59,31 @@ $behaviorScopes = @(
         ResultFile = 'winui-test-results.trx'
         Test     = 'Easydict.WinUI.Tests.Services.LongDocumentServiceSupportTests.IsSupported_ExcludesCopilotServicesFromDocumentTranslation'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.cancel'
+        FileName = 'copilot-auth-cancel.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.SignOut_Cancelled_KeepsSignedInState'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.failure'
+        FileName = 'copilot-auth-failure.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.SignOut_Failed_KeepsAccountSignedIn'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.success'
+        FileName = 'copilot-auth-success.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.SignOut_Succeeds_ReenablesSignInAndHidesSignOut'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.refresh'
+        FileName = 'copilot-auth-refresh.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.RefreshThatReturnsModels_EnablesModelPicker'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.auth.device'
+        FileName = 'copilot-auth-device.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Models.CopilotAuthStateTests.DeviceCode_CollapsesWhenAuthorizationFinishes'
+    }
 )
 
 $allowedFields = @(
@@ -68,7 +93,11 @@ $allowedFields = @(
     'endpoint',
     'model',
     'contents',
-    'last_write_time'
+    'last_write_time',
+    'sign_in_enabled',
+    'sign_out_visible',
+    'model_selectable',
+    'device_code_visible'
 )
 
 function ConvertTo-JsonLine([object]$Record) {

@@ -1,0 +1,10 @@
+spec: tract/0.1
+scope: copilot.auth.failure
+description: "When Copilot remains authenticated after a failed sign-out, the settings controls MUST retain their signed-in state."
+invariants:
+  - id: failed_sign_out_keeps_signed_in_controls
+    assert: >-
+      field(copilot.auth.after_sign_out_failure, sign_in_enabled) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"
+      && field(copilot.auth.after_sign_out_failure, sign_out_visible) == "B5BEA41B6C623F7C09F1BF24DCAE58EBAB3C0CDD90AD966BC43A45B44867E12B"
+      && field(copilot.auth.after_sign_out_failure, model_selectable) == "B5BEA41B6C623F7C09F1BF24DCAE58EBAB3C0CDD90AD966BC43A45B44867E12B"
+      && field(copilot.auth.after_sign_out_failure, device_code_visible) == "FCBCF165908DD18A9E49F7FF27810176DB8E9F63B4352213741664245224F8AA"

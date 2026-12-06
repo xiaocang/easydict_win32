@@ -339,6 +339,42 @@ jobs:
           src-hygiene: strict
           svg: tract-report/copilot-longdoc.svg
 
+      - name: Check Copilot auth cancel behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-auth-cancel.tract.yaml
+          evidence: tract-evidence/copilot-auth-cancel.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-auth-cancel.svg
+      - name: Check Copilot auth failure behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-auth-failure.tract.yaml
+          evidence: tract-evidence/copilot-auth-failure.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-auth-failure.svg
+      - name: Check Copilot auth success behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-auth-success.tract.yaml
+          evidence: tract-evidence/copilot-auth-success.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-auth-success.svg
+      - name: Check Copilot auth refresh behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-auth-refresh.tract.yaml
+          evidence: tract-evidence/copilot-auth-refresh.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-auth-refresh.svg
+      - name: Check Copilot auth device behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-auth-device.tract.yaml
+          evidence: tract-evidence/copilot-auth-device.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-auth-device.svg
+
       - name: Checkout Tract for source hygiene controls
         uses: actions/checkout@v4
         with:

@@ -1263,6 +1263,7 @@
                         <!-- GitHub Models -->
                           <Expander x:Name="CopilotExpander"
                                   AutomationProperties.AutomationId="CopilotExpander"
+                                  Expanding="OnCopilotExpanderExpanding"
                                   HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
                                 Tag="Copilot">

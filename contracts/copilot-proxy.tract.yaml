@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: copilot.proxy
+description: "An existing client observes current proxy settings when preparing a new worker spawn."
+invariants:
+  - id: new_worker_uses_current_proxy
+    preserve: [fingerprint]
+    from: copilot.proxy.expected
+    to: copilot.proxy.actual

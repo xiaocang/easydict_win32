@@ -309,6 +309,36 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/saved-items.svg
 
+      - name: Check copilot.prompt.automatic behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-prompt-automatic.tract.yaml
+          evidence: tract-evidence/copilot-prompt-automatic.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-prompt-automatic.svg
+      - name: Check copilot.prompt.explicit behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-prompt-explicit.tract.yaml
+          evidence: tract-evidence/copilot-prompt-explicit.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-prompt-explicit.svg
+      - name: Check copilot.proxy behavior
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-proxy.tract.yaml
+          evidence: tract-evidence/copilot-proxy.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-proxy.svg
+
+      - name: Check Copilot long-document selection
+        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        with:
+          contract: contracts/copilot-longdoc.tract.yaml
+          evidence: tract-evidence/copilot-longdoc.jsonl
+          src-hygiene: strict
+          svg: tract-report/copilot-longdoc.svg
+
       - name: Checkout Tract for source hygiene controls
         uses: actions/checkout@v4
         with:

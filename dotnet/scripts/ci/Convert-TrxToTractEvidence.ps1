@@ -37,6 +37,28 @@ $behaviorScopes = @(
         FileName = 'saved-items.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.prompt.automatic'
+        FileName = 'copilot-prompt-automatic.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildPrompt_UsesAutomaticDirectionInsteadOfAutoTarget'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.prompt.explicit'
+        FileName = 'copilot-prompt-explicit.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildPrompt_KeepsClassicalChineseDistinctFromSimplified'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.proxy'
+        FileName = 'copilot-proxy.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.SettingsSnapshotFactory_TracksProxyChangesWithoutAppRestart'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.longdoc'
+        FileName = 'copilot-longdoc.jsonl'
+        # The LongDoc regression job also runs this test. Use the main WinUI result once.
+        ResultFile = 'winui-test-results.trx'
+        Test     = 'Easydict.WinUI.Tests.Services.LongDocumentServiceSupportTests.IsSupported_ExcludesCopilotServicesFromDocumentTranslation'
+    }
 )
 
 $allowedFields = @(
@@ -160,7 +182,9 @@ foreach ($trxFile in $trxFiles) {
             Source = [IO.Path]::GetFileName($trxFile.Directory.Parent.Name)
         })
 
-        $behaviorScope = $behaviorScopes | Where-Object { $_.Test -eq $testName } | Select-Object -First 1
+        $behaviorScope = $behaviorScopes | Where-Object {
+            $_.Test -eq $testName -and (-not $_.ResultFile -or $_.ResultFile -eq $trxFile.Name)
+        } | Select-Object -First 1
         if ($null -eq $behaviorScope) { continue }
         if ($outcome -ne 'passed') {
             throw "Behavior evidence test did not pass: $testName ($outcome)."

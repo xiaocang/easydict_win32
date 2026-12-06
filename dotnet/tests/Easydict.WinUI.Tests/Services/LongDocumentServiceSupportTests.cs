@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using Easydict.Testing;
 using Easydict.TranslationService;
 using Easydict.TranslationService.LocalModels;
 using Easydict.TranslationService.Models;
@@ -6,11 +9,12 @@ using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services;
 
 [Trait("Category", "WinUI")]
-public sealed class LongDocumentServiceSupportTests
+public sealed class LongDocumentServiceSupportTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData("openrouter")]
@@ -109,16 +113,21 @@ public sealed class LongDocumentServiceSupportTests
             Name = "Work account"
         };
 
-        LongDocumentServiceSupport.IsSupported(new FakeStreamingService("copilot"))
-            .Should().BeFalse("the legacy Copilot worker also has no long-document adapter");
-        LongDocumentServiceSupport.IsSupported(
-                new FakeStreamingService(copilotProfile.ServiceId),
-                [copilotProfile, openAiProfile])
-            .Should().BeFalse();
-        LongDocumentServiceSupport.IsSupported(
-                new FakeStreamingService(openAiProfile.ServiceId),
-                [copilotProfile, openAiProfile])
-            .Should().BeTrue("one unsupported profile must not hide unrelated providers");
+        var legacySupported = LongDocumentServiceSupport.IsSupported(new FakeStreamingService("copilot"));
+        var profileSupported = LongDocumentServiceSupport.IsSupported(
+            new FakeStreamingService(copilotProfile.ServiceId), [copilotProfile, openAiProfile]);
+        var unrelatedSupported = LongDocumentServiceSupport.IsSupported(
+            new FakeStreamingService(openAiProfile.ServiceId), [copilotProfile, openAiProfile]);
+
+        legacySupported.Should().BeFalse("the legacy Copilot worker has no long-document adapter");
+        profileSupported.Should().BeFalse();
+        unrelatedSupported.Should().BeTrue("one unsupported profile must not hide unrelated providers");
+
+        static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.longdoc.expected", "fingerprint",
+            Fingerprint("False,False,True"));
+        TractEvidenceObservation.WriteFingerprint(output, "copilot.longdoc.actual", "fingerprint",
+            Fingerprint($"{legacySupported},{profileSupported},{unrelatedSupported}"));
     }
 
     private class FakeTranslationService : ITranslationService

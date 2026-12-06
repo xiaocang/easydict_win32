@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: copilot.longdoc
+description: Long-document translation excludes Copilot while preserving unrelated streaming profiles.
+invariants:
+  - id: exclude_copilot_from_long_document_selection
+    preserve: [fingerprint]
+    from: copilot.longdoc.expected
+    to: copilot.longdoc.actual

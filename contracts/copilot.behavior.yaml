@@ -10,3 +10,5 @@ rules:
     description: "When the target is explicitly Classical Chinese, the Copilot prompt MUST identify it as Classical Chinese."
   - id: new_worker_uses_current_proxy
     description: "When proxy settings change, an existing Copilot client MUST use them when preparing a new worker spawn."
+  - id: exclude_copilot_from_long_document_selection
+    description: "When long-document translation lists providers, it MUST exclude legacy and profile-based Copilot entries while retaining unrelated supported providers."

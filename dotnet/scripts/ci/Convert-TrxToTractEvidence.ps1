@@ -52,6 +52,11 @@ $behaviorScopes = @(
         FileName = 'copilot-proxy.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.SettingsSnapshotFactory_TracksProxyChangesWithoutAppRestart'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.longdoc'
+        FileName = 'copilot-longdoc.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.LongDocumentServiceSupportTests.IsSupported_ExcludesCopilotServicesFromDocumentTranslation'
+    }
 )
 
 $allowedFields = @(

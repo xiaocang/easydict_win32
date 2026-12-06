@@ -1,0 +1,12 @@
+spec: tract-behavior/0.1
+kind: behavior
+domain: copilot
+rules:
+  - id: automatic_prompt_preserves_language_pair
+    description: "When automatic direction is configured, the Copilot prompt MUST include the language pair and both translation directions."
+  - id: explicit_prompt_preserves_source_language
+    description: "When the source is explicitly Classical Chinese, the Copilot prompt MUST identify it as Classical Chinese."
+  - id: explicit_prompt_preserves_target_language
+    description: "When the target is explicitly Classical Chinese, the Copilot prompt MUST identify it as Classical Chinese."
+  - id: new_worker_uses_current_proxy
+    description: "When proxy settings change, an existing Copilot client MUST use them when preparing a new worker spawn."

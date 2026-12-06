@@ -1,12 +1,16 @@
+using System.Security.Cryptography;
+using System.Text;
+using Easydict.Testing;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.Workers;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Easydict.WinUI.Tests.Services.Workers;
 
-public sealed class CopilotWorkerClientTests
+public sealed class CopilotWorkerClientTests(ITestOutputHelper output)
 {
     [Fact]
     public void BuildPrompt_UsesAutomaticDirectionInsteadOfAutoTarget()
@@ -26,6 +30,8 @@ public sealed class CopilotWorkerClientTests
         prompt.Should().Contain("If the source language is English, translate into Chinese (Simplified)");
         prompt.Should().NotContain("to auto");
         prompt.Should().EndWith("hello world");
+        Observe("copilot.prompt.automatic.expected", request.AutomaticDirection!.BuildInstruction() + "\nhello world");
+        Observe("copilot.prompt.automatic.actual", prompt);
     }
 
     [Fact]
@@ -75,6 +81,19 @@ public sealed class CopilotWorkerClientTests
 
         prompt.Should().Contain("from Classical Chinese to English");
         prompt.Should().NotContain("zh-CN");
+
+        const string instruction = "Return only the translated text, with no quotes or explanation:";
+        Observe("copilot.prompt.explicit.expected", $"Translate the following text from Classical Chinese to English. {instruction}\n{request.Text}");
+        Observe("copilot.prompt.explicit.actual", prompt);
+
+        var reverse = new TranslationRequest
+        {
+            Text = "Learn and practice often.",
+            FromLanguage = Language.English,
+            ToLanguage = Language.ClassicalChinese
+        };
+        Observe("copilot.prompt.target.expected", $"Translate the following text from English to Classical Chinese. {instruction}\n{reverse.Text}");
+        Observe("copilot.prompt.target.actual", CopilotWorkerClient.BuildPrompt(reverse));
     }
 
     [Fact]
@@ -95,6 +114,9 @@ public sealed class CopilotWorkerClientTests
 
             client.CurrentSettingsSnapshot.ProxyEnabled.Should().BeTrue();
             client.CurrentSettingsSnapshot.ProxyUri.Should().Be("http://127.0.0.1:7890");
+            Observe("copilot.proxy.expected", $"{settings.ProxyEnabled}:{settings.ProxyUri}");
+            var snapshot = client.CurrentSettingsSnapshot;
+            Observe("copilot.proxy.actual", $"{snapshot.ProxyEnabled}:{snapshot.ProxyUri}");
         }
         finally
         {
@@ -136,5 +158,15 @@ public sealed class CopilotWorkerClientTests
 
         result.Should().NotBeNull();
         result!.Authenticated.Should().BeTrue();
+    }
+    private void Observe(
+        string eventName,
+        string value,
+        [System.Runtime.CompilerServices.CallerMemberName] string member = "",
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        TractEvidenceObservation.WriteFingerprint(output, eventName, "fingerprint", fingerprint,
+            callerMemberName: member, callerLineNumber: line);
     }
 }

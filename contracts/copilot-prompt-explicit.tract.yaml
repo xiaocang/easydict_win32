@@ -1,0 +1,12 @@
+spec: tract/0.1
+scope: copilot.prompt.explicit
+description: "An explicit Classical Chinese source remains distinct from Simplified Chinese. An explicit Classical Chinese target remains distinct from Simplified Chinese."
+invariants:
+  - id: explicit_prompt_preserves_source_language
+    preserve: [fingerprint]
+    from: copilot.prompt.explicit.expected
+    to: copilot.prompt.explicit.actual
+  - id: explicit_prompt_preserves_target_language
+    preserve: [fingerprint]
+    from: copilot.prompt.target.expected
+    to: copilot.prompt.target.actual

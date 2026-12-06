@@ -37,6 +37,21 @@ $behaviorScopes = @(
         FileName = 'saved-items.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows'
     }
+    [pscustomobject]@{
+        Scope    = 'copilot.prompt.automatic'
+        FileName = 'copilot-prompt-automatic.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildPrompt_UsesAutomaticDirectionInsteadOfAutoTarget'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.prompt.explicit'
+        FileName = 'copilot-prompt-explicit.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildPrompt_KeepsClassicalChineseDistinctFromSimplified'
+    }
+    [pscustomobject]@{
+        Scope    = 'copilot.proxy'
+        FileName = 'copilot-proxy.jsonl'
+        Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.SettingsSnapshotFactory_TracksProxyChangesWithoutAppRestart'
+    }
 )
 
 $allowedFields = @(

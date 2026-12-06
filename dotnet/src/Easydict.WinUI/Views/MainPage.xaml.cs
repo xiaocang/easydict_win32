@@ -2373,9 +2373,7 @@ namespace Easydict.WinUI.Views
             if (_isClosing || !ReferenceEquals(draft, _currentSnapshotDraft))
                 return;
 
-            CurrentQueryFavoriteButton.Visibility = draft.HasResults && _currentQuickQueryMode != QueryMode.LongDocument
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            SetCurrentQueryFavoriteAvailable(draft.HasResults && _currentQuickQueryMode != QueryMode.LongDocument);
             if (!draft.HasResults)
                 return;
 
@@ -2388,6 +2386,17 @@ namespace Easydict.WinUI.Views
                 return;
             }
             CurrentQueryFavoriteIcon.Glyph = states.IsQueryFavorited ? "\uE735" : "\uE734";
+        }
+
+        // Keep the favorite button in the layout while it is unavailable so the results
+        // title row keeps a stable height. Collapsing it changes the Auto row height and
+        // shifts the whole result card up and down as results arrive.
+        private void SetCurrentQueryFavoriteAvailable(bool available)
+        {
+            CurrentQueryFavoriteButton.Visibility = Visibility.Visible;
+            CurrentQueryFavoriteButton.Opacity = available ? 1 : 0;
+            CurrentQueryFavoriteButton.IsHitTestVisible = available;
+            CurrentQueryFavoriteButton.IsTabStop = available;
         }
 
         private async void OnFoundryLocalStartRequested(object? sender, ServiceQueryResult serviceResult)
@@ -2665,7 +2674,7 @@ namespace Easydict.WinUI.Views
 
                     var preparedTarget = resolution.EffectiveTargetLanguage;
                     _currentSnapshotDraft = null;
-                    CurrentQueryFavoriteButton.Visibility = Visibility.Collapsed;
+                    SetCurrentQueryFavoriteAvailable(false);
                     CurrentQueryFavoriteIcon.Glyph = "\uE734";
                     if (resolution.GrammarCorrectionFallback && preparedTarget != TranslationLanguage.Auto)
                     {

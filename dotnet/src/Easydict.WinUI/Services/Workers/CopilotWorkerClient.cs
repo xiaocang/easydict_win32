@@ -191,6 +191,23 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
         await DisposeLoginClientAsync();
     }
 
+    /// <summary>
+    /// Removes the Copilot-managed GitHub credential and reports the resulting auth state.
+    /// The worker never adopts a GitHub CLI or environment credential, so this is the account
+    /// the settings editor created and can legitimately sign out.
+    /// </summary>
+    public async Task<CopilotLogoutResult> LogoutAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await DisposeLoginClientAsync();
+        await using var client = await SpawnAsync(cancellationToken).ConfigureAwait(false);
+        var result = await client.SendRequestAsync<CopilotLogoutResult>(
+            "copilot.logout",
+            timeoutMs: 120_000,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return result ?? new CopilotLogoutResult();
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
@@ -288,6 +305,27 @@ internal sealed class CopilotWorkerClient : IStreamTranslationService, IModelCat
 
         [JsonPropertyName("login")]
         public string? Login { get; init; }
+
+        [JsonPropertyName("authType")]
+        public string? AuthType { get; init; }
+
+        [JsonPropertyName("models")]
+        public CopilotModel[] Models { get; init; } = [];
+    }
+
+    public sealed class CopilotLogoutResult
+    {
+        [JsonPropertyName("signedOut")]
+        public bool SignedOut { get; init; }
+
+        [JsonPropertyName("authenticated")]
+        public bool Authenticated { get; init; }
+
+        [JsonPropertyName("login")]
+        public string? Login { get; init; }
+
+        [JsonPropertyName("authType")]
+        public string? AuthType { get; init; }
 
         [JsonPropertyName("models")]
         public CopilotModel[] Models { get; init; } = [];

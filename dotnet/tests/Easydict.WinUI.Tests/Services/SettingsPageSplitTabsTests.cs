@@ -189,6 +189,30 @@ public class SettingsPageSplitTabsTests
         codeBehind.Should().Contain("FillCopilotModelCombo(");
     }
 
+    /// <summary>
+    /// #48 follow-up: once signed in, the sign-in action must become inert and a confirmed
+    /// sign-out must be available in both the profile editor and the legacy expander.
+    /// </summary>
+    [Fact]
+    public void SettingsPage_CopilotSignInDisablesAfterAuthAndSignOutIsConfirmed()
+    {
+        var xaml = File.ReadAllText(SettingsPageXamlPath);
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+        var worker = File.ReadAllText(Path.Combine(
+            ProjectRoot, "src", "Easydict.Workers.Copilot", "Program.cs"));
+
+        xaml.Should().Contain("CopilotSignOutButton");
+        xaml.Should().Contain("OnCopilotSignOutClick");
+        codeBehind.Should().Contain("AiProfileCopilotSignOutButton");
+        codeBehind.Should().Contain("OnCopilotProfileSignOutClick");
+        codeBehind.Should().Contain("ConfirmCopilotSignOutAsync");
+        codeBehind.Should().Contain("copilot.LogoutAsync(source.Token)");
+        codeBehind.Should().Contain("ApplyCopilotAuthState");
+        worker.Should().Contain("copilot.logout");
+        worker.Should().Contain("LogoutCurrentAsync");
+        worker.Should().Contain("UseLoggedInUser = false");
+    }
+
     [Fact]
     public void SettingsPage_UsesTopSquareTabsInsteadOfFloatingNavRail()
     {

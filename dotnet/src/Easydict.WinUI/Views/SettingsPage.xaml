@@ -1263,6 +1263,7 @@
                         <!-- GitHub Models -->
                           <Expander x:Name="CopilotExpander"
                                   AutomationProperties.AutomationId="CopilotExpander"
+                                  Expanding="OnCopilotExpanderExpanding"
                                   HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
                                 Tag="Copilot">
@@ -1330,6 +1331,12 @@
                                               AutomationProperties.AutomationId="CopilotLoginButton"
                                             Content="Sign in with GitHub"
                                             Click="OnCopilotLoginClick"
+                                            Padding="12,6"/>
+                                    <Button x:Name="CopilotSignOutButton"
+                                            AutomationProperties.AutomationId="CopilotSignOutButton"
+                                            Content="Sign out"
+                                            Visibility="Collapsed"
+                                            Click="OnCopilotSignOutClick"
                                             Padding="12,6"/>
                                     <Button x:Name="TestCopilotButton"
                                             Content="Test"

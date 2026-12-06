@@ -1738,6 +1738,13 @@
   <data name="CopilotCopyCode" xml:space="preserve"><value>Copy code</value></data>
   <data name="CopilotCodeCopied" xml:space="preserve"><value>Device code copied to the clipboard.</value></data>
   <data name="CopilotCodeCopyFailed" xml:space="preserve"><value>Couldn't copy automatically. Select the code above and copy it manually.</value></data>
+  <data name="CopilotSignOut" xml:space="preserve"><value>Đăng xuất</value></data>
+  <data name="CopilotSigningOut" xml:space="preserve"><value>Đang đăng xuất…</value></data>
+  <data name="CopilotSignedOut" xml:space="preserve"><value>Đã đăng xuất khỏi GitHub Copilot.</value></data>
+  <data name="CopilotSignOutBlocked" xml:space="preserve"><value>Không thể đăng xuất: tài khoản vẫn đang được xác thực.</value></data>
+  <data name="CopilotSignOutFailed" xml:space="preserve"><value>Đăng xuất thất bại: {0}</value></data>
+  <data name="CopilotSignOutConfirmTitle" xml:space="preserve"><value>Đăng xuất khỏi GitHub Copilot?</value></data>
+  <data name="CopilotSignOutConfirmMessage" xml:space="preserve"><value>Các mô hình Copilot sẽ ngừng hoạt động cho đến khi bạn đăng nhập lại.</value></data>
   <data name="AiProfileSelectProvider" xml:space="preserve"><value>Add AI Provider</value></data>
   <data name="AiProfileNone" xml:space="preserve"><value>Not set</value></data>
   <data name="AiProfileName" xml:space="preserve"><value>Profile name</value></data>

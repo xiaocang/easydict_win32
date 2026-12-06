@@ -1738,6 +1738,13 @@
   <data name="CopilotCopyCode" xml:space="preserve"><value>复制验证码</value></data>
   <data name="CopilotCodeCopied" xml:space="preserve"><value>验证码已复制到剪贴板。</value></data>
   <data name="CopilotCodeCopyFailed" xml:space="preserve"><value>无法自动复制，请手动选中上方验证码复制。</value></data>
+  <data name="CopilotSignOut" xml:space="preserve"><value>退出登录</value></data>
+  <data name="CopilotSigningOut" xml:space="preserve"><value>正在退出…</value></data>
+  <data name="CopilotSignedOut" xml:space="preserve"><value>已退出 GitHub Copilot。</value></data>
+  <data name="CopilotSignOutBlocked" xml:space="preserve"><value>无法退出：账号仍处于登录状态。</value></data>
+  <data name="CopilotSignOutFailed" xml:space="preserve"><value>退出失败：{0}</value></data>
+  <data name="CopilotSignOutConfirmTitle" xml:space="preserve"><value>退出 GitHub Copilot？</value></data>
+  <data name="CopilotSignOutConfirmMessage" xml:space="preserve"><value>重新登录前，Copilot 模型将无法使用。</value></data>
   <data name="AiProfileSelectProvider" xml:space="preserve"><value>添加 AI 服务提供商</value></data>
   <data name="AiProfileNone" xml:space="preserve"><value>未设置</value></data>
   <data name="AiProfileName" xml:space="preserve"><value>配置名称</value></data>

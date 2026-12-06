@@ -18,7 +18,7 @@ await WriteEventAsync(WorkerEvents.Ready, new ReadyEventData
     WorkerKind = "copilot",
     WorkerVersion = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0",
     ProtocolVersion = WorkerProtocolVersion.Current,
-    Capabilities = [WorkerMethods.Configure, WorkerMethods.Cancel, WorkerMethods.Shutdown, "copilot.login", "copilot.login.begin", "copilot.login.advance", "copilot.login.cancel", "copilot.list_models", "copilot.translate"]
+    Capabilities = [WorkerMethods.Configure, WorkerMethods.Cancel, WorkerMethods.Shutdown, "copilot.login", "copilot.login.begin", "copilot.login.advance", "copilot.login.cancel", "copilot.logout", "copilot.list_models", "copilot.translate"]
 });
 
 using var reader = new StreamReader(Console.OpenStandardInput(), leaveOpen: true);
@@ -65,6 +65,7 @@ while (await reader.ReadLineAsync() is { } line)
             {
                 authenticated = status.IsAuthenticated,
                 login = status.Login,
+                authType = status.AuthType,
                 models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray()
             };
         }
@@ -202,12 +203,35 @@ while (await reader.ReadLineAsync() is { } line)
                     kind = step.Kind,
                     authenticated = status.IsAuthenticated,
                     login = status.Login,
+                    authType = status.AuthType,
                     models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray()
                 };
                 await StopLoginSessionAsync();
                 loginFlowId = null;
             }
             }
+        }
+        else if (request.Method == "copilot.logout")
+        {
+            client ??= CreateClient();
+            await client.StartAsync();
+            await StopLoginSessionAsync();
+            loginFlowId = null;
+
+            // Only a Copilot-managed identity can be removed here. The client is created with
+            // UseLoggedInUser = false, so an environment variable or GitHub CLI credential is
+            // never adopted and cannot leak into (or be deleted by) this sign-out.
+            var signedOut = await client.Rpc.Account.LogoutCurrentAsync();
+            var status = await client.GetAuthStatusAsync();
+            var models = status.IsAuthenticated ? await client.ListModelsAsync() : [];
+            result = new
+            {
+                signedOut,
+                authenticated = status.IsAuthenticated,
+                login = status.Login,
+                authType = status.AuthType,
+                models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray()
+            };
         }
         else if (request.Method == "copilot.login.cancel")
         {
@@ -315,7 +339,11 @@ CopilotClient CreateClient()
     {
         Mode = CopilotClientMode.Empty,
         Runtime = RuntimeConnection.ForInProcess(baseDirectory),
-        Network = proxy.CreateNetworkConfig()
+        Network = proxy.CreateNetworkConfig(),
+        // EasyDict owns its Copilot sign-in so the same account can be signed out from
+        // Settings. Adopting the machine's GitHub CLI credential made sign-out impossible:
+        // the runtime refuses to delete credentials it does not manage.
+        GitHub = new ClientGitHubOptions { UseLoggedInUser = false }
     });
 }
 

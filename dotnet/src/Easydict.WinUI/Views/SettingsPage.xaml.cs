@@ -282,12 +282,16 @@ public sealed partial class SettingsPage : Page
 
     /// <summary>Copilot profile editor controls created for the currently selected provider.</summary>
     private Button? _copilotProfileSignInButton;
+    private Button? _copilotProfileSignOutButton;
     private TextBlock? _copilotProfileStatusText;
     // Device-code panel shown while a sign-in flow is waiting for the user in the browser. Hidden by default:
     // an unauthenticated user should not be able to pick a model, and the code must be impossible to miss.
     private Border? _copilotProfileDeviceCodePanel;
     private TextBlock? _copilotProfileDeviceCodeText;
     private ComboBox? _copilotProfileModelCombo;
+    /// <summary>Last observed Copilot auth state, shared by the profile editor and the legacy expander.</summary>
+    private bool _copilotAuthenticated;
+    private bool _copilotHasModels;
     private bool _isBuildingAiProfileEditor;
     private ContentControl? _aiProfileEditorHost;
     private StackPanel? _aiProfileCustomPromptRow;
@@ -1249,6 +1253,7 @@ public sealed partial class SettingsPage : Page
         _isBuildingAiProfileEditor = true;
         CancelCopilotOperation();
         _copilotProfileSignInButton = null;
+        _copilotProfileSignOutButton = null;
         _copilotProfileStatusText = null;
         _copilotProfileDeviceCodePanel = null;
         _copilotProfileDeviceCodeText = null;
@@ -1763,6 +1768,16 @@ public sealed partial class SettingsPage : Page
         AutomationProperties.SetAutomationId(signIn, "AiProfileCopilotSignInButton");
         signIn.Click += OnCopilotProfileSignInClick;
 
+        var signOut = new Button
+        {
+            Content = AiProfileText("CopilotSignOut", "Sign out"),
+            Tag = draft,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(signOut, "AiProfileCopilotSignOutButton");
+        signOut.Click += OnCopilotProfileSignOutClick;
+
         // Prominent device-code panel: the GitHub verification page asks the user to type a short code, so it
         // must not be buried in 12pt status text. Hidden until a sign-in flow actually returns a code.
         var deviceCodeText = new TextBlock
@@ -1817,11 +1832,13 @@ public sealed partial class SettingsPage : Page
         // The generic "Refresh models" action already lights up for Copilot now that the provider
         // advertises model listing; a second button here would duplicate it.
         buttons.Children.Add(signIn);
+        buttons.Children.Add(signOut);
         row.Children.Add(status);
         row.Children.Add(deviceCodePanel);
         row.Children.Add(buttons);
 
         _copilotProfileSignInButton = signIn;
+        _copilotProfileSignOutButton = signOut;
         _copilotProfileStatusText = status;
         _copilotProfileDeviceCodePanel = deviceCodePanel;
         _copilotProfileDeviceCodeText = deviceCodeText;
@@ -1833,7 +1850,7 @@ public sealed partial class SettingsPage : Page
         // Until the probe (or a sign-in) reports an authenticated account with a real model list, the model
         // dropdown must be inert: an unauthenticated user cannot pick a model, and a static default would look
         // like a usable catalog. Keep the saved value visible but disabled.
-        SetCopilotModelSelectionEnabled(false);
+        ApplyCopilotAuthState(authenticated: false, hasModels: false);
 
         AiProfileFieldsPanel.Children.Insert(0, row);
 
@@ -1861,7 +1878,7 @@ public sealed partial class SettingsPage : Page
             System.Diagnostics.Debug.WriteLine($"[Copilot] sign-in probe failed: {ex.Message}");
             if (ReferenceEquals(_selectedAiProfileDraft, draft))
             {
-                SetCopilotModelSelectionEnabled(false);
+                ApplyCopilotAuthState(authenticated: false, hasModels: false);
                 SetCopilotProfileStatus(
                     AiProfileText("CopilotNotSignedIn", "Not signed in. Sign in with GitHub to load Copilot models."),
                     isSuccess: false);
@@ -1880,6 +1897,7 @@ public sealed partial class SettingsPage : Page
 
         var source = BeginCopilotOperation();
         button.IsEnabled = false;
+        ApplyCopilotAuthState(authenticated: false, hasModels: false, busy: true);
         HideCopilotProfileDeviceCode();
         SetCopilotProfileStatus(AiProfileText("CopilotStarting", "Starting GitHub sign-in…"), isSuccess: null);
         await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
@@ -1946,9 +1964,77 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            button.IsEnabled = true;
+            ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
             EndCopilotOperation(source);
         }
+    }
+
+    private async void OnCopilotProfileSignOutClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: AiProfileDraft draft } button) return;
+        if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
+        if (!await ConfirmCopilotSignOutAsync()) return;
+
+        var source = BeginCopilotOperation();
+        button.IsEnabled = false;
+        ApplyCopilotAuthState(authenticated: true, hasModels: _copilotHasModels, busy: true);
+        HideCopilotProfileDeviceCode();
+        SetCopilotProfileStatus(AiProfileText("CopilotSigningOut", "Signing out…"), isSuccess: null);
+        try
+        {
+            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            var result = await copilot.LogoutAsync(source.Token);
+            if (!ReferenceEquals(_selectedAiProfileDraft, draft)) return;
+            if (!result.Authenticated)
+            {
+                ApplyCopilotAuthState(authenticated: false, hasModels: false);
+                SetCopilotProfileStatus(
+                    AiProfileText("CopilotSignedOut", "Signed out of GitHub Copilot."),
+                    isSuccess: true);
+            }
+            else
+            {
+                ApplyCopilotAuthState(authenticated: true, hasModels: result.Models.Length > 0);
+                SetCopilotProfileStatus(
+                    AiProfileText("CopilotSignOutBlocked",
+                        "Couldn't sign out: the account is still authenticated."),
+                    isSuccess: false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
+        }
+        catch (Exception ex)
+        {
+            ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
+            SetCopilotProfileStatus(
+                string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    AiProfileText("CopilotSignOutFailed", "Sign-out failed: {0}"),
+                    ex.Message),
+                isSuccess: false);
+        }
+        finally
+        {
+            EndCopilotOperation(source);
+        }
+    }
+
+    private async Task<bool> ConfirmCopilotSignOutAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            Title = AiProfileText("CopilotSignOutConfirmTitle", "Sign out of GitHub Copilot?"),
+            Content = AiProfileText(
+                "CopilotSignOutConfirmMessage",
+                "Copilot models will stop working until you sign in again."),
+            PrimaryButtonText = AiProfileText("CopilotSignOut", "Sign out"),
+            CloseButtonText = AiProfileText("Cancel", "Cancel"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary;
     }
 
     private void ApplyCopilotSignInResult(
@@ -1959,8 +2045,8 @@ public sealed partial class SettingsPage : Page
     {
         if (!authenticated)
         {
+            ApplyCopilotAuthState(authenticated: false, hasModels: false);
             HideCopilotProfileDeviceCode();
-            SetCopilotModelSelectionEnabled(false);
             SetCopilotProfileStatus(
                 AiProfileText("CopilotNotSignedIn", "Not signed in. Sign in with GitHub to load Copilot models."),
                 isSuccess: false);
@@ -1969,9 +2055,9 @@ public sealed partial class SettingsPage : Page
 
         if (models.Count > 0)
         {
+            ApplyCopilotAuthState(authenticated: true, hasModels: true);
             HideCopilotProfileDeviceCode();
             FillCopilotModelCombo(draft, models);
-            SetCopilotModelSelectionEnabled(true);
             var accountSuffix = string.IsNullOrWhiteSpace(login) ? string.Empty : $" as {login}";
             SetCopilotProfileStatus(
                 string.Format(
@@ -1985,12 +2071,41 @@ public sealed partial class SettingsPage : Page
         {
             // Signed in but the account exposes no models: keep the dropdown inert rather than letting the
             // user pick the stale default value.
+            ApplyCopilotAuthState(authenticated: true, hasModels: false);
             HideCopilotProfileDeviceCode();
-            SetCopilotModelSelectionEnabled(false);
             SetCopilotProfileStatus(
                 AiProfileText("CopilotSignedInNoModels", "Signed in, but no models were returned."),
                 isSuccess: false);
         }
+    }
+
+    /// <summary>
+    /// Applies one Copilot auth observation to both entry points (the AI-profile editor and the
+    /// legacy Services expander): signed in disables sign-in and reveals Sign out, signed out does
+    /// the opposite. Busy states keep both actions disabled so a second sign-in cannot start while
+    /// a device-code flow or a sign-out is running.
+    /// </summary>
+    private void ApplyCopilotAuthState(bool authenticated, bool hasModels, bool busy = false)
+    {
+        _copilotAuthenticated = authenticated;
+        _copilotHasModels = hasModels;
+        var state = new Easydict.WinUI.Models.CopilotAuthState(authenticated, busy, hasModels);
+
+        if (_copilotProfileSignInButton is not null)
+        {
+            _copilotProfileSignInButton.IsEnabled = state.CanSignIn;
+        }
+        if (_copilotProfileSignOutButton is not null)
+        {
+            _copilotProfileSignOutButton.Visibility = state.ShowSignOut ? Visibility.Visible : Visibility.Collapsed;
+            _copilotProfileSignOutButton.IsEnabled = state.CanSignOut;
+        }
+        SetCopilotModelSelectionEnabled(state.CanSelectModel);
+
+        CopilotLoginButton.IsEnabled = state.CanSignIn;
+        CopilotSignOutButton.Visibility = state.ShowSignOut ? Visibility.Visible : Visibility.Collapsed;
+        CopilotSignOutButton.IsEnabled = state.CanSignOut;
+        CopilotModelCombo.IsEnabled = state.CanSelectModel;
     }
 
     /// <summary>
@@ -9540,6 +9655,7 @@ public sealed partial class SettingsPage : Page
     {
         var button = CopilotLoginButton;
         button.IsEnabled = false;
+        ApplyCopilotAuthState(authenticated: false, hasModels: false, busy: true);
         CopilotStatusText.Text = "Starting GitHub sign-in…";
         var lifetimeToken = _lifetimeCts.Token;
         await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
@@ -9600,10 +9716,11 @@ public sealed partial class SettingsPage : Page
                 {
                     SetEditableComboValue(CopilotModelCombo, advanced.Models[0].Id);
                 }
+                ApplyCopilotAuthState(authenticated: true, hasModels: true);
             }
             else
             {
-                CopilotModelCombo.IsEnabled = false;
+                ApplyCopilotAuthState(authenticated: true, hasModels: false);
             }
             HideCopilotDeviceCode();
             CopilotStatusText.Text = advanced.Models.Length > 0 ? "Signed in" : "Signed in, no models available";
@@ -9621,8 +9738,95 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            button.IsEnabled = true;
+            ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
         }
+    }
+
+    private async void OnCopilotExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        try
+        {
+            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            var status = await copilot.LoginAsync(_lifetimeCts.Token);
+            ApplyCopilotAuthState(status.Authenticated, status.Models.Length > 0);
+            if (!status.Authenticated)
+            {
+                SetLegacyCopilotStatus("Not signed in", isSuccess: false);
+                return;
+            }
+
+            CopilotModelCombo.Items.Clear();
+            foreach (var model in status.Models)
+            {
+                CopilotModelCombo.Items.Add(new ComboBoxItem { Content = model.Id, Tag = model.Id });
+            }
+            var saved = GetEditableComboValue(CopilotModelCombo, _settings.CopilotModel);
+            if (status.Models.Any(model => model.Id == saved))
+            {
+                SetEditableComboValue(CopilotModelCombo, saved);
+            }
+            SetLegacyCopilotStatus(
+                string.IsNullOrWhiteSpace(status.Login) ? "Signed in" : $"Signed in as {status.Login}",
+                isSuccess: true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Copilot] auth probe failed: {ex.Message}");
+            SetLegacyCopilotStatus("Couldn't check GitHub sign-in", isSuccess: false);
+        }
+    }
+
+    private async void OnCopilotSignOutClick(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmCopilotSignOutAsync()) return;
+
+        var source = BeginCopilotOperation();
+        ApplyCopilotAuthState(authenticated: true, hasModels: _copilotHasModels, busy: true);
+        SetLegacyCopilotStatus("Signing out…", isSuccess: null);
+        try
+        {
+            await using var copilot = new Easydict.WinUI.Services.Workers.CopilotWorkerClient(_settings);
+            var result = await copilot.LogoutAsync(source.Token);
+            if (!result.Authenticated)
+            {
+                ApplyCopilotAuthState(authenticated: false, hasModels: false);
+                CopilotModelCombo.Items.Clear();
+                SetLegacyCopilotStatus("Signed out of GitHub Copilot", isSuccess: true);
+            }
+            else
+            {
+                ApplyCopilotAuthState(authenticated: true, hasModels: result.Models.Length > 0);
+                SetLegacyCopilotStatus("Couldn't sign out: the account is still authenticated", isSuccess: false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
+        }
+        catch (Exception ex)
+        {
+            ApplyCopilotAuthState(_copilotAuthenticated, _copilotHasModels);
+            SetLegacyCopilotStatus($"Sign-out failed: {ex.Message}", isSuccess: false);
+        }
+        finally
+        {
+            EndCopilotOperation(source);
+        }
+    }
+
+    private void SetLegacyCopilotStatus(string text, bool? isSuccess)
+    {
+        CopilotStatusText.Text = text;
+        CopilotStatusText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
+            isSuccess switch
+            {
+                true => "SystemFillColorSuccessBrush",
+                false => "SystemFillColorCautionBrush",
+                _ => "TextFillColorSecondaryBrush"
+            }];
     }
 
     private void ShowCopilotDeviceCode(string? userCode)

@@ -1,6 +1,6 @@
 name: Release and Publish
 
-# This workflow triggers automatically when a version tag is pushed.
+# A version tag publishes a release. Manual runs build candidate artifacts only.
 # Release process:
 #   1. Bump version in Easydict.WinUI.csproj and Package.appxmanifest
 #   2. Commit, then: git tag vX.Y.Z && git push origin vX.Y.Z
@@ -20,9 +20,14 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      candidate_version:
+        description: 'Candidate package version, for example 0.9.6-net10'
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
@@ -43,8 +48,13 @@ jobs:
       - name: Validate and extract version from tag
         id: version
         shell: bash
+        env:
+          CANDIDATE_VERSION: ${{ inputs.candidate_version }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            TAG="v${CANDIDATE_VERSION}"
+          fi
 
           # Validate tag format (must be v followed by semver)
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
@@ -79,6 +89,7 @@ jobs:
 
   # Run integration tests before packaging (reusable workflow)
   integration-tests:
+    if: github.event_name == 'push'
     needs: prepare
     uses: ./.github/workflows/integration-tests.yml
     secrets: inherit
@@ -87,6 +98,7 @@ jobs:
   publish-msix:
     name: Build MSIX Package
     needs: [prepare, integration-tests]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.integration-tests.result == 'success') }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -306,7 +318,7 @@ jobs:
             -Platform "${{ matrix.platform }}" `
             -PublishDir "dotnet/publish-msix/${{ matrix.platform }}" `
             -ManifestPath "dotnet/src/Easydict.WinUI/Package.appxmanifest" `
-            -OutputMsixPath "dotnet/msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix" `
+            -OutputMsixPath "dotnet/msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix" `
             -MsixVersion "${{ needs.prepare.outputs.MSIX_VERSION }}" `
             -VerifyTargetsizeIcons
 
@@ -315,7 +327,7 @@ jobs:
         working-directory: dotnet
         run: |
           dotnet run --project tools/MsixValidate -- `
-            "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix" `
+            "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix" `
             --allow-unsigned
 
       - name: Verify MSIX worker-only longdoc payload
@@ -323,7 +335,7 @@ jobs:
         working-directory: dotnet
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $msix = Resolve-Path "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix"
+          $msix = Resolve-Path "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix"
           $forbiddenRootFiles = @(
             "Easydict.DocumentExport.dll",
             "PdfSharpCore.dll",
@@ -354,7 +366,7 @@ jobs:
         working-directory: dotnet
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $msix = Resolve-Path "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix"
+          $msix = Resolve-Path "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix"
           $rid = "win-${{ matrix.platform }}"
           $expectedMachine = if ("${{ matrix.platform }}" -eq "arm64") { 43620 } else { 34404 }
           $zip = [System.IO.Compression.ZipFile]::OpenRead($msix.Path)
@@ -403,7 +415,7 @@ jobs:
         working-directory: dotnet
         run: |
           ./scripts/Run-Wack.ps1 `
-            -MsixPath "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix" `
+            -MsixPath "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix" `
             -Arch "${{ matrix.platform }}" `
             -ReportPath "msix/wack-report-${{ matrix.platform }}.xml"
 
@@ -421,7 +433,7 @@ jobs:
         shell: pwsh
         run: |
           $source = "dotnet/publish/${{ matrix.platform }}"
-          $destination = "easydict_win32-${{ github.ref_name }}-${{ matrix.platform }}.zip"
+          $destination = "easydict_win32-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.zip"
           $tempDir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\zip-staging" -Force
 
           # Copy all files to temp directory, then remove PDBs recursively
@@ -482,7 +494,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: easydict-zip-${{ matrix.platform }}
-          path: easydict_win32-${{ github.ref_name }}-${{ matrix.platform }}.zip
+          path: easydict_win32-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.zip
           retention-days: 7
 
       - name: Upload EXE installer as artifact
@@ -504,7 +516,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: easydict-msix-${{ matrix.platform }}
-          path: dotnet/msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix
+          path: dotnet/msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix
           retention-days: 7
 
   portable-downlevel-smoke:
@@ -515,7 +527,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           submodules: recursive
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -530,7 +542,7 @@ jobs:
         shell: pwsh
         run: |
           & ./dotnet/scripts/ci/Invoke-PortableSettingsSmoke.ps1 `
-            -ZipPath "easydict_win32-${{ github.ref_name }}-x64.zip" `
+            -ZipPath "easydict_win32-v${{ needs.prepare.outputs.VERSION }}-x64.zip" `
             -ExpectedOsBuild 20348 `
             -ResultsDirectory "portable-settings-smoke"
       - name: Upload smoke evidence
@@ -550,7 +562,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Download all MSIX artifacts
         uses: actions/download-artifact@v4
@@ -571,20 +583,6 @@ jobs:
           name: easydict-symbols-arm64
           path: store-symbols/arm64
 
-
-      - name: Download all ZIP artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: easydict-zip-*
-          path: zip-packages
-          merge-multiple: true
-
-      - name: Download all EXE installer artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: easydict-installer-*
-          path: installer-packages
-          merge-multiple: true
 
       - name: Create MSIX Bundle
         shell: pwsh
@@ -617,7 +615,7 @@ jobs:
           Write-Host "`nUsing MakeAppx: $($makeAppx.FullName)"
 
           # Create the bundle
-          $bundlePath = "Easydict-${{ github.ref_name }}.unsigned.msixbundle"
+          $bundlePath = "Easydict-v${{ needs.prepare.outputs.VERSION }}.unsigned.msixbundle"
           & $makeAppx.FullName bundle /d bundle-input /p $bundlePath
 
           if ($LASTEXITCODE -ne 0) {
@@ -636,7 +634,7 @@ jobs:
       - name: Verify bundle MinVersion
         shell: pwsh
         run: |
-          $bundlePath = "Easydict-${{ github.ref_name }}.unsigned.msixbundle"
+          $bundlePath = "Easydict-v${{ needs.prepare.outputs.VERSION }}.unsigned.msixbundle"
           $extractDir = "$env:RUNNER_TEMP\bundle-verify"
 
           # Extract bundle (ZIP format)
@@ -678,28 +676,63 @@ jobs:
         shell: pwsh
         run: |
           dotnet/scripts/New-StoreUpload.ps1 `
-            -BundlePath "Easydict-${{ github.ref_name }}.unsigned.msixbundle" `
+            -BundlePath "Easydict-v${{ needs.prepare.outputs.VERSION }}.unsigned.msixbundle" `
             -X64SymbolsPath "store-symbols/x64" `
             -Arm64SymbolsPath "store-symbols/arm64" `
-            -OutputPath "Easydict-${{ github.ref_name }}.msixupload"
+            -OutputPath "Easydict-v${{ needs.prepare.outputs.VERSION }}.msixupload"
 
       - name: Upload Store upload as private artifact
         uses: actions/upload-artifact@v4
         with:
           name: easydict-store-upload
-          path: Easydict-${{ github.ref_name }}.msixupload
+          path: Easydict-v${{ needs.prepare.outputs.VERSION }}.msixupload
           retention-days: 30
           if-no-files-found: error
 
+
+      - name: Upload unsigned MSIX bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: easydict-unsigned-bundle
+          path: Easydict-v${{ needs.prepare.outputs.VERSION }}.unsigned.msixbundle
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [prepare, create-bundle]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download unsigned MSIX bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: easydict-unsigned-bundle
+
+      - name: Download all ZIP artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: easydict-zip-*
+          path: zip-packages
+          merge-multiple: true
+
+      - name: Download all EXE installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: easydict-installer-*
+          path: installer-packages
+          merge-multiple: true
 
       - name: Upload all release assets
         uses: softprops/action-gh-release@v1
         with:
           tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
+          name: v${{ needs.prepare.outputs.VERSION }}
           prerelease: ${{ needs.prepare.outputs.IS_PRERELEASE == 'true' }}
           files: |
-            Easydict-${{ github.ref_name }}.unsigned.msixbundle
+            Easydict-v${{ needs.prepare.outputs.VERSION }}.unsigned.msixbundle
             zip-packages/*.zip
             installer-packages/*.exe
           generate_release_notes: true
@@ -707,9 +740,9 @@ jobs:
   publish-winget:
     name: Publish to WinGet
     runs-on: windows-latest
-    needs: [prepare, create-bundle]
+    needs: [prepare, publish-release]
     # Skip WinGet submission for pre-release tags (vX.Y.Z-<suffix>).
-    if: ${{ needs.prepare.outputs.IS_PRERELEASE == 'false' }}
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.prepare.outputs.IS_PRERELEASE == 'false'
 
     steps:
       # Note: WinGet submission targets the x64 EXE installer.

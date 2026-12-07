@@ -245,6 +245,23 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Issue #55 follow-up: the owner asked the device page not to show "Copilot CLI" and not to
+    /// require a client secret. The worker must pass a public client id and must never carry a
+    /// secret in source.
+    /// </summary>
+    [Fact]
+    public void CopilotWorker_UsesOwnPublicClientIdWithoutSecret()
+    {
+        var worker = File.ReadAllText(Path.Combine(
+            ProjectRoot, "src", "Easydict.Workers.Copilot", "Program.cs"));
+
+        worker.Should().Contain("ClientId = CopilotGitHubClientId");
+        worker.Should().NotContain("ClientSecret");
+        // Device-code sign-in uses no secret; a literal assignment would leak one.
+        worker.Should().NotMatchRegex(@"ClientSecret\s*=");
+    }
+
+    /// <summary>
     /// Issue #55: once a Copilot profile exists, the legacy expander is a second entry point and
     /// duplicates the profile editor. It must be hidden in that case, and only then.
     /// </summary>

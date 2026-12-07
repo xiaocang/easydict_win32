@@ -4,6 +4,12 @@ using Microsoft.Copilot.Rpc;
 using Easydict.SidecarClient.Protocol;
 
 var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+// EasyDict's own GitHub OAuth App, so the device-code page shows "Easydict" instead of
+// "GitHub Copilot CLI". A client id is public by design (it ships inside the binary); the
+// device-code flow does not use a client secret, so none is configured or stored anywhere.
+const string CopilotGitHubClientId = "Ov23lijJotIKKCP22gh9";
+
 CopilotClient? client = null;
 CopilotSession? session = null;
 Task? translationTask = null;
@@ -432,7 +438,11 @@ CopilotClient CreateClient()
         // EasyDict owns its Copilot sign-in so the same account can be signed out from
         // Settings. Adopting the machine's GitHub CLI credential made sign-out impossible:
         // the runtime refuses to delete credentials it does not manage.
-        GitHub = new ClientGitHubOptions { UseLoggedInUser = false }
+        GitHub = new ClientGitHubOptions
+        {
+            UseLoggedInUser = false,
+            ClientId = CopilotGitHubClientId
+        }
     });
 }
 

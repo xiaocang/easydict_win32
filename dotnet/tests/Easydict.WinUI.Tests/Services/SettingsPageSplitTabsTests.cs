@@ -239,6 +239,10 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         worker.Should().Contain("authenticated = true");
         // A pending decision keeps the flow alive rather than being reported as signed out.
         worker.Should().Contain("if (completedStep.Result.Status != AuthLoginResultStatus.Completed)");
+        // The plaintext-consent branch must end the request, not fall through the resolve loop
+        // and write a second response for the same request id.
+        worker.Should().Contain("plaintextConsentRequired = true;");
+        worker.Should().Contain("if (plaintextConsentRequired)");
 
         // "Signed in but no models" is a success, not a warning.
         codeBehind.Should().Contain("\"Signed in. No models were returned yet");

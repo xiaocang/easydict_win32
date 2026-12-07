@@ -181,6 +181,7 @@ while (await reader.ReadLineAsync() is { } line)
             // needs-plaintext-consent (storage decision) through the same variant. Both are
             // resolvable by advancing once more with the user's decision, so do that here
             // instead of letting the host render them as a failed sign-in.
+            var plaintextConsentRequired = false;
             for (var resolve = 0; resolve < 3; resolve++)
             {
                 if (step is not AuthLoginStepCompleted pending
@@ -189,38 +190,44 @@ while (await reader.ReadLineAsync() is { } line)
                     break;
                 }
 
-                string? followUpInput = null;
                 if (pending.Result.Status == AuthLoginResultStatus.NeedsAccountSelection)
                 {
-                    followUpInput = pending.Result.Accounts?
+                    var accountId = pending.Result.Accounts?
                         .FirstOrDefault(account => !string.IsNullOrWhiteSpace(account.AccountId))?
                         .AccountId;
-                    if (string.IsNullOrWhiteSpace(followUpInput)) break;
+                    if (string.IsNullOrWhiteSpace(accountId)) break;
+                    step = await loginSession.Rpc.Accounts.Login.AdvanceAsync(
+                        loginFlowId,
+                        accountId,
+                        CancellationToken.None);
                 }
                 else if (pending.Result.Status == AuthLoginResultStatus.NeedsPlaintextConsent)
                 {
                     // EasyDict never stores the credential in plaintext, and the session-scoped
-                    // advance has no consent argument. Report it as an actionable failure rather
-                    // than letting the poll loop spin until the device code expires.
-                    result = new
-                    {
-                        kind = step.Kind,
-                        authenticated = false,
-                        error = "GitHub authorized the account, but no secure credential store was available. " +
-                                "The token was not saved; nothing was stored in plaintext."
-                    };
-                    await WriteResponseAsync(request.Id, result, null);
-                    continue;
+                    // advance has no consent argument. Stop here and report one actionable error,
+                    // instead of letting the poll loop spin until the device code expires.
+                    plaintextConsentRequired = true;
+                    break;
                 }
                 else
                 {
                     break;
                 }
+            }
 
-                step = await loginSession.Rpc.Accounts.Login.AdvanceAsync(
-                    loginFlowId,
-                    followUpInput,
-                    CancellationToken.None);
+            if (plaintextConsentRequired)
+            {
+                result = new
+                {
+                    kind = step.Kind,
+                    authenticated = false,
+                    error = "GitHub authorized the account, but no secure credential store was available. " +
+                            "The token was not saved; nothing was stored in plaintext."
+                };
+                await WriteResponseAsync(request.Id, result, null);
+                await StopLoginSessionAsync();
+                loginFlowId = null;
+                continue;
             }
 
             object stepResult = step switch

@@ -1,7 +1,7 @@
 # Easydict.Llm.Streaming
 
 Lightweight Server-Sent Events (SSE) parser for OpenAI-compatible LLM chat
-completion streams. Targets `net8.0` and depends only on `System.Text.Json`.
+completion streams. Targets `net10.0` and depends only on `System.Text.Json`.
 
 ## Features
 

@@ -270,7 +270,7 @@ jobs:
           ./scripts/Dedupe-WorkerSharedFiles.ps1 `
             -PublishDir ./publish-msix/${{ matrix.platform }}
 
-      - name: Bundle .NET 8 Runtime (MSIX)
+      - name: Bundle .NET 10 Runtime (MSIX)
         shell: pwsh
         working-directory: dotnet
         run: |

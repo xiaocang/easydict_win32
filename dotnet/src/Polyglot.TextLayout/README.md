@@ -2,7 +2,7 @@
 
 A pure-.NET text layout engine with Unicode-aware segmentation, line
 breaking that respects CJK kinsoku rules, font fitting, and incremental
-paragraph layout. Targets `net8.0` and has no external dependencies.
+paragraph layout. Targets `net10.0` and has no external dependencies.
 
 ## Features
 

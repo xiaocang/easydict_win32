@@ -217,6 +217,46 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         worker.Should().Contain("UseLoggedInUser = false");
     }
 
+    /// <summary>
+    /// Issue #55: a device-code authorization that succeeded must not be rendered as a failed
+    /// sign-in. The worker used to overwrite the completed step with a fresh auth-status probe
+    /// (which can lag the persisted credential) and dispose the flow, so the next advance threw
+    /// "No active Copilot login flow". The completed step must be trusted, and the pending
+    /// account/plaintext decisions must be resolved instead of being shown as "not signed in".
+    /// </summary>
+    [Fact]
+    public void CopilotWorker_TrustsCompletedLoginAndResolvesPendingDecisions()
+    {
+        var worker = File.ReadAllText(Path.Combine(
+            ProjectRoot, "src", "Easydict.Workers.Copilot", "Program.cs"));
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        worker.Should().Contain("AuthLoginResultStatus.Completed");
+        worker.Should().Contain("NeedsAccountSelection");
+        worker.Should().Contain("NeedsPlaintextConsent");
+        // The completed step, not a lagging status probe, decides `authenticated`.
+        worker.Should().Contain("TryGetAuthStatusAsync");
+        worker.Should().Contain("authenticated = true");
+        // A pending decision keeps the flow alive rather than being reported as signed out.
+        worker.Should().Contain("if (completedStep.Result.Status != AuthLoginResultStatus.Completed)");
+
+        // "Signed in but no models" is a success, not a warning.
+        codeBehind.Should().Contain("\"Signed in. No models were returned yet");
+    }
+
+    /// <summary>
+    /// Issue #55: once a Copilot profile exists, the legacy expander is a second entry point and
+    /// duplicates the profile editor. It must be hidden in that case, and only then.
+    /// </summary>
+    [Fact]
+    public void SettingsPage_LegacyCopilotExpanderHiddenWhenProfileExists()
+    {
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        codeBehind.Should().Contain("CopilotExpander.Visibility = Visibility.Collapsed");
+        codeBehind.Should().Contain("profile.ProviderType, \"copilot\"");
+    }
+
     [Fact]
     public void SettingsPage_ProfileConfirmationFollowsTheFieldsAndUsesAccentStyle()
     {

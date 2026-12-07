@@ -317,7 +317,7 @@ If Easydict for Windows is useful to you, please [give the repository a star on 
 | Page Range Selection | Yes | Yes (`1-3,5,7-10` or `all`) |
 | UI | CLI + minimal GUI | Native WinUI 3 app with progress, preview, cancellation |
 | Integration | Standalone | Part of full translation dictionary app (OCR, selection, hotkeys, streaming, etc.) |
-| Platform | Cross-platform (Python) | Windows 10/11 (native .NET 8) |
+| Platform | Cross-platform (Python) | Windows 10/11 (native .NET 10) |
 
 <p align="right"><a href="#table-of-contents">Back to Top</a></p>
 

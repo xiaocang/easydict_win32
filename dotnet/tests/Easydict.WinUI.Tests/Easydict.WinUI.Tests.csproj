@@ -3,7 +3,7 @@
   <PropertyGroup>
     <!-- Bumped to 22621 to match Easydict.WinUI / Easydict.WindowsAI which target Microsoft.WindowsAppSDK 2.0.1
          (required by Microsoft.Windows.AI.Text.LanguageModel / Phi Silica). -->
-    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
     <WindowsSdkPackageVersion>10.0.22621.57</WindowsSdkPackageVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

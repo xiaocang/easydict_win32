@@ -1078,15 +1078,24 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
             if (rect.Height > 0 && (!DemoCandidateFlyout.IsOpen || _candidateFlyoutWordId != state.SelectedWordId))
             {
-                _candidateFlyoutWordId = state.SelectedWordId;
-                DemoCandidateFlyout.ShowAt(DemoInteractiveTranslationText, new FlyoutShowOptions
-                {
-                    Position = new Windows.Foundation.Point(rect.Left, rect.Bottom + 2),
-                    Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
-                    ShowMode = FlyoutShowMode.Standard
-                });
+                ShowDemoCandidateFlyout(state.SelectedWordId!, range);
             }
         }
+    }
+
+    private void ShowDemoCandidateFlyout(
+        string wordId,
+        (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End) range)
+    {
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        if (rect.Height <= 0) return;
+        _candidateFlyoutWordId = wordId;
+        DemoCandidateFlyout.ShowAt(DemoInteractiveTranslationText, new FlyoutShowOptions
+        {
+            Position = new Windows.Foundation.Point(rect.Left, rect.Bottom + 2),
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            ShowMode = FlyoutShowMode.Standard
+        });
     }
 
     private async void OnCandidateItemClicked(object sender, ItemClickEventArgs e)
@@ -1101,15 +1110,16 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnCandidateFlyoutClosed(object sender, object e)
     {
+        // Consume the re-target flag first: a close event that arrives after the next flyout already
+        // opened returns below, and leaving the flag set would later swallow the dismiss on a
+        // click-empty-space close, stranding the highlight.
+        var reTargeting = _demoKeepSelectionWhenFlyoutCloses;
+        _demoKeepSelectionWhenFlyoutCloses = false;
         if (DemoCandidateFlyout.IsOpen) return;
         _candidateFlyoutWordId = null;
         // Closing to re-target the selection (one click on another word) must not undo the choice;
         // the release path owns the selection from here and will replace it.
-        if (_demoKeepSelectionWhenFlyoutCloses)
-        {
-            _demoKeepSelectionWhenFlyoutCloses = false;
-            return;
-        }
+        if (reTargeting) return;
 
         _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
         ClearDemoWordHighlight();
@@ -1448,12 +1458,23 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         var activeWordChanged = !string.Equals(_demoActiveWordId, wordRange.WordId, StringComparison.Ordinal);
         var selectedStateChanged = !string.Equals(state.SelectedWordId, wordRange.WordId, StringComparison.Ordinal);
-        if (!activeWordChanged && (!showCandidates || !selectedStateChanged)) return;
+        // The state can still hold this word while the flyout is gone (a re-target press that was then
+        // released as a drag leaves the selection without its flyout). Without this the early return
+        // below makes clicking that word again look dead: no state change, so nothing re-opens it.
+        var flyoutMissing = showCandidates && !selectedStateChanged && state.HasSelectedWord
+            && (!DemoCandidateFlyout.IsOpen
+                || !string.Equals(_candidateFlyoutWordId, wordRange.WordId, StringComparison.Ordinal));
+        if (!activeWordChanged && !flyoutMissing && (!showCandidates || !selectedStateChanged)) return;
 
         _demoActiveWordId = wordRange.WordId;
         _demoKeyboardWordIndex = _demoWordSelectionRanges.FindIndex(range => range.WordId == wordRange.WordId);
         DemoInteractiveTranslationText.Select(wordRange.Start, wordRange.End);
         SetDemoWordHighlight(wordRange);
+        if (flyoutMissing && FindDemoWordRange(wordRange.WordId) is { } existing)
+        {
+            ShowDemoCandidateFlyout(wordRange.WordId, existing);
+            return;
+        }
         if (showCandidates)
         {
             if (selectedStateChanged)

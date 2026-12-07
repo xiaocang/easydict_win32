@@ -441,8 +441,11 @@ public sealed class TranslationManagerService : IDisposable
 
         // GitHub Copilot replacement for the retired GitHub Models provider.
         // The sidecar owns Copilot SDK credentials and runtime dependencies.
-        _copilotWorkerClient ??= new Workers.CopilotWorkerClient(_settings);
-        _translationManager.RegisterService(_copilotWorkerClient);
+        if (AiProviderCatalog.IsAvailable("copilot"))
+        {
+            _copilotWorkerClient ??= new Workers.CopilotWorkerClient(_settings);
+            _translationManager.RegisterService(_copilotWorkerClient);
+        }
         _translationManager.UnregisterService("github");
 
         // Configure Custom OpenAI
@@ -628,7 +631,7 @@ public sealed class TranslationManagerService : IDisposable
         {
             // Defensive: a profile whose provider this build no longer offers must not acquire a
             // runtime service (retired entries are normally dropped while the collection loads).
-            if (!AiProviderCatalog.TryGet(profile.ProviderType, out _))
+            if (!AiProviderCatalog.IsAvailable(profile.ProviderType) || !AiProviderCatalog.TryGet(profile.ProviderType, out _))
             {
                 continue;
             }

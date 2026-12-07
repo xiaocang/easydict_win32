@@ -615,9 +615,14 @@ public sealed partial class SettingsPage : Page
             }
         }
 
+        if (!AiProviderCatalog.IsAvailable("copilot"))
+        {
+            CopilotExpander.Visibility = Visibility.Collapsed;
+        }
+
         ApplyAiProfileEditorLocalization();
 
-        foreach (var provider in AiProviderCatalog.All)
+        foreach (var provider in AiProviderCatalog.All.Where(provider => AiProviderCatalog.IsAvailable(provider.Id)))
         {
             var content = new StackPanel
             {
@@ -1271,7 +1276,7 @@ public sealed partial class SettingsPage : Page
             _aiProfileFieldControls.Clear();
             _aiProfileCustomPromptRow = null;
             AiProfileFieldsPanel.Children.Clear();
-            if (draft is null)
+            if (draft is null || !AiProviderCatalog.IsAvailable(draft.ProviderType))
             {
                 AiProfileEditorPanel.Visibility = Visibility.Collapsed;
                 AiProfileEmptyStateText.Visibility = _aiProfileDrafts.Count == 0

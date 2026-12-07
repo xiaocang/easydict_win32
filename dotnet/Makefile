@@ -1,5 +1,5 @@
 # Easydict Win32 Build System
-# Requires: .NET 8.0 SDK
+# Requires: .NET 10.0 SDK
 # Optional: WinApp CLI (for MSIX packaging)
 
 .PHONY: all build build-release build-debug test clean restore run help
@@ -21,7 +21,7 @@ CERT_PATH ?= ./certs/dev.pfx
 VERSION ?= 0.1.0.0
 
 # WinUI target framework used by Easydict.WinUI.csproj.
-WINUI_TFM ?= net8.0-windows10.0.22621.0
+WINUI_TFM ?= net10.0-windows10.0.22621.0
 
 # Manifest source path
 MANIFEST_SRC := src/Easydict.WinUI/Package.appxmanifest
@@ -129,7 +129,7 @@ publish: restore
 # Portable / Inno-installer output ships to users who may not have the WindowsAppSDK
 # framework package installed, so the workers self-contain everything they need
 # (the size penalty here is ~30 MB per worker, accepted as the cost of a portable
-# distribution). MSIX strips this back to a single shared .NET 8 runtime — see
+# distribution). MSIX strips this back to a single shared .NET 10 runtime — see
 # the publish-msix-* targets below. Workers are auto-published by the host
 # PublishWorkerOutputs target; no explicit worker publish is needed for portable.
 #

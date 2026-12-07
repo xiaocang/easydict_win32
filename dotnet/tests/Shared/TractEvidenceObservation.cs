@@ -18,21 +18,66 @@ namespace Easydict.Testing;
 /// </remarks>
 public static class TractEvidenceObservation
 {
-    /// <summary>Fingerprint fields a test may publish. Values are SHA-256, never plaintext.</summary>
-    private static readonly HashSet<string> AllowedFields = new(StringComparer.Ordinal)
+    private const string FieldsResourceName = "Easydict.Testing.tract-evidence-fields.json";
+
+    /// <summary>
+    /// The field allowlist is shared with the PowerShell TRX converter so the two
+    /// sides cannot drift. Values marked <c>sha256</c> are privacy hashes, never plaintext.
+    /// </summary>
+    private static readonly (HashSet<string> Sha256, HashSet<string> Number) FieldTypes = LoadFieldTypes();
+
+    private static readonly HashSet<string> AllowedFields = FieldTypes.Sha256;
+
+    private static readonly HashSet<string> AllowedMeasurementFields = FieldTypes.Number;
+
+    private static (HashSet<string> Sha256, HashSet<string> Number) LoadFieldTypes()
     {
-        "fingerprint",
-        "translated_text_fingerprint",
-        "api_key",
-        "endpoint",
-        "model",
-        "contents",
-        "last_write_time",
-        "sign_in_enabled",
-        "sign_out_visible",
-        "model_selectable",
-        "device_code_visible",
-    };
+        using var stream = OpenFieldList();
+        using var document = JsonDocument.Parse(stream);
+        var sha256 = new HashSet<string>(StringComparer.Ordinal);
+        var number = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            var type = property.Value.GetString();
+            switch (type)
+            {
+                case "sha256":
+                    sha256.Add(property.Name);
+                    break;
+                case "number":
+                    number.Add(property.Name);
+                    break;
+                default:
+                    throw new InvalidOperationException(
+                        $"Tract evidence field '{property.Name}' has unknown type '{type}'.");
+            }
+        }
+
+        return (sha256, number);
+    }
+
+    private static Stream OpenFieldList()
+    {
+        var embedded = typeof(TractEvidenceObservation).Assembly.GetManifestResourceStream(FieldsResourceName);
+        if (embedded is not null)
+        {
+            return embedded;
+        }
+
+        // Fallback for a test project that links this file but not the resource:
+        // the repository checkout still has contracts/tract-evidence-fields.json.
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "contracts", "tract-evidence-fields.json");
+            if (File.Exists(candidate))
+            {
+                return File.OpenRead(candidate);
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Embedded resource '{FieldsResourceName}' is missing and no contracts/tract-evidence-fields.json was found above '{AppContext.BaseDirectory}'.");
+    }
 
     /// <summary>
     /// Publishes one fingerprint under one event name: the common case, where a single
@@ -85,6 +130,44 @@ public static class TractEvidenceObservation
             callerLineNumber);
     }
 
+    /// <summary>
+    /// Publishes numeric measurements as one event. The contract reads these as typed
+    /// numbers, so it can assert a bound such as "the title row moved at most 2 px".
+    /// </summary>
+    public static void WriteMeasurements(
+        ITestOutputHelper output,
+        string eventName,
+        IReadOnlyDictionary<string, long> measurements,
+        [CallerFilePath] string callerFilePath = "",
+        [CallerMemberName] string callerMemberName = "",
+        [CallerLineNumber] int callerLineNumber = 0)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(measurements);
+        if (measurements.Count == 0)
+        {
+            throw new ArgumentException("A measurement observation needs at least one field.", nameof(measurements));
+        }
+
+        var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var (field, value) in measurements)
+        {
+            if (!AllowedMeasurementFields.Contains(field))
+            {
+                throw new ArgumentException($"The measurement field '{field}' is not allowlisted.", nameof(measurements));
+            }
+
+            if (value < 0)
+            {
+                throw new ArgumentException("Measurement values must be non-negative integers.", nameof(measurements));
+            }
+
+            values[field] = value;
+        }
+
+        WriteMarker(output, eventName, values, callerFilePath, callerMemberName, callerLineNumber);
+    }
+
     private static void WriteObservation(
         ITestOutputHelper output,
         string eventName,
@@ -108,10 +191,28 @@ public static class TractEvidenceObservation
             }
         }
 
+        var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var (field, value) in fingerprints)
+        {
+            values[field] = value;
+        }
+
+        WriteMarker(output, eventName, values, callerFilePath, callerMemberName, callerLineNumber);
+    }
+
+    private static void WriteMarker(
+        ITestOutputHelper output,
+        string eventName,
+        IReadOnlyDictionary<string, object> values,
+        string callerFilePath,
+        string callerMemberName,
+        int callerLineNumber)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventName);
         output.WriteLine("TRACT_OBSERVATION " + JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["event_name"] = eventName,
-            ["values"] = fingerprints,
+            ["values"] = values,
             ["src"] = new Dictionary<string, object>
             {
                 ["file"] = NormalizeSourcePath(callerFilePath),

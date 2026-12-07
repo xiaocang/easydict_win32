@@ -543,7 +543,9 @@
                             ToolTipService.ToolTip="Favorite current query"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Top"
-                            Visibility="Collapsed">
+                            Opacity="0"
+                            IsHitTestVisible="False"
+                            IsTabStop="False">
                             <FontIcon x:Name="CurrentQueryFavoriteIcon" Glyph="&#xE734;" FontSize="16"/>
                         </Button>
 

@@ -3,10 +3,31 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ResultsRoot,
     [Parameter(Mandatory = $true)]
-    [string]$EvidenceDirectory
+    [string]$EvidenceDirectory,
+    # Restrict the conversion to these behavior scopes. Empty means every scope below,
+    # which keeps the existing unit-test job unchanged.
+    [string[]]$Scopes = @()
 )
 
 $ErrorActionPreference = 'Stop'
+$ResultsRoot = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ResultsRoot))
+$EvidenceDirectory = [IO.Path]::GetFullPath((Join-Path (Get-Location) $EvidenceDirectory))
+
+# One field list shared with the C# test helper, so a new field cannot be added on
+# only one side. sha256 fields are privacy hashes; number fields are live measurements.
+$fieldsPath = Join-Path $PSScriptRoot '..\..\..\contracts\tract-evidence-fields.json'
+if (-not (Test-Path -LiteralPath $fieldsPath -PathType Leaf)) {
+    throw "Tract evidence field list not found: $fieldsPath"
+}
+$fieldTypes = Get-Content -LiteralPath $fieldsPath -Raw | ConvertFrom-Json
+$unknownFieldTypes = @($fieldTypes.PSObject.Properties |
+    Where-Object { $_.Value -ne 'sha256' -and $_.Value -ne 'number' })
+if ($unknownFieldTypes.Count -gt 0) {
+    $names = ($unknownFieldTypes | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', '
+    throw "Tract evidence field list has unknown type(s): $names (expected sha256 or number)."
+}
+$allowedFields = @($fieldTypes.PSObject.Properties | Where-Object { $_.Value -eq 'sha256' } | ForEach-Object { $_.Name })
+$allowedMeasurementFields = @($fieldTypes.PSObject.Properties | Where-Object { $_.Value -eq 'number' } | ForEach-Object { $_.Name })
 
 # Every behavior scope is fed by exactly one executed test method. The table is the
 # single place that ties a contract scope to its backing test, so a renamed or
@@ -104,21 +125,27 @@ $behaviorScopes = @(
         FileName = 'copilot-context-prompt.jsonl'
         Test     = 'Easydict.WinUI.Tests.Services.Workers.CopilotWorkerClientTests.BuildContextPrompt_CarriesSourceTranslationContextAndTargetLanguage'
     }
+    [pscustomobject]@{
+        Scope    = 'quick_result.jitter'
+        FileName = 'quick-result-jitter.jsonl'
+        Test     = 'Easydict.UIAutomation.Tests.Tests.QuickResultJitterDemoTests.QuickResult_BothAiSwitchesOn_LoadingKeepsTitleRowAndScrollTopStable'
+        # This test lives in the UI Automation workflow, not in the unit-test jobs
+        # that feed the default ci.yml conversion.
+        Default  = $false
+    }
 )
 
-$allowedFields = @(
-    'fingerprint',
-    'translated_text_fingerprint',
-    'api_key',
-    'endpoint',
-    'model',
-    'contents',
-    'last_write_time',
-    'sign_in_enabled',
-    'sign_out_visible',
-    'model_selectable',
-    'device_code_visible'
-)
+if ($Scopes.Count -gt 0) {
+    $knownScopes = @($behaviorScopes | ForEach-Object { $_.Scope })
+    $unknownScopes = @($Scopes | Where-Object { $_ -notin $knownScopes })
+    if ($unknownScopes.Count -gt 0) {
+        throw "Unknown Tract behavior scope(s): $($unknownScopes -join ', ')."
+    }
+    $behaviorScopes = @($behaviorScopes | Where-Object { $Scopes -contains $_.Scope })
+}
+else {
+    $behaviorScopes = @($behaviorScopes | Where-Object { $_.Default -ne $false })
+}
 
 function ConvertTo-JsonLine([object]$Record) {
     ConvertTo-Json -InputObject $Record -Depth 20 -Compress
@@ -252,6 +279,16 @@ foreach ($trxFile in $trxFiles) {
             $values = [ordered]@{}
             foreach ($property in $marker.values.PSObject.Properties) {
                 $field = [string]$property.Name
+                if ($allowedMeasurementFields -contains $field) {
+                    if ($property.Value -isnot [int] -and $property.Value -isnot [long]) {
+                        throw "Invalid Tract measurement '$field' in '$testName': expected an integer."
+                    }
+                    if ([long]$property.Value -lt 0) {
+                        throw "Invalid Tract measurement '$field' in '$testName': expected a non-negative integer."
+                    }
+                    $values[$field] = [long]$property.Value
+                    continue
+                }
                 $sha256 = [string]$property.Value
                 if ($allowedFields -notcontains $field) {
                     throw "Unapproved Tract evidence field '$field' in '$testName'."
@@ -355,7 +392,7 @@ foreach ($scope in $behaviorScopes) {
 }
 
 Write-Host "Converted $($testResults.Count) TRX test results into test-run.jsonl."
-Write-Host "Created $($behaviorScopes.Count) behavior traces from xUnit-captured SHA-256 observations:"
+Write-Host "Created $($behaviorScopes.Count) behavior traces from xUnit-captured observations:"
 foreach ($scope in $behaviorScopes) {
     Write-Host "  $($scope.Scope) <- $($scope.Test) ($($eventsByScope[$scope.Scope].Count) event(s))"
 }

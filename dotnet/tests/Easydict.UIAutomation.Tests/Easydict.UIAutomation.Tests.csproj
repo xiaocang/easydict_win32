@@ -28,6 +28,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\TractEvidenceObservation.cs" Link="Infrastructure\TractEvidenceObservation.cs" />
+    <EmbeddedResource Include="..\..\..\contracts\tract-evidence-fields.json" Link="Infrastructure\tract-evidence-fields.json" LogicalName="Easydict.Testing.tract-evidence-fields.json" />
     <None Include="Baselines\**\*" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\src\Easydict.Workers.LongDoc\Easydict.Workers.LongDoc.csproj" />
   </ItemGroup>

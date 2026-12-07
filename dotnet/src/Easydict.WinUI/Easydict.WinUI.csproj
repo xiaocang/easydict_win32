@@ -132,6 +132,7 @@
         <!-- Unit and UI automation test app builds suppress global-hotkey conflict dialogs. -->
         <DefineConstants Condition="'$(EasydictUiTestBuild)' == 'true'">$(DefineConstants);WINUI_TEST</DefineConstants>
         <!-- Store submission builds opt into Microsoft Store-only UI such as rating. -->
+        <DefineConstants Condition="'$(IncludeCopilotWorker)' == 'false'">$(DefineConstants);EXCLUDE_COPILOT</DefineConstants>
         <DefineConstants Condition="'$(EasydictStoreBuild)' == 'true'">$(DefineConstants);STORE_BUILD</DefineConstants>
 
         <!-- App Options -->
@@ -483,7 +484,7 @@
       <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\Easydict.Workers.Ocr\Easydict.Workers.Ocr.csproj&quot; --configuration $(Configuration) --runtime $(_WorkerRid) $(_WorkerPublishArgs) --output &quot;$(PublishDir)workers\ocr&quot; -p:Platform=$(_WorkerPublishPlatform) -p:PublishReadyToRun=false"
             Condition="Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Ocr\Easydict.Workers.Ocr.csproj') and '$(_WorkerRid)' != 'win-x86'" />
       <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj&quot; --configuration $(Configuration) --runtime $(_WorkerRid) $(_WorkerPublishArgs) --output &quot;$(PublishDir)workers\copilot&quot; -p:Platform=$(_WorkerPublishPlatform) -p:PublishReadyToRun=false"
-              Condition="Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj') and '$(_WorkerRid)' != 'win-x86'" />
+              Condition="'$(IncludeCopilotWorker)' != 'false' and Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj') and '$(_WorkerRid)' != 'win-x86'" />
       <Warning Condition="'$(_WorkerRid)' == 'win-x86'" Text="[Workers] win-x86 has no workers (ONNX Runtime lacks a stable x86 runtime). Host will fall back to in-proc paths." />
     </Target>
 
@@ -496,7 +497,7 @@
              Text="Worker publish failed: $(PublishDir)workers\longdoc\Easydict.Workers.LongDoc.exe not found." />
       <Error Condition="!Exists('$(PublishDir)workers\localai\Easydict.Workers.LocalAi.exe')"
              Text="Worker publish failed: $(PublishDir)workers\localai\Easydict.Workers.LocalAi.exe not found." />
-        <Error Condition="!Exists('$(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe')"
+        <Error Condition="'$(IncludeCopilotWorker)' != 'false' and !Exists('$(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe')"
                Text="Worker publish failed: $(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe not found." />
     </Target>
 

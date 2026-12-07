@@ -40,6 +40,16 @@ public sealed record AiProviderDefinition(
 /// </summary>
 public static class AiProviderCatalog
 {
+    // Keep recognizing saved Copilot profiles even in releases that omit the worker.
+    internal static bool IsAvailable(string providerId)
+    {
+#if EXCLUDE_COPILOT
+        return !string.Equals(providerId, "copilot", StringComparison.Ordinal);
+#else
+        return true;
+#endif
+    }
+
     private static readonly IReadOnlyList<AiProviderDefinition> Items =
     [
         Provider("openai", "openai", "OpenAI", true, true, true,

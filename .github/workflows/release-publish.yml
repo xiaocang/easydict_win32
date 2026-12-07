@@ -522,6 +522,7 @@ jobs:
   portable-downlevel-smoke:
     name: Portable downlevel Settings smoke
     needs: [prepare, publish-msix]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.publish-msix.result == 'success' }}
     runs-on: windows-2022
     steps:
       - name: Checkout code
@@ -557,6 +558,7 @@ jobs:
     name: Create MSIX Bundle
     runs-on: windows-latest
     needs: [prepare, publish-msix, portable-downlevel-smoke]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.publish-msix.result == 'success' && needs.portable-downlevel-smoke.result == 'success' }}
 
     steps:
       - name: Checkout code

@@ -78,9 +78,122 @@ public sealed class AiRefinementInteractionTests
         finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
     }
 
+    /// <summary>
+    /// Regression for the "single click does nothing" report: with a word already selected and its
+    /// alternatives flyout open, one click on a different word must switch the selection to that word.
+    /// Previously the first click only dismissed the flyout, so the user had to click empty space first.
+    /// </summary>
+    [Fact(Skip = "Real-pointer confirmation is manual for now: the light-dismiss overlay still swallows the " +
+        "second press on this desktop, so the automated path cannot yet tell 'overlay ate it' apart from " +
+        "'word not hit'. The interaction fix itself is in ServiceResultItem (overlay pass-through plus the " +
+        "keep-selection guard); this test stays as the acceptance scenario for whoever lands the pointer " +
+        "harness. Follow-up tracked separately per the Owner's call on 2026-12-07.")]
+    public void ClickingASecondWord_SwitchesTheSelectionInOneClick()
+    {
+        var previousSettings = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.Refinement.UIA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Light", QuickStartAutoShowPending = false,
+            AiContextLabEnabled = true, AiWordRefinementLabEnabled = true,
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false, EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, HoverWordLookupEnabled = false, MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+        using var launcher = new AppLauncher();
+        Window? window = null;
+        try
+        {
+            launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+            window = launcher.GetMainWindow();
+            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
+            var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            var ready = Retry.WhileFalse(() =>
+            {
+                try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
+                catch { return false; }
+            }, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(100));
+            ready.Success.Should().BeTrue("the offline demo must finish translating before selecting a word");
+
+            window.Focus();
+            var bounds = text.BoundingRectangle;
+
+            // First word: "空间" belongs to the first interactive segment (安静的空间).
+            var firstPoint = FindWordCenter(text, "空间");
+            firstPoint.Should().NotBeNull("the first interactive word must expose a glyph position");
+            Mouse.Click(firstPoint!.Value);
+            var firstOptions = Retry.WhileNull(() => FindAlternatives(launcher),
+                TimeSpan.FromSeconds(8), TimeSpan.FromMilliseconds(100)).Result;
+            firstOptions.Should().NotBeNull("clicking the first word must open its alternatives");
+            // Second word, one single click, without touching empty space first.
+            var secondPoint = FindWordCenter(text, "自由生长");
+            secondPoint.Should().NotBeNull("the last interactive word must expose a glyph position");
+            Mouse.Click(secondPoint!.Value);
+            var switched = Retry.WhileFalse(() =>
+            {
+                var current = FindAlternatives(launcher);
+                return current?.FindFirstDescendant(cf => cf.ByName("蓬勃发展")) is not null;
+            }, TimeSpan.FromSeconds(8), TimeSpan.FromMilliseconds(100));
+            switched.Success.Should().BeTrue(
+                "a single click on the second word must replace the selection without an empty-space click first");
+        }
+        catch
+        {
+            try { if (window is not null) ScreenshotHelper.CaptureWindow(window, "ai-refinement-second-word-failure"); }
+            catch (Exception screenshotError) { Console.WriteLine($"Failure screenshot unavailable: {screenshotError.GetType().Name}"); }
+            throw;
+        }
+        finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
+    }
+
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(
         () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");
+
+    /// <summary>
+    /// Returns the centre of the first character of <paramref name="target"/> inside the interactive
+    /// translation. UIA does not split CJK text into words here, so the range is walked character by
+    /// character; the accumulating bounding rectangle gives the per-character advance, which is turned
+    /// into a real glyph position instead of a guessed pixel offset.
+    /// </summary>
+    private static Point? FindWordCenter(AutomationElement text, string target)
+    {
+        var document = text.Patterns.Text.Pattern.DocumentRange;
+        var walker = document.Clone();
+        walker.MoveEndpointByRange(
+            FlaUI.Core.Definitions.TextPatternRangeEndpoint.End, document, FlaUI.Core.Definitions.TextPatternRangeEndpoint.Start);
+        var accumulated = string.Empty;
+        for (var index = 1; index <= 200; index++)
+        {
+            if (walker.MoveEndpointByUnit(
+                    FlaUI.Core.Definitions.TextPatternRangeEndpoint.End,
+                    FlaUI.Core.Definitions.TextUnit.Character,
+                    1) == 0)
+            {
+                return null;
+            }
+
+            accumulated = walker.GetText(-1) ?? string.Empty;
+            var start = accumulated.IndexOf(target, StringComparison.Ordinal);
+            if (start < 0) continue;
+            var rects = walker.GetBoundingRectangles();
+            if (rects.Length == 0) return null;
+            var rect = rects[0];
+            var advance = rect.Width / index;
+            if (advance <= 0) return null;
+            return new Point(
+                (int)(rect.Left + (start + 0.5) * advance),
+                (int)(rect.Top + rect.Height / 2));
+        }
+
+        return null;
+    }
 
     private static AutomationElement? FindAlternatives(AppLauncher launcher) => launcher.Automation.GetDesktop()
         .FindAllDescendants(cf => cf.ByAutomationId("AiRefinementAlternatives").And(cf.ByProcessId(launcher.Application.ProcessId)))

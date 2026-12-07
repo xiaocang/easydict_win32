@@ -7,9 +7,11 @@
     Width="16"
     Height="16">
     <Grid>
-        <Border Background="#3D8FE0" CornerRadius="3.5"/>
+        <!-- The mark shares the AI accent family with the word-selection highlight and the refinement
+             button, so the three read as one soft group instead of three saturated blues. -->
+        <Border Background="{ThemeResource AiAccentBrush}" CornerRadius="3.5"/>
         <Path
-            Fill="White"
+            Fill="{ThemeResource AiAccentForegroundBrush}"
             Stretch="Fill"
             Margin="1.6"
             Data="M8,1.8 L9.47,6.18 L13.9,6.28 L10.38,8.97 L11.64,13.22 L8,10.7 L4.36,13.22 L5.62,8.97 L2.1,6.28 L6.53,6.18 Z"/>

@@ -1,0 +1,86 @@
+name: RC2 Setup smoke
+on:
+  push:
+    branches: [wip/rc2-setup-smoke]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  setup:
+    name: Setup smoke (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            machine: 34404
+          - arch: arm64
+            runner: windows-11-arm
+            machine: 43620
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47866230831
+          name: easydict-installer-${{ matrix.arch }}
+          path: installer
+      - name: Install and launch RC2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expectedArch = '${{ matrix.arch }}'
+          $osArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          Write-Host "Runner OS architecture: $osArch"
+          if ($osArch -ine $expectedArch) { throw "Expected $expectedArch runner, got $osArch" }
+          $setup = Get-Item "installer/Easydict-v0.9.7-rc2-$expectedArch-setup.unsigned.exe"
+          $evidence = Join-Path $PWD 'evidence'
+          New-Item -ItemType Directory $evidence | Out-Null
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
+          $record = [ordered]@{ sourceRun = 47866230831; osArchitecture = $osArch; installerSHA256 = $hash }
+          $target = Join-Path $env:RUNNER_TEMP 'Easydict RC2'
+          $log = Join-Path $evidence 'setup.log'
+          $app = $null
+          try {
+            $installer = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`" /LOG=`"$log`"" -Wait -PassThru
+            $record.installExitCode = $installer.ExitCode
+            Write-Host "Setup exit code: $($installer.ExitCode)"
+            if ($installer.ExitCode -ne 0) { throw 'Setup failed' }
+            $exe = Get-Item (Join-Path $target 'Easydict.WinUI.exe')
+            $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($exe.FullName))
+            try {
+              $reader.BaseStream.Position = 0x3c
+              $reader.BaseStream.Position = $reader.ReadInt32()
+              if ($reader.ReadUInt32() -ne 0x4550) { throw 'Invalid executable PE header' }
+              $record.installedMachine = $reader.ReadUInt16()
+            } finally { $reader.Dispose() }
+            if ($record.installedMachine -ne ${{ matrix.machine }}) { throw 'Installed app architecture mismatch' }
+            $app = Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+            $record.launchPid = $app.Id
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              $app.Refresh()
+              if ($app.HasExited) {
+                $record.appExitCode = $app.ExitCode
+                throw "App exited before opening a window: $($app.ExitCode)"
+              }
+              if ($app.MainWindowHandle -ne 0) {
+                $record.windowTitle = $app.MainWindowTitle
+                $record.mainWindowObserved = $true
+                Write-Host "App window opened: $($app.MainWindowTitle)"
+                break
+              }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            if (!$record.mainWindowObserved) { throw 'No app window appeared within 45 seconds' }
+          } finally {
+            if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id -Force }
+            $record | ConvertTo-Json | Tee-Object -FilePath (Join-Path $evidence 'result.json')
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-smoke-${{ matrix.arch }}
+          path: evidence/

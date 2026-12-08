@@ -485,7 +485,7 @@ jobs:
         run: New-Item -ItemType Directory -Force -Path tract-report | Out-Null
 
       - name: Check the quick result jitter contract
-        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-evidence/quick-result-jitter.jsonl
@@ -494,7 +494,7 @@ jobs:
           svg: tract-report/quick-result-jitter.svg
 
       - name: Control - the pre-fix 8px jitter must fail
-        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-negative-control/pre-fix-8px.jsonl
@@ -503,7 +503,7 @@ jobs:
           expect-exit-code: '1'
 
       - name: Control - a missing measurement must be insufficient
-        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-negative-control/missing-measurement.jsonl
@@ -512,7 +512,7 @@ jobs:
           expect-exit-code: '2'
 
       - name: Control - a missing summary must be insufficient
-        uses: xiaocang/tract@282d33b2c26d452ca2b559e22e6d1cbe95ec919b
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-negative-control/missing-summary.jsonl

@@ -1318,7 +1318,19 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         });
     }
 
-    private void ClearDemoWordHighlight() => _demoWordHighlighter?.Ranges.Clear();
+    /// <summary>
+    /// Removes the highlighter object, not just its ranges. Emptying <c>Ranges</c> leaves the
+    /// RichTextBlock's rendered text untouched (measured on CI: ranges 0, pixels unchanged), so the
+    /// visual only clears when the highlighter itself leaves <c>TextHighlighters</c>. The next
+    /// selection recreates it through <see cref="EnsureDemoWordHighlighter"/>.
+    /// </summary>
+    private void ClearDemoWordHighlight()
+    {
+        if (_demoWordHighlighter is null) return;
+        _demoWordHighlighter.Ranges.Clear();
+        DemoInteractiveTranslationText.TextHighlighters.Remove(_demoWordHighlighter);
+        _demoWordHighlighter = null;
+    }
 
     /// <summary>The highlighter holds resolved brushes, so a theme switch has to re-resolve them.</summary>
     private void RefreshDemoWordHighlighterTheme()

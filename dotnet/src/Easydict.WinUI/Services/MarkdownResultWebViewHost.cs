@@ -23,6 +23,21 @@ internal sealed class MarkdownSizingEventArgs : EventArgs
     public double Height { get; }
 }
 
+/// <summary>Failure report for one specific rendering request.</summary>
+internal sealed class MarkdownRenderFailedEventArgs : EventArgs
+{
+    public MarkdownRenderFailedEventArgs(int token, string message)
+    {
+        Token = token;
+        Message = message;
+    }
+
+    /// <summary>The request that failed. May be stale by the time it is handled.</summary>
+    public int Token { get; }
+
+    public string Message { get; }
+}
+
 /// <summary>
 /// Hosts the formatted (Markdown + LaTeX) rendering of one service result.
 ///
@@ -32,40 +47,38 @@ internal sealed class MarkdownSizingEventArgs : EventArgs
 ///
 /// The page is treated as untrusted. It is loaded through <c>NavigateToString</c> with
 /// every asset inlined, network requests are blocked outright, navigation away from the
-/// initial document is cancelled, and no host object is exposed. The only message it may
-/// send back is its own content height, which the card needs in order to size the host.
+/// initial document is cancelled, and no host object is exposed. The only thing it may
+/// report is its own content height, which the card needs in order to size the host.
 /// </summary>
 internal sealed class MarkdownResultWebViewHost : IDisposable
 {
     private const double MaxReportedHeight = 1_000_000;
 
     private readonly Panel _container;
+    private readonly MarkdownRenderRequestTracker _tracker = new();
+
     private WebView2? _view;
     private bool _isHardened;
     private bool _disposed;
-
-    // Identifies the document currently on screen; a size reply carrying any other value
-    // belongs to content that has already been replaced.
-    private int _currentToken;
 
     public MarkdownResultWebViewHost(Panel container)
     {
         _container = container ?? throw new ArgumentNullException(nameof(container));
     }
 
-    /// <summary>Raised once the current document has reported a usable height.</summary>
+    /// <summary>Raised when the current document has reported a usable height.</summary>
     public event EventHandler<MarkdownSizingEventArgs>? SizingCompleted;
 
-    /// <summary>Raised when rendering failed and the caller should fall back to plain text.</summary>
-    public event EventHandler<string>? RenderingFailed;
+    /// <summary>Raised when a rendering request fails; the token identifies which one.</summary>
+    public event EventHandler<MarkdownRenderFailedEventArgs>? RenderingFailed;
 
     public bool IsCreated => _view is not null;
 
     public bool IsShown => _view is { Visibility: Visibility.Visible };
 
     /// <summary>
-    /// Builds the document and navigates to it. Returns false when nothing was shown,
-    /// in which case the caller keeps displaying its plain text control.
+    /// Builds the document and navigates to it. Returns false when this request no longer
+    /// applies (nothing was shown), in which case the caller keeps its plain text.
     /// </summary>
     public async Task<bool> ShowAsync(string markdown, MarkdownRenderPalette palette, int token)
     {
@@ -76,10 +89,23 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
         try
         {
+            // Claim the request before any await: a reply for an older document is
+            // rejected from this moment on.
+            _tracker.Begin(token);
+
             var view = EnsureView();
             await view.EnsureCoreWebView2Async();
+
+            // The await is a suspension point. The card may have switched back to raw,
+            // shown a different result, or been unloaded during it, so re-check before
+            // touching the document at all.
+            if (_disposed || !_tracker.IsCurrent(token))
+            {
+                return false;
+            }
+
             var core = view.CoreWebView2;
-            if (_disposed || core is null)
+            if (core is null)
             {
                 return false;
             }
@@ -92,25 +118,31 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
             var html = MarkdownResultRenderer.BuildDocumentHtml(markdown, palette, token);
 
-            // Only adopt the new token once the document is actually being replaced.
-            _currentToken = token;
+            // The container becomes visible but the view stays hidden: the plain text
+            // remains readable until a height actually arrives.
             _container.Visibility = Visibility.Visible;
             view.Visibility = Visibility.Collapsed;
             view.NavigateToString(html);
-
             return true;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[MarkdownResultWebViewHost] Show failed: {ex.Message}");
+            _tracker.Invalidate();
             Hide();
-            RenderingFailed?.Invoke(this, ex.Message);
+            RenderingFailed?.Invoke(this, new MarkdownRenderFailedEventArgs(token, ex.Message));
             return false;
         }
     }
 
+    /// <summary>
+    /// Hides the formatted view and abandons the current request, so replies already in
+    /// flight can no longer make the WebView visible again.
+    /// </summary>
     public void Hide()
     {
+        _tracker.Invalidate();
+
         // Height is deliberately left intact: the container is collapsed, so it costs no
         // layout, and keeping it lets Reveal() re-show the document without a navigation.
         if (_view is { } view)
@@ -127,11 +159,12 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
     /// </summary>
     public bool Reveal()
     {
-        if (_view is not { } view || view.Height <= 0)
+        if (_disposed || _view is not { } view || view.Height <= 0)
         {
             return false;
         }
 
+        _tracker.Reactivate();
         view.Visibility = Visibility.Visible;
         _container.Visibility = Visibility.Visible;
         return true;
@@ -225,24 +258,25 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         {
             using var document = JsonDocument.Parse(args.WebMessageAsJson);
             var root = document.RootElement;
+
             if (!root.TryGetProperty("type", out var type)
                 || type.GetString() != "md-size"
-                || !root.TryGetProperty("height", out var heightElement)
-                || !heightElement.TryGetDouble(out var height)
-                || !double.IsFinite(height) || height <= 0 || height > MaxReportedHeight)
-            {
-                return;
-            }
-
-            // A reply from a document that is no longer on screen must not size this one.
-            if (!root.TryGetProperty("token", out var tokenElement)
+                || !root.TryGetProperty("token", out var tokenElement)
                 || !tokenElement.TryGetInt32(out var token)
-                || token != _currentToken)
+                || !root.TryGetProperty("height", out var heightElement)
+                || !heightElement.TryGetDouble(out var height))
             {
                 return;
             }
 
-            if (_view is not { } view || _disposed)
+            // Decide before changing anything: a reply for a document that has been hidden
+            // or replaced must have no visible effect at all.
+            if (_disposed || !_tracker.TryAcceptSize(token, height, MaxReportedHeight))
+            {
+                return;
+            }
+
+            if (_view is not { } view)
             {
                 return;
             }
@@ -270,6 +304,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         }
 
         _disposed = true;
+        _tracker.Invalidate();
 
         try
         {

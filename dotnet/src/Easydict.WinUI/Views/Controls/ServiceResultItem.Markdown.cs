@@ -142,10 +142,12 @@ public sealed partial class ServiceResultItem
             UpdateMarkdownToggleButton();
         };
 
-        host.RenderingFailed += (_, message) =>
+        host.RenderingFailed += (_, args) =>
         {
-            Debug.WriteLine($"[ServiceResultItem] markdown render failed: {message}");
-            FallBackToRawText(_markdownRenderVersion, message);
+            Debug.WriteLine($"[ServiceResultItem] markdown render failed (token {args.Token}): {args.Message}");
+            // Bind the failure to the request that started it, not to whatever version is
+            // current by the time the callback runs.
+            FallBackToRawText(args.Token, args.Message);
         };
 
         return host;

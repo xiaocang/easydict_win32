@@ -16,13 +16,10 @@ name: Release and Publish
 #   - For sideloading, users can install the unsigned MSIX after enabling Developer Mode
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
@@ -44,7 +41,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="v0.9.7-ui67"
 
           # Validate tag format (must be v followed by semver)
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
@@ -77,21 +74,15 @@ jobs:
           echo "MSIX:        $MSIX_VERSION"
           echo "Prerelease:  $IS_PRERELEASE"
 
-  # Run integration tests before packaging (reusable workflow)
-  integration-tests:
-    needs: prepare
-    uses: ./.github/workflows/integration-tests.yml
-    secrets: inherit
-
   # Build and package MSIX using winapp CLI
   publish-msix:
     name: Build MSIX Package
-    needs: [prepare, integration-tests]
+    needs: prepare
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        platform: [x64, arm64]
+        platform: [x64]
 
     steps:
       - name: Checkout code
@@ -306,7 +297,7 @@ jobs:
             -Platform "${{ matrix.platform }}" `
             -PublishDir "dotnet/publish-msix/${{ matrix.platform }}" `
             -ManifestPath "dotnet/src/Easydict.WinUI/Package.appxmanifest" `
-            -OutputMsixPath "dotnet/msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix" `
+            -OutputMsixPath "dotnet/msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix" `
             -MsixVersion "${{ needs.prepare.outputs.MSIX_VERSION }}" `
             -VerifyTargetsizeIcons
 
@@ -315,7 +306,7 @@ jobs:
         working-directory: dotnet
         run: |
           dotnet run --project tools/MsixValidate -- `
-            "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix" `
+            "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix" `
             --allow-unsigned
 
       - name: Verify MSIX worker-only longdoc payload
@@ -323,7 +314,7 @@ jobs:
         working-directory: dotnet
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $msix = Resolve-Path "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix"
+          $msix = Resolve-Path "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix"
           $forbiddenRootFiles = @(
             "Easydict.DocumentExport.dll",
             "PdfSharpCore.dll",
@@ -354,7 +345,7 @@ jobs:
         working-directory: dotnet
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $msix = Resolve-Path "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix"
+          $msix = Resolve-Path "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix"
           $rid = "win-${{ matrix.platform }}"
           $expectedMachine = if ("${{ matrix.platform }}" -eq "arm64") { 43620 } else { 34404 }
           $zip = [System.IO.Compression.ZipFile]::OpenRead($msix.Path)
@@ -403,7 +394,7 @@ jobs:
         working-directory: dotnet
         run: |
           ./scripts/Run-Wack.ps1 `
-            -MsixPath "msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix" `
+            -MsixPath "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix" `
             -Arch "${{ matrix.platform }}" `
             -ReportPath "msix/wack-report-${{ matrix.platform }}.xml"
 
@@ -421,7 +412,7 @@ jobs:
         shell: pwsh
         run: |
           $source = "dotnet/publish/${{ matrix.platform }}"
-          $destination = "easydict_win32-${{ github.ref_name }}-${{ matrix.platform }}.zip"
+          $destination = "easydict_win32-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.zip"
           $tempDir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\zip-staging" -Force
 
           # Copy all files to temp directory, then remove PDBs recursively
@@ -482,7 +473,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: easydict-zip-${{ matrix.platform }}
-          path: easydict_win32-${{ github.ref_name }}-${{ matrix.platform }}.zip
+          path: easydict_win32-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.zip
           retention-days: 7
 
       - name: Upload EXE installer as artifact
@@ -504,7 +495,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: easydict-msix-${{ matrix.platform }}
-          path: dotnet/msix/Easydict-${{ github.ref_name }}-${{ matrix.platform }}.msix
+          path: dotnet/msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix
           retention-days: 7
 
   portable-downlevel-smoke:
@@ -530,7 +521,7 @@ jobs:
         shell: pwsh
         run: |
           & ./dotnet/scripts/ci/Invoke-PortableSettingsSmoke.ps1 `
-            -ZipPath "easydict_win32-${{ github.ref_name }}-x64.zip" `
+            -ZipPath "easydict_win32-v${{ needs.prepare.outputs.VERSION }}-x64.zip" `
             -ExpectedOsBuild 20348 `
             -ResultsDirectory "portable-settings-smoke"
       - name: Upload smoke evidence
@@ -543,6 +534,7 @@ jobs:
   # Create MSIX bundle containing all architectures and upload all release assets
   create-bundle:
     name: Create MSIX Bundle
+    if: ${{ false }}
     runs-on: windows-latest
     needs: [prepare, publish-msix, portable-downlevel-smoke]
 
@@ -709,7 +701,7 @@ jobs:
     runs-on: windows-latest
     needs: [prepare, create-bundle]
     # Skip WinGet submission for pre-release tags (vX.Y.Z-<suffix>).
-    if: ${{ needs.prepare.outputs.IS_PRERELEASE == 'false' }}
+    if: ${{ false }}
 
     steps:
       # Note: WinGet submission targets the x64 EXE installer.

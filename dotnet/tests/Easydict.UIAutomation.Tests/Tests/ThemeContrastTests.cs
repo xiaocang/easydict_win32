@@ -326,6 +326,47 @@ public sealed class ThemeContrastTests : IDisposable
         CaptureThemeMatrixLongDocServiceDropdown(window, testCase);
     }
 
+    [Theory]
+    [InlineData("Light", false, true)]
+    [InlineData("Dark", true, false)]
+    [InlineData("System", true, true)]
+    public void LongDocLanguageHeader_UsesActiveTheme(string appTheme, bool windowsLight, bool expectedLight)
+    {
+        SnapshotAndSetPersistedAppTheme(appTheme);
+        ForceWindowsTheme(windowsLight);
+        _launcher = new AppLauncher();
+        _launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+
+        var window = _launcher.GetMainWindow();
+        WaitForMainPage(window);
+        SwitchToLongDocumentMode(window);
+        PrepareLongDocDropdownWindowForScreenshot(window);
+        AssertLongDocLanguageHeader(window, $"{appTheme}-initial", expectedLight);
+
+        if (appTheme == "System")
+        {
+            ForceWindowsTheme(light: false);
+            AssertLongDocLanguageHeader(window, "system-after-dark", expectedLight: false);
+            ForceWindowsTheme(light: true);
+            AssertLongDocLanguageHeader(window, "system-after-light", expectedLight: true);
+        }
+    }
+
+    private void AssertLongDocLanguageHeader(Window window, string screenshotSuffix, bool expectedLight)
+    {
+        Thread.Sleep(1200);
+        var path = ScreenshotHelper.CaptureWindowPhysical(window, $"longdoc-language-header-{screenshotSuffix}");
+        _output.WriteLine(path);
+        using var bitmap = new Bitmap(path);
+        AssertSettingsControlHeaderForeground(
+            "Long Document source language",
+            FindRequired(window, "LongDocSourceLangCombo"),
+            bitmap,
+            ScreenshotHelper.GetWindowPhysicalBounds(window),
+            ScreenshotHelper.GetWindowDpiScale(window),
+            expectedLight);
+    }
+
     [Fact]
     public void ThemeMatrix_LightAndDarkAppThemes_OnLightAndDarkWindowsThemes_ShouldCaptureNamedScreenshots()
     {

@@ -426,13 +426,14 @@ public sealed class AiRefinementInteractionTests
             Mouse.Click(clickPoint(text));
             var closed = Retry.WhileFalse(() => FindAlternatives(launcher) is null,
                 TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(100));
-            closed.Success.Should().BeTrue("clicking empty space inside the card must close the alternatives");
+            closed.Success.Should().BeTrue(
+                $"clicking empty space inside the card must close the alternatives; trace: {ReadItemStatus(text)}");
 
             Thread.Sleep(800);
             var after = ScreenshotHelper.CaptureWindow(window, $"ai-refinement-{slug}-after-dismiss");
             var afterPixels = CountExactColour(after, SelectionPalette.LightBackground);
             afterPixels.Should().BeLessThan(beforePixels / 4,
-                $"clicking {positionDescription} must remove the word highlight, not just the flyout");
+                $"clicking {positionDescription} must remove the word highlight, not just the flyout; trace: {ReadItemStatus(text)}");
             FindAlternatives(launcher).Should().BeNull("the alternatives must not re-open after the click");
         }
         catch
@@ -504,6 +505,12 @@ public sealed class AiRefinementInteractionTests
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(
         () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");
+
+    private static string ReadItemStatus(AutomationElement element)
+    {
+        try { return element.Properties.ItemStatus.Value ?? string.Empty; }
+        catch { return string.Empty; }
+    }
 
     /// <summary>Counts pixels of one exact colour in a captured window image.</summary>
     private static int CountExactColour(string screenshotPath, Color colour)

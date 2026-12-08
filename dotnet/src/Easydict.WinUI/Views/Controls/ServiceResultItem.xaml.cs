@@ -1124,6 +1124,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         // click-empty-space close, stranding the highlight.
         var reTargeting = _demoKeepSelectionWhenFlyoutCloses;
         _demoKeepSelectionWhenFlyoutCloses = false;
+        TraceDemoStep($"fc:open={(DemoCandidateFlyout.IsOpen ? 1 : 0)},rt={(reTargeting ? 1 : 0)}");
         if (DemoCandidateFlyout.IsOpen) return;
         _candidateFlyoutWordId = null;
         // Closing to re-target the selection (one click on another word) must not undo the choice;
@@ -1149,12 +1150,36 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     /// Clears the selected word and its highlight together. Every dismissal path goes through here so
     /// a state that has been dismissed can never keep a highlight on screen.
     /// </summary>
+    /// <remarks>
+    /// The model selection can be empty while a highlight is still on screen (hover preview and the
+    /// keyboard arrows clear the model but keep the visual), so callers must ask
+    /// <see cref="HasDemoWordSelection"/> rather than the model alone.
+    /// </remarks>
     private void DismissDemoWordSelection()
     {
+        TraceDemoStep($"dm:r={_demoWordHighlighter?.Ranges.Count ?? -1}");
         _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
         _demoActiveWordId = null;
         _demoKeyboardWordIndex = -1;
         ClearDemoWordHighlight();
+    }
+
+    private bool HasDemoWordSelection =>
+        _demoActiveWordId is not null || _serviceResult?.AiRefinementDemo is { HasSelectedWord: true };
+
+    // Temporary diagnostic for the empty-space dismissal; the UI test reads it back as ItemStatus so
+    // a CI failure says which step was reached instead of only the pixel count.
+    private string _demoDismissTrace = string.Empty;
+
+    private void TraceDemoStep(string step)
+    {
+        _demoDismissTrace = _demoDismissTrace.Length == 0 ? step : _demoDismissTrace + ";" + step;
+        if (_demoDismissTrace.Length > 180)
+        {
+            _demoDismissTrace = _demoDismissTrace[^180..];
+        }
+
+        AutomationProperties.SetItemStatus(DemoInteractiveTranslationText, _demoDismissTrace);
     }
 
     /// <summary>
@@ -1163,7 +1188,11 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     /// </summary>
     private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_serviceResult?.AiRefinementDemo is not { HasSelectedWord: true }) return;
+        if (!HasDemoWordSelection)
+        {
+            TraceDemoStep("cp:none");
+            return;
+        }
 
         var point = e.GetCurrentPoint(this).Position;
         var origin = DemoInteractiveTranslationText
@@ -1173,13 +1202,18 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             origin.X, origin.Y,
             DemoInteractiveTranslationText.ActualWidth,
             DemoInteractiveTranslationText.ActualHeight);
-        if (textBounds.Contains(point)) return;
+        if (textBounds.Contains(point))
+        {
+            TraceDemoStep("cp:intxt");
+            return;
+        }
 
         if (DemoCandidateFlyout.IsOpen)
         {
             DemoCandidateFlyout.Hide();
         }
 
+        TraceDemoStep("cp:out");
         DismissDemoWordSelection();
     }
 
@@ -1324,7 +1358,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
                 DemoCandidateFlyout.Hide();
             }
 
-            if (_serviceResult?.AiRefinementDemo is { HasSelectedWord: true })
+            TraceDemoStep("tp:null");
+            if (HasDemoWordSelection)
             {
                 DismissDemoWordSelection();
             }
@@ -1347,6 +1382,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         // the flag set from a press that started with no selection at all, and the next click on
         // empty space would then re-open the flyout it was meant to dismiss.
         var pressedWord = FindDemoWordRange(anchor.Offset)?.WordId;
+        TraceDemoStep(pressedWord is null ? "tp:empty" : "tp:word");
         _demoKeepSelectionWhenFlyoutCloses = _candidateFlyoutWordId is not null
             && pressedWord is not null
             && !string.Equals(pressedWord, _serviceResult?.AiRefinementDemo?.SelectedWordId, StringComparison.Ordinal);

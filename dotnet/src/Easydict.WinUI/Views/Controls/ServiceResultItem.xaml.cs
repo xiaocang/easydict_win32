@@ -159,10 +159,11 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             new PointerEventHandler(OnDemoTranslationPointerExited),
             handledEventsToo: true);
         DemoInteractiveTranslationText.KeyDown += OnDemoTranslationKeyDown;
-        // The candidate flyout's light-dismiss overlay sits above the result text. Without this, a click
-        // on another word is consumed by the overlay: the flyout closes, the word is never selected, and
-        // the user has to click again. Passing input through keeps one click enough.
-        DemoCandidateFlyout.OverlayInputPassThroughElement = DemoInteractiveTranslationText;
+        // The candidate flyout's light-dismiss overlay sits above the result text and consumes the
+        // press before it reaches that text element, so a press on another word never arrives. Passing
+        // input through to the control root (not to the text element the flyout is anchored to) is what
+        // actually routes the press back into this control's pointer handlers.
+        DemoCandidateFlyout.OverlayInputPassThroughElement = this;
         DemoInteractiveTranslationText.PointerCaptureLost += OnDemoTranslationPointerCaptureLost;
         DemoInteractiveTranslationText.PointerCanceled += OnDemoTranslationPointerCanceled;
         Loaded += OnLoaded;
@@ -1119,7 +1120,19 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _candidateFlyoutWordId = null;
         // Closing to re-target the selection (one click on another word) must not undo the choice;
         // the release path owns the selection from here and will replace it.
-        if (reTargeting) return;
+        if (reTargeting)
+        {
+            // This close is the overlay reacting to the press that re-targeted the word, and it can
+            // land after the new flyout was already requested (a show issued while a close is in
+            // flight is dropped). Re-open for the current selection so the alternatives are on
+            // screen without a second click.
+            var selected = _serviceResult?.AiRefinementDemo?.SelectedWordId;
+            if (selected is not null && FindDemoWordRange(selected) is { } selectedRange)
+            {
+                ShowDemoCandidateFlyout(selected, selectedRange);
+            }
+            return;
+        }
 
         _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
         ClearDemoWordHighlight();
@@ -1213,6 +1226,11 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End) wordRange)
     {
         EnsureDemoWordHighlighter();
+        // Resolve the brushes at the moment of use. A TextHighlighter keeps whatever brushes it was
+        // created with, and this control can be built while ActualTheme is still the default (a dark
+        // startup reports Light until the window theme lands), with no ActualThemeChanged to correct it
+        // afterwards. Asking for the theme here means the highlight is always the current theme's.
+        RefreshDemoWordHighlighterTheme();
         _demoWordHighlighter!.Ranges.Clear();
         _demoWordHighlighter.Ranges.Add(new TextRange
         {
@@ -1227,8 +1245,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     private void RefreshDemoWordHighlighterTheme()
     {
         if (_demoWordHighlighter is null) return;
-        _demoWordHighlighter.Background = ThemeResourceService.GetBrush("AiSelectionHighlightBrush", this);
-        _demoWordHighlighter.Foreground = ThemeResourceService.GetBrush("AiSelectionTextBrush", this);
+        // Same root the rest of this control resolves through, so a hosted item follows its host theme.
+        var root = _themeRoot ?? this;
+        _demoWordHighlighter.Background = ThemeResourceService.GetBrush("AiSelectionHighlightBrush", root);
+        _demoWordHighlighter.Foreground = ThemeResourceService.GetBrush("AiSelectionTextBrush", root);
     }
 
     private void EnsureDemoWordHighlighter()
@@ -1237,11 +1257,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         // Selected-word highlight uses the AI accent family, not the primary system accent, so a
         // selected word reads as a soft tint instead of a saturated block of system blue.
-        _demoWordHighlighter = new TextHighlighter
-        {
-            Background = ThemeResourceService.GetBrush("AiSelectionHighlightBrush", this),
-            Foreground = ThemeResourceService.GetBrush("AiSelectionTextBrush", this)
-        };
+        // Brushes are resolved by RefreshDemoWordHighlighterTheme when a word is highlighted.
+        _demoWordHighlighter = new TextHighlighter();
         DemoInteractiveTranslationText.TextHighlighters.Add(_demoWordHighlighter);
     }
 
@@ -1254,16 +1271,19 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         if (anchor is null) return;
 
         // A click that dismisses the candidate flyout must also select the word under the pointer.
-        // The flyout's overlay passes input through to this element (see
+        // The flyout's overlay passes input through to this control (see
         // DemoCandidateFlyout.OverlayInputPassThroughElement), so close the flyout here instead of
         // letting the light-dismiss layer swallow the click and force a second one.
+        //
+        // The overlay usually dismisses the flyout *before* this handler runs, so IsOpen is already
+        // false by the time we get here. Arm the guard from the word under the pointer rather than
+        // from IsOpen, or the close that is still on its way arrives after the new selection is in
+        // place and undoes it. Assigning (not just setting) keeps a stale true from a previous press.
+        var pressedWord = FindDemoWordRange(anchor.Offset)?.WordId;
+        _demoKeepSelectionWhenFlyoutCloses = pressedWord is not null
+            && !string.Equals(pressedWord, _serviceResult?.AiRefinementDemo?.SelectedWordId, StringComparison.Ordinal);
         if (DemoCandidateFlyout.IsOpen)
         {
-            // Pressing on a different word replaces the selection, so the close must not dismiss it first.
-            // Pressing the already-selected word or empty text keeps the previous dismiss behaviour.
-            var pressedWord = FindDemoWordRange(anchor.Offset)?.WordId;
-            _demoKeepSelectionWhenFlyoutCloses = pressedWord is not null
-                && !string.Equals(pressedWord, _serviceResult?.AiRefinementDemo?.SelectedWordId, StringComparison.Ordinal);
             DemoCandidateFlyout.Hide();
         }
 

@@ -83,11 +83,7 @@ public sealed class AiRefinementInteractionTests
     /// alternatives flyout open, one click on a different word must switch the selection to that word.
     /// Previously the first click only dismissed the flyout, so the user had to click empty space first.
     /// </summary>
-    [Fact(Skip = "Real-pointer confirmation is manual for now: the light-dismiss overlay still swallows the " +
-        "second press on this desktop, so the automated path cannot yet tell 'overlay ate it' apart from " +
-        "'word not hit'. The interaction fix itself is in ServiceResultItem (overlay pass-through plus the " +
-        "keep-selection guard); this test stays as the acceptance scenario for whoever lands the pointer " +
-        "harness. Follow-up tracked separately per the Owner's call on 2026-12-07.")]
+    [Fact]
     public void ClickingASecondWord_SwitchesTheSelectionInOneClick()
     {
         var previousSettings = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
@@ -152,6 +148,124 @@ public sealed class AiRefinementInteractionTests
         finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
     }
 
+    /// <summary>
+    /// Widening the overlay passthrough target from the text block to the whole control is what fixed
+    /// the second-word click, so pin its cost: a press on the card's empty area (not a word, not the
+    /// flyout) must neither select a word nor open alternatives.
+    /// </summary>
+    [Fact]
+    public void ClickingEmptySpaceInTheCard_DoesNotSelectAWord()
+    {
+        var previousSettings = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.Refinement.UIA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Light", QuickStartAutoShowPending = false,
+            AiContextLabEnabled = true, AiWordRefinementLabEnabled = true,
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false, EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, HoverWordLookupEnabled = false, MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+        using var launcher = new AppLauncher();
+        Window? window = null;
+        try
+        {
+            launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+            window = launcher.GetMainWindow();
+            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
+            var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            var ready = Retry.WhileFalse(() =>
+            {
+                try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
+                catch { return false; }
+            }, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(100));
+            ready.Success.Should().BeTrue("the offline demo must finish translating before clicking");
+
+            window.Focus();
+            var bounds = text.BoundingRectangle;
+            // Empty space: far right of the text line, past the last glyph, inside the card.
+            Mouse.Click(new Point(bounds.Right - 4, bounds.Top + bounds.Height / 2));
+            var opened = Retry.WhileFalse(() => FindAlternatives(launcher) is not null,
+                TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(100));
+            opened.Success.Should().BeFalse("a click on empty space must not open word alternatives");
+        }
+        catch
+        {
+            try { if (window is not null) ScreenshotHelper.CaptureWindow(window, "ai-refinement-empty-space-failure"); }
+            catch (Exception screenshotError) { Console.WriteLine($"Failure screenshot unavailable: {screenshotError.GetType().Name}"); }
+            throw;
+        }
+        finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
+    }
+    /// <summary>
+    /// A dark startup used to keep the light selection colours: the highlighter resolved its brushes
+    /// once at creation, before the window theme had landed, and nothing re-resolved them afterwards.
+    /// Dark resolves a different palette, so the two themes must not produce the same pixel colour.
+    /// </summary>
+    [Fact]
+    public void SelectedWordHighlight_UsesTheDarkPaletteWhenStartedInDark()
+    {
+        var previousSettings = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.Refinement.UIA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Dark", QuickStartAutoShowPending = false,
+            AiContextLabEnabled = true, AiWordRefinementLabEnabled = true,
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false, EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, HoverWordLookupEnabled = false, MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+        using var launcher = new AppLauncher();
+        Window? window = null;
+        try
+        {
+            launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+            window = launcher.GetMainWindow();
+            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
+            var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            var ready = Retry.WhileFalse(() =>
+            {
+                try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
+                catch { return false; }
+            }, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(100));
+            ready.Success.Should().BeTrue("the offline demo must finish translating before selecting a word");
+
+            window.Focus();
+            var firstPoint = FindWordCenter(text, "空间");
+            firstPoint.Should().NotBeNull("the first interactive word must expose a glyph position");
+            Mouse.Click(firstPoint!.Value);
+            Retry.WhileNull(() => FindAlternatives(launcher), TimeSpan.FromSeconds(8), TimeSpan.FromMilliseconds(100))
+                .Result.Should().NotBeNull("clicking a word must open its alternatives");
+            Thread.Sleep(400);
+            var shot = ScreenshotHelper.CaptureWindow(window, "ai-refinement-dark-selection");
+            var palette = SelectionPalette.Sample(shot);
+            palette.Should().NotBeNull("the selected-word highlight must be visible in the screenshot");
+            // Light resolves #E3E8FB; dark resolves #2E3550. Getting the light value in a dark run is
+            // the exact defect this pins.
+            palette!.Background.Should().Be(
+                System.Drawing.Color.FromArgb(0x2E, 0x35, 0x50),
+                "a dark startup must resolve the dark selection palette");
+        }
+        catch
+        {
+            try { if (window is not null) ScreenshotHelper.CaptureWindow(window, "ai-refinement-dark-failure"); }
+            catch (Exception screenshotError) { Console.WriteLine($"Failure screenshot unavailable: {screenshotError.GetType().Name}"); }
+            throw;
+        }
+        finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
+    }
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(
         () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");

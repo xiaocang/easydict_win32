@@ -7,8 +7,9 @@
     Width="16"
     Height="16">
     <Grid>
-        <!-- The mark shares the AI accent family with the word-selection highlight and the refinement
-             button, so the three read as one soft group instead of three saturated blues. -->
+        <!-- The mark shares the AI accent family with the word-selection highlight, so both read as a
+             soft group instead of saturated blues. The header disclosure button is a plain accent button
+             and does not use this brush. -->
         <Border Background="{ThemeResource AiAccentBrush}" CornerRadius="3.5"/>
         <Path
             Fill="{ThemeResource AiAccentForegroundBrush}"

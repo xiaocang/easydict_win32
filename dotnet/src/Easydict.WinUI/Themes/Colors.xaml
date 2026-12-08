@@ -38,12 +38,6 @@
             <!-- AI surface accents: a softer indigo instead of the harsh system blue. Used by the
                  word-selection highlight, the refinement (AI) button and the Anki mark, so the three
                  pieces read as one lightweight family rather than three copies of the primary accent. -->
-            <Color x:Key="AiSelectionHighlightColor">#E3E8FB</Color>
-            <Color x:Key="AiSelectionTextColor">#2A3A6B</Color>
-            <Color x:Key="AiAccentColor">#6A79E8</Color>
-            <Color x:Key="AiAccentPointerOverColor">#5A6AD8</Color>
-            <Color x:Key="AiAccentPressedColor">#4A5AC8</Color>
-            <Color x:Key="AiAccentForegroundColor">#FFFFFF</Color>
             <Color x:Key="DictionaryHtmlBackgroundColor">#FFFFFF</Color>
             <Color x:Key="DictionaryHtmlTextColor">#262626</Color>
             <Color x:Key="DictionaryHtmlLinkColor">#007AFF</Color>
@@ -191,13 +185,15 @@
             <SolidColorBrush x:Key="AccentForegroundBrush" Color="{StaticResource AccentForegroundColor}" />
             <SolidColorBrush x:Key="AccentPointerOverBrush" Color="{StaticResource AccentPointerOverColor}" />
             <SolidColorBrush x:Key="AccentPressedBrush" Color="{StaticResource AccentPressedColor}" />
-            <SolidColorBrush x:Key="AiSelectionHighlightBrush" Color="{StaticResource AiSelectionHighlightColor}" />
-            <SolidColorBrush x:Key="AiSelectionTextBrush" Color="{StaticResource AiSelectionTextColor}" />
-            <SolidColorBrush x:Key="AiAccentBrush" Color="{StaticResource AiAccentColor}" />
-            <SolidColorBrush x:Key="AiAccentPointerOverBrush" Color="{StaticResource AiAccentPointerOverColor}" />
-            <SolidColorBrush x:Key="AiAccentPressedBrush" Color="{StaticResource AiAccentPressedColor}" />
-            <SolidColorBrush x:Key="AiAccentForegroundBrush" Color="{StaticResource AiAccentForegroundColor}" />
-            <SolidColorBrush x:Key="PhoneticBadgeBackgroundBrush" Color="{StaticResource PhoneticBadgeBackgroundColor}" />
+            <!-- AI accent family. Written as literal colours on purpose: a {StaticResource} brush inside a
+                 theme dictionary resolves against whichever dictionary was loaded first, so in Dark it
+                 silently picked up the Light value. Literal colours cannot drift. -->
+            <SolidColorBrush x:Key="AiSelectionHighlightBrush" Color="#E3E8FB" />
+            <SolidColorBrush x:Key="AiSelectionTextBrush" Color="#2A3A6B" />
+            <SolidColorBrush x:Key="AiAccentBrush" Color="#6A79E8" />
+            <SolidColorBrush x:Key="AiAccentPointerOverBrush" Color="#5A6AD8" />
+            <SolidColorBrush x:Key="AiAccentPressedBrush" Color="#4A5AC8" />
+            <SolidColorBrush x:Key="AiAccentForegroundBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="PhoneticBadgeTextBrush" Color="{StaticResource PhoneticBadgeTextColor}" />
             <SolidColorBrush x:Key="PosTagBackgroundBrush" Color="{StaticResource PosTagBackgroundColor}" />
             <SolidColorBrush x:Key="PosTagTextBrush" Color="{StaticResource PosTagTextColor}" />
@@ -259,12 +255,6 @@
             <Color x:Key="AccentPressedColor">#1F6FB3</Color>
             <!-- AI surface accents for dark backgrounds: lighter, low-saturation indigo so the
                  selection highlight, refinement button and Anki mark stay gentle instead of glowing. -->
-            <Color x:Key="AiSelectionHighlightColor">#2E3550</Color>
-            <Color x:Key="AiSelectionTextColor">#C9D2F5</Color>
-            <Color x:Key="AiAccentColor">#7B89F0</Color>
-            <Color x:Key="AiAccentPointerOverColor">#8B98F5</Color>
-            <Color x:Key="AiAccentPressedColor">#6B79E0</Color>
-            <Color x:Key="AiAccentForegroundColor">#12151C</Color>
             <Color x:Key="DictionaryHtmlBackgroundColor">#22262E</Color>
             <Color x:Key="DictionaryHtmlTextColor">#E2E4E9</Color>
             <Color x:Key="DictionaryHtmlLinkColor">#5EB5FF</Color>
@@ -412,12 +402,12 @@
             <SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="AccentPointerOverBrush" Color="#3A99E6" />
             <SolidColorBrush x:Key="AccentPressedBrush" Color="#1F6FB3" />
-            <SolidColorBrush x:Key="AiSelectionHighlightBrush" Color="{StaticResource AiSelectionHighlightColor}" />
-            <SolidColorBrush x:Key="AiSelectionTextBrush" Color="{StaticResource AiSelectionTextColor}" />
-            <SolidColorBrush x:Key="AiAccentBrush" Color="{StaticResource AiAccentColor}" />
-            <SolidColorBrush x:Key="AiAccentPointerOverBrush" Color="{StaticResource AiAccentPointerOverColor}" />
-            <SolidColorBrush x:Key="AiAccentPressedBrush" Color="{StaticResource AiAccentPressedColor}" />
-            <SolidColorBrush x:Key="AiAccentForegroundBrush" Color="{StaticResource AiAccentForegroundColor}" />
+            <SolidColorBrush x:Key="AiSelectionHighlightBrush" Color="#2E3550" />
+            <SolidColorBrush x:Key="AiSelectionTextBrush" Color="#C9D2F5" />
+            <SolidColorBrush x:Key="AiAccentBrush" Color="#7B89F0" />
+            <SolidColorBrush x:Key="AiAccentPointerOverBrush" Color="#8B98F5" />
+            <SolidColorBrush x:Key="AiAccentPressedBrush" Color="#6B79E0" />
+            <SolidColorBrush x:Key="AiAccentForegroundBrush" Color="#12151C" />
             <SolidColorBrush x:Key="PhoneticBadgeBackgroundBrush" Color="#352842" />
             <SolidColorBrush x:Key="PhoneticBadgeTextBrush" Color="#CDA4E0" />
             <SolidColorBrush x:Key="PosTagBackgroundBrush" Color="#1E3A5F" />

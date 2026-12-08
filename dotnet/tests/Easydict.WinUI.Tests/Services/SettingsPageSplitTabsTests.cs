@@ -206,6 +206,7 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         codeBehind.Should().Contain("AiProfileTestButton.IsEnabled = false");
           codeBehind.Should().Contain("if (!AiProviderCatalog.IsAvailable(draft.ProviderType))");
           codeBehind.Should().Contain("draft.Provider.RequiresModel");
+          codeBehind.Should().Contain("TextFillColorPrimaryBrush");
     }
 
     /// <summary>

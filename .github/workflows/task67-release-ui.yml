@@ -45,6 +45,18 @@ jobs:
           run-id: ${{ matrix.version.run }}
           name: easydict-${{ matrix.channel }}-x64
           path: package
+      - name: Install Windows App Runtime 2
+        if: matrix.channel == 'msix'
+        shell: pwsh
+        run: |
+          $runtimeInstaller = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall-x64.exe'
+          Invoke-WebRequest -Uri 'https://aka.ms/windowsappsdk/2.0/latest/windowsappruntimeinstall-x64.exe' -OutFile $runtimeInstaller
+          $setup = Start-Process $runtimeInstaller -ArgumentList '--quiet','--force' -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Windows App Runtime installer exited $($setup.ExitCode)" }
+          $framework = Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2' -PackageTypeFilter Framework |
+            Where-Object { $_.Architecture -eq 'X64' -and $_.Version -ge [version]'2.0.1.0' }
+          if (!$framework) { throw 'Windows App Runtime 2 x64 framework is missing' }
+          $framework | Select-Object PackageFullName
       - name: Install package on isolated runner
         shell: pwsh
         env:

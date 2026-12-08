@@ -281,6 +281,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         ReplaceButton.Visibility = Visibility.Collapsed;
         ResultText.Text = string.Empty;
         DemoInteractiveTranslationText.Blocks.Clear();
+        _markdownReplacedDemoText = false;
         _demoWordHighlighter?.Ranges.Clear();
         _demoWordSelectionRanges.Clear();
         _demoSelectionAnchor = null;
@@ -1051,8 +1052,20 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         }
         RenderAiRefinementDemoTranslation(state);
         var wordsReady = ReferenceEquals(_renderedDemoState, state) && ReferenceEquals(_renderedDemoWords, state.Words);
-        ResultText.Visibility = wordsReady ? Visibility.Collapsed : Visibility.Visible;
-        DemoInteractiveTranslationText.Visibility = wordsReady ? Visibility.Visible : Visibility.Collapsed;
+        if (IsFormattedViewVisible)
+        {
+            // The formatted document owns the result cell. The height reply may reach the card
+            // before this runs, so hiding the plain text there is not enough: whoever shows it
+            // last has to keep it down while the formatted view is up.
+            _markdownReplacedDemoText = wordsReady;
+            ResultText.Visibility = Visibility.Collapsed;
+            DemoInteractiveTranslationText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ResultText.Visibility = wordsReady ? Visibility.Collapsed : Visibility.Visible;
+            DemoInteractiveTranslationText.Visibility = wordsReady ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (!wordsReady)
         {
             DemoCandidateFlyout.Hide();

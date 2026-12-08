@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -74,7 +75,9 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
     public bool IsCreated => _view is not null;
 
-    public bool IsShown => _view is { Visibility: Visibility.Visible };
+    public bool IsShown => _hasSize && _view is { Visibility: Visibility.Visible };
+
+    private bool _hasSize;
 
     /// <summary>
     /// Moves the results page by the wheel delta that arrived from the document. The card supplies
@@ -102,10 +105,12 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
             var view = EnsureView();
             await view.EnsureCoreWebView2Async();
 
-            // The control paints #F3F3F3 until the controller is told otherwise, and a transparent
-            // page then shows that colour instead of the card. Re-apply once the CoreWebView2 exists;
-            // the constructor value covers the window between creation and initialisation.
-            view.DefaultBackgroundColor = Microsoft.UI.Colors.Transparent;
+            // The control keeps painting an opaque #F3F3F3 surface of its own even when the
+            // document is transparent, so the page colour (not transparency) is what makes the
+            // block match the card. Give the surface the same colour as the page: with a
+            // transparent one the dark theme came out 2/255 lighter than the card
+            // (#242730 instead of #222731) from premultiplied compositing.
+            view.DefaultBackgroundColor = ParseColour(palette.Background) ?? Microsoft.UI.Colors.Transparent;
 
             // The await is a suspension point. The card may have switched back to raw,
             // shown a different result, or been unloaded during it, so re-check before
@@ -131,8 +136,15 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
             // The container becomes visible but the view stays hidden: the plain text
             // remains readable until a height actually arrives.
+            //
+            // The view itself must not be collapsed while the document loads: a collapsed
+            // child lays out at width 0, and then the document measures itself against a
+            // zero-width viewport (it reported 1997 px for a 335 px result on a real device).
+            // A one-pixel-tall visible view keeps the real width without showing anything.
+            _hasSize = false;
+            _container.Height = 1;
             _container.Visibility = Visibility.Visible;
-            view.Visibility = Visibility.Collapsed;
+            view.Visibility = Visibility.Visible;
             view.NavigateToString(html);
             return true;
         }
@@ -170,12 +182,16 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
     /// </summary>
     public bool Reveal()
     {
-        if (_disposed || _view is not { } view || view.Height <= 0)
+        // Reveal only re-shows a document that has actually reported a height. The host keeps
+        // the container at one pixel while a navigation is pending, so a plain height check
+        // would treat an unsized document as ready and skip both the timeout and the fallback.
+        if (_disposed || _view is not { } view || !_hasSize || _container.Height <= 0)
         {
             return false;
         }
 
         _tracker.Reactivate();
+        _hasSize = true;
         view.Visibility = Visibility.Visible;
         _container.Visibility = Visibility.Visible;
         return true;
@@ -191,7 +207,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         var view = new WebView2
         {
             DefaultBackgroundColor = Microsoft.UI.Colors.Transparent,
-            Height = 0,
+            VerticalAlignment = VerticalAlignment.Stretch,
             Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
@@ -200,6 +216,24 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         _container.Children.Add(view);
         _view = view;
         return view;
+    }
+
+    /// <summary>Parses the <c>#RRGGBB</c> form the palette uses; anything else is rejected.</summary>
+    private static Windows.UI.Color? ParseColour(string? hex)
+    {
+        if (hex is not { Length: 7 } || hex[0] != '#')
+        {
+            return null;
+        }
+
+        if (!byte.TryParse(hex.AsSpan(1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r)
+            || !byte.TryParse(hex.AsSpan(3, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g)
+            || !byte.TryParse(hex.AsSpan(5, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+        {
+            return null;
+        }
+
+        return Windows.UI.Color.FromArgb(255, r, g, b);
     }
 
     /// <summary>
@@ -316,11 +350,16 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
                 return;
             }
 
-            if (Math.Abs(view.Height - height) > 0.5)
+            // Size the host grid, not the WebView itself: a Height set on the WebView2 does not
+            // reliably invalidate the card's layout, so the card kept a stale height (measured
+            // too tall on one render and clipped on the next). The grid is an ordinary element
+            // and the WebView stretches inside it.
+            if (double.IsNaN(_container.Height) || Math.Abs(_container.Height - height) > 0.5)
             {
-                view.Height = height;
+                _container.Height = height;
             }
 
+            _hasSize = true;
             view.Visibility = Visibility.Visible;
             _container.Visibility = Visibility.Visible;
             SizingCompleted?.Invoke(this, new MarkdownSizingEventArgs(token, height));

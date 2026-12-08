@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Media;
 using Easydict.WinUI.Services;
 
 namespace Easydict.WinUI.Views.Controls;
@@ -36,6 +37,27 @@ public sealed partial class ServiceResultItem
     private string? _markdownRenderedText;
     private bool _markdownRenderedDark;
 
+    // AI-service cards show their interactive rich text instead of ResultText. The formatted
+    // view has to replace whichever of the two is on screen, or both end up stacked in the
+    // same grid cell (real device, 2026-12-09).
+    private bool _markdownReplacedDemoText;
+
+    /// <summary>
+    /// True while a formatted document is actually on screen in this card's result cell.
+    /// The plain-text controls must stay collapsed for as long as this holds.
+    /// </summary>
+    private bool IsFormattedViewVisible => _markdownHost is { IsShown: true } && !_markdownPreferRaw;
+
+    /// <summary>
+    /// True when the AI rich text owns the result cell: it has blocks, and those blocks were
+    /// built from the demo state the card still carries. On these cards Result.TranslatedText
+    /// can be empty, so this - not that text - decides what "raw" means.
+    /// </summary>
+    private bool HasRenderedDemoText =>
+        DemoInteractiveTranslationText.Blocks.Count > 0
+        && _serviceResult?.AiRefinementDemo is { } demo
+        && ReferenceEquals(_renderedDemoState, demo);
+
     // Identifies the document we are currently waiting on or showing. Any reply carrying
     // an older value belongs to content that has already been replaced.
     private int _markdownRenderVersion;
@@ -51,6 +73,12 @@ public sealed partial class ServiceResultItem
             || !MarkdownResultRenderer.ContainsMarkdownOrMath(translatedText))
         {
             HideMarkdownRendering(release: true);
+            // A card that was showing the formatted view over its AI rich text must get that
+            // text back, or it would be left with an empty cell.
+            if (_markdownReplacedDemoText)
+            {
+                RestorePlainText();
+            }
             return false;
         }
 
@@ -80,7 +108,7 @@ public sealed partial class ServiceResultItem
             && _markdownRenderedDark == isDark)
         {
             // Already showing exactly this; nothing to redraw.
-            ResultText.Visibility = Visibility.Collapsed;
+            HidePlainTextForFormattedView();
             UpdateMarkdownToggleButton();
             return;
         }
@@ -92,7 +120,7 @@ public sealed partial class ServiceResultItem
             && _markdownRenderedDark == isDark
             && existing.Reveal())
         {
-            ResultText.Visibility = Visibility.Collapsed;
+            HidePlainTextForFormattedView();
             UpdateMarkdownToggleButton();
             return;
         }
@@ -102,10 +130,13 @@ public sealed partial class ServiceResultItem
         var palette = BuildMarkdownPalette(isDark);
         var token = ++_markdownRenderVersion;
 
-        // Keep the plain text on screen until this exact document reports a height.
+        // Keep a readable text control on screen until this exact document reports a height.
         // This is what makes a failed or stalled navigation degrade to raw text instead
         // of an empty card.
-        ResultText.Visibility = Visibility.Visible;
+        if (!HasRenderedDemoText)
+        {
+            ResultText.Visibility = Visibility.Visible;
+        }
 
         _markdownRenderedText = translatedText;
         _markdownRenderedDark = isDark;
@@ -144,7 +175,7 @@ public sealed partial class ServiceResultItem
             }
 
             StopMarkdownSizingTimer();
-            ResultText.Visibility = Visibility.Collapsed;
+            HidePlainTextForFormattedView();
             UpdateMarkdownToggleButton();
         };
 
@@ -178,10 +209,51 @@ public sealed partial class ServiceResultItem
         _markdownHost?.Hide();
         _markdownRenderedText = null;
 
+        RestorePlainText();
+        UpdateMarkdownToggleButton();
+    }
+
+    /// <summary>
+    /// Hides whichever text control this card shows while no formatted view is up. Both are
+    /// hidden explicitly: a stale visible one would peek out above or below the WebView.
+    /// </summary>
+    private void HidePlainTextForFormattedView()
+    {
+        ResultText.Visibility = Visibility.Collapsed;
+        // The AI rich text and the formatted document share one grid cell, and the AI path
+        // re-shows it after this class has already started, so decide here from what is
+        // actually on screen rather than from a flag captured when rendering began.
+        if (DemoInteractiveTranslationText.Visibility == Visibility.Visible)
+        {
+            _markdownReplacedDemoText = true;
+            DemoInteractiveTranslationText.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>
+    /// Puts the card back to its unformatted text, in the control it was using before.
+    /// </summary>
+    private void RestorePlainText()
+    {
+        if (HasRenderedDemoText)
+        {
+            _markdownReplacedDemoText = true;
+            DemoInteractiveTranslationText.Visibility = Visibility.Visible;
+            ResultText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _markdownReplacedDemoText = false;
         var text = _serviceResult?.Result?.TranslatedText;
+        if (string.IsNullOrEmpty(text))
+        {
+            // AI cards carry the translation in the demo state; while that rich text is
+            // between renders its blocks are empty, and ResultText would be blank.
+            text = _serviceResult?.AiRefinementDemo?.TranslationText;
+        }
+
         ResultText.Text = text ?? string.Empty;
         ResultText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
-        UpdateMarkdownToggleButton();
     }
 
     private void StartMarkdownSizingTimer(int token)
@@ -257,6 +329,7 @@ public sealed partial class ServiceResultItem
         _markdownHost = null;
         _markdownRenderedText = null;
         MarkdownWebViewHost.Visibility = Visibility.Collapsed;
+        MarkdownWebViewHost.Height = double.NaN;
         MarkdownWebViewHost.Children.Clear();
         UpdateMarkdownToggleButton();
     }
@@ -295,8 +368,7 @@ public sealed partial class ServiceResultItem
         if (_markdownPreferRaw)
         {
             HideMarkdownRendering(release: false);
-            ResultText.Text = _serviceResult.Result.TranslatedText;
-            ResultText.Visibility = Visibility.Visible;
+            RestorePlainText();
             UpdateMarkdownToggleButton();
             return;
         }
@@ -357,11 +429,17 @@ public sealed partial class ServiceResultItem
     /// (issue #278), and the formatted view must not inherit that bug.
     /// Eight-digit values are CSS #RRGGBBAA - the alpha channel is LAST.
     /// </summary>
-    private static MarkdownRenderPalette BuildMarkdownPalette(bool isDark)
+    private MarkdownRenderPalette BuildMarkdownPalette(bool isDark)
     {
+        // The WebView2 keeps painting an opaque #F3F3F3 surface even though the document is
+        // transparent (measured on a real device, 2026-12-09), so transparency alone leaves a
+        // grey band across the card. Paint the page with the card's own colour instead of
+        // relying on the surface: read the brush that is actually painted behind the result.
+        var background = MarkdownCardBackground(isDark);
+
         return isDark
             ? new MarkdownRenderPalette(
-                Background: "transparent",
+                Background: background,
                 Foreground: "#E2E4E9",
                 MutedForeground: "#C8CED8",
                 LinkForeground: "#4CC2FF",
@@ -371,7 +449,7 @@ public sealed partial class ServiceResultItem
                 FontSize: 13,
                 IsDark: true)
             : new MarkdownRenderPalette(
-                Background: "transparent",
+                Background: background,
                 Foreground: "#1F2229",
                 MutedForeground: "#5F6670",
                 LinkForeground: "#0078D4",
@@ -380,6 +458,21 @@ public sealed partial class ServiceResultItem
                 AccentForeground: "#FFFFFF",
                 FontSize: 13,
                 IsDark: false);
+    }
+
+    /// <summary>
+    /// The card colour the rendered block has to sit on, as an opaque <c>#RRGGBB</c>.
+    /// Falls back to the two theme values when the brush is not a solid, opaque one.
+    /// </summary>
+    private string MarkdownCardBackground(bool isDark)
+    {
+        if (RootBorder?.Background is SolidColorBrush brush && brush.Color.A == byte.MaxValue)
+        {
+            var colour = brush.Color;
+            return $"#{colour.R:X2}{colour.G:X2}{colour.B:X2}";
+        }
+
+        return isDark ? "#222731" : "#FFFFFF";
     }
 
     private void DetachMarkdownRendering()

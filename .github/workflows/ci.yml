@@ -221,7 +221,7 @@ jobs:
       - name: Verify evidence records normalised call sites
         shell: pwsh
         working-directory: dotnet/TestResults/tract-evidence
-        run: ../../scripts/ci/Verify-TractEvidenceSources.ps1
+        run: ../../scripts/ci/Test-TractEvidenceSources.ps1 -EvidenceDirectory .
       - name: Generate the call-site negative control
         id: source-control
         shell: pwsh

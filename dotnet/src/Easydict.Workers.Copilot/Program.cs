@@ -4,6 +4,12 @@ using Microsoft.Copilot.Rpc;
 using Easydict.SidecarClient.Protocol;
 
 var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+// EasyDict's own GitHub OAuth App, so the device-code page shows "Easydict" instead of
+// "GitHub Copilot CLI". A client id is public by design (it ships inside the binary); the
+// device-code flow does not use a client secret, so none is configured or stored anywhere.
+const string CopilotGitHubClientId = "Ov23lijJotIKKCP22gh9";
+
 CopilotClient? client = null;
 CopilotSession? session = null;
 Task? translationTask = null;
@@ -170,12 +176,66 @@ while (await reader.ReadLineAsync() is { } line)
                 input,
                 CancellationToken.None);
 
+            // A completed step does not always mean "signed in": the SDK reports
+            // needs-account-selection (credentials saved, pick an account) and
+            // needs-plaintext-consent (storage decision) through the same variant. Both are
+            // resolvable by advancing once more with the user's decision, so do that here
+            // instead of letting the host render them as a failed sign-in.
+            var plaintextConsentRequired = false;
+            for (var resolve = 0; resolve < 3; resolve++)
+            {
+                if (step is not AuthLoginStepCompleted pending
+                    || pending.Result.Status == AuthLoginResultStatus.Completed)
+                {
+                    break;
+                }
+
+                if (pending.Result.Status == AuthLoginResultStatus.NeedsAccountSelection)
+                {
+                    var accountId = pending.Result.Accounts?
+                        .FirstOrDefault(account => !string.IsNullOrWhiteSpace(account.AccountId))?
+                        .AccountId;
+                    if (string.IsNullOrWhiteSpace(accountId)) break;
+                    step = await loginSession.Rpc.Accounts.Login.AdvanceAsync(
+                        loginFlowId,
+                        accountId,
+                        CancellationToken.None);
+                }
+                else if (pending.Result.Status == AuthLoginResultStatus.NeedsPlaintextConsent)
+                {
+                    // EasyDict never stores the credential in plaintext, and the session-scoped
+                    // advance has no consent argument. Stop here and report one actionable error,
+                    // instead of letting the poll loop spin until the device code expires.
+                    plaintextConsentRequired = true;
+                    break;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (plaintextConsentRequired)
+            {
+                result = new
+                {
+                    kind = step.Kind,
+                    authenticated = false,
+                    error = "GitHub authorized the account, but no secure credential store was available. " +
+                            "The token was not saved; nothing was stored in plaintext."
+                };
+                await WriteResponseAsync(request.Id, result, null);
+                await StopLoginSessionAsync();
+                loginFlowId = null;
+                continue;
+            }
+
             object stepResult = step switch
             {
                 AuthLoginStepCompleted completed => new
                 {
                     kind = step.Kind,
-                    authenticated = completed.Result.Status.Value == "completed",
+                    authenticated = completed.Result.Status == AuthLoginResultStatus.Completed,
                     login = completed.Result.Login,
                     accounts = (completed.Result.Accounts ?? [])
                         .Select(a => new { id = a.AccountId, host = a.Host, login = a.Login }).ToArray()
@@ -194,16 +254,36 @@ while (await reader.ReadLineAsync() is { } line)
             };
             result = stepResult;
 
-            if (step is AuthLoginStepCompleted)
+            if (step is AuthLoginStepCompleted completedStep)
             {
-                var status = await client?.GetAuthStatusAsync()!;
-                var models = status.IsAuthenticated ? await client!.ListModelsAsync() : [];
+                // The flow is terminal only when it actually completed. A pending
+                // account/consent decision must keep the flow alive for the next advance.
+                if (completedStep.Result.Status != AuthLoginResultStatus.Completed)
+                {
+                    result = stepResult;
+                    await WriteResponseAsync(request.Id, result, null);
+                    continue;
+                }
+
+                // Trust the completed step: the device authorization just succeeded, so a
+                // fresh GetAuthStatusAsync that has not observed the persisted credential yet
+                // must not flip the UI back to "not signed in". Status is enrichment only.
+                string? login = completedStep.Result.Login;
+                string? authType = null;
+                var status = await TryGetAuthStatusAsync();
+                if (status is { } observed)
+                {
+                    login ??= observed.Login;
+                    authType = observed.AuthType;
+                }
+
+                var models = await TryListModelsAsync();
                 result = new
                 {
                     kind = step.Kind,
-                    authenticated = status.IsAuthenticated,
-                    login = status.Login,
-                    authType = status.AuthType,
+                    authenticated = true,
+                    login,
+                    authType,
                     models = models.Select(m => new { id = m.Id, name = m.Name, provider = m.Provider?.Id }).ToArray()
                 };
                 await StopLoginSessionAsync();
@@ -365,7 +445,11 @@ CopilotClient CreateClient()
         // EasyDict owns its Copilot sign-in so the same account can be signed out from
         // Settings. Adopting the machine's GitHub CLI credential made sign-out impossible:
         // the runtime refuses to delete credentials it does not manage.
-        GitHub = new ClientGitHubOptions { UseLoggedInUser = false }
+        GitHub = new ClientGitHubOptions
+        {
+            UseLoggedInUser = false,
+            ClientId = CopilotGitHubClientId
+        }
     });
 }
 
@@ -423,6 +507,34 @@ async Task StopLoginSessionAsync()
     if (loginSession is null) return;
     await loginSession.DisposeAsync();
     loginSession = null;
+}
+
+async Task<GetAuthStatusResponse?> TryGetAuthStatusAsync()
+{
+    if (client is null) return null;
+    try
+    {
+        return await client.GetAuthStatusAsync();
+    }
+    catch (Exception ex)
+    {
+        await Console.Error.WriteLineAsync($"Copilot auth status probe failed: {ex.Message}");
+        return null;
+    }
+}
+
+async Task<IList<Model>> TryListModelsAsync()
+{
+    if (client is null) return [];
+    try
+    {
+        return await client.ListModelsAsync();
+    }
+    catch (Exception ex)
+    {
+        await Console.Error.WriteLineAsync($"Copilot model listing failed: {ex.Message}");
+        return [];
+    }
 }
 
 async Task WriteEventAsync(string eventName, object payload)

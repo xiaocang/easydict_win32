@@ -615,6 +615,16 @@ public sealed partial class SettingsPage : Page
             }
         }
 
+        // Copilot used to live only in the legacy expander. Once the user has a GitHub Copilot
+        // profile, that profile's editor is the single place to sign in, so the old expander
+        // would be a second, confusing entry point (issue #55). Keep it for users who have not
+        // created a profile yet, so the first sign-in is still discoverable.
+        if (_settings.AiServiceProfiles.Any(profile =>
+                string.Equals(profile.ProviderType, "copilot", StringComparison.Ordinal)))
+        {
+            CopilotExpander.Visibility = Visibility.Collapsed;
+        }
+
         ApplyAiProfileEditorLocalization();
 
         foreach (var provider in AiProviderCatalog.All)
@@ -2118,12 +2128,14 @@ public sealed partial class SettingsPage : Page
         else
         {
             // Signed in but the account exposes no models: keep the dropdown inert rather than letting the
-            // user pick the stale default value.
+            // user pick the stale default value. This is still a successful sign-in, so use the
+            // success colour and point at the explicit fix (Refresh) instead of looking like an error.
             ApplyCopilotAuthState(authenticated: true, hasModels: false);
             HideCopilotProfileDeviceCode();
             SetCopilotProfileStatus(
-                AiProfileText("CopilotSignedInNoModels", "Signed in, but no models were returned."),
-                isSuccess: false);
+                AiProfileText("CopilotSignedInNoModels",
+                    "Signed in. No models were returned yet — click Refresh models after a moment."),
+                isSuccess: true);
         }
     }
 

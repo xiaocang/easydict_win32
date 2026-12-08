@@ -130,6 +130,11 @@ public sealed partial class ServiceResultItem
     {
         var host = new MarkdownResultWebViewHost(MarkdownWebViewHost);
 
+        // The rendered document cannot scroll itself. Route its wheel through the same chain the
+        // dictionary WebView uses, so a viewer with no range left hands the wheel to the next one.
+        host.ScrollRequested = delta =>
+            TryScrollViewerChain(ResultContentScrollViewer ?? FindAncestorScrollViewer(this), delta);
+
         host.SizingCompleted += (_, args) =>
         {
             // A reply for a replaced document must not drive the current card.

@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 
 namespace Easydict.WinUI.Services;
@@ -76,6 +75,12 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
     public bool IsCreated => _view is not null;
 
     public bool IsShown => _view is { Visibility: Visibility.Visible };
+
+    /// <summary>
+    /// Moves the results page by the wheel delta that arrived from the document. The card supplies
+    /// the existing scroll-chain walker, which skips viewers that cannot move and continues upward.
+    /// </summary>
+    public Action<double>? ScrollRequested { get; set; }
 
     /// <summary>
     /// Builds the document and navigates to it. Returns false when this request no longer
@@ -286,7 +291,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
                 // Only the document on screen may drive the page.
                 if (_tracker.IsCurrent(token))
                 {
-                    ScrollResultsPage(delta);
+                    ScrollRequested?.Invoke(delta);
                 }
 
                 return;
@@ -324,47 +329,6 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         {
             Debug.WriteLine($"[MarkdownResultWebViewHost] size message failed: {ex.Message}");
         }
-    }
-
-    /// <summary>
-    /// Moves the results page by <paramref name="deltaY"/> pixels. The rendered document cannot
-    /// scroll itself, so without this the wheel stops at the WebView's edge.
-    /// </summary>
-    private void ScrollResultsPage(double deltaY)
-    {
-        // Resolved per event: a result card can be recycled into another page, and a cached viewer
-        // from the previous parent would scroll the wrong thing.
-        var scrollViewer = FindAncestorScrollViewer();
-        if (scrollViewer is null)
-        {
-            return;
-        }
-
-        var target = scrollViewer.VerticalOffset + deltaY;
-        if (double.IsNaN(target) || double.IsInfinity(target))
-        {
-            return;
-        }
-
-        scrollViewer.ChangeView(null, target, null, disableAnimation: true);
-    }
-
-    private ScrollViewer? FindAncestorScrollViewer()
-    {
-        DependencyObject? current = _container;
-        while (current is not null)
-        {
-            // The card wraps its content in a disabled ScrollViewer; the page that actually scrolls
-            // is further up, so skip viewers that cannot move.
-            if (current is ScrollViewer viewer && viewer.VerticalScrollMode != ScrollMode.Disabled)
-            {
-                return viewer;
-            }
-
-            current = VisualTreeHelper.GetParent(current);
-        }
-
-        return null;
     }
 
     public void Dispose()

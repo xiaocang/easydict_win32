@@ -8,6 +8,21 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Easydict.WinUI.Services;
 
+/// <summary>Height reported by one specific rendered document.</summary>
+internal sealed class MarkdownSizingEventArgs : EventArgs
+{
+    public MarkdownSizingEventArgs(int token, double height)
+    {
+        Token = token;
+        Height = height;
+    }
+
+    /// <summary>The document this height belongs to.</summary>
+    public int Token { get; }
+
+    public double Height { get; }
+}
+
 /// <summary>
 /// Hosts the formatted (Markdown + LaTeX) rendering of one service result.
 ///
@@ -29,13 +44,17 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
     private bool _isHardened;
     private bool _disposed;
 
+    // Identifies the document currently on screen; a size reply carrying any other value
+    // belongs to content that has already been replaced.
+    private int _currentToken;
+
     public MarkdownResultWebViewHost(Panel container)
     {
         _container = container ?? throw new ArgumentNullException(nameof(container));
     }
 
-    /// <summary>Raised once the document has reported a usable height.</summary>
-    public event EventHandler<double>? SizingCompleted;
+    /// <summary>Raised once the current document has reported a usable height.</summary>
+    public event EventHandler<MarkdownSizingEventArgs>? SizingCompleted;
 
     /// <summary>Raised when rendering failed and the caller should fall back to plain text.</summary>
     public event EventHandler<string>? RenderingFailed;
@@ -48,7 +67,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
     /// Builds the document and navigates to it. Returns false when nothing was shown,
     /// in which case the caller keeps displaying its plain text control.
     /// </summary>
-    public async Task<bool> ShowAsync(string markdown, MarkdownRenderPalette palette)
+    public async Task<bool> ShowAsync(string markdown, MarkdownRenderPalette palette, int token)
     {
         if (_disposed || string.IsNullOrWhiteSpace(markdown) || palette is null)
         {
@@ -71,8 +90,10 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
                 _isHardened = true;
             }
 
-            var html = MarkdownResultRenderer.BuildDocumentHtml(markdown, palette);
+            var html = MarkdownResultRenderer.BuildDocumentHtml(markdown, palette, token);
 
+            // Only adopt the new token once the document is actually being replaced.
+            _currentToken = token;
             _container.Visibility = Visibility.Visible;
             view.Visibility = Visibility.Collapsed;
             view.NavigateToString(html);
@@ -213,6 +234,14 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
                 return;
             }
 
+            // A reply from a document that is no longer on screen must not size this one.
+            if (!root.TryGetProperty("token", out var tokenElement)
+                || !tokenElement.TryGetInt32(out var token)
+                || token != _currentToken)
+            {
+                return;
+            }
+
             if (_view is not { } view || _disposed)
             {
                 return;
@@ -225,7 +254,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
             view.Visibility = Visibility.Visible;
             _container.Visibility = Visibility.Visible;
-            SizingCompleted?.Invoke(this, height);
+            SizingCompleted?.Invoke(this, new MarkdownSizingEventArgs(token, height));
         }
         catch (Exception ex)
         {

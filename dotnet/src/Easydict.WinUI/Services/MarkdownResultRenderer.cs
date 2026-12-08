@@ -138,7 +138,12 @@ public static partial class MarkdownResultRenderer
     /// Builds the complete document for <c>WebView2.NavigateToString</c>. Everything the
     /// page needs is inline, so the WebView can be told to block every request.
     /// </summary>
-    public static string BuildDocumentHtml(string markdown, MarkdownRenderPalette palette)
+    /// <param name="token">
+    /// Identifies this document. The page echoes it back with its height, so a late reply
+    /// from a document that has already been replaced can be ignored instead of driving
+    /// the card into a state that belongs to old content.
+    /// </param>
+    public static string BuildDocumentHtml(string markdown, MarkdownRenderPalette palette, int token)
     {
         ArgumentNullException.ThrowIfNull(markdown);
         ArgumentNullException.ThrowIfNull(palette);
@@ -160,6 +165,7 @@ public static partial class MarkdownResultRenderer
             .Append("\">");
         html.Append("<style>").Append(style).Append("</style></head><body>");
         html.Append("<div class=\"ezt-md\">").Append(body).Append("</div>");
+        html.Append("<script>window.__eztToken=").Append(token.ToString(CultureInfo.InvariantCulture)).Append(";</script>");
         html.Append("<script>").Append(assets.KatexJs).Append("</script>");
         html.Append("<script>").Append(assets.AutoRenderJs).Append("</script>");
         html.Append("<script>").Append(assets.HighlightJs).Append("</script>");
@@ -179,7 +185,11 @@ public static partial class MarkdownResultRenderer
               var h = Math.ceil(document.documentElement.getBoundingClientRect().height);
               if (!h || h <= 0) { h = Math.ceil(document.body.scrollHeight); }
               if (h > 0 && window.chrome && window.chrome.webview) {
-                window.chrome.webview.postMessage({ type: 'md-size', height: h });
+                window.chrome.webview.postMessage({
+                  type: 'md-size',
+                  height: h,
+                  token: window.__eztToken
+                });
               }
             } catch (e) { }
           }

@@ -54,8 +54,8 @@ public sealed class MarkdownResultRendererTests
     [Fact]
     public void DocumentIncludesCspAndNoNetworkDependencies()
     {
-        var palette = new MarkdownRenderPalette("transparent", "#1F2229", "#5F6670", "#0078D4", "#0D000000", "#1F000000", "#FFFFFF", 13, false);
-        var html = MarkdownResultRenderer.BuildDocumentHtml("# Hi\n\n$x^2$", palette);
+        var palette = new MarkdownRenderPalette("transparent", "#1F2229", "#5F6670", "#0078D4", "#0000000D", "#0000001F", "#FFFFFF", 13, false);
+        var html = MarkdownResultRenderer.BuildDocumentHtml("# Hi\n\n$x^2$", palette, token: 7);
 
         html.Should().Contain("Content-Security-Policy");
         html.Should().Contain("default-src 'none'");
@@ -63,5 +63,32 @@ public sealed class MarkdownResultRendererTests
         html.Should().Contain("data:font/woff2;base64,");
         html.Should().NotContain("https://cdn");
         html.Should().NotContain("http://cdn");
+
+        // The page echoes this token back with its height so that a late reply from a
+        // replaced document can be ignored.
+        html.Should().Contain("window.__eztToken=7");
+        html.Should().Contain("token: window.__eztToken");
+    }
+
+    [Fact]
+    public void EightDigitColoursAreWrittenAlphaLast()
+    {
+        // CSS is #RRGGBBAA. These were once written alpha-first, which produced an opaque
+        // near-black background instead of a faint tint.
+        var palette = new MarkdownRenderPalette("transparent", "#1F2229", "#5F6670", "#0078D4", "#0000000D", "#FFFFFF22", "#FFFFFF", 13, false);
+        var html = MarkdownResultRenderer.BuildDocumentHtml("text", palette, token: 1);
+
+        html.Should().Contain("#0000000D");
+        html.Should().Contain("#FFFFFF22");
+    }
+
+    [Fact]
+    public void UnusualColourValuesFallBackInsteadOfBreakingCss()
+    {
+        var palette = new MarkdownRenderPalette("red; } body { display:none", "#1F2229", "#5F6670", "#0078D4", "#0000000D", "#0000001F", "#FFFFFF", 13, false);
+        var html = MarkdownResultRenderer.BuildDocumentHtml("text", palette, token: 1);
+
+        html.Should().NotContain("display:none");
+        html.Should().Contain("currentColor");
     }
 }

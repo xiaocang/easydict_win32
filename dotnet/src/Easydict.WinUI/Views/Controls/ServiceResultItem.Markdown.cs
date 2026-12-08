@@ -11,12 +11,21 @@ namespace Easydict.WinUI.Views.Controls;
 ///
 /// Kept in its own file because it is a self-contained concern: it decides whether a
 /// result should be formatted, owns the lazily created WebView, and remembers the
-/// per-card "show raw" choice. The plain text control stays the default path and is only
-/// replaced while the formatted view is actually on screen.
+/// per-card "show raw" choice.
+///
+/// The plain text control always stays visible until a rendered document has reported a
+/// usable height, so a failed navigation, a dropped message or a stalled WebView can never
+/// leave the card empty. Every switch also bumps a version number that invalidates replies
+/// belonging to a document that is no longer on screen.
 /// </summary>
 public sealed partial class ServiceResultItem
 {
+    /// <summary>How long a document may take to report its height before we give up.</summary>
+    private static readonly TimeSpan MarkdownSizingTimeout = TimeSpan.FromSeconds(5);
+
     private MarkdownResultWebViewHost? _markdownHost;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _markdownReleaseTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _markdownSizingTimer;
 
     // Per-card, per-session: the user switched this one card back to raw text.
     private bool _markdownPreferRaw;
@@ -26,9 +35,13 @@ public sealed partial class ServiceResultItem
     private string? _markdownRenderedText;
     private bool _markdownRenderedDark;
 
+    // Identifies the document we are currently waiting on or showing. Any reply carrying
+    // an older value belongs to content that has already been replaced.
+    private int _markdownRenderVersion;
+
     /// <summary>
     /// Shows or hides the formatted view for a plain-text translation result.
-    /// Returns true when the formatted view took over the card.
+    /// Returns true when the formatted view was requested (not necessarily shown yet).
     /// </summary>
     private bool TryShowMarkdownRendering(string? translatedText)
     {
@@ -86,40 +99,45 @@ public sealed partial class ServiceResultItem
         _markdownHost ??= CreateMarkdownHost();
 
         var palette = BuildMarkdownPalette(isDark);
-        ResultText.Visibility = Visibility.Collapsed;
+        var token = ++_markdownRenderVersion;
 
-        // ShowAsync is safe to call without awaiting from a layout pass: the WebView
-        // reveals itself only after it reports a content height, so the card does not
-        // flicker through a zero-height state.
-        _ = _markdownHost.ShowAsync(translatedText, palette)!.ContinueWith(
-            task =>
-            {
-                if (task.Status != TaskStatus.RanToCompletion || !task.Result)
-                {
-                    // Fall back to the plain text the user can always select and copy.
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        _markdownPreferRaw = true;
-                        HideMarkdownRendering(release: false);
-                        ResultText.Visibility = Visibility.Visible;
-                        UpdateMarkdownToggleButton();
-                    });
-                }
-            },
-            TaskScheduler.Default);
+        // Keep the plain text on screen until this exact document reports a height.
+        // This is what makes a failed or stalled navigation degrade to raw text instead
+        // of an empty card.
+        ResultText.Visibility = Visibility.Visible;
 
         _markdownRenderedText = translatedText;
         _markdownRenderedDark = isDark;
         UpdateMarkdownToggleButton();
+        StartMarkdownSizingTimer(token);
+
+        _ = _markdownHost.ShowAsync(translatedText, palette, token)!.ContinueWith(
+            task =>
+            {
+                if (task.Status == TaskStatus.RanToCompletion && task.Result)
+                {
+                    return;
+                }
+
+                // Could not even start: fall back immediately and stay on raw text.
+                DispatcherQueue.TryEnqueue(() => FallBackToRawText(token, "ShowAsync failed"));
+            },
+            TaskScheduler.Default);
     }
 
     private MarkdownResultWebViewHost CreateMarkdownHost()
     {
         var host = new MarkdownResultWebViewHost(MarkdownWebViewHost);
 
-        host.SizingCompleted += (_, _) =>
+        host.SizingCompleted += (_, args) =>
         {
-            // The formatted document owns the text area once it has a height.
+            // A reply for a replaced document must not drive the current card.
+            if (args.Token != _markdownRenderVersion)
+            {
+                return;
+            }
+
+            StopMarkdownSizingTimer();
             ResultText.Visibility = Visibility.Collapsed;
             UpdateMarkdownToggleButton();
         };
@@ -127,17 +145,78 @@ public sealed partial class ServiceResultItem
         host.RenderingFailed += (_, message) =>
         {
             Debug.WriteLine($"[ServiceResultItem] markdown render failed: {message}");
-            _markdownPreferRaw = true;
-            HideMarkdownRendering(release: false);
-            ResultText.Visibility = Visibility.Visible;
-            UpdateMarkdownToggleButton();
+            FallBackToRawText(_markdownRenderVersion, message);
         };
 
         return host;
     }
 
+    /// <summary>
+    /// Gives up on the formatted view for this token and returns the card to plain text.
+    /// Ignored when the token is stale, so a late failure cannot undo a newer result.
+    /// </summary>
+    private void FallBackToRawText(int token, string reason)
+    {
+        if (token != _markdownRenderVersion)
+        {
+            return;
+        }
+
+        Debug.WriteLine($"[ServiceResultItem] markdown fallback (token {token}): {reason}");
+
+        StopMarkdownSizingTimer();
+        _markdownPreferRaw = true;
+        _markdownRenderVersion++;
+        _markdownHost?.Hide();
+        _markdownRenderedText = null;
+
+        var text = _serviceResult?.Result?.TranslatedText;
+        ResultText.Text = text ?? string.Empty;
+        ResultText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        UpdateMarkdownToggleButton();
+    }
+
+    private void StartMarkdownSizingTimer(int token)
+    {
+        _markdownSizingTimer ??= DispatcherQueue.CreateTimer();
+        _markdownSizingTimer.Stop();
+        _markdownSizingTimer.Interval = MarkdownSizingTimeout;
+        _markdownSizingTimer.IsRepeating = false;
+        _markdownSizingTimer.Tick -= OnMarkdownSizingTimerTick;
+        _markdownSizingTimer.Tick += OnMarkdownSizingTimerTick;
+        _markdownSizingTimer.Start();
+        _pendingMarkdownToken = token;
+    }
+
+    private void StopMarkdownSizingTimer()
+    {
+        _markdownSizingTimer?.Stop();
+        _pendingMarkdownToken = 0;
+    }
+
+    private int _pendingMarkdownToken;
+
+    private void OnMarkdownSizingTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        var token = _pendingMarkdownToken;
+        _pendingMarkdownToken = 0;
+
+        if (token == 0 || token != _markdownRenderVersion)
+        {
+            return;
+        }
+
+        // No height arrived for the current document: keep the text the user can read.
+        FallBackToRawText(token, "no height reported");
+    }
+
     private void HideMarkdownRendering(bool release)
     {
+        // Invalidate any reply still in flight for the document being hidden.
+        _markdownRenderVersion++;
+        StopMarkdownSizingTimer();
+
         if (_markdownHost is null)
         {
             MarkdownWebViewHost.Visibility = Visibility.Collapsed;
@@ -164,6 +243,8 @@ public sealed partial class ServiceResultItem
 
     private void ReleaseMarkdownRendering()
     {
+        _markdownRenderVersion++;
+        StopMarkdownSizingTimer();
         _markdownHost?.Dispose();
         _markdownHost = null;
         _markdownRenderedText = null;
@@ -182,8 +263,6 @@ public sealed partial class ServiceResultItem
         _markdownReleaseTimer.Tick += OnMarkdownReleaseTimerTick;
         _markdownReleaseTimer.Start();
     }
-
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _markdownReleaseTimer;
 
     private void OnMarkdownReleaseTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
@@ -258,6 +337,7 @@ public sealed partial class ServiceResultItem
     /// Colours are chosen from the effective theme rather than resolved from the shared
     /// theme dictionary: several of those keys still resolve to their Light value in Dark
     /// (issue #278), and the formatted view must not inherit that bug.
+    /// Eight-digit values are CSS #RRGGBBAA - the alpha channel is LAST.
     /// </summary>
     private static MarkdownRenderPalette BuildMarkdownPalette(bool isDark)
     {
@@ -267,8 +347,8 @@ public sealed partial class ServiceResultItem
                 Foreground: "#E2E4E9",
                 MutedForeground: "#C8CED8",
                 LinkForeground: "#4CC2FF",
-                CodeBackground: "#14FFFFFF",
-                RuleForeground: "#22FFFFFF",
+                CodeBackground: "#FFFFFF14",
+                RuleForeground: "#FFFFFF22",
                 AccentForeground: "#12151C",
                 FontSize: 13,
                 IsDark: true)
@@ -277,8 +357,8 @@ public sealed partial class ServiceResultItem
                 Foreground: "#1F2229",
                 MutedForeground: "#5F6670",
                 LinkForeground: "#0078D4",
-                CodeBackground: "#0D000000",
-                RuleForeground: "#1F000000",
+                CodeBackground: "#0000000D",
+                RuleForeground: "#0000001F",
                 AccentForeground: "#FFFFFF",
                 FontSize: 13,
                 IsDark: false);
@@ -288,6 +368,9 @@ public sealed partial class ServiceResultItem
     {
         _markdownReleaseTimer?.Stop();
         _markdownReleaseTimer = null;
+        _markdownSizingTimer?.Stop();
+        _markdownSizingTimer = null;
+        _pendingMarkdownToken = 0;
         ReleaseMarkdownRendering();
     }
 }

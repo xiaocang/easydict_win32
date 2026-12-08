@@ -10,6 +10,7 @@ using FlaUI.Core.Input;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Microsoft.Win32;
 using Xunit;
 using Xunit.Abstractions;
@@ -330,9 +331,10 @@ public sealed class ThemeContrastTests : IDisposable
     [InlineData("Light", false, true)]
     [InlineData("Dark", true, false)]
     [InlineData("System", true, true)]
-    public void LongDocLanguageHeader_UsesActiveTheme(string appTheme, bool windowsLight, bool expectedLight)
+    public void LongDocControlText_UsesActiveTheme(string appTheme, bool windowsLight, bool expectedLight)
     {
         SnapshotAndSetPersistedAppTheme(appTheme);
+        SnapshotAndSetPersistedUiLanguage("en-US");
         ForceWindowsTheme(windowsLight);
         _launcher = new AppLauncher();
         _launcher.LaunchAuto(TimeSpan.FromSeconds(45));
@@ -340,31 +342,84 @@ public sealed class ThemeContrastTests : IDisposable
         var window = _launcher.GetMainWindow();
         WaitForMainPage(window);
         SwitchToLongDocumentMode(window);
-        PrepareLongDocDropdownWindowForScreenshot(window);
-        AssertLongDocLanguageHeader(window, $"{appTheme}-initial", expectedLight);
+        PrepareMainWindowForScreenshot(window);
+        using var assertions = new AssertionScope();
+        AssertLongDocControlText(window, $"{appTheme}-initial", expectedLight);
 
         if (appTheme == "System")
         {
             ForceWindowsTheme(light: false);
-            AssertLongDocLanguageHeader(window, "system-after-dark", expectedLight: false);
+            AssertLongDocControlText(window, "system-after-dark", expectedLight: false);
             ForceWindowsTheme(light: true);
-            AssertLongDocLanguageHeader(window, "system-after-light", expectedLight: true);
+            AssertLongDocControlText(window, "system-after-light", expectedLight: true);
+        }
+        else if (appTheme == "Light")
+        {
+            SwitchAppTheme("Dark", 2);
+            AssertLongDocControlText(window, "app-after-dark", expectedLight: false);
+            SwitchAppTheme("Light", 1);
+            AssertLongDocControlText(window, "app-after-light", expectedLight: true);
+        }
+
+        void SwitchAppTheme(string theme, int index)
+        {
+            FindAppThemeCombo(window).Select(index);
+            WaitForPersistedAppTheme(theme, TimeSpan.FromSeconds(5)).Should().Be(theme);
+            NavigateBackToMain(window);
+            WaitForMainPage(window);
+            if (window.FindFirstDescendant(cf => cf.ByAutomationId("LongDocServiceCombo")) is not { IsOffscreen: false })
+            {
+                SwitchToLongDocumentMode(window);
+            }
+
+            PrepareMainWindowForScreenshot(window);
         }
     }
 
-    private void AssertLongDocLanguageHeader(Window window, string screenshotSuffix, bool expectedLight)
+    private void AssertLongDocControlText(Window window, string screenshotSuffix, bool expectedLight)
     {
         Thread.Sleep(1200);
-        var path = ScreenshotHelper.CaptureWindowPhysical(window, $"longdoc-language-header-{screenshotSuffix}");
+        var path = ScreenshotHelper.CaptureWindowPhysical(window, $"longdoc-control-text-{screenshotSuffix}");
         _output.WriteLine(path);
         using var bitmap = new Bitmap(path);
-        AssertSettingsControlHeaderForeground(
-            "Long Document source language",
-            FindRequired(window, "LongDocSourceLangCombo"),
-            bitmap,
-            ScreenshotHelper.GetWindowPhysicalBounds(window),
-            ScreenshotHelper.GetWindowDpiScale(window),
-            expectedLight);
+        var windowBounds = ScreenshotHelper.GetWindowPhysicalBounds(window);
+        var dpiScale = ScreenshotHelper.GetWindowDpiScale(window);
+
+        AssertTextRegion(FindRequired(window, "LongDocServiceCombo"), "Service header", 0, 0, 0.45, 0.36);
+        var checkbox = FindRequired(window, "LongDocDocumentContextPassCheckBox");
+        var checkboxState = checkbox.Patterns.Toggle.Pattern.ToggleState.Value;
+        AssertTextRegion(checkbox, $"Two-pass translation label ({checkboxState})", 0.08, 0.12, 0.72, 0.76);
+
+        void AssertTextRegion(AutomationElement element, string label, double left, double top, double width, double height)
+        {
+            var elementRect = ToScreenshotPixelRect(bitmap, element.BoundingRectangle, windowBounds, dpiScale);
+            var sample = ToRelativeSampleRect(bitmap, elementRect, left, top, width, height);
+            var lightColor = Color.FromArgb(0x26, 0x26, 0x26).ToArgb();
+            var darkColor = Color.FromArgb(0xE2, 0xE4, 0xE9).ToArgb();
+            var lightPixels = 0;
+            var darkPixels = 0;
+            for (var row = sample.Top; row < sample.Bottom; row++)
+            {
+                for (var column = sample.Left; column < sample.Right; column++)
+                {
+                    var color = bitmap.GetPixel(column, row).ToArgb();
+                    if (color == lightColor)
+                    {
+                        lightPixels++;
+                    }
+                    else if (color == darkColor)
+                    {
+                        darkPixels++;
+                    }
+                }
+            }
+
+            _output.WriteLine($"{screenshotSuffix} {label}: sample={sample}, Light={lightPixels}, Dark={darkPixels}");
+            var expectedPixels = expectedLight ? lightPixels : darkPixels;
+            var oppositePixels = expectedLight ? darkPixels : lightPixels;
+            expectedPixels.Should().BeGreaterThan(Math.Max(4, oppositePixels),
+                $"{screenshotSuffix} {label} must use the {(expectedLight ? "Light" : "Dark")} foreground");
+        }
     }
 
     [Fact]

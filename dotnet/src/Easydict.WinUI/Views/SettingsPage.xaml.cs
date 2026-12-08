@@ -2777,6 +2777,11 @@ public sealed partial class SettingsPage : Page
                 return false;
             }
 
+            if (!AiProviderCatalog.IsAvailable(draft.ProviderType))
+            {
+                continue;
+            }
+
             if (!draft.IsEnabled) continue;
 
             // Never re-derive the mode from the address: the user picked it, and a remote gateway can legitimately

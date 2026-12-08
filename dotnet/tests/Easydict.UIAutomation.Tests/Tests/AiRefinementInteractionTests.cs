@@ -340,10 +340,36 @@ public sealed class AiRefinementInteractionTests
     /// Regression for the five-step run on 2026-12-08: clicking empty space *inside* the card closed
     /// the alternatives flyout but left the selected word highlighted. Dismissal used to happen only
     /// in the flyout's Closed handler, which also serves re-targeting and can run while a newer flyout
-    /// is already open. The press itself now clears the selection, so this pins the visible outcome.
+    /// is already open. This position is end-of-line whitespace inside the text control, where
+    /// GetPositionFromPoint returns null and the press used to bail out before dismissing.
     /// </summary>
     [Fact]
-    public void ClickingEmptySpaceInsideTheCard_ClearsTheWordHighlight()
+    public void ClickingEmptySpaceInsideTheCard_ClearsTheWordHighlight() =>
+        AssertClickingPositionDismissesSelection(
+            text => new Point(
+                text.BoundingRectangle.Right - 4,
+                text.BoundingRectangle.Top + text.BoundingRectangle.Height / 2),
+            "line-end whitespace inside the translation control",
+            "line-end");
+
+    /// <summary>
+    /// The card padding sits outside the translation control, so its press never enters the text
+    /// handler; the card-level handler owns it. Covering it separately stops a fix in one branch from
+    /// standing in for the other.
+    /// </summary>
+    [Fact]
+    public void ClickingCardPadding_ClearsTheWordHighlight() =>
+        AssertClickingPositionDismissesSelection(
+            text => new Point(
+                text.BoundingRectangle.Left - 5,
+                text.BoundingRectangle.Top + text.BoundingRectangle.Height / 2),
+            "the card padding left of the translation control",
+            "card-padding");
+
+    private static void AssertClickingPositionDismissesSelection(
+        Func<AutomationElement, Point> clickPoint,
+        string positionDescription,
+        string slug)
     {
         var previousSettings = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
         var directory = Path.Combine(Path.GetTempPath(), "Easydict.Refinement.UIA", Guid.NewGuid().ToString("N"));
@@ -386,28 +412,26 @@ public sealed class AiRefinementInteractionTests
             // The highlight is painted by a TextHighlighter, which UIA does not expose: the rendered
             // pixel is the only ground truth. The selected palette must be visible before the click.
             Thread.Sleep(300);
-            var before = ScreenshotHelper.CaptureWindow(window, "ai-refinement-in-card-before-dismiss");
+            var before = ScreenshotHelper.CaptureWindow(window, $"ai-refinement-{slug}-before-dismiss");
             var beforePixels = CountExactColour(before, SelectionPalette.LightBackground);
             beforePixels.Should().BeGreaterThan(100, "the selected word must be highlighted before the click");
 
-            // Empty space inside the card: to the right of the last glyph on the same line. This is
-            // the click that used to close the flyout without clearing the highlight.
-            var bounds = text.BoundingRectangle;
-            Mouse.Click(new Point(bounds.Right - 4, bounds.Top + bounds.Height / 2));
+            // The click that used to close the flyout without clearing the highlight.
+            Mouse.Click(clickPoint(text));
             var closed = Retry.WhileFalse(() => FindAlternatives(launcher) is null,
                 TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(100));
             closed.Success.Should().BeTrue("clicking empty space inside the card must close the alternatives");
 
             Thread.Sleep(800);
-            var after = ScreenshotHelper.CaptureWindow(window, "ai-refinement-in-card-after-dismiss");
+            var after = ScreenshotHelper.CaptureWindow(window, $"ai-refinement-{slug}-after-dismiss");
             var afterPixels = CountExactColour(after, SelectionPalette.LightBackground);
             afterPixels.Should().BeLessThan(beforePixels / 4,
-                "dismissing the selection must remove the word highlight, not just the flyout");
+                $"clicking {positionDescription} must remove the word highlight, not just the flyout");
             FindAlternatives(launcher).Should().BeNull("the alternatives must not re-open after the click");
         }
         catch
         {
-            try { if (window is not null) ScreenshotHelper.CaptureWindow(window, "ai-refinement-in-card-failure"); }
+            try { if (window is not null) ScreenshotHelper.CaptureWindow(window, $"ai-refinement-{slug}-failure"); }
             catch (Exception screenshotError) { Console.WriteLine($"Failure screenshot unavailable: {screenshotError.GetType().Name}"); }
             throw;
         }

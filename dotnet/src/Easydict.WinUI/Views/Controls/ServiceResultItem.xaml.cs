@@ -1313,7 +1313,24 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
         var anchor = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        if (anchor is null) return;
+        if (anchor is null)
+        {
+            // Inside the text control but not over a glyph: end-of-line whitespace, or the empty
+            // area to the right of a short last line. The flyout is anchored to this control, so the
+            // press still means "dismiss"; returning here used to leave the word highlighted with no
+            // flyout, and the card-level handler never saw the press because it skips text bounds.
+            if (DemoCandidateFlyout.IsOpen)
+            {
+                DemoCandidateFlyout.Hide();
+            }
+
+            if (_serviceResult?.AiRefinementDemo is { HasSelectedWord: true })
+            {
+                DismissDemoWordSelection();
+            }
+
+            return;
+        }
 
         // A click that dismisses the candidate flyout must also select the word under the pointer.
         // The flyout's overlay passes input through to this control (see

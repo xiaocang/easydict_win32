@@ -35,11 +35,12 @@ public sealed class AiRefinementInteractionTests
         {
             launcher.LaunchAuto(TimeSpan.FromSeconds(45));
             window = launcher.GetMainWindow();
-            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            MaximizeAndWait(window);
             Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
             var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            BringIntoView(text);
             var ready = Retry.WhileFalse(() =>
             {
                 try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
@@ -105,11 +106,12 @@ public sealed class AiRefinementInteractionTests
         {
             launcher.LaunchAuto(TimeSpan.FromSeconds(45));
             window = launcher.GetMainWindow();
-            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            MaximizeAndWait(window);
             Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
             var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            BringIntoView(text);
             var ready = Retry.WhileFalse(() =>
             {
                 try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
@@ -175,11 +177,12 @@ public sealed class AiRefinementInteractionTests
         {
             launcher.LaunchAuto(TimeSpan.FromSeconds(45));
             window = launcher.GetMainWindow();
-            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            MaximizeAndWait(window);
             Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
             var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            BringIntoView(text);
             var ready = Retry.WhileFalse(() =>
             {
                 try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
@@ -230,11 +233,12 @@ public sealed class AiRefinementInteractionTests
         {
             launcher.LaunchAuto(TimeSpan.FromSeconds(45));
             window = launcher.GetMainWindow();
-            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            MaximizeAndWait(window);
             Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
             var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            BringIntoView(text);
             var ready = Retry.WhileFalse(() =>
             {
                 try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
@@ -293,11 +297,12 @@ public sealed class AiRefinementInteractionTests
         {
             launcher.LaunchAuto(TimeSpan.FromSeconds(45));
             window = launcher.GetMainWindow();
-            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            MaximizeAndWait(window);
             Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
             var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            BringIntoView(text);
             var ready = Retry.WhileFalse(() =>
             {
                 try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
@@ -390,11 +395,12 @@ public sealed class AiRefinementInteractionTests
         {
             launcher.LaunchAuto(TimeSpan.FromSeconds(45));
             window = launcher.GetMainWindow();
-            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            MaximizeAndWait(window);
             Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
             Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
             var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            BringIntoView(text);
             var ready = Retry.WhileFalse(() =>
             {
                 try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
@@ -436,6 +442,63 @@ public sealed class AiRefinementInteractionTests
             throw;
         }
         finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
+    }
+
+    /// <summary>
+    /// Maximizes the window and waits for the size to actually change. SetWindowVisualState returns
+    /// before the resize lands; the Lab content then stays below a small viewport, and the later
+    /// IsOffscreen check reads as "the demo never translated".
+    /// </summary>
+    private static void MaximizeAndWait(Window window)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                window.Patterns.Window.Pattern.SetWindowVisualState(
+                    FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            }
+            catch
+            {
+                // The pattern can be momentarily unavailable while the window is still opening.
+            }
+
+            var expanded = Retry.WhileFalse(() =>
+            {
+                try
+                {
+                    var size = window.BoundingRectangle;
+                    return size.Width >= 900 && size.Height >= 600;
+                }
+                catch
+                {
+                    return false;
+                }
+            }, TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(100));
+            if (expanded.Success)
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"the window did not maximize; bounds were {window.BoundingRectangle}");
+    }
+
+    /// <summary>Scrolls an element of the settings page into the viewport before reading it.</summary>
+    private static void BringIntoView(AutomationElement element)
+    {
+        try
+        {
+            if (element.Patterns.ScrollItem.IsSupported)
+            {
+                element.Patterns.ScrollItem.Pattern.ScrollIntoView();
+            }
+        }
+        catch
+        {
+            // Discovery can trip on a stale element; the readiness wait reports the real state.
+        }
     }
 
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(

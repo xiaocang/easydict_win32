@@ -1,0 +1,83 @@
+Window [on]  Easydict ᵇᵉᵗᵃ
+  Pane [on]  Non Client Input Sink Window
+  Pane [on]  AppWindow Custom Title Bar
+    Button [on] #Minimize Minimize
+    Button [on] #Maximize Maximize
+    Button [on] #Close Close
+  Pane [on]  
+    Pane [on]  
+      Button [on] #ModeMenuButton Mode: Translation
+        Text [on] #ModeTitleText Easydict
+      Button [on] #SavedItemsMoreButton More
+      Button [on] #SettingsButton Settings
+      Pane [on] #QuickTranslateContent 
+        Pane [on] #QuickInputScrollViewer 
+          Text [on] #DetectedLanguageText Detected: English
+          Edit [on] #InputTextBox Enter or paste text to translate...
+          ComboBox [on] #SourceLangCombo 
+          ComboBox [on] #TargetLangCombo 
+          Button [on] #TranslateButton Translate
+          Text [on] #StatusSummaryText 3 service(s) completed
+        Pane [on] #QuickResultsScrollViewer 
+          Button [on] #CurrentQueryFavoriteButton Favorite current query
+          Group [on] #ServiceResultItem_google Google Translate
+            Group [on] #ServiceResultHeader_google Google Translate
+              Image [on] #ServiceIcon 
+              Text [on] #ServiceNameText Google Translate
+              Text [on] #StatusText 146ms
+              Button [on] #HeaderCopyButton 
+            Pane [on] #ResultContentScrollViewer 
+              Button [on] #MarkdownViewToggle Markdown + LaTeX
+                Text [on] #MarkdownViewToggleLabel Markdown + LaTeX
+              Pane [on]  
+            Button [on] #PlayButton 
+            Button [on] #FavoriteButton Add result favorite
+            Button [on] #SavedMoreButton 
+          Group [on] #ServiceResultItem_ai-profile_276934ca424d4d868a204cf128c3b270 Magpie
+            Group [on] #ServiceResultHeader_ai-profile_276934ca424d4d868a204cf128c3b270 Magpie
+              Image [on] #ServiceIcon 
+              Text [on] #ServiceNameText Magpie
+              Text [on] #StatusText 1998ms
+              Button [on] #AiRefinementDemoContextDisclosure Add context
+              Button [on] #HeaderCopyButton 
+            Pane [on] #ResultContentScrollViewer 
+              Button [on] #MarkdownViewToggle Markdown + LaTeX
+                Text [on] #MarkdownViewToggleLabel Markdown + LaTeX
+              Pane [on]  
+            Button [on] #PlayButton 
+            Button [on] #FavoriteButton Add result favorite
+            Button [on] #SavedMoreButton 
+          Group [off] #ServiceResultItem_ai-profile_06f7c43a34ab4765a700b2afa1777b96 Ollama
+            Group [off] #ServiceResultHeader_ai-profile_06f7c43a34ab4765a700b2afa1777b96 Ollama
+              Image [off] #ServiceIcon 
+              Text [off] #ServiceNameText Ollama
+              Text [off] #StatusText Click to query
+          Group [off] #ServiceResultItem_deepl DeepL
+            Group [off] #ServiceResultHeader_deepl DeepL
+              Image [off] #ServiceIcon 
+              Text [off] #ServiceNameText DeepL
+              Text [off] #StatusText 2163ms
+              Button [off] #HeaderCopyButton 
+            Pane [off] #ResultContentScrollViewer 
+              Button [off] #MarkdownViewToggle Markdown + LaTeX
+                Text [off] #MarkdownViewToggleLabel Markdown + LaTeX
+              Pane [off]  
+            Button [off] #PlayButton 
+            Button [off] #FavoriteButton Add result favorite
+            Button [off] #SavedMoreButton 
+          Group [off] #ServiceResultItem_copilot GitHub Copilot
+            Group [off] #ServiceResultHeader_copilot GitHub Copilot
+              Image [off] #ServiceIcon 
+              Text [off] #ServiceNameText GitHub Copilot
+              Text [off] #StatusText Error
+              Button [off] #RetryButton 
+            Pane [off] #ResultContentScrollViewer 
+              Text [off] #ErrorText Sidecar error [service_error]: Session error: This session is not sign...
+            Button [off] #SavedMoreButton 
+        ScrollBar [off] #VerticalScrollBar 垂直
+  TitleBar [on] #TitleBar Easydict ᵇᵉᵗᵃ
+    MenuBar [on] #SystemMenuBar 系统菜单栏
+      MenuItem [on] #Item 1 系统
+    Button [off] #Minimize 最小化
+    Button [off] #Maximize 最大化
+    Button [off] #Close 关闭

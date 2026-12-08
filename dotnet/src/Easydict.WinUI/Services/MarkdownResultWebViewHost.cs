@@ -105,20 +105,21 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
             var view = EnsureView();
             await view.EnsureCoreWebView2Async();
 
+            // The await is a suspension point. The card may have switched back to raw,
+            // shown a different result, or been unloaded during it, so re-check before
+            // touching anything at all: a superseded request must not repaint the surface
+            // with its own palette or navigate over the document that replaced it.
+            if (_disposed || !_tracker.IsCurrent(token))
+            {
+                return false;
+            }
+
             // The control keeps painting an opaque #F3F3F3 surface of its own even when the
             // document is transparent, so the page colour (not transparency) is what makes the
             // block match the card. Give the surface the same colour as the page: with a
             // transparent one the dark theme came out 2/255 lighter than the card
             // (#242730 instead of #222731) from premultiplied compositing.
             view.DefaultBackgroundColor = ParseColour(palette.Background) ?? Microsoft.UI.Colors.Transparent;
-
-            // The await is a suspension point. The card may have switched back to raw,
-            // shown a different result, or been unloaded during it, so re-check before
-            // touching the document at all.
-            if (_disposed || !_tracker.IsCurrent(token))
-            {
-                return false;
-            }
 
             var core = view.CoreWebView2;
             if (core is null)
@@ -151,6 +152,15 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         catch (Exception ex)
         {
             Debug.WriteLine($"[MarkdownResultWebViewHost] Show failed: {ex.Message}");
+
+            // A failure carrying a token that has already been superseded belongs to a document
+            // nobody is waiting for. Cancelling or hiding here would take down the request that
+            // replaced it.
+            if (_disposed || !_tracker.IsCurrent(token))
+            {
+                return false;
+            }
+
             _tracker.Invalidate();
             Hide();
             RenderingFailed?.Invoke(this, new MarkdownRenderFailedEventArgs(token, ex.Message));

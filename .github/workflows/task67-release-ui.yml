@@ -1,0 +1,106 @@
+name: Task 67 x64 release UI comparison
+on:
+  push:
+    branches: [wip/task67-release-ui]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [installer, msix]
+        version:
+          - { name: baseline, run: 48073225150, sha: 62f1cdd6, notice: 'false' }
+          - { name: rc2, run: 47866230831, sha: c5a6592f, notice: 'false' }
+          - { name: candidate, run: 48176091740, sha: a8dd514c, notice: 'true' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: dotnet/global.json
+      - name: Verify source run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ matrix.version.run }}
+          SOURCE_SHA: ${{ matrix.version.sha }}
+        run: |
+          $run = gh run view $env:SOURCE_RUN --json headSha | ConvertFrom-Json
+          if (!$run.headSha.StartsWith($env:SOURCE_SHA)) {
+            throw "Unexpected source revision: $($run.headSha)"
+          }
+          gh run watch $env:SOURCE_RUN --exit-status --interval 20
+          if ($LASTEXITCODE -ne 0) { throw "Source run $env:SOURCE_RUN failed" }
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.version.run }}
+          name: easydict-${{ matrix.channel }}-x64
+          path: package
+      - name: Install package on isolated runner
+        shell: pwsh
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          SOURCE_RUN: ${{ matrix.version.run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -ItemType Directory -Path evidence
+          $installed = Join-Path $env:RUNNER_TEMP 'Easydict Task 67'
+          $suffix = if ($env:CHANNEL -eq 'installer') { '*-x64-setup*.exe' } else { '*-x64.msix' }
+          $package = @(Get-ChildItem package -File -Filter $suffix)
+          if ($package.Count -ne 1) { throw "Expected one $suffix package" }
+          $result = [ordered]@{
+            sourceRun = $env:SOURCE_RUN
+            package = $package[0].Name
+            sha256 = (Get-FileHash $package[0].FullName).Hash
+            windowsBuild = [Environment]::OSVersion.Version.Build
+          }
+          try {
+            if ($env:CHANNEL -eq 'installer') {
+              $log = Join-Path $evidence.FullName 'setup.log'
+              $options = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=`"`" /DIR=`"$installed`" /LOG=`"$log`""
+              $setup = Start-Process $package[0].FullName -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
+              $result.installExit = $setup.ExitCode
+              if ($setup.ExitCode -ne 0) { throw "Setup exited $($setup.ExitCode)" }
+            } else {
+              $identity = 'xiaocang.EasydictforWindows'
+              if (Get-AppxPackage -Name $identity) { throw "Package already exists on test runner" }
+              [IO.Compression.ZipFile]::ExtractToDirectory($package[0].FullName, $installed)
+              Add-AppxPackage -Register (Join-Path $installed 'AppxManifest.xml')
+              $registered = Get-AppxPackage -Name $identity
+              if (!$registered -or $registered.InstallLocation -ine $installed) {
+                throw 'Expected the package to register from the extracted candidate'
+              }
+              $result.registeredPackage = $registered.PackageFullName
+            }
+            $exe = Get-Item (Join-Path $installed 'Easydict.WinUI.exe')
+            $result.winuiSha256 = (Get-FileHash (Join-Path $installed 'Easydict.WinUI.dll')).Hash
+            "EASYDICT_EXE_PATH=$($exe.FullName)" >> $env:GITHUB_ENV
+            "SCREENSHOT_OUTPUT_DIR=$($evidence.FullName)" >> $env:GITHUB_ENV
+            "EASYDICT_SETTINGS_DIR=$(Join-Path $env:RUNNER_TEMP 'task67-settings')" >> $env:GITHUB_ENV
+          } finally {
+            $result | ConvertTo-Json | Set-Content (Join-Path $evidence.FullName 'install-result.json')
+          }
+      - name: Capture release UI with identical legacy configuration
+        shell: pwsh
+        working-directory: dotnet
+        env:
+          TASK67_EXPECT_NOTICE: ${{ matrix.version.notice }}
+        run: |
+          dotnet test tests/Easydict.UIAutomation.Tests/Easydict.UIAutomation.Tests.csproj `
+            --filter 'FullyQualifiedName~ReleasePackageSettingsTests' `
+            --logger 'trx;LogFileName=release-settings.trx' --results-directory $env:SCREENSHOT_OUTPUT_DIR
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: task67-${{ matrix.version.name }}-${{ matrix.channel }}-x64
+          path: evidence/

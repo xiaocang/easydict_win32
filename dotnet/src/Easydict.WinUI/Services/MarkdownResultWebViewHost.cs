@@ -51,16 +51,15 @@ internal sealed class MarkdownRenderFailedEventArgs : EventArgs
 /// initial document is cancelled, and no host object is exposed. The only thing it may
 /// report is its own content height, which the card needs in order to size the host.
 /// </summary>
-internal sealed class MarkdownResultWebViewHost : IDisposable
+internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSurface
 {
     private const double MaxReportedHeight = 1_000_000;
 
     private readonly Panel _container;
-    private readonly MarkdownRenderRequestTracker _tracker = new();
+    private readonly MarkdownRenderPipeline _pipeline = new();
 
     private WebView2? _view;
     private bool _isHardened;
-    private bool _disposed;
 
     public MarkdownResultWebViewHost(Panel container)
     {
@@ -91,81 +90,19 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
     /// </summary>
     public async Task<bool> ShowAsync(string markdown, MarkdownRenderPalette palette, int token)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(markdown) || palette is null)
+        if (_pipeline.IsDisposed || string.IsNullOrWhiteSpace(markdown) || palette is null)
         {
             return false;
         }
 
-        try
+        var outcome = await _pipeline.ShowAsync(token, markdown, palette, this);
+        if (outcome.Result == MarkdownShowResult.Failed)
         {
-            // Claim the request before any await: a reply for an older document is
-            // rejected from this moment on.
-            _tracker.Begin(token);
-
-            var view = EnsureView();
-            await view.EnsureCoreWebView2Async();
-
-            // The await is a suspension point. The card may have switched back to raw,
-            // shown a different result, or been unloaded during it, so re-check before
-            // touching anything at all: a superseded request must not repaint the surface
-            // with its own palette or navigate over the document that replaced it.
-            if (_disposed || !_tracker.IsCurrent(token))
-            {
-                return false;
-            }
-
-            // The control keeps painting an opaque #F3F3F3 surface of its own even when the
-            // document is transparent, so the page colour (not transparency) is what makes the
-            // block match the card. Give the surface the same colour as the page: with a
-            // transparent one the dark theme came out 2/255 lighter than the card
-            // (#242730 instead of #222731) from premultiplied compositing.
-            view.DefaultBackgroundColor = ParseColour(palette.Background) ?? Microsoft.UI.Colors.Transparent;
-
-            var core = view.CoreWebView2;
-            if (core is null)
-            {
-                return false;
-            }
-
-            if (!_isHardened)
-            {
-                Harden(core);
-                _isHardened = true;
-            }
-
-            var html = MarkdownResultRenderer.BuildDocumentHtml(markdown, palette, token);
-
-            // The container becomes visible but the view stays hidden: the plain text
-            // remains readable until a height actually arrives.
-            //
-            // The view itself must not be collapsed while the document loads: a collapsed
-            // child lays out at width 0, and then the document measures itself against a
-            // zero-width viewport (it reported 1997 px for a 335 px result on a real device).
-            // A one-pixel-tall visible view keeps the real width without showing anything.
-            _hasSize = false;
-            _container.Height = 1;
-            _container.Visibility = Visibility.Visible;
-            view.Visibility = Visibility.Visible;
-            view.NavigateToString(html);
-            return true;
+            Debug.WriteLine($"[MarkdownResultWebViewHost] Show failed: {outcome.Error}");
+            RenderingFailed?.Invoke(this, new MarkdownRenderFailedEventArgs(token, outcome.Error!));
         }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[MarkdownResultWebViewHost] Show failed: {ex.Message}");
 
-            // A failure carrying a token that has already been superseded belongs to a document
-            // nobody is waiting for. Cancelling or hiding here would take down the request that
-            // replaced it.
-            if (_disposed || !_tracker.IsCurrent(token))
-            {
-                return false;
-            }
-
-            _tracker.Invalidate();
-            Hide();
-            RenderingFailed?.Invoke(this, new MarkdownRenderFailedEventArgs(token, ex.Message));
-            return false;
-        }
+        return outcome.Result == MarkdownShowResult.Shown;
     }
 
     /// <summary>
@@ -174,7 +111,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
     /// </summary>
     public void Hide()
     {
-        _tracker.Invalidate();
+        _pipeline.Tracker.Invalidate();
 
         // Height is deliberately left intact: the container is collapsed, so it costs no
         // layout, and keeping it lets Reveal() re-show the document without a navigation.
@@ -195,12 +132,12 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         // Reveal only re-shows a document that has actually reported a height. The host keeps
         // the container at one pixel while a navigation is pending, so a plain height check
         // would treat an unsized document as ready and skip both the timeout and the fallback.
-        if (_disposed || _view is not { } view || !_hasSize || _container.Height <= 0)
+        if (_pipeline.IsDisposed || _view is not { } view || !_hasSize || _container.Height <= 0)
         {
             return false;
         }
 
-        _tracker.Reactivate();
+        _pipeline.Tracker.Reactivate();
         _hasSize = true;
         view.Visibility = Visibility.Visible;
         _container.Visibility = Visibility.Visible;
@@ -227,6 +164,69 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         _view = view;
         return view;
     }
+
+    Task<bool> IMarkdownRenderSurface.PrepareAsync()
+    {
+        var view = EnsureView();
+        return PrepareCoreAsync(view);
+    }
+
+    private static async Task<bool> PrepareCoreAsync(WebView2 view)
+    {
+        await view.EnsureCoreWebView2Async();
+        return view.CoreWebView2 is not null;
+    }
+
+    void IMarkdownRenderSurface.ApplyBackground(string? colour)
+    {
+        // The control keeps painting an opaque #F3F3F3 surface of its own even when the
+        // document is transparent, so the page colour (not transparency) is what makes the
+        // block match the card. Give the surface the same colour as the page: with a
+        // transparent one the dark theme came out 2/255 lighter than the card
+        // (#242730 instead of #222731) from premultiplied compositing.
+        if (_view is { } view)
+        {
+            view.DefaultBackgroundColor = ParseColour(colour) ?? Microsoft.UI.Colors.Transparent;
+        }
+    }
+
+    void IMarkdownRenderSurface.BeginLoad()
+    {
+        // The container becomes visible but the view stays at its loading height: the plain
+        // text remains readable until a height actually arrives.
+        //
+        // The view itself must not be collapsed while the document loads: a collapsed child
+        // lays out at width 0, and then the document measures itself against a zero-width
+        // viewport (it reported 1997 px for a 335 px result on a real device). A one-pixel-tall
+        // visible view keeps the real width without showing anything.
+        _hasSize = false;
+        _container.Height = 1;
+        _container.Visibility = Visibility.Visible;
+        if (_view is { } view)
+        {
+            view.Visibility = Visibility.Visible;
+        }
+    }
+
+    void IMarkdownRenderSurface.Navigate(string html)
+    {
+        var view = EnsureView();
+        var core = view.CoreWebView2;
+        if (core is null)
+        {
+            return;
+        }
+
+        if (!_isHardened)
+        {
+            Harden(core);
+            _isHardened = true;
+        }
+
+        view.NavigateToString(html);
+    }
+
+    void IMarkdownRenderSurface.Abandon() => Hide();
 
     /// <summary>Parses the <c>#RRGGBB</c> form the palette uses; anything else is rejected.</summary>
     private static Windows.UI.Color? ParseColour(string? hex)
@@ -333,7 +333,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
                 }
 
                 // Only the document on screen may drive the page.
-                if (_tracker.IsCurrent(token))
+                if (_pipeline.Tracker.IsCurrent(token))
                 {
                     ScrollRequested?.Invoke(delta);
                 }
@@ -350,7 +350,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
             // Decide before changing anything: a reply for a document that has been hidden
             // or replaced must have no visible effect at all.
-            if (_disposed || !_tracker.TryAcceptSize(token, height, MaxReportedHeight))
+            if (_pipeline.IsDisposed || !_pipeline.Tracker.TryAcceptSize(token, height, MaxReportedHeight))
             {
                 return;
             }
@@ -382,13 +382,12 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (_pipeline.IsDisposed)
         {
             return;
         }
 
-        _disposed = true;
-        _tracker.Invalidate();
+        _pipeline.Dispose();
 
         try
         {

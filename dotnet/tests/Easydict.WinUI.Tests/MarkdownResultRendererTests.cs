@@ -4,6 +4,7 @@ using Easydict.WinUI.Services;
 
 namespace Easydict.WinUI.Tests;
 
+[Trait("Category", "WinUI")]
 public sealed class MarkdownResultRendererTests
 {
     [Theory]

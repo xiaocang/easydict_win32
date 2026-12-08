@@ -8,6 +8,7 @@ namespace Easydict.WinUI.Tests;
 /// Covers the ordering rules that decide whether an asynchronously reported height may
 /// still affect the card. These are deterministic: no WebView, no dispatcher.
 /// </summary>
+[Trait("Category", "WinUI")]
 public sealed class MarkdownRenderRequestTrackerTests
 {
     private const double Max = 1_000_000;

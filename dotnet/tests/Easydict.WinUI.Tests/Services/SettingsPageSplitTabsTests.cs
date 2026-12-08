@@ -200,7 +200,6 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
 
         codeBehind.Should().Contain("!AiProviderCatalog.IsAvailable(draft.ProviderType)");
         codeBehind.Should().Contain("AiProfileProviderUnavailable");
-        codeBehind.Should().Contain("AiProfileProviderUnavailable");
         codeBehind.Should().Contain("AutomationProperties.SetAutomationId(unavailable");
         codeBehind.Should().Contain("AiProfileDeleteButton.Visibility");
         codeBehind.Should().Contain("AiProfileCommitPendingButton.Visibility");

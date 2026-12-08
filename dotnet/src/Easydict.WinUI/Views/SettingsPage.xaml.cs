@@ -1276,6 +1276,7 @@ public sealed partial class SettingsPage : Page
             _aiProfileFieldControls.Clear();
             _aiProfileCustomPromptRow = null;
             AiProfileFieldsPanel.Children.Clear();
+            var isPending = draft is not null && ReferenceEquals(draft, _pendingAiProfileDraft);
             if (draft is null || !AiProviderCatalog.IsAvailable(draft.ProviderType))
             {
                 if (draft is null)
@@ -1292,7 +1293,6 @@ public sealed partial class SettingsPage : Page
                 AiProfileEditorPanel.Visibility = Visibility.Visible;
                 AiProfileNameBox.Text = draft.Name;
                 AiProfileEnabledToggle.IsOn = draft.IsEnabled;
-                var isPending = ReferenceEquals(draft, _pendingAiProfileDraft);
                 AiProfileDeleteButton.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
                 AiProfileCommitPendingButton.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
                 AiProfileCommitHintText.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
@@ -1309,7 +1309,7 @@ public sealed partial class SettingsPage : Page
                 {
                     Text = AiProfileText(
                         "AiProfileProviderUnavailable",
-                        "This provider is unavailable in this release. The saved profile is kept, but it cannot be edited or tested."),
+                        "This provider is unavailable in this release. The saved profile is kept, but its fields cannot be edited or tested."),
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 8, 0, 8),
                     Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
@@ -1323,7 +1323,6 @@ public sealed partial class SettingsPage : Page
             AiProfileEditorPanel.Visibility = Visibility.Visible;
             AiProfileNameBox.Text = draft.Name;
             AiProfileEnabledToggle.IsOn = draft.IsEnabled;
-            var isPending = ReferenceEquals(draft, _pendingAiProfileDraft);
             AiProfileDeleteButton.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
             AiProfileCommitPendingButton.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
             AiProfileCommitHintText.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;

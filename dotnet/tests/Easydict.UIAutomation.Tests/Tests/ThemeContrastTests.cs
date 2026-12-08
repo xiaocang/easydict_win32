@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Easydict.UIAutomation.Tests.Infrastructure;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
@@ -386,9 +387,11 @@ public sealed class ThemeContrastTests : IDisposable
         var dpiScale = ScreenshotHelper.GetWindowDpiScale(window);
 
         AssertTextRegion(FindRequired(window, "LongDocServiceCombo"), "Service header", 0, 0, 0.45, 0.36);
+        AssertTextRegion(FindRequired(window, "LongDocMoreOptions"), "More options header", 0.01, 0.20, 0.30, 0.60);
         var checkbox = FindRequired(window, "LongDocDocumentContextPassCheckBox");
-        var checkboxState = checkbox.Patterns.Toggle.Pattern.ToggleState.Value;
-        AssertTextRegion(checkbox, $"Two-pass translation label ({checkboxState})", 0.08, 0.12, 0.72, 0.76);
+        checkbox.Patterns.Toggle.Pattern.ToggleState.Value.Should().Be(ToggleState.On,
+            "this regression samples the checked foreground");
+        AssertTextRegion(checkbox, "Two-pass translation label (checked)", 0.08, 0.12, 0.72, 0.76);
 
         void AssertTextRegion(AutomationElement element, string label, double left, double top, double width, double height)
         {

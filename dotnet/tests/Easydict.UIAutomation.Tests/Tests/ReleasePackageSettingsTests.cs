@@ -27,6 +27,7 @@ public class ReleasePackageSettingsTests
         var fixture = JsonNode.Parse("""
             {
               "UILanguage": "en-US",
+              "EnableInternationalServices": true,
               "AiContextLabEnabled": true,
               "AiWordRefinementLabEnabled": true,
               "AiServiceProfilesSchemaVersion": 1,
@@ -58,6 +59,10 @@ public class ReleasePackageSettingsTests
         var window = launcher.GetMainWindow();
         var settingsButton = RequireById(window, "SettingsButton");
         ScreenshotHelper.CaptureWindow(window, $"{theme}-main");
+        Thread.Sleep(TimeSpan.FromSeconds(4));
+        ScreenshotHelper.CaptureWindow(window, $"{theme}-main-settled");
+        Thread.Sleep(TimeSpan.FromSeconds(2));
+        ScreenshotHelper.CaptureWindow(window, $"{theme}-main-settled-repeat");
         UITestHelper.ClickElement(settingsButton);
         RequireById(window, "AppThemeCombo");
         ScreenshotHelper.CaptureWindow(window, $"{theme}-general");

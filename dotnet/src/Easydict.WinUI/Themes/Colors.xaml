@@ -124,7 +124,7 @@
             <SolidColorBrush x:Key="TextControlForeground" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#8A8D92" />
             <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="ComboBoxHeaderForeground" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxHeaderForeground" Color="#262626" />
             <SolidColorBrush x:Key="ComboBoxHeaderForegroundDisabled" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
             <SolidColorBrush x:Key="ComboBoxHeaderForegroundThemeBrush" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="TextControlHeaderForeground" Color="{StaticResource QueryTextColor}" />
@@ -147,18 +147,18 @@
             <SolidColorBrush x:Key="ExpanderForegroundPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderForegroundPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderDisabledForeground" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="ExpanderHeaderForeground" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="ExpanderHeaderForeground" Color="#262626" />
             <SolidColorBrush x:Key="ExpanderHeaderForegroundPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderHeaderForegroundPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderHeaderDisabledForeground" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="ExpanderChevronForeground" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="ExpanderChevronForeground" Color="#262626" />
             <SolidColorBrush x:Key="ExpanderChevronPointerOverForeground" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderChevronPressedForeground" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUnchecked" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUncheckedPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUncheckedPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUncheckedDisabled" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="CheckBoxForegroundChecked" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="CheckBoxForegroundChecked" Color="#262626" />
             <SolidColorBrush x:Key="CheckBoxForegroundCheckedPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundCheckedPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundCheckedDisabled" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
@@ -331,7 +331,7 @@
             <SolidColorBrush x:Key="TextControlForeground" Color="#E2E4E9" />
             <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#9CA4B0" />
             <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="ComboBoxHeaderForeground" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxHeaderForeground" Color="#E2E4E9" />
             <SolidColorBrush x:Key="ComboBoxHeaderForegroundDisabled" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
             <SolidColorBrush x:Key="ComboBoxHeaderForegroundThemeBrush" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="TextControlHeaderForeground" Color="{StaticResource QueryTextColor}" />
@@ -354,18 +354,18 @@
             <SolidColorBrush x:Key="ExpanderForegroundPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderForegroundPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderDisabledForeground" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="ExpanderHeaderForeground" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="ExpanderHeaderForeground" Color="#E2E4E9" />
             <SolidColorBrush x:Key="ExpanderHeaderForegroundPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderHeaderForegroundPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderHeaderDisabledForeground" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="ExpanderChevronForeground" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="ExpanderChevronForeground" Color="#E2E4E9" />
             <SolidColorBrush x:Key="ExpanderChevronPointerOverForeground" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="ExpanderChevronPressedForeground" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUnchecked" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUncheckedPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUncheckedPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundUncheckedDisabled" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />
-            <SolidColorBrush x:Key="CheckBoxForegroundChecked" Color="{StaticResource QueryTextColor}" />
+            <SolidColorBrush x:Key="CheckBoxForegroundChecked" Color="#E2E4E9" />
             <SolidColorBrush x:Key="CheckBoxForegroundCheckedPointerOver" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundCheckedPressed" Color="{StaticResource QueryTextColor}" />
             <SolidColorBrush x:Key="CheckBoxForegroundCheckedDisabled" Color="{StaticResource ServiceResultHeaderSecondaryForegroundColor}" />

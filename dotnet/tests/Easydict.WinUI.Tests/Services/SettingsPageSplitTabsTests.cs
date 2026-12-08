@@ -204,6 +204,8 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         codeBehind.Should().Contain("AiProfileDeleteButton.Visibility");
         codeBehind.Should().Contain("AiProfileCommitPendingButton.Visibility");
         codeBehind.Should().Contain("AiProfileTestButton.IsEnabled = false");
+          codeBehind.Should().Contain("if (!AiProviderCatalog.IsAvailable(draft.ProviderType))");
+          codeBehind.Should().Contain("draft.Provider.RequiresModel");
     }
 
     /// <summary>

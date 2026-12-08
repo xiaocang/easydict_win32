@@ -27,6 +27,14 @@ public sealed class MarkdownResultRendererTests
             .Should().Be("$$z^2$$");
     }
 
+    [Theory]
+    [InlineData("A normal translation.", false)]
+    [InlineData("Inline $E=mc^2$", true)]
+    [InlineData("\\[z^2\\]", true)]
+    [InlineData("\\(x+y\\)", true)]
+    public void ContainsMathOnlyMatchesLatexDelimiters(string text, bool expected)
+        => MarkdownResultRenderer.ContainsMath(text).Should().Be(expected);
+
     [Fact]
     public void RawHtmlIsEscapedAndMarkdownIsRendered()
     {
@@ -68,6 +76,12 @@ public sealed class MarkdownResultRendererTests
         // replaced document can be ignored.
         html.Should().Contain("window.__eztToken=7");
         html.Should().Contain("token: window.__eztToken");
+
+        // A wheel over the document must reach the results page, and the reported height must be
+        // the content's, not the viewport's (documentElement grows to fill the WebView).
+        html.Should().Contain("md-wheel");
+        html.Should().Contain("document.body.getBoundingClientRect().height");
+        html.Should().NotContain("documentElement.getBoundingClientRect().height");
     }
 
     [Fact]

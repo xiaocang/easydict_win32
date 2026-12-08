@@ -50,7 +50,9 @@ public static partial class MarkdownResultRenderer
         .Build();
 
     // Fences, table separators, headings and list markers are unambiguous.
-    [GeneratedRegex(@"```|\$\$|\\\(|\\\[|^\s{0,3}#{1,6}\s|^\s{0,3}>\s|^\s{0,3}[-*+]\s|^\s{0,3}\d+\.\s|\|\s*:?-{3,}",
+    // A table delimiter row needs one or more dashes per cell (`|-|-|` is a valid table for
+    // Markdig), so it is anchored at the line start rather than requiring three dashes.
+    [GeneratedRegex(@"```|\$\$|\\\(|\\\[|^\s{0,3}#{1,6}\s|^\s{0,3}>\s|^\s{0,3}[-*+]\s|^\s{0,3}\d+\.\s|^\s{0,3}\|?\s*:?-+:?\s*\|",
         RegexOptions.Multiline)]
     private static partial Regex BlockMarkdownRegex();
 
@@ -83,6 +85,20 @@ public static partial class MarkdownResultRenderer
         return BlockMarkdownRegex().IsMatch(text) ||
                InlineMathRegex().IsMatch(text) ||
                InlineMarkdownRegex().IsMatch(text);
+    }
+
+    /// <summary>True when the text contains a LaTeX delimiter that the renderer will typeset.</summary>
+    public static bool ContainsMath(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        return text.IndexOf("$$", StringComparison.Ordinal) >= 0
+               || text.IndexOf("\\(", StringComparison.Ordinal) >= 0
+               || text.IndexOf("\\[", StringComparison.Ordinal) >= 0
+               || InlineMathRegex().IsMatch(text);
     }
 
     /// <summary>
@@ -182,7 +198,9 @@ public static partial class MarkdownResultRenderer
         (function () {
           function report() {
             try {
-              var h = Math.ceil(document.documentElement.getBoundingClientRect().height);
+              // Content height, never the viewport: documentElement grows to fill the WebView, so
+              // measuring it makes a short result as tall as whatever the host last set.
+              var h = Math.ceil(document.body.getBoundingClientRect().height);
               if (!h || h <= 0) { h = Math.ceil(document.body.scrollHeight); }
               if (h > 0 && window.chrome && window.chrome.webview) {
                 window.chrome.webview.postMessage({
@@ -193,6 +211,20 @@ public static partial class MarkdownResultRenderer
               }
             } catch (e) { }
           }
+
+          // The document never scrolls (it is sized to its content), so a wheel over it would be
+          // swallowed by the WebView instead of scrolling the results page. Forward it to the host.
+          window.addEventListener('wheel', function (event) {
+            try {
+              var factor = event.deltaMode === 1 ? 16 : (event.deltaMode === 2 ? 400 : 1);
+              window.chrome.webview.postMessage({
+                type: 'md-wheel',
+                deltaY: event.deltaY * factor,
+                token: window.__eztToken
+              });
+              event.preventDefault();
+            } catch (e) { }
+          }, { passive: false });
 
           try {
             if (window.renderMathInElement) {

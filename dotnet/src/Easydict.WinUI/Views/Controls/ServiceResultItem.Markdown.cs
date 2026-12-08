@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Easydict.WinUI.Services;
 
 namespace Easydict.WinUI.Views.Controls;
@@ -305,6 +306,7 @@ public sealed partial class ServiceResultItem
     private void UpdateMarkdownToggleButton()
     {
         var visible = false;
+        var label = "Markdown";
         try
         {
             if (MarkdownRenderingEnabled()
@@ -313,6 +315,10 @@ public sealed partial class ServiceResultItem
                 && string.IsNullOrEmpty(result.RawHtml))
             {
                 visible = MarkdownResultRenderer.ContainsMarkdownOrMath(result.TranslatedText);
+                if (visible && MarkdownResultRenderer.ContainsMath(result.TranslatedText))
+                {
+                    label = "Markdown + LaTeX";
+                }
             }
         }
         catch (Exception ex)
@@ -320,19 +326,24 @@ public sealed partial class ServiceResultItem
             Debug.WriteLine($"[ServiceResultItem] markdown toggle update failed: {ex.Message}");
         }
 
-        MarkdownToggleButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        MarkdownViewToggle.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible)
         {
             return;
         }
 
-        // While formatted, the button offers the raw text; while raw, it offers formatting.
-        // One glyph for both states on purpose: the tooltip carries the meaning, and no
-        // half-remembered icon code gets invented here.
+        MarkdownViewToggleLabel.Text = label;
+        AutomationProperties.SetName(MarkdownViewToggle, label);
+
+        // The label names the format, the tooltip names the action: while formatted the click
+        // returns to raw text, while raw it switches to the formatted view.
         var showingFormatted = _markdownHost is { IsShown: true } && !_markdownPreferRaw;
+        var loc = LocalizationService.Instance;
         ToolTipService.SetToolTip(
-            MarkdownToggleButton,
-            showingFormatted ? "Show raw text" : "Show formatted");
+            MarkdownViewToggle,
+            showingFormatted
+                ? loc.GetStringOrDefault("MarkdownViewToggleShowRaw", "Show raw text")
+                : loc.GetStringOrDefault("MarkdownViewToggleShowFormatted", "Show formatted"));
     }
 
     /// <summary>

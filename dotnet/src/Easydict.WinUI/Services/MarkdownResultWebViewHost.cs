@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 
 namespace Easydict.WinUI.Services;
@@ -95,6 +96,11 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
 
             var view = EnsureView();
             await view.EnsureCoreWebView2Async();
+
+            // The control paints #F3F3F3 until the controller is told otherwise, and a transparent
+            // page then shows that colour instead of the card. Re-apply once the CoreWebView2 exists;
+            // the constructor value covers the window between creation and initialisation.
+            view.DefaultBackgroundColor = Microsoft.UI.Colors.Transparent;
 
             // The await is a suspension point. The card may have switched back to raw,
             // shown a different result, or been unloaded during it, so re-check before
@@ -260,9 +266,33 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
             var root = document.RootElement;
 
             if (!root.TryGetProperty("type", out var type)
-                || type.GetString() != "md-size"
                 || !root.TryGetProperty("token", out var tokenElement)
-                || !tokenElement.TryGetInt32(out var token)
+                || !tokenElement.TryGetInt32(out var token))
+            {
+                return;
+            }
+
+            if (type.GetString() == "md-wheel")
+            {
+                if (!root.TryGetProperty("deltaY", out var deltaElement)
+                    || !deltaElement.TryGetDouble(out var delta)
+                    || double.IsNaN(delta)
+                    || double.IsInfinity(delta)
+                    || Math.Abs(delta) > 10_000)
+                {
+                    return;
+                }
+
+                // Only the document on screen may drive the page.
+                if (_tracker.IsCurrent(token))
+                {
+                    ScrollResultsPage(delta);
+                }
+
+                return;
+            }
+
+            if (type.GetString() != "md-size"
                 || !root.TryGetProperty("height", out var heightElement)
                 || !heightElement.TryGetDouble(out var height))
             {
@@ -294,6 +324,47 @@ internal sealed class MarkdownResultWebViewHost : IDisposable
         {
             Debug.WriteLine($"[MarkdownResultWebViewHost] size message failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Moves the results page by <paramref name="deltaY"/> pixels. The rendered document cannot
+    /// scroll itself, so without this the wheel stops at the WebView's edge.
+    /// </summary>
+    private void ScrollResultsPage(double deltaY)
+    {
+        // Resolved per event: a result card can be recycled into another page, and a cached viewer
+        // from the previous parent would scroll the wrong thing.
+        var scrollViewer = FindAncestorScrollViewer();
+        if (scrollViewer is null)
+        {
+            return;
+        }
+
+        var target = scrollViewer.VerticalOffset + deltaY;
+        if (double.IsNaN(target) || double.IsInfinity(target))
+        {
+            return;
+        }
+
+        scrollViewer.ChangeView(null, target, null, disableAnimation: true);
+    }
+
+    private ScrollViewer? FindAncestorScrollViewer()
+    {
+        DependencyObject? current = _container;
+        while (current is not null)
+        {
+            // The card wraps its content in a disabled ScrollViewer; the page that actually scrolls
+            // is further up, so skip viewers that cannot move.
+            if (current is ScrollViewer viewer && viewer.VerticalScrollMode != ScrollMode.Disabled)
+            {
+                return viewer;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
     }
 
     public void Dispose()

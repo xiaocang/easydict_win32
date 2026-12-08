@@ -315,6 +315,30 @@
                                 Visibility="Collapsed">
                             </StackPanel>
 
+                            <!-- Render toggle: a small corner label above the result. It is the only
+                                 control for switching between raw and formatted text, and it stays in
+                                 the same place in both states so the switch does not move it. -->
+                            <Button
+                                x:Name="MarkdownViewToggle"
+                                AutomationProperties.AutomationId="MarkdownViewToggle"
+                                Grid.Row="3"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,0,0,4"
+                                Padding="6,1"
+                                MinHeight="0"
+                                Height="20"
+                                CornerRadius="4"
+                                BorderThickness="0"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                Click="OnMarkdownToggleClicked"
+                                Visibility="Collapsed">
+                                <TextBlock
+                                    x:Name="MarkdownViewToggleLabel"
+                                    FontSize="11"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Button>
+
                             <!-- Translation Result -->
                             <TextBlock
                                 x:Name="ResultText"
@@ -525,25 +549,6 @@
                             Padding="0"
                             Visibility="Collapsed">
                             <controls:AnkiMark/>
-                        </Button>
-
-                        <!-- Render toggle: only shown when this card actually has Markdown and the
-                             Markdown rendering setting is on. Switches between formatted and raw. -->
-                        <Button
-                            x:Name="MarkdownToggleButton"
-                            AutomationProperties.AutomationId="MarkdownToggleButton"
-                            Click="OnMarkdownToggleClicked"
-                            ToolTipService.ToolTip="Show raw text"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Width="24"
-                            Height="24"
-                            Padding="0"
-                            Visibility="Collapsed">
-                            <FontIcon x:Name="MarkdownToggleIcon"
-                                      Glyph="&#xE943;"
-                                      FontSize="12"
-                                      Foreground="{ThemeResource ActionButtonIconBrush}"/>
                         </Button>
 
                         <!-- Favorite Button: enabled only by Main-window host -->

@@ -164,6 +164,14 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         // input through to the control root (not to the text element the flyout is anchored to) is what
         // actually routes the press back into this control's pointer handlers.
         DemoCandidateFlyout.OverlayInputPassThroughElement = this;
+        // The flyout's overlay only sends presses that land inside the control root back through
+        // XAML, and the text element's own handler never sees a press outside its bounds. Without
+        // this the card's padding and action rows leave a selected word highlighted after the
+        // flyout has closed.
+        AddHandler(
+            UIElement.PointerPressedEvent,
+            new PointerEventHandler(OnCardPointerPressed),
+            handledEventsToo: true);
         DemoInteractiveTranslationText.PointerCaptureLost += OnDemoTranslationPointerCaptureLost;
         DemoInteractiveTranslationText.PointerCanceled += OnDemoTranslationPointerCanceled;
         Loaded += OnLoaded;
@@ -1134,8 +1142,45 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             return;
         }
 
+        DismissDemoWordSelection();
+    }
+
+    /// <summary>
+    /// Clears the selected word and its highlight together. Every dismissal path goes through here so
+    /// a state that has been dismissed can never keep a highlight on screen.
+    /// </summary>
+    private void DismissDemoWordSelection()
+    {
         _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
+        _demoActiveWordId = null;
+        _demoKeyboardWordIndex = -1;
         ClearDemoWordHighlight();
+    }
+
+    /// <summary>
+    /// A press on the card but outside the translation text: the flyout was anchored to that text, so
+    /// its own handler never runs for this press. Dismiss here instead of waiting for the Closed event.
+    /// </summary>
+    private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_serviceResult?.AiRefinementDemo is not { HasSelectedWord: true }) return;
+
+        var point = e.GetCurrentPoint(this).Position;
+        var origin = DemoInteractiveTranslationText
+            .TransformToVisual(this)
+            .TransformPoint(new Windows.Foundation.Point(0, 0));
+        var textBounds = new Windows.Foundation.Rect(
+            origin.X, origin.Y,
+            DemoInteractiveTranslationText.ActualWidth,
+            DemoInteractiveTranslationText.ActualHeight);
+        if (textBounds.Contains(point)) return;
+
+        if (DemoCandidateFlyout.IsOpen)
+        {
+            DemoCandidateFlyout.Hide();
+        }
+
+        DismissDemoWordSelection();
     }
 
     private void OnContextFlyoutClosed(object sender, object e) =>
@@ -1291,6 +1336,15 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         if (DemoCandidateFlyout.IsOpen)
         {
             DemoCandidateFlyout.Hide();
+        }
+
+        // A press that is not on a word is a dismissal, and a dismissal must not depend on the
+        // flyout's Closed event: that event also covers re-targeting and can arrive while IsOpen is
+        // still true, in which case the closed handler keeps the selection on purpose. Clearing here
+        // makes the outcome a property of the click rather than of the close ordering.
+        if (pressedWord is null)
+        {
+            DismissDemoWordSelection();
         }
 
         _demoSuppressHoverUntilPointerExit = false;

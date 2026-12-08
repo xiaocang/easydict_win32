@@ -335,9 +335,104 @@ public sealed class AiRefinementInteractionTests
         }
         finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
     }
+
+    /// <summary>
+    /// Regression for the five-step run on 2026-12-08: clicking empty space *inside* the card closed
+    /// the alternatives flyout but left the selected word highlighted. Dismissal used to happen only
+    /// in the flyout's Closed handler, which also serves re-targeting and can run while a newer flyout
+    /// is already open. The press itself now clears the selection, so this pins the visible outcome.
+    /// </summary>
+    [Fact]
+    public void ClickingEmptySpaceInsideTheCard_ClearsTheWordHighlight()
+    {
+        var previousSettings = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.Refinement.UIA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Light", QuickStartAutoShowPending = false,
+            AiContextLabEnabled = true, AiWordRefinementLabEnabled = true,
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false, EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, HoverWordLookupEnabled = false, MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+        using var launcher = new AppLauncher();
+        Window? window = null;
+        try
+        {
+            launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+            window = launcher.GetMainWindow();
+            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
+            var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            var ready = Retry.WhileFalse(() =>
+            {
+                try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
+                catch { return false; }
+            }, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(100));
+            ready.Success.Should().BeTrue("the offline demo must finish translating before selecting a word");
+
+            window.Focus();
+            var wordPoint = FindWordCenter(text, "空间");
+            wordPoint.Should().NotBeNull("the first interactive word must expose a glyph position");
+            Mouse.Click(wordPoint!.Value);
+            Retry.WhileNull(() => FindAlternatives(launcher), TimeSpan.FromSeconds(8), TimeSpan.FromMilliseconds(100))
+                .Result.Should().NotBeNull("clicking a word must open its alternatives");
+
+            // The highlight is painted by a TextHighlighter, which UIA does not expose: the rendered
+            // pixel is the only ground truth. The selected palette must be visible before the click.
+            Thread.Sleep(300);
+            var before = ScreenshotHelper.CaptureWindow(window, "ai-refinement-in-card-before-dismiss");
+            var beforePixels = CountExactColour(before, SelectionPalette.LightBackground);
+            beforePixels.Should().BeGreaterThan(100, "the selected word must be highlighted before the click");
+
+            // Empty space inside the card: to the right of the last glyph on the same line. This is
+            // the click that used to close the flyout without clearing the highlight.
+            var bounds = text.BoundingRectangle;
+            Mouse.Click(new Point(bounds.Right - 4, bounds.Top + bounds.Height / 2));
+            var closed = Retry.WhileFalse(() => FindAlternatives(launcher) is null,
+                TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(100));
+            closed.Success.Should().BeTrue("clicking empty space inside the card must close the alternatives");
+
+            Thread.Sleep(800);
+            var after = ScreenshotHelper.CaptureWindow(window, "ai-refinement-in-card-after-dismiss");
+            var afterPixels = CountExactColour(after, SelectionPalette.LightBackground);
+            afterPixels.Should().BeLessThan(beforePixels / 4,
+                "dismissing the selection must remove the word highlight, not just the flyout");
+            FindAlternatives(launcher).Should().BeNull("the alternatives must not re-open after the click");
+        }
+        catch
+        {
+            try { if (window is not null) ScreenshotHelper.CaptureWindow(window, "ai-refinement-in-card-failure"); }
+            catch (Exception screenshotError) { Console.WriteLine($"Failure screenshot unavailable: {screenshotError.GetType().Name}"); }
+            throw;
+        }
+        finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
+    }
+
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(
         () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");
+
+    /// <summary>Counts pixels of one exact colour in a captured window image.</summary>
+    private static int CountExactColour(string screenshotPath, Color colour)
+    {
+        using var bitmap = new Bitmap(screenshotPath);
+        var count = 0;
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y).ToArgb() == colour.ToArgb()) count++;
+            }
+        }
+
+        return count;
+    }
 
     /// <summary>
     /// Returns the centre of the first character of <paramref name="target"/> inside the interactive

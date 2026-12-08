@@ -534,6 +534,11 @@ public sealed partial class MiniWindow : Window
 
         foreach (var serviceId in enabledServices)
         {
+            if (!ServiceResultAvailability.IsAvailableInBuild(serviceId, _settings.AiServiceProfiles))
+            {
+                continue;
+            }
+
             // Use service-provided DisplayName, fallback to serviceId if not found
             var displayName = manager.Services.TryGetValue(serviceId, out var service)
                 ? service.DisplayName
@@ -3103,7 +3108,9 @@ public sealed partial class MiniWindow : Window
     /// </summary>
     private bool ServiceResultsMatchSettings()
     {
-        var enabledServices = _settings.MiniWindowEnabledServices;
+        var enabledServices = _settings.MiniWindowEnabledServices
+            .Where(serviceId => ServiceResultAvailability.IsAvailableInBuild(serviceId, _settings.AiServiceProfiles))
+            .ToList();
         if (_serviceResults.Count != enabledServices.Count)
         {
             return false;

@@ -106,6 +106,7 @@ jobs:
         working-directory: dotnet
         env:
           TASK67_EXPECT_NOTICE: ${{ matrix.version.notice }}
+          TASK67_SWITCH_THEME: ${{ matrix.version.name == 'candidate' && '1' || '0' }}
         run: |
           dotnet test tests/Easydict.UIAutomation.Tests/Easydict.UIAutomation.Tests.csproj `
             --filter 'FullyQualifiedName~ReleasePackageSettingsTests' `

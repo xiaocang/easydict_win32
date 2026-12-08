@@ -61,28 +61,60 @@ public class ReleasePackageSettingsTests
         UITestHelper.ClickElement(settingsButton);
         RequireById(window, "AppThemeCombo");
         ScreenshotHelper.CaptureWindow(window, $"{theme}-general");
+        CaptureLegacyProfile(window, theme, bool.Parse(expectedNotice));
+
+        if (Environment.GetEnvironmentVariable("TASK67_SWITCH_THEME") == "1")
+        {
+            var nextTheme = theme == "Light" ? "Dark" : "Light";
+            UITestHelper.ClickElement(RequireById(window, "SettingsTab_General"));
+            RequireById(window, "AppThemeCombo").AsComboBox().Select(nextTheme == "Dark" ? 2 : 1);
+            var persisted = Retry.WhileFalse(() =>
+                JsonNode.Parse(File.ReadAllText(settingsPath))?["AppTheme"]?.GetValue<string>() == nextTheme,
+                TimeSpan.FromSeconds(10), ignoreException: true);
+            Assert.True(persisted.Result, $"App theme did not switch to {nextTheme}.");
+            CaptureLegacyProfile(window, $"{theme}-to-{nextTheme}", bool.Parse(expectedNotice));
+        }
+    }
+
+    private static void CaptureLegacyProfile(Window window, string label, bool expectedNotice)
+    {
         UITestHelper.ClickElement(RequireById(window, "SettingsTab_Services"));
         RequireById(window, "AiProfilesTitleText");
-        ScreenshotHelper.CaptureWindow(window, $"{theme}-services");
+        ScreenshotHelper.CaptureWindow(window, $"{label}-services");
 
-        var scrollViewer = RequireById(window, "SettingsDetailsScrollViewer");
+        var scrollViewer = RequireById(window, "MainScrollViewer");
         var legacyProfile = ScrollHelper.ScrollToFind(scrollViewer, 15,
             () => window.FindFirstDescendant(cf => cf.ByName("Task 67 legacy Copilot").And(cf.ByControlType(ControlType.Button))));
         Assert.NotNull(legacyProfile);
-        UITestHelper.ClickElement(legacyProfile!);
-        RequireById(window, "AiProfileEditorScrollViewer");
-        var notice = window.FindFirstDescendant(cf => cf.ByAutomationId("AiProfileProviderUnavailable"));
-        if (bool.Parse(expectedNotice))
+        if (window.FindFirstDescendant(cf => cf.ByAutomationId("AiProfileEditorScrollViewer")) is null)
         {
-            notice = ScrollHelper.ScrollToFind(scrollViewer, 15,
-                () => window.FindFirstDescendant(cf => cf.ByAutomationId("AiProfileProviderUnavailable")));
-            Assert.NotNull(notice);
+            UITestHelper.ClickElement(legacyProfile!);
+        }
+        var editor = RequireById(window, "AiProfileEditorScrollViewer");
+        AutomationElement? FindNotice() => editor.FindFirstDescendant(cf =>
+            cf.ByAutomationId("AiProfileProviderUnavailable").Or(cf.ByName(
+                "This provider is unavailable in this release. The saved profile is kept, but its fields cannot be edited or tested.")));
+        AutomationElement? FindVisibleEditorElement()
+        {
+            var target = expectedNotice ? FindNotice() : legacyProfile;
+            var viewport = System.Drawing.Rectangle.Intersect(scrollViewer.BoundingRectangle, window.BoundingRectangle);
+            viewport.Inflate(0, -60);
+            return target is { IsOffscreen: false } && viewport.Contains(target.BoundingRectangle)
+                ? target
+                : null;
+        }
+        var visible = ScrollHelper.ScrollToFind(scrollViewer, 15, FindVisibleEditorElement);
+        ScreenshotHelper.CaptureWindow(window, $"{label}-copilot");
+        if (expectedNotice)
+        {
+            Assert.NotNull(visible);
         }
         else
         {
+            Assert.NotNull(visible);
+            var notice = FindNotice();
             Assert.True(notice is null || notice.IsOffscreen);
         }
-        ScreenshotHelper.CaptureWindow(window, $"{theme}-copilot");
     }
 
     private static AutomationElement RequireById(Window window, string id)

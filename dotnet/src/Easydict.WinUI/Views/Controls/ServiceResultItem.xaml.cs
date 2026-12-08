@@ -1278,9 +1278,15 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         // The overlay usually dismisses the flyout *before* this handler runs, so IsOpen is already
         // false by the time we get here. Arm the guard from the word under the pointer rather than
         // from IsOpen, or the close that is still on its way arrives after the new selection is in
-        // place and undoes it. Assigning (not just setting) keeps a stale true from a previous press.
+        // place and undoes it.
+        //
+        // Arm it only when a flyout was actually shown and has not finished closing
+        // (_candidateFlyoutWordId is cleared when the close completes). Arming on every press leaves
+        // the flag set from a press that started with no selection at all, and the next click on
+        // empty space would then re-open the flyout it was meant to dismiss.
         var pressedWord = FindDemoWordRange(anchor.Offset)?.WordId;
-        _demoKeepSelectionWhenFlyoutCloses = pressedWord is not null
+        _demoKeepSelectionWhenFlyoutCloses = _candidateFlyoutWordId is not null
+            && pressedWord is not null
             && !string.Equals(pressedWord, _serviceResult?.AiRefinementDemo?.SelectedWordId, StringComparison.Ordinal);
         if (DemoCandidateFlyout.IsOpen)
         {

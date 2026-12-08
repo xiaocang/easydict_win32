@@ -266,6 +266,75 @@ public sealed class AiRefinementInteractionTests
         }
         finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
     }
+    /// <summary>
+    /// After selecting a word, clicking empty space must close the flyout and clear the highlight.
+    /// A guard that stays armed from the first press re-opens the flyout on that close instead, so
+    /// the click appears to do nothing.
+    /// </summary>
+    [Fact]
+    public void ClickingEmptySpaceAfterSelectingAWord_ClosesTheFlyout()
+    {
+        var previousSettings = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.Refinement.UIA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Light", QuickStartAutoShowPending = false,
+            AiContextLabEnabled = true, AiWordRefinementLabEnabled = true,
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false, EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, HoverWordLookupEnabled = false, MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+        using var launcher = new AppLauncher();
+        Window? window = null;
+        try
+        {
+            launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+            window = launcher.GetMainWindow();
+            window.Patterns.Window.Pattern.SetWindowVisualState(FlaUI.Core.Definitions.WindowVisualState.Maximized);
+            Wait(window, "SettingsButton").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "SettingsTab_Labs").Patterns.Invoke.Pattern.Invoke();
+            Wait(window, "AiRefinementDemoOpenButton").Patterns.Invoke.Pattern.Invoke();
+            var text = Wait(window, "AiRefinementDemoInteractiveTranslation");
+            var ready = Retry.WhileFalse(() =>
+            {
+                try { return !text.IsOffscreen && text.Patterns.Text.Pattern.DocumentRange.GetText(-1).Contains("安静的空间", StringComparison.Ordinal); }
+                catch { return false; }
+            }, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(100));
+            ready.Success.Should().BeTrue("the offline demo must finish translating before selecting a word");
+
+            window.Focus();
+            var bounds = text.BoundingRectangle;
+
+            // Select a word from a clean state: no selection existed when this press arrived.
+            var wordPoint = FindWordCenter(text, "空间");
+            wordPoint.Should().NotBeNull("the first interactive word must expose a glyph position");
+            Mouse.Click(wordPoint!.Value);
+            Retry.WhileNull(() => FindAlternatives(launcher), TimeSpan.FromSeconds(8), TimeSpan.FromMilliseconds(100))
+                .Result.Should().NotBeNull("clicking a word must open its alternatives");
+
+            // Empty space *outside* the card, so the press is consumed by the flyout overlay and
+            // never reaches the pointer handler: the close must still dismiss, not re-open.
+            var card = text.Parent;
+            var outside = new Point(bounds.Left + bounds.Width / 2, bounds.Bottom + 220);
+            Mouse.Click(outside);
+            var closed = Retry.WhileFalse(() => FindAlternatives(launcher) is null,
+                TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(100));
+            closed.Success.Should().BeTrue("clicking empty space must close the word alternatives");
+            // Stays closed: a re-opened flyout would reappear shortly after the close.
+            Thread.Sleep(700);
+            FindAlternatives(launcher).Should().BeNull("the alternatives must not re-open after the click");
+        }
+        catch
+        {
+            try { if (window is not null) ScreenshotHelper.CaptureWindow(window, "ai-refinement-empty-close-failure"); }
+            catch (Exception screenshotError) { Console.WriteLine($"Failure screenshot unavailable: {screenshotError.GetType().Name}"); }
+            throw;
+        }
+        finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettings); }
+    }
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(
         () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)), TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");

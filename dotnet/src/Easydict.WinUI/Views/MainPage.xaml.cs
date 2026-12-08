@@ -1732,6 +1732,11 @@ namespace Easydict.WinUI.Views
 
             foreach (var serviceId in enabledServices)
             {
+                if (!ServiceResultAvailability.IsAvailableInBuild(serviceId, _settings.AiServiceProfiles))
+                {
+                    continue;
+                }
+
                 var displayName = serviceId;
                 if (manager.Services.TryGetValue(serviceId, out var service))
                 {

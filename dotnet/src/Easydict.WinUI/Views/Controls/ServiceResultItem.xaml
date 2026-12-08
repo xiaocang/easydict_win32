@@ -368,6 +368,13 @@
                                 Grid.Row="4"
                                 Visibility="Collapsed"/>
 
+                            <!-- Markdown/LaTeX rendering host. WebView2 is created lazily and only
+                                 when the setting is on and the text actually contains Markdown. -->
+                            <Grid
+                                x:Name="MarkdownWebViewHost"
+                                Grid.Row="4"
+                                Visibility="Collapsed"/>
+
                             <!-- Error Message and Recovery Actions -->
                             <StackPanel
                                 x:Name="ErrorPanel"
@@ -518,6 +525,25 @@
                             Padding="0"
                             Visibility="Collapsed">
                             <controls:AnkiMark/>
+                        </Button>
+
+                        <!-- Render toggle: only shown when this card actually has Markdown and the
+                             Markdown rendering setting is on. Switches between formatted and raw. -->
+                        <Button
+                            x:Name="MarkdownToggleButton"
+                            AutomationProperties.AutomationId="MarkdownToggleButton"
+                            Click="OnMarkdownToggleClicked"
+                            ToolTipService.ToolTip="Show raw text"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Width="24"
+                            Height="24"
+                            Padding="0"
+                            Visibility="Collapsed">
+                            <FontIcon x:Name="MarkdownToggleIcon"
+                                      Glyph="&#xE943;"
+                                      FontSize="12"
+                                      Foreground="{ThemeResource ActionButtonIconBrush}"/>
                         </Button>
 
                         <!-- Favorite Button: enabled only by Main-window host -->

@@ -248,6 +248,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         CancelDictionaryWebViewRelease();
         ReleaseDictionaryWebView();
+        DetachMarkdownRendering();
         if (_webViewReleaseTimer is not null)
         {
             _webViewReleaseTimer.Tick -= OnDictionaryWebViewReleaseTimerTick;
@@ -856,6 +857,9 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             ?? resultTextBrush;
 
         // Result text - handle streaming state
+        // The formatted view never owns the card by default: every update starts from the
+        // plain-text state, and only the plain-text branch below may take it back over.
+        HideMarkdownRendering(release: false);
         if (_serviceResult!.IsStreaming)
         {
             // Show streaming text or placeholder while waiting for first chunk
@@ -936,6 +940,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
                     ResultText.Text = _serviceResult.Result.TranslatedText;
                     ResultText.Foreground = resultTextBrush;
                     ResultText.Visibility = Visibility.Visible;
+                    // Markdown + LaTeX rendering (task #62). Takes over only when the setting
+                    // is on and the text really contains Markdown; otherwise the plain text
+                    // stays exactly as before.
+                    TryShowMarkdownRendering(_serviceResult.Result.TranslatedText);
                 }
 
                 HideErrorPanel();

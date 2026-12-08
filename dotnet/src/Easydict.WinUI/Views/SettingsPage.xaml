@@ -3486,6 +3486,24 @@
 </ToggleSwitch.HeaderTemplate>
 </ToggleSwitch>
 </controls:FluentSettingRow>
+<controls:FluentSettingRow>
+    <StackPanel Spacing="2">
+        <TextBlock Text="{Binding Header, ElementName=MarkdownResultRenderingToggle}" TextWrapping="Wrap" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+        <TextBlock Text="Formats headings, lists, tables, code and formulas. Each result keeps a button that switches it back to plain text."
+                   TextWrapping="Wrap"
+                   FontSize="12"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </StackPanel>
+    <ToggleSwitch x:Name="MarkdownResultRenderingToggle"
+                  AutomationProperties.AutomationId="MarkdownResultRenderingToggle"
+                  Header="Render Markdown and LaTeX in results">
+        <ToggleSwitch.HeaderTemplate>
+            <DataTemplate>
+                <Grid Height="0"/>
+            </DataTemplate>
+        </ToggleSwitch.HeaderTemplate>
+    </ToggleSwitch>
+</controls:FluentSettingRow>
                                 <ToggleSwitch x:Name="EnableLocalDictionarySuggestionsToggle"
                                               AutomationProperties.AutomationId="EnableLocalDictionarySuggestionsToggle">
                                     <ToggleSwitch.Header>

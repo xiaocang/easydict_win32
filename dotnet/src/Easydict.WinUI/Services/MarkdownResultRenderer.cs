@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using Markdig;
+
+namespace Easydict.WinUI.Services;
+
+/// <summary>
+/// Colours and metrics the rendered document is drawn with. Values come from the app
+/// theme, never from translated text.
+/// </summary>
+public sealed record MarkdownRenderPalette(
+    string Background,
+    string Foreground,
+    string MutedForeground,
+    string LinkForeground,
+    string CodeBackground,
+    string RuleForeground,
+    string AccentForeground,
+    double FontSize,
+    bool IsDark);
+
+/// <summary>
+/// Turns service output that looks like Markdown into a self-contained HTML document
+/// for a WebView2. Two properties matter more than looks:
+///
+///  * Raw HTML in the service output is never passed through. Markdig runs with
+///    <c>DisableHtml()</c>, so <c>&lt;script&gt;</c> arrives escaped as text.
+///  * The document references nothing outside itself. KaTeX, its fonts, and
+///    highlight.js are embedded as <c>data:</c> URIs from the local Assets folder,
+///    so the page issues no network request and needs no virtual-host mapping.
+/// </summary>
+public static partial class MarkdownResultRenderer
+{
+    /// <summary>Assets folder, relative to the application directory.</summary>
+    internal const string AssetsRelativePath = @"Assets\Markdown";
+
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+        .UseMathematics()
+        .UsePipeTables()
+        .UseGridTables()
+        .UseTaskLists()
+        .UseAutoLinks()
+        .UseEmphasisExtras()
+        // Service output is untrusted input. Keep raw HTML escaped.
+        .DisableHtml()
+        .Build();
+
+    // Fences, table separators, headings and list markers are unambiguous.
+    [GeneratedRegex(@"```|\$\$|\\\(|\\\[|^\s{0,3}#{1,6}\s|^\s{0,3}>\s|^\s{0,3}[-*+]\s|^\s{0,3}\d+\.\s|\|\s*:?-{3,}",
+        RegexOptions.Multiline)]
+    private static partial Regex BlockMarkdownRegex();
+
+    // $...$ must not swallow a whole sentence, so keep the body short and free of newlines.
+    [GeneratedRegex(@"(?<!\\)\$(?!\$)[^$\r\n]{1,200}(?<!\\)\$")]
+    private static partial Regex InlineMathRegex();
+
+    [GeneratedRegex(@"\*\*[^*\r\n]+\*\*|__[^_\r\n]+__|`[^`\r\n]+`")]
+    private static partial Regex InlineMarkdownRegex();
+
+    /// <summary>
+    /// Conservative check: does this text contain something worth rendering?
+    /// A plain sentence is left alone so the normal text control keeps its
+    /// selectable text and its exact spacing.
+    /// </summary>
+    public static bool ContainsMarkdownOrMath(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        if (text.IndexOf("\\(", StringComparison.Ordinal) >= 0 ||
+            text.IndexOf("\\[", StringComparison.Ordinal) >= 0 ||
+            text.IndexOf("$$", StringComparison.Ordinal) >= 0)
+        {
+            return true;
+        }
+
+        return BlockMarkdownRegex().IsMatch(text) ||
+               InlineMathRegex().IsMatch(text) ||
+               InlineMarkdownRegex().IsMatch(text);
+    }
+
+    /// <summary>
+    /// Rewrites the LaTeX delimiter pairs that Markdig's mathematics extension does not
+    /// recognise (<c>\( \)</c> and <c>\[ \]</c>) into the dollar forms it does.
+    /// Without this, <c>\(x\)</c> renders as a bare <c>(x)</c>.
+    /// </summary>
+    public static string NormalizeLatexDelimiters(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        if (text.IndexOf('\\') < 0)
+        {
+            return text;
+        }
+
+        var builder = new StringBuilder(text.Length + 16);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\\' && i + 1 < text.Length)
+            {
+                switch (text[i + 1])
+                {
+                    case '(':
+                    case ')':
+                        builder.Append('$');
+                        i++;
+                        continue;
+                    case '[':
+                    case ']':
+                        builder.Append("$$");
+                        i++;
+                        continue;
+                }
+            }
+
+            builder.Append(text[i]);
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>Markdown to an HTML fragment. Raw HTML in the input stays escaped.</summary>
+    public static string ToHtmlFragment(string markdown)
+    {
+        ArgumentNullException.ThrowIfNull(markdown);
+
+        var normalized = NormalizeLatexDelimiters(markdown);
+        return Markdown.ToHtml(normalized, Pipeline);
+    }
+
+    /// <summary>
+    /// Builds the complete document for <c>WebView2.NavigateToString</c>. Everything the
+    /// page needs is inline, so the WebView can be told to block every request.
+    /// </summary>
+    public static string BuildDocumentHtml(string markdown, MarkdownRenderPalette palette)
+    {
+        ArgumentNullException.ThrowIfNull(markdown);
+        ArgumentNullException.ThrowIfNull(palette);
+
+        var body = ToHtmlFragment(markdown);
+        var assets = MarkdownRenderAssets.Load();
+
+        var style = new StringBuilder(assets.KatexCss.Length + 4096);
+        style.Append(assets.KatexCss);
+        style.Append(assets.HighlightCss(palette.IsDark));
+        style.Append(BuildLayoutCss(palette));
+
+        var html = new StringBuilder(body.Length + style.Length + assets.KatexJs.Length + 2048);
+        html.Append("<!DOCTYPE html><html><head><meta charset=\"utf-8\">");
+        // No remote origins, ever: images, fonts and scripts stay inline only.
+        html.Append("<meta http-equiv=\"Content-Security-Policy\" content=\"")
+            .Append("default-src 'none'; style-src 'unsafe-inline'; font-src data:; ")
+            .Append("img-src data:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+            .Append("\">");
+        html.Append("<style>").Append(style).Append("</style></head><body>");
+        html.Append("<div class=\"ezt-md\">").Append(body).Append("</div>");
+        html.Append("<script>").Append(assets.KatexJs).Append("</script>");
+        html.Append("<script>").Append(assets.AutoRenderJs).Append("</script>");
+        html.Append("<script>").Append(assets.HighlightJs).Append("</script>");
+        html.Append("<script>").Append(PostRenderScript).Append("</script>");
+        html.Append("</body></html>");
+        return html.ToString();
+    }
+
+    /// <summary>
+    /// Renders maths with KaTeX and highlights code. Delimiters are restricted to the
+    /// pairs Markdig emits, so a literal <c>$</c> in prose is never treated as maths.
+    /// </summary>
+    internal const string PostRenderScript = """
+        (function () {
+          function report() {
+            try {
+              var h = Math.ceil(document.documentElement.getBoundingClientRect().height);
+              if (!h || h <= 0) { h = Math.ceil(document.body.scrollHeight); }
+              if (h > 0 && window.chrome && window.chrome.webview) {
+                window.chrome.webview.postMessage({ type: 'md-size', height: h });
+              }
+            } catch (e) { }
+          }
+
+          try {
+            if (window.renderMathInElement) {
+              renderMathInElement(document.body, {
+                delimiters: [
+                  { left: '\\(', right: '\\)', display: false },
+                  { left: '\\[', right: '\\]', display: true }
+                ],
+                throwOnError: false,
+                strict: false
+              });
+            }
+          } catch (e) { }
+          try {
+            if (window.hljs) {
+              document.querySelectorAll('pre code').forEach(function (block) {
+                hljs.highlightElement(block);
+              });
+            }
+          } catch (e) { }
+
+          // KaTeX and highlight.js both change the height, so measure after layout,
+          // and again once the web fonts have settled.
+          requestAnimationFrame(function () { requestAnimationFrame(report); });
+          if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(report).catch(function () { });
+          }
+          setTimeout(report, 120);
+        })();
+        """;
+
+    private static string BuildLayoutCss(MarkdownRenderPalette palette)
+    {
+        var size = palette.FontSize.ToString("0.##", CultureInfo.InvariantCulture);
+        return $$"""
+            html,body{margin:0;padding:0;background:{{Css(palette.Background)}};}
+            body{
+              color:{{Css(palette.Foreground)}};
+              font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+              font-size:{{size}}px;line-height:1.55;
+              -webkit-font-smoothing:antialiased;
+              overflow-wrap:anywhere;
+            }
+            .ezt-md{padding:0;}
+            .ezt-md > :first-child{margin-top:0;}
+            .ezt-md > :last-child{margin-bottom:0;}
+            .ezt-md h1,.ezt-md h2,.ezt-md h3,.ezt-md h4,.ezt-md h5,.ezt-md h6{
+              margin:0.7em 0 0.35em;line-height:1.3;font-weight:600;
+            }
+            .ezt-md h1{font-size:1.5em;} .ezt-md h2{font-size:1.3em;} .ezt-md h3{font-size:1.15em;}
+            .ezt-md h4,.ezt-md h5,.ezt-md h6{font-size:1em;}
+            .ezt-md p{margin:0.5em 0;}
+            .ezt-md ul,.ezt-md ol{margin:0.5em 0;padding-left:1.4em;}
+            .ezt-md li{margin:0.18em 0;}
+            .ezt-md li.task-list-item{list-style:none;margin-left:-1.2em;}
+            .ezt-md blockquote{
+              margin:0.6em 0;padding:0.1em 0 0.1em 0.85em;
+              border-left:3px solid {{Css(palette.RuleForeground)}};
+              color:{{Css(palette.MutedForeground)}};
+            }
+            .ezt-md a{color:{{Css(palette.LinkForeground)}};text-decoration:none;}
+            .ezt-md a:hover{text-decoration:underline;}
+            .ezt-md code{
+              font-family:"Cascadia Mono",Consolas,"Courier New",monospace;
+              font-size:0.92em;
+              background:{{Css(palette.CodeBackground)}};
+              padding:0.1em 0.32em;border-radius:4px;
+            }
+            .ezt-md pre{
+              margin:0.6em 0;padding:0.65em 0.8em;overflow-x:auto;
+              background:{{Css(palette.CodeBackground)}};border-radius:6px;
+            }
+            .ezt-md pre code{background:transparent;padding:0;font-size:0.9em;line-height:1.45;}
+            .ezt-md table{border-collapse:collapse;margin:0.6em 0;font-size:0.95em;}
+            .ezt-md th,.ezt-md td{
+              border:1px solid {{Css(palette.RuleForeground)}};
+              padding:0.3em 0.6em;text-align:left;
+            }
+            .ezt-md th{font-weight:600;}
+            .ezt-md hr{border:0;border-top:1px solid {{Css(palette.RuleForeground)}};margin:0.9em 0;}
+            .ezt-md img{max-width:100%;}
+            .ezt-md .math{font-size:1.02em;}
+            .ezt-md .katex-display{overflow-x:auto;overflow-y:hidden;padding:0.2em 0;}
+            """;
+    }
+
+    /// <summary>
+    /// Assets are copied into the output folder; only a hex colour or <c>transparent</c> from
+    /// the app theme reaches the stylesheet, so nothing user-controlled can break out of CSS.
+    /// </summary>
+    private static string Css(string colour) =>
+        HexColourRegex().IsMatch(colour ?? string.Empty) ||
+        string.Equals(colour, "transparent", StringComparison.OrdinalIgnoreCase)
+            ? colour!
+            : "currentColor";
+
+    [GeneratedRegex(@"^(#[0-9a-fA-F]{3,8}|transparent)$", RegexOptions.IgnoreCase)]
+    private static partial Regex HexColourRegex();
+}

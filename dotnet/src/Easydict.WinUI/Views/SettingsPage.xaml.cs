@@ -1312,7 +1312,7 @@ public sealed partial class SettingsPage : Page
                         "This provider is unavailable in this release. The saved profile is kept, but its fields cannot be edited or tested."),
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 8, 0, 8),
-                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
                 };
                 AutomationProperties.SetAutomationId(unavailable, "AiProfileProviderUnavailable");
                 AiProfileFieldsPanel.Children.Add(unavailable);

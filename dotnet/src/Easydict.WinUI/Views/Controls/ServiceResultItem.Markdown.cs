@@ -33,9 +33,10 @@ public sealed partial class ServiceResultItem
     private bool _markdownPreferRaw;
 
     // The exact text the current formatted view was built from, so a re-render can be
-    // skipped when nothing changed (theme switch aside).
+    // skipped when nothing changed (theme or result font size aside).
     private string? _markdownRenderedText;
     private bool _markdownRenderedDark;
+    private double _markdownRenderedFontSize;
 
     // AI-service cards show their interactive rich text instead of ResultText. The formatted
     // view has to replace whichever of the two is on screen, or both end up stacked in the
@@ -102,10 +103,12 @@ public sealed partial class ServiceResultItem
     private void ShowMarkdownRendering(string translatedText)
     {
         var isDark = GetEffectiveIconTheme() == ElementTheme.Dark;
+        var fontSize = EffectiveMarkdownFontSize();
 
         if (_markdownHost is { IsShown: true }
             && string.Equals(_markdownRenderedText, translatedText, StringComparison.Ordinal)
-            && _markdownRenderedDark == isDark)
+            && _markdownRenderedDark == isDark
+            && Math.Abs(_markdownRenderedFontSize - fontSize) < 0.001)
         {
             // Already showing exactly this; nothing to redraw.
             HidePlainTextForFormattedView();
@@ -118,6 +121,7 @@ public sealed partial class ServiceResultItem
         if (_markdownHost is { } existing
             && string.Equals(_markdownRenderedText, translatedText, StringComparison.Ordinal)
             && _markdownRenderedDark == isDark
+            && Math.Abs(_markdownRenderedFontSize - fontSize) < 0.001
             && existing.Reveal())
         {
             HidePlainTextForFormattedView();
@@ -127,7 +131,7 @@ public sealed partial class ServiceResultItem
 
         _markdownHost ??= CreateMarkdownHost();
 
-        var palette = BuildMarkdownPalette(isDark);
+        var palette = BuildMarkdownPalette(isDark, fontSize);
         var token = ++_markdownRenderVersion;
 
         // Keep a readable text control on screen until this exact document reports a height.
@@ -140,6 +144,7 @@ public sealed partial class ServiceResultItem
 
         _markdownRenderedText = translatedText;
         _markdownRenderedDark = isDark;
+        _markdownRenderedFontSize = fontSize;
         UpdateMarkdownToggleButton();
         StartMarkdownSizingTimer(token);
 
@@ -429,7 +434,7 @@ public sealed partial class ServiceResultItem
     /// (issue #278), and the formatted view must not inherit that bug.
     /// Eight-digit values are CSS #RRGGBBAA - the alpha channel is LAST.
     /// </summary>
-    private MarkdownRenderPalette BuildMarkdownPalette(bool isDark)
+    private MarkdownRenderPalette BuildMarkdownPalette(bool isDark, double fontSize)
     {
         // The WebView2 keeps painting an opaque #F3F3F3 surface even though the document is
         // transparent (measured on a real device, 2026-12-09), so transparency alone leaves a
@@ -446,7 +451,7 @@ public sealed partial class ServiceResultItem
                 CodeBackground: "#FFFFFF14",
                 RuleForeground: "#FFFFFF22",
                 AccentForeground: "#12151C",
-                FontSize: 13,
+                FontSize: fontSize,
                 IsDark: true)
             : new MarkdownRenderPalette(
                 Background: background,
@@ -456,8 +461,37 @@ public sealed partial class ServiceResultItem
                 CodeBackground: "#0000000D",
                 RuleForeground: "#0000001F",
                 AccentForeground: "#FFFFFF",
-                FontSize: 13,
+                FontSize: fontSize,
                 IsDark: false);
+    }
+
+    /// <summary>
+    /// The result font size is a user setting (Appearance → result font size, and the saved-item
+    /// override). A formatted document rendered at a hardcoded size would bypass it, so the
+    /// document is built from whatever the plain-text control is actually using.
+    /// </summary>
+    private double EffectiveMarkdownFontSize()
+    {
+        var size = ResultText.FontSize;
+        return double.IsNaN(size) || size < 1 ? 14 : size;
+    }
+
+    /// <summary>
+    /// Re-renders the document that is on screen after the appearance settings changed.
+    /// Only the visible case needs work: a hidden host is rebuilt from the current settings
+    /// the next time it is shown, and the reveal path also compares the font size.
+    /// </summary>
+    private void RefreshMarkdownAppearance()
+    {
+        if (_markdownPreferRaw || _markdownHost is not { IsShown: true })
+        {
+            return;
+        }
+
+        if (_markdownRenderedText is { } text)
+        {
+            ShowMarkdownRendering(text);
+        }
     }
 
     /// <summary>

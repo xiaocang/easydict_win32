@@ -116,29 +116,203 @@ public static partial class MarkdownResultRenderer
         }
 
         var builder = new StringBuilder(text.Length + 16);
-        for (var i = 0; i < text.Length; i++)
+
+        var i = 0;
+        while (i < text.Length)
         {
+            if ((i == 0 || text[i - 1] == '\n') && TryCopyFencedCodeBlock(text, ref i, builder))
+            {
+                continue;
+            }
+
+            if (text[i] == '`')
+            {
+                CopyInlineCodeSpan(text, ref i, builder);
+                continue;
+            }
+
             if (text[i] == '\\' && i + 1 < text.Length)
             {
-                switch (text[i + 1])
+                var next = text[i + 1];
+
+                // An escaped backtick must not open a code span, and an escaped backslash is a
+                // literal backslash - neither is a delimiter.
+                if (next is '`' or '\\')
+                {
+                    builder.Append(text[i]).Append(next);
+                    i += 2;
+                    continue;
+                }
+
+                switch (next)
                 {
                     case '(':
                     case ')':
                         builder.Append('$');
-                        i++;
+                        i += 2;
                         continue;
                     case '[':
                     case ']':
                         builder.Append("$$");
-                        i++;
+                        i += 2;
                         continue;
                 }
             }
 
             builder.Append(text[i]);
+            i++;
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// Copies a fenced code block verbatim. Delimiters inside code are literal text that the
+    /// user may copy, so they must not be rewritten (Codex review, PR #281).
+    /// </summary>
+    private static bool TryCopyFencedCodeBlock(string text, ref int index, StringBuilder builder)
+    {
+        var probe = index;
+        var indent = 0;
+        while (probe < text.Length && text[probe] == ' ' && indent <= 3)
+        {
+            probe++;
+            indent++;
+        }
+
+        if (indent > 3 || probe >= text.Length)
+        {
+            return false;
+        }
+
+        var fenceChar = text[probe];
+        if (fenceChar is not ('`' or '~'))
+        {
+            return false;
+        }
+
+        var fenceStart = probe;
+        while (probe < text.Length && text[probe] == fenceChar)
+        {
+            probe++;
+        }
+
+        var fenceLength = probe - fenceStart;
+        if (fenceLength < 3)
+        {
+            return false;
+        }
+
+        var lineEnd = text.IndexOf('\n', probe);
+        if (lineEnd < 0)
+        {
+            lineEnd = text.Length;
+        }
+
+        // A backtick fence's info string may not contain a backtick; if it does, this is not a
+        // fence and must be treated as ordinary text.
+        if (fenceChar == '`' && text.AsSpan(probe, lineEnd - probe).IndexOf('`') >= 0)
+        {
+            return false;
+        }
+
+        var blockEnd = text.Length;
+        var scan = lineEnd < text.Length ? lineEnd + 1 : text.Length;
+        while (scan < text.Length)
+        {
+            var closeEnd = text.IndexOf('\n', scan);
+            if (closeEnd < 0)
+            {
+                closeEnd = text.Length;
+            }
+
+            if (IsClosingFence(text, scan, closeEnd, fenceChar, fenceLength))
+            {
+                blockEnd = closeEnd < text.Length ? closeEnd + 1 : closeEnd;
+                break;
+            }
+
+            scan = closeEnd < text.Length ? closeEnd + 1 : closeEnd;
+        }
+
+        builder.Append(text, index, blockEnd - index);
+        index = blockEnd;
+        return true;
+    }
+
+    private static bool IsClosingFence(string text, int start, int end, char fenceChar, int minLength)
+    {
+        var probe = start;
+        var indent = 0;
+        while (probe < end && text[probe] == ' ' && indent <= 3)
+        {
+            probe++;
+            indent++;
+        }
+
+        if (indent > 3)
+        {
+            return false;
+        }
+
+        var runStart = probe;
+        while (probe < end && text[probe] == fenceChar)
+        {
+            probe++;
+        }
+
+        if (probe - runStart < minLength)
+        {
+            return false;
+        }
+
+        while (probe < end && text[probe] is ' ' or '\t' or '\r')
+        {
+            probe++;
+        }
+
+        return probe == end;
+    }
+
+    /// <summary>
+    /// Copies an inline code span verbatim, up to the matching run of backticks. An opening
+    /// run with no match is literal text, so only the run itself is consumed.
+    /// </summary>
+    private static void CopyInlineCodeSpan(string text, ref int index, StringBuilder builder)
+    {
+        var runStart = index;
+        var scan = runStart;
+        while (scan < text.Length && text[scan] == '`')
+        {
+            scan++;
+        }
+
+        var runLength = scan - runStart;
+        builder.Append(text, runStart, runLength);
+
+        while (scan < text.Length)
+        {
+            if (text[scan] != '`')
+            {
+                scan++;
+                continue;
+            }
+
+            var closeStart = scan;
+            while (scan < text.Length && text[scan] == '`')
+            {
+                scan++;
+            }
+
+            if (scan - closeStart == runLength)
+            {
+                builder.Append(text, runStart + runLength, scan - (runStart + runLength));
+                index = scan;
+                return;
+            }
+        }
+
+        index = runStart + runLength;
     }
 
     /// <summary>Markdown to an HTML fragment. Raw HTML in the input stays escaped.</summary>
@@ -253,6 +427,23 @@ public static partial class MarkdownResultRenderer
             document.fonts.ready.then(report).catch(function () { });
           }
           setTimeout(report, 120);
+
+          // The result card can be resized after the document has loaded. A narrower window
+          // reflows the text and changes the content height, so the host has to hear about it:
+          // without this it keeps the height measured at load and clips the wrapped content
+          // (Codex review, PR #281). Coalesce bursts of changes into one report per frame.
+          if (window.ResizeObserver) {
+            try {
+              var queued = 0;
+              new ResizeObserver(function () {
+                if (queued) { return; }
+                queued = requestAnimationFrame(function () {
+                  queued = 0;
+                  report();
+                });
+              }).observe(document.body);
+            } catch (e) { }
+          }
         })();
         """;
 

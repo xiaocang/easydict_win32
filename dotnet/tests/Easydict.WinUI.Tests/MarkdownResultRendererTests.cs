@@ -28,6 +28,55 @@ public sealed class MarkdownResultRendererTests
             .Should().Be("$$z^2$$");
     }
 
+    [Fact]
+    public void LatexNormalisationLeavesInlineCodeAlone()
+    {
+        // A regex or a shell snippet the user may copy must keep its literal delimiters; only
+        // the prose around it is math. Codex review, PR #281.
+        MarkdownResultRenderer.NormalizeLatexDelimiters(
+                "A regex `\\(\\d+\\)` and math \\(x+y\\).")
+            .Should().Be("A regex `\\(\\d+\\)` and math $x+y$.");
+    }
+
+    [Fact]
+    public void LatexNormalisationLeavesDoubleBacktickSpansAlone()
+    {
+        // A run of two backticks may contain single backticks, so the closing run must match
+        // the opening one exactly.
+        MarkdownResultRenderer.NormalizeLatexDelimiters("``a ` b \\(x\\)`` \\(y\\)")
+            .Should().Be("``a ` b \\(x\\)`` $y$");
+    }
+
+    [Fact]
+    public void LatexNormalisationLeavesFencedCodeBlocksAlone()
+    {
+        const string input = "```text\n\\[a\\]\n\\(b\\)\n```\n\n\\(c\\)";
+
+        MarkdownResultRenderer.NormalizeLatexDelimiters(input)
+            .Should().Be("```text\n\\[a\\]\n\\(b\\)\n```\n\n$c$");
+    }
+
+    [Fact]
+    public void LatexNormalisationLeavesTildeFencesAndUnclosedFencesAlone()
+    {
+        MarkdownResultRenderer.NormalizeLatexDelimiters("~~~\n\\(a\\)\n~~~\n\\(b\\)")
+            .Should().Be("~~~\n\\(a\\)\n~~~\n$b$");
+
+        // No closing fence: the rest of the document is code, so nothing after it is rewritten.
+        MarkdownResultRenderer.NormalizeLatexDelimiters("```\n\\(a\\)\n\\(b\\)")
+            .Should().Be("```\n\\(a\\)\n\\(b\\)");
+    }
+
+    [Fact]
+    public void CodeSpanDelimitersSurviveRendering()
+    {
+        // End to end: Markdig must receive the code span unchanged, otherwise the formatted
+        // result shows a `$` the service never sent.
+        var html = MarkdownResultRenderer.ToHtmlFragment("`\\(x\\)`");
+
+        html.Should().Contain("<code>\\(x\\)</code>");
+    }
+
     [Theory]
     [InlineData("A normal translation.", false)]
     [InlineData("Inline $E=mc^2$", true)]
@@ -83,6 +132,21 @@ public sealed class MarkdownResultRendererTests
         html.Should().Contain("md-wheel");
         html.Should().Contain("document.body.getBoundingClientRect().height");
         html.Should().NotContain("documentElement.getBoundingClientRect().height");
+    }
+
+    [Fact]
+    public void DocumentUsesTheConfiguredFontSizeAndReportsResize()
+    {
+        var palette = new MarkdownRenderPalette("transparent", "#1F2229", "#5F6670", "#0078D4", "#0000000D", "#0000001F", "#FFFFFF", 19, false);
+        var html = MarkdownResultRenderer.BuildDocumentHtml("# Hi", palette, token: 3);
+
+        // The result font size is a user setting: the document must not hardcode its own.
+        html.Should().Contain("font-size:19px");
+
+        // A window narrowed after load reflows the text; the host needs the new height or it
+        // keeps clipping the wrapped content (Codex review, PR #281).
+        html.Should().Contain("new ResizeObserver");
+        html.Should().Contain(".observe(document.body)");
     }
 
     [Fact]

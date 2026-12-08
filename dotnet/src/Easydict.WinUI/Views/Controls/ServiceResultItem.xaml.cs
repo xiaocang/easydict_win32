@@ -196,6 +196,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         DemoInteractiveTranslationText.FontSize = ResultText.FontSize;
         CorrectedText.FontSize = _isSavedItemView ? 14 * AppearanceService.FontScale : settings.ResultFontSize;
         ApplyPhoneticAppearance(settings.PhoneticFontSize);
+        RefreshMarkdownAppearance();
         if (_dictWebView is not null && _dictWebViewRenderedFontScale != AppearanceService.FontScale) QueueUpdateUI();
     }
 

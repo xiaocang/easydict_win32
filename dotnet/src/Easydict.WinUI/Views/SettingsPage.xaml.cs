@@ -1276,6 +1276,7 @@ public sealed partial class SettingsPage : Page
             _aiProfileFieldControls.Clear();
             _aiProfileCustomPromptRow = null;
             AiProfileFieldsPanel.Children.Clear();
+            AiProfileProviderUnavailableText.Visibility = Visibility.Collapsed;
             var isPending = draft is not null && ReferenceEquals(draft, _pendingAiProfileDraft);
             if (draft is null || !AiProviderCatalog.IsAvailable(draft.ProviderType))
             {
@@ -1305,17 +1306,10 @@ public sealed partial class SettingsPage : Page
                 AiProfileCancelActionButton.Visibility = Visibility.Collapsed;
                 AiProfileActionStatusText.Text = string.Empty;
 
-                var unavailable = new TextBlock
-                {
-                    Text = AiProfileText(
-                        "AiProfileProviderUnavailable",
-                        "This provider is unavailable in this release. The saved profile is kept, but its fields cannot be edited or tested."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 8, 0, 8),
-                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
-                };
-                AutomationProperties.SetAutomationId(unavailable, "AiProfileProviderUnavailable");
-                AiProfileFieldsPanel.Children.Add(unavailable);
+                AiProfileProviderUnavailableText.Text = AiProfileText(
+                    "AiProfileProviderUnavailable",
+                    "This provider is unavailable in this release. The saved profile is kept, but its fields cannot be edited or tested.");
+                AiProfileProviderUnavailableText.Visibility = Visibility.Visible;
                 return;
             }
 
@@ -1323,6 +1317,7 @@ public sealed partial class SettingsPage : Page
             AiProfileEditorPanel.Visibility = Visibility.Visible;
             AiProfileNameBox.Text = draft.Name;
             AiProfileEnabledToggle.IsOn = draft.IsEnabled;
+            AiProfileProviderUnavailableText.Visibility = Visibility.Collapsed;
             AiProfileDeleteButton.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
             AiProfileCommitPendingButton.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
             AiProfileCommitHintText.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;

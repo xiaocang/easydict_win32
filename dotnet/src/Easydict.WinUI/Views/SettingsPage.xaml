@@ -471,6 +471,12 @@
                                                        FontSize="12"
                                                        TextWrapping="Wrap"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                            <TextBlock x:Name="AiProfileProviderUnavailableText"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,8"
+                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                       AutomationProperties.AutomationId="AiProfileProviderUnavailable"
+                                                       Visibility="Collapsed"/>
                                             <StackPanel x:Name="AiProfileFieldsPanel" Spacing="10"/>
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <Button x:Name="AiProfileCommitPendingButton"

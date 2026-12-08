@@ -1278,11 +1278,44 @@ public sealed partial class SettingsPage : Page
             AiProfileFieldsPanel.Children.Clear();
             if (draft is null || !AiProviderCatalog.IsAvailable(draft.ProviderType))
             {
-                AiProfileEditorPanel.Visibility = Visibility.Collapsed;
-                AiProfileEmptyStateText.Visibility = _aiProfileDrafts.Count == 0
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
+                if (draft is null)
+                {
+                    AiProfileEditorPanel.Visibility = Visibility.Collapsed;
+                    AiProfileEmptyStateText.Visibility = _aiProfileDrafts.Count == 0
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                    AiProfileActionStatusText.Text = string.Empty;
+                    return;
+                }
+
+                AiProfileEmptyStateText.Visibility = Visibility.Collapsed;
+                AiProfileEditorPanel.Visibility = Visibility.Visible;
+                AiProfileNameBox.Text = draft.Name;
+                AiProfileEnabledToggle.IsOn = draft.IsEnabled;
+                var isPending = ReferenceEquals(draft, _pendingAiProfileDraft);
+                AiProfileDeleteButton.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
+                AiProfileCommitPendingButton.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
+                AiProfileCommitHintText.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
+                AiProfileTestButton.IsEnabled = false;
+                AiProfileRefreshModelsButton.IsEnabled = false;
+                AiProfileRefreshModelsButton.Visibility = Visibility.Collapsed;
+                UpdateMagpieConnectVisibility();
+                AiProfileActionProgressRing.IsActive = false;
+                AiProfileActionProgressRing.Visibility = Visibility.Collapsed;
+                AiProfileCancelActionButton.Visibility = Visibility.Collapsed;
                 AiProfileActionStatusText.Text = string.Empty;
+
+                var unavailable = new TextBlock
+                {
+                    Text = AiProfileText(
+                        "AiProfileProviderUnavailable",
+                        "This provider is unavailable in this release. The saved profile is kept, but it cannot be edited or tested."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 8, 0, 8),
+                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                };
+                AutomationProperties.SetAutomationId(unavailable, "AiProfileProviderUnavailable");
+                AiProfileFieldsPanel.Children.Add(unavailable);
                 return;
             }
 

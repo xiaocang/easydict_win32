@@ -5,6 +5,8 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using Markdig;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 namespace Easydict.WinUI.Services;
 
@@ -45,6 +47,9 @@ public static partial class MarkdownResultRenderer
         .UseTaskLists()
         .UseAutoLinks()
         .UseEmphasisExtras()
+        // Inline code spans only carry a source position when precise locations are tracked;
+        // the delimiter normaliser needs them to leave code untouched.
+        .UsePreciseSourceLocation()
         // Service output is untrusted input. Keep raw HTML escaped.
         .DisableHtml()
         .Build();
@@ -105,6 +110,11 @@ public static partial class MarkdownResultRenderer
     /// Rewrites the LaTeX delimiter pairs that Markdig's mathematics extension does not
     /// recognise (<c>\( \)</c> and <c>\[ \]</c>) into the dollar forms it does.
     /// Without this, <c>\(x\)</c> renders as a bare <c>(x)</c>.
+    ///
+    /// Code is literal text the user may copy, so it must be left alone. Which regions are code
+    /// is decided by Markdig itself - fenced blocks, indented blocks, blockquote and list
+    /// containers, inline code spans - rather than by a line-start heuristic, because the same
+    /// construct can be nested inside a quote or a list (real-device review, 2026-12-09).
     /// </summary>
     public static string NormalizeLatexDelimiters(string text)
     {
@@ -115,19 +125,24 @@ public static partial class MarkdownResultRenderer
             return text;
         }
 
-        var builder = new StringBuilder(text.Length + 16);
+        var codeRanges = FindCodeRanges(text);
 
+        var builder = new StringBuilder(text.Length + 16);
+        var rangeIndex = 0;
         var i = 0;
+
         while (i < text.Length)
         {
-            if ((i == 0 || text[i - 1] == '\n') && TryCopyFencedCodeBlock(text, ref i, builder))
+            while (rangeIndex < codeRanges.Count && codeRanges[rangeIndex].End < i)
             {
-                continue;
+                rangeIndex++;
             }
 
-            if (text[i] == '`')
+            if (rangeIndex < codeRanges.Count && i >= codeRanges[rangeIndex].Start)
             {
-                CopyInlineCodeSpan(text, ref i, builder);
+                var end = Math.Min(text.Length, codeRanges[rangeIndex].End + 1);
+                builder.Append(text, i, end - i);
+                i = end;
                 continue;
             }
 
@@ -135,11 +150,10 @@ public static partial class MarkdownResultRenderer
             {
                 var next = text[i + 1];
 
-                // An escaped backtick must not open a code span, and an escaped backslash is a
-                // literal backslash - neither is a delimiter.
-                if (next is '`' or '\\')
+                // An escaped backslash is a literal backslash, so `\\(` is not a delimiter.
+                if (next == '\\')
                 {
-                    builder.Append(text[i]).Append(next);
+                    builder.Append(text, i, 2);
                     i += 2;
                     continue;
                 }
@@ -167,152 +181,87 @@ public static partial class MarkdownResultRenderer
     }
 
     /// <summary>
-    /// Copies a fenced code block verbatim. Delimiters inside code are literal text that the
-    /// user may copy, so they must not be rewritten (Codex review, PR #281).
+    /// Character ranges Markdig parsed as code. Their contents are copied verbatim.
+    ///
+    /// <see cref="MarkdownObject.Span"/> covers a block together with its delimiters and any
+    /// container prefixes (<c>&gt; </c>, list indentation), which is exactly the region that must
+    /// not be rewritten. Getting this from the parser is why a fenced block inside a blockquote
+    /// or a four-space indented block is protected without a line-start rule.
     /// </summary>
-    private static bool TryCopyFencedCodeBlock(string text, ref int index, StringBuilder builder)
+    private static List<(int Start, int End)> FindCodeRanges(string text)
     {
-        var probe = index;
-        var indent = 0;
-        while (probe < text.Length && text[probe] == ' ' && indent <= 3)
+        var ranges = new List<(int Start, int End)>();
+
+        MarkdownDocument document;
+        try
         {
-            probe++;
-            indent++;
+            document = Markdown.Parse(text, Pipeline);
+        }
+        catch
+        {
+            // A document Markdig cannot parse renders as plain text anyway; rewriting the
+            // delimiters is still better than dropping the content.
+            return ranges;
         }
 
-        if (indent > 3 || probe >= text.Length)
-        {
-            return false;
-        }
-
-        var fenceChar = text[probe];
-        if (fenceChar is not ('`' or '~'))
-        {
-            return false;
-        }
-
-        var fenceStart = probe;
-        while (probe < text.Length && text[probe] == fenceChar)
-        {
-            probe++;
-        }
-
-        var fenceLength = probe - fenceStart;
-        if (fenceLength < 3)
-        {
-            return false;
-        }
-
-        var lineEnd = text.IndexOf('\n', probe);
-        if (lineEnd < 0)
-        {
-            lineEnd = text.Length;
-        }
-
-        // A backtick fence's info string may not contain a backtick; if it does, this is not a
-        // fence and must be treated as ordinary text.
-        if (fenceChar == '`' && text.AsSpan(probe, lineEnd - probe).IndexOf('`') >= 0)
-        {
-            return false;
-        }
-
-        var blockEnd = text.Length;
-        var scan = lineEnd < text.Length ? lineEnd + 1 : text.Length;
-        while (scan < text.Length)
-        {
-            var closeEnd = text.IndexOf('\n', scan);
-            if (closeEnd < 0)
-            {
-                closeEnd = text.Length;
-            }
-
-            if (IsClosingFence(text, scan, closeEnd, fenceChar, fenceLength))
-            {
-                blockEnd = closeEnd < text.Length ? closeEnd + 1 : closeEnd;
-                break;
-            }
-
-            scan = closeEnd < text.Length ? closeEnd + 1 : closeEnd;
-        }
-
-        builder.Append(text, index, blockEnd - index);
-        index = blockEnd;
-        return true;
+        CollectCodeRanges(document, ranges);
+        ranges.Sort((left, right) => left.Start.CompareTo(right.Start));
+        return ranges;
     }
 
-    private static bool IsClosingFence(string text, int start, int end, char fenceChar, int minLength)
+    private static void CollectCodeRanges(MarkdownObject node, List<(int Start, int End)> ranges)
     {
-        var probe = start;
-        var indent = 0;
-        while (probe < end && text[probe] == ' ' && indent <= 3)
+        switch (node)
         {
-            probe++;
-            indent++;
-        }
+            case FencedCodeBlock or CodeBlock:
+                // A closed block's span covers its delimiters and container prefixes. A block
+                // that runs to the end of the document (an unclosed fence) keeps only the
+                // opening line in Span, so the content lines have to be added too.
+                ranges.Add((node.Span.Start, node.Span.End));
+                if (node is LeafBlock leafBlock && leafBlock.Lines.Count > 0)
+                {
+                    ranges.Add((leafBlock.Lines.Lines[0].Slice.Start,
+                        leafBlock.Lines.Lines[leafBlock.Lines.Count - 1].Slice.End));
+                }
 
-        if (indent > 3)
-        {
-            return false;
-        }
-
-        var runStart = probe;
-        while (probe < end && text[probe] == fenceChar)
-        {
-            probe++;
-        }
-
-        if (probe - runStart < minLength)
-        {
-            return false;
-        }
-
-        while (probe < end && text[probe] is ' ' or '\t' or '\r')
-        {
-            probe++;
-        }
-
-        return probe == end;
-    }
-
-    /// <summary>
-    /// Copies an inline code span verbatim, up to the matching run of backticks. An opening
-    /// run with no match is literal text, so only the run itself is consumed.
-    /// </summary>
-    private static void CopyInlineCodeSpan(string text, ref int index, StringBuilder builder)
-    {
-        var runStart = index;
-        var scan = runStart;
-        while (scan < text.Length && text[scan] == '`')
-        {
-            scan++;
-        }
-
-        var runLength = scan - runStart;
-        builder.Append(text, runStart, runLength);
-
-        while (scan < text.Length)
-        {
-            if (text[scan] != '`')
-            {
-                scan++;
-                continue;
-            }
-
-            var closeStart = scan;
-            while (scan < text.Length && text[scan] == '`')
-            {
-                scan++;
-            }
-
-            if (scan - closeStart == runLength)
-            {
-                builder.Append(text, runStart + runLength, scan - (runStart + runLength));
-                index = scan;
                 return;
+
+            case LeafBlock leaf:
+                if (leaf.Inline is { } inline)
+                {
+                    CollectInlineCodeRanges(inline, ranges);
+                }
+
+                return;
+
+            case ContainerBlock container:
+                foreach (var child in container)
+                {
+                    CollectCodeRanges(child, ranges);
+                }
+
+                return;
+        }
+    }
+
+    private static void CollectInlineCodeRanges(ContainerInline container, List<(int Start, int End)> ranges)
+    {
+        foreach (var inline in container)
+        {
+            if (inline is CodeInline code)
+            {
+                // The inline's own span covers the code span including its backtick delimiters.
+                // Inline spans are only populated when the pipeline tracks precise locations.
+                if (!code.Span.IsEmpty)
+                {
+                    ranges.Add((code.Span.Start, code.Span.End));
+                }
+            }
+            else if (inline is ContainerInline nested)
+            {
+                CollectInlineCodeRanges(nested, ranges);
             }
         }
-
-        index = runStart + runLength;
     }
 
     /// <summary>Markdown to an HTML fragment. Raw HTML in the input stays escaped.</summary>

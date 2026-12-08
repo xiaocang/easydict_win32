@@ -68,6 +68,46 @@ public sealed class MarkdownResultRendererTests
     }
 
     [Fact]
+    public void LatexNormalisationLeavesFencedCodeInsideABlockquoteAlone()
+    {
+        // Real-device review: the fence is a code block even though its lines start with "> ".
+        // A line-start rule missed this; the parser's own code regions catch it.
+        const string input = "> ~~~\n> \\(a\\)\n> ~~~\n\n\\(b\\)";
+
+        MarkdownResultRenderer.NormalizeLatexDelimiters(input)
+            .Should().Be("> ~~~\n> \\(a\\)\n> ~~~\n\n$b$");
+    }
+
+    [Fact]
+    public void LatexNormalisationLeavesIndentedCodeBlocksAlone()
+    {
+        // Four spaces is a code block, not a paragraph; the delimiters there are literal.
+        const string input = "    \\(a\\)\n\n\\(b\\)";
+
+        MarkdownResultRenderer.NormalizeLatexDelimiters(input)
+            .Should().Be("    \\(a\\)\n\n$b$");
+    }
+
+    [Fact]
+    public void IndentedCodeInsideABlockquoteIsLeftAlone()
+    {
+        const string input = ">     \\(a\\)\n\n\\(b\\)";
+
+        MarkdownResultRenderer.NormalizeLatexDelimiters(input)
+            .Should().Be(">     \\(a\\)\n\n$b$");
+    }
+
+    [Fact]
+    public void CodeInsideAListItemIsLeftAlone()
+    {
+        // Six spaces: four for a code block plus the two-column list content indent.
+        const string input = "- item\n\n      \\(a\\)\n\n\\(b\\)";
+
+        MarkdownResultRenderer.NormalizeLatexDelimiters(input)
+            .Should().Be("- item\n\n      \\(a\\)\n\n$b$");
+    }
+
+    [Fact]
     public void CodeSpanDelimitersSurviveRendering()
     {
         // End to end: Markdig must receive the code span unchanged, otherwise the formatted
@@ -75,6 +115,15 @@ public sealed class MarkdownResultRendererTests
         var html = MarkdownResultRenderer.ToHtmlFragment("`\\(x\\)`");
 
         html.Should().Contain("<code>\\(x\\)</code>");
+    }
+
+    [Fact]
+    public void QuotedFenceDelimitersSurviveRendering()
+    {
+        var html = MarkdownResultRenderer.ToHtmlFragment("> ~~~\n> \\(x\\)\n> ~~~");
+
+        html.Should().Contain("\\(x\\)");
+        html.Should().NotContain("$x$");
     }
 
     [Theory]

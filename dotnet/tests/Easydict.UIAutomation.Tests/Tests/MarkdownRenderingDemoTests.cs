@@ -167,9 +167,16 @@ public sealed class MarkdownRenderingDemoTests
                 continue;
             }
 
+            var invokeProvider = Attempt(() => badge.Patterns.Invoke.Pattern);
+            if (invokeProvider is null)
+            {
+                Thread.Sleep(100);
+                continue;
+            }
+
             try
             {
-                badge.Patterns.Invoke.Pattern.Invoke();
+                invokeProvider.Invoke();
                 invokeAttempted = true;
             }
             catch (COMException)

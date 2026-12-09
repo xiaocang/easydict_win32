@@ -146,6 +146,7 @@ public sealed class MarkdownRenderingDemoTests
     private static void ToggleBadge(Window window, string expectedHelpText, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
+        var invokeAttempted = false;
         while (DateTime.UtcNow < deadline)
         {
             var badge = Attempt(() => Wait(window, "MarkdownViewToggle"));
@@ -160,26 +161,42 @@ public sealed class MarkdownRenderingDemoTests
                 return;
             }
 
+            if (invokeAttempted)
+            {
+                Thread.Sleep(100);
+                continue;
+            }
+
             try
             {
                 badge.Patterns.Invoke.Pattern.Invoke();
+                invokeAttempted = true;
             }
             catch (COMException)
             {
                 // The invoke may have crossed the view swap before it reported the exception.
+                invokeAttempted = false;
             }
             catch (ElementNotAvailableException)
             {
+                invokeAttempted = false;
             }
             catch (InvalidOperationException)
             {
+                invokeAttempted = false;
             }
 
-            if (Attempt(() => HelpText(Wait(window, "MarkdownViewToggle")) == expectedHelpText) == true)
+            if (invokeAttempted)
             {
-                return;
+                // A successful Invoke can leave the badge at the old help text while the formatted
+                // view is still initializing. Do not invoke again in that window: wait for the
+                // target state, at most for this call's existing timeout.
+                Thread.Sleep(500);
+                continue;
             }
 
+            // An exception is ambiguous. Let the UIA element settle before deciding whether to
+            // retry, so a delivered click is not followed immediately by a second click.
             Thread.Sleep(100);
         }
 

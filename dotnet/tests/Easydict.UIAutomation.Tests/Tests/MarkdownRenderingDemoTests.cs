@@ -1,7 +1,9 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Easydict.UIAutomation.Tests.Infrastructure;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Exceptions;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
 using FluentAssertions;
@@ -22,6 +24,7 @@ public sealed class MarkdownRenderingDemoTests
 {
     private const string ShowFormatted = "Show formatted";
     private const string ShowRaw = "Show raw text";
+    private const string ResultCard = "ServiceResultItem_bing";
 
     [Fact]
     public void MarkdownAndLatex_RenderThenToggleBackToRaw()
@@ -81,8 +84,7 @@ public sealed class MarkdownRenderingDemoTests
             // Enabling the feature renders a Markdown result on its own; the badge is the way back.
             // Generous on purpose: a cold WebView2 environment on a CI runner can take a while
             // to initialise, and the product's own five-second budget now starts only after that.
-            var formatted = Retry.WhileFalse(() => HelpText(toggle) == ShowRaw, TimeSpan.FromSeconds(40));
-            if (!formatted.Success)
+            if (!WaitForBadge(window, ShowRaw, TimeSpan.FromSeconds(40)))
             {
                 // The steps up to the failure are the whole point of the diagnostics: did the
                 // WebView initialise, did the page report a height, and did something fall back?
@@ -93,17 +95,20 @@ public sealed class MarkdownRenderingDemoTests
             ScreenshotHelper.CaptureWindow(window, "markdown-formatted");
             PauseForRecording(1400);
 
-            toggle.Patterns.Invoke.Pattern.Invoke();
-            Retry.WhileFalse(() => HelpText(toggle) == ShowFormatted, TimeSpan.FromSeconds(20))
-                .Success.Should().BeTrue("the badge must return the card to raw text");
-            Retry.WhileNull(() => FindTextContaining(window, "870 GiB"), TimeSpan.FromSeconds(10))
-                .Result.Should().NotBeNull("the raw Markdown source must be back on screen");
+            // Every step re-locates the badge and the card: swapping the two views rebuilds parts
+            // of the card, and a cached UIA element starts answering 0x80040201 once that happens.
+            ToggleBadge(window);
+            WaitForBadge(window, ShowFormatted, TimeSpan.FromSeconds(20))
+                .Should().BeTrue("the badge must return the card to raw text");
+            var rawText = Retry.WhileNull(() => ReadRawText(window), TimeSpan.FromSeconds(10)).Result;
+            rawText.Should().NotBeNull("the raw Markdown source must be back on screen");
+            rawText!.Should().Contain("870 GiB");
             ScreenshotHelper.CaptureWindow(window, "markdown-raw");
             PauseForRecording(1400);
 
-            toggle.Patterns.Invoke.Pattern.Invoke();
-            Retry.WhileFalse(() => HelpText(toggle) == ShowRaw, TimeSpan.FromSeconds(30))
-                .Success.Should().BeTrue("the cached document must be revealed without re-rendering");
+            ToggleBadge(window);
+            WaitForBadge(window, ShowRaw, TimeSpan.FromSeconds(30))
+                .Should().BeTrue("the cached document must be revealed without re-rendering");
             PauseForRecording(1200);
 
             Console.WriteLine("Markdown render timeline:" + Environment.NewLine + ReadDiagnostics(diagnosticsPath));
@@ -119,6 +124,55 @@ public sealed class MarkdownRenderingDemoTests
     private static string HelpText(AutomationElement element) =>
         element.Properties.HelpText.ValueOrDefault ?? string.Empty;
 
+    /// <summary>
+    /// The raw text of this fixture lives in the result card only. Locating it there (instead of
+    /// walking every descendant of the window) keeps a rebuild of an unrelated element from
+    /// aborting the read, and re-finding it each attempt survives the swap itself.
+    /// </summary>
+    private static string? ReadRawText(Window window) => Attempt(() =>
+    {
+        var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+        var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("ResultText"));
+        if (text is null || text.IsOffscreen) return null;
+        var value = text.Properties.Name.ValueOrDefault;
+        return value?.Contains("870 GiB", StringComparison.Ordinal) == true ? value : null;
+    });
+
+    private static bool WaitForBadge(Window window, string expectedHelpText, TimeSpan timeout) =>
+        Retry.WhileFalse(
+            () => Attempt(() => HelpText(Wait(window, "MarkdownViewToggle")) == expectedHelpText) == true,
+            timeout, TimeSpan.FromMilliseconds(100)).Success;
+
+    private static void ToggleBadge(Window window) => Attempt(() =>
+    {
+        Wait(window, "MarkdownViewToggle").Patterns.Invoke.Pattern.Invoke();
+        return true;
+    });
+
+    /// <summary>
+    /// A control that is being replaced under UIA answers with a transient HRESULT rather than
+    /// simply disappearing; treat that as "not there yet" and let the caller retry.
+    /// </summary>
+    private static T? Attempt<T>(Func<T?> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (COMException)
+        {
+            return default;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return default;
+        }
+        catch (InvalidOperationException)
+        {
+            return default;
+        }
+    }
+
     private static string ReadDiagnostics(string path)
     {
         try
@@ -130,10 +184,6 @@ public sealed class MarkdownRenderingDemoTests
             return $"<diagnostics unreadable: {ex.Message}>";
         }
     }
-
-    private static AutomationElement? FindTextContaining(Window window, string text) =>
-        window.FindAllDescendants()
-            .FirstOrDefault(element => element.Properties.Name.ValueOrDefault?.Contains(text, StringComparison.Ordinal) == true);
 
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(
         () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)),

@@ -88,7 +88,13 @@ public sealed class MarkdownRenderingDemoTests
             SignalRecordingReadyAndWait(launcher, window);
 
             UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.SHIFT, VirtualKeyShort.F9);
-            var toggle = Wait(window, "MarkdownViewToggle");
+            var toggle = Retry.WhileNull(
+                () => Attempt(() => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownViewToggle"))),
+                TimeSpan.FromSeconds(40),
+                TimeSpan.FromMilliseconds(100)).Result;
+            toggle.Should().NotBeNull(
+                "the Markdown view toggle must be found after the fixed sample is injected. " +
+                "Timeline:" + Environment.NewLine + ReadDiagnostics(diagnosticsPath));
 
             // Enabling the feature renders a Markdown result on its own; the badge is the way back.
             // Generous on purpose: a cold WebView2 environment on a CI runner can take a while
@@ -450,6 +456,10 @@ public sealed class MarkdownRenderingDemoTests
         {
             return default;
         }
+        catch (TimeoutException)
+        {
+            return default;
+        }
     }
 
     private static string ReadDiagnostics(string path)
@@ -465,7 +475,7 @@ public sealed class MarkdownRenderingDemoTests
     }
 
     private static AutomationElement Wait(Window window, string id) => Retry.WhileNull(
-        () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)),
+        () => Attempt(() => window.FindFirstDescendant(cf => cf.ByAutomationId(id))),
         TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");
 

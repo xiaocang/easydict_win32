@@ -211,6 +211,20 @@ public sealed class MarkdownResultRendererTests
     }
 
     [Fact]
+    public void HorizontalWheelReachesScrollableCodeAndEquations()
+    {
+        // A wide code block or display equation has its own horizontal scrollbar. The document
+        // forwards the wheel to the host, so it must hand a sideways gesture back to that
+        // region instead of cancelling it (Codex review, PR #281).
+        var palette = new MarkdownRenderPalette("transparent", "#1F2229", "#5F6670", "#0078D4", "#0000000D", "#FFFFFF22", "#FFFFFF", 13, false);
+        var html = MarkdownResultRenderer.BuildDocumentHtml("```\ncode\n```", palette, token: 4);
+
+        html.Should().Contain("event.deltaX");
+        html.Should().Contain("canScrollHorizontally");
+        html.Should().Contain("overflowX === 'auto'");
+    }
+
+    [Fact]
     public void UnusualColourValuesFallBackInsteadOfBreakingCss()
     {
         var palette = new MarkdownRenderPalette("red; } body { display:none", "#1F2229", "#5F6670", "#0078D4", "#0000000D", "#0000001F", "#FFFFFF", 13, false);

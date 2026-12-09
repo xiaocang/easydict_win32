@@ -335,14 +335,43 @@ public static partial class MarkdownResultRenderer
             } catch (e) { }
           }
 
-          // The document never scrolls (it is sized to its content), so a wheel over it would be
-          // swallowed by the WebView instead of scrolling the results page. Forward it to the host.
+          // A wide code block or a display equation keeps its own horizontal scrollbar. Only
+          // intercept when no ancestor can still consume the horizontal part, or those regions
+          // become unreachable by trackpad (Codex review, PR #281).
+          function canScrollHorizontally(target, deltaX) {
+            var element = target;
+            while (element && element !== document.documentElement) {
+              if (element.scrollWidth - element.clientWidth > 1) {
+                var overflowX = window.getComputedStyle(element).overflowX;
+                if (overflowX === 'auto' || overflowX === 'scroll') {
+                  var remaining = element.scrollWidth - element.clientWidth;
+                  if ((deltaX > 0 && element.scrollLeft < remaining - 1) ||
+                      (deltaX < 0 && element.scrollLeft > 1)) {
+                    return true;
+                  }
+                }
+              }
+              element = element.parentElement;
+            }
+            return false;
+          }
+
+          // The document never scrolls (it is sized to its content), so a vertical wheel over it
+          // would be swallowed by the WebView instead of scrolling the results page.
           window.addEventListener('wheel', function (event) {
             try {
               var factor = event.deltaMode === 1 ? 16 : (event.deltaMode === 2 ? 400 : 1);
+              var deltaX = event.deltaX * factor;
+              var deltaY = event.deltaY * factor;
+
+              // Leave a sideways gesture to the scrollable region under the pointer.
+              if (Math.abs(deltaX) >= Math.abs(deltaY) && canScrollHorizontally(event.target, deltaX)) {
+                return;
+              }
+
               window.chrome.webview.postMessage({
                 type: 'md-wheel',
-                deltaY: event.deltaY * factor,
+                deltaY: deltaY,
                 token: window.__eztToken
               });
               event.preventDefault();

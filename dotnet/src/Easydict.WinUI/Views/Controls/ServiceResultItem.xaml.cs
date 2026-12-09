@@ -1219,6 +1219,21 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void ClearDemoWordHighlight() => _demoWordHighlighter?.Ranges.Clear();
 
+    /// <summary>
+    /// Drops an open word-refinement selection: the candidate popup, the highlight and the active
+    /// word. Resetting the active id matters too - without it, clicking the same word after the
+    /// formatted view goes away counts as "already active" and never reopens the popup.
+    /// </summary>
+    private void CancelDemoWordSelection()
+    {
+        _candidateFlyoutWordId = null;
+        _demoActiveWordId = null;
+        _demoKeyboardWordIndex = -1;
+        DemoCandidateFlyout.Hide();
+        _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
+        ClearDemoWordHighlight();
+    }
+
     private void EnsureDemoWordHighlighter()
     {
         if (_demoWordHighlighter is not null) return;

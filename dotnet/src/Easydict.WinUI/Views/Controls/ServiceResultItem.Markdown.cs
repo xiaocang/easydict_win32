@@ -231,6 +231,9 @@ public sealed partial class ServiceResultItem
         if (DemoInteractiveTranslationText.Visibility == Visibility.Visible)
         {
             _markdownReplacedDemoText = true;
+            // Word refinement belongs to the raw view: a candidate popup or highlight must not
+            // outlive the text it points at.
+            CancelDemoWordSelection();
             DemoInteractiveTranslationText.Visibility = Visibility.Collapsed;
         }
     }

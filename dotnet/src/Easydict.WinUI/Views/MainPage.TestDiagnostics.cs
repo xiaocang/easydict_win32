@@ -4,6 +4,7 @@ using Easydict.TranslationService.Models;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.SavedItems;
+using Easydict.WinUI.Views.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;

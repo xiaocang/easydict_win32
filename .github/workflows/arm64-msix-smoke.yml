@@ -25,10 +25,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup .NET 8
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          global-json-file: dotnet/global.json
 
       - name: Setup WinApp CLI
         uses: microsoft/setup-WinAppCli@v0.1
@@ -263,7 +263,7 @@ jobs:
           $missing = @($required | Where-Object { -not (Test-Path $_) })
           if ($missing.Count -gt 0) { throw "Copilot ARM64 payload missing: $($missing -join ', ')" }
 
-      - name: Bundle .NET 8 Runtime (arm64)
+      - name: Bundle .NET 10 Runtime (arm64)
         shell: pwsh
         working-directory: dotnet
         run: |

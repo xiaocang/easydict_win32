@@ -193,6 +193,24 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         codeBehind.Should().Contain("FillCopilotModelCombo(");
     }
 
+    [Fact]
+    public void SettingsPage_UnavailableLegacyProviderShowsCompatibilityState()
+    {
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+
+        codeBehind.Should().Contain("!AiProviderCatalog.IsAvailable(draft.ProviderType)");
+        codeBehind.Should().Contain("AiProfileProviderUnavailable");
+        codeBehind.Should().Contain("AiProfileDeleteButton.Visibility");
+        codeBehind.Should().Contain("AiProfileCommitPendingButton.Visibility");
+        codeBehind.Should().Contain("AiProfileTestButton.IsEnabled = false");
+          codeBehind.Should().Contain("if (!AiProviderCatalog.IsAvailable(draft.ProviderType))");
+          codeBehind.Should().Contain("draft.Provider.RequiresModel");
+          codeBehind.Should().Contain("AiProfileProviderUnavailableText.Visibility = Visibility.Visible");
+          var xaml = File.ReadAllText(SettingsPageXamlPath);
+          xaml.Should().Contain("x:Name=\"AiProfileProviderUnavailableText\"");
+          xaml.Should().Contain("{ThemeResource TextFillColorPrimaryBrush}");
+    }
+
     /// <summary>
     /// #48 follow-up: once signed in, the sign-in action must become inert and a confirmed
     /// sign-out must be available in both the profile editor and the legacy expander.

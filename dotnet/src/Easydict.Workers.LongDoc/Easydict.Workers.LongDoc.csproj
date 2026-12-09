@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <!-- 22621 matches Easydict.WinUI / Microsoft.WindowsAppSDK requirements; long-doc worker
          doesn't actually use WinAppSDK but it pulls in shared assemblies that target this TFM. -->
-    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -17,7 +17,7 @@
          Don't hardcode here — that would force cross-arch publish to fail with a
          RID/Platform mismatch on arm64 runners. -->
     <Platforms>x64;arm64</Platforms>
-    <!-- Framework-dependent so the worker reuses the shared .NET 8 runtime bundled
+    <!-- Framework-dependent so the worker reuses the shared .NET 10 runtime bundled
          once into <package>/dotnet/ by Extract-DotnetRuntime.ps1. WorkerSpawner sets
          DOTNET_ROOT_<arch> when launching so the apphost finds it. CLI publish flag
          can override it with /p:SelfContained=true for local one-off testing. -->
@@ -35,7 +35,7 @@
          management abstractions via shared classes that already handle that gracefully. -->
     <WindowsAppSdkAutoInitialize>false</WindowsAppSdkAutoInitialize>
     <!-- Match the WinUI host: build only the PdfPig target this worker consumes. -->
-    <PdfPigTargetFrameworksOverride>net8.0</PdfPigTargetFrameworksOverride>
+    <PdfPigTargetFrameworksOverride>net10.0</PdfPigTargetFrameworksOverride>
   </PropertyGroup>
 
   <!-- Dedupe onnxruntime.dll (mirrors Easydict.WinUI.csproj). Intel.ML.OnnxRuntime.OpenVino

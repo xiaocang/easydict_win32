@@ -615,9 +615,14 @@ public sealed partial class SettingsPage : Page
             }
         }
 
+        if (!AiProviderCatalog.IsAvailable("copilot"))
+        {
+            CopilotExpander.Visibility = Visibility.Collapsed;
+        }
+
         ApplyAiProfileEditorLocalization();
 
-        foreach (var provider in AiProviderCatalog.All)
+        foreach (var provider in AiProviderCatalog.All.Where(provider => AiProviderCatalog.IsAvailable(provider.Id)))
         {
             var content = new StackPanel
             {
@@ -1271,13 +1276,40 @@ public sealed partial class SettingsPage : Page
             _aiProfileFieldControls.Clear();
             _aiProfileCustomPromptRow = null;
             AiProfileFieldsPanel.Children.Clear();
-            if (draft is null)
+            AiProfileProviderUnavailableText.Visibility = Visibility.Collapsed;
+            var isPending = draft is not null && ReferenceEquals(draft, _pendingAiProfileDraft);
+            if (draft is null || !AiProviderCatalog.IsAvailable(draft.ProviderType))
             {
-                AiProfileEditorPanel.Visibility = Visibility.Collapsed;
-                AiProfileEmptyStateText.Visibility = _aiProfileDrafts.Count == 0
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
+                if (draft is null)
+                {
+                    AiProfileEditorPanel.Visibility = Visibility.Collapsed;
+                    AiProfileEmptyStateText.Visibility = _aiProfileDrafts.Count == 0
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                    AiProfileActionStatusText.Text = string.Empty;
+                    return;
+                }
+
+                AiProfileEmptyStateText.Visibility = Visibility.Collapsed;
+                AiProfileEditorPanel.Visibility = Visibility.Visible;
+                AiProfileNameBox.Text = draft.Name;
+                AiProfileEnabledToggle.IsOn = draft.IsEnabled;
+                AiProfileDeleteButton.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
+                AiProfileCommitPendingButton.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
+                AiProfileCommitHintText.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
+                AiProfileTestButton.IsEnabled = false;
+                AiProfileRefreshModelsButton.IsEnabled = false;
+                AiProfileRefreshModelsButton.Visibility = Visibility.Collapsed;
+                UpdateMagpieConnectVisibility();
+                AiProfileActionProgressRing.IsActive = false;
+                AiProfileActionProgressRing.Visibility = Visibility.Collapsed;
+                AiProfileCancelActionButton.Visibility = Visibility.Collapsed;
                 AiProfileActionStatusText.Text = string.Empty;
+
+                AiProfileProviderUnavailableText.Text = AiProfileText(
+                    "AiProfileProviderUnavailable",
+                    "This provider is unavailable in this release. The saved profile is kept, but its fields cannot be edited or tested.");
+                AiProfileProviderUnavailableText.Visibility = Visibility.Visible;
                 return;
             }
 
@@ -1285,7 +1317,7 @@ public sealed partial class SettingsPage : Page
             AiProfileEditorPanel.Visibility = Visibility.Visible;
             AiProfileNameBox.Text = draft.Name;
             AiProfileEnabledToggle.IsOn = draft.IsEnabled;
-            var isPending = ReferenceEquals(draft, _pendingAiProfileDraft);
+            AiProfileProviderUnavailableText.Visibility = Visibility.Collapsed;
             AiProfileDeleteButton.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
             AiProfileCommitPendingButton.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
             AiProfileCommitHintText.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
@@ -2738,6 +2770,11 @@ public sealed partial class SettingsPage : Page
             {
                 error = AiProfileText("AiProfileNameRequired", "Enter a name for this AI profile.");
                 return false;
+            }
+
+            if (!AiProviderCatalog.IsAvailable(draft.ProviderType))
+            {
+                continue;
             }
 
             if (!draft.IsEnabled) continue;

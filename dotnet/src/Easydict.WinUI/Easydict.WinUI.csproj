@@ -104,7 +104,7 @@
 
         <!-- Bumped from 10.0.19041.0 to 10.0.22621.0 because Microsoft.Windows.AI.Text.LanguageModel
              (Phi Silica) ships only in WindowsAppSDK 2.x, which requires a 22621 minimum. -->
-        <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+        <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
         <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
         <WindowsSdkPackageVersion>10.0.22621.57</WindowsSdkPackageVersion>
         <!-- Pin manifest min/max version values so the SDK doesn't auto-rewrite TargetDeviceFamily. -->
@@ -132,6 +132,7 @@
         <!-- Unit and UI automation test app builds suppress global-hotkey conflict dialogs. -->
         <DefineConstants Condition="'$(EasydictUiTestBuild)' == 'true'">$(DefineConstants);WINUI_TEST</DefineConstants>
         <!-- Store submission builds opt into Microsoft Store-only UI such as rating. -->
+        <DefineConstants Condition="'$(IncludeCopilotWorker)' == 'false'">$(DefineConstants);EXCLUDE_COPILOT</DefineConstants>
         <DefineConstants Condition="'$(EasydictStoreBuild)' == 'true'">$(DefineConstants);STORE_BUILD</DefineConstants>
 
         <!-- App Options -->
@@ -183,7 +184,7 @@
         <!-- Localization -->
         <DefaultLanguage>en-US</DefaultLanguage>
         <!-- Limit the local PdfPig source-project dependency graph to the target the app actually consumes. -->
-        <PdfPigTargetFrameworksOverride>net8.0</PdfPigTargetFrameworksOverride>
+        <PdfPigTargetFrameworksOverride>net10.0</PdfPigTargetFrameworksOverride>
         <!-- GitHub Actions sets CI=true. Worker executables are built/published by their
              own workflow steps, so WinUI should not also build them through ProjectReference
              in CI; otherwise test/release graphs can compile the same worker into the same
@@ -384,22 +385,22 @@
                         Condition="'$(BuildWorkerOutputs)' != 'false'"
                         ReferenceOutputAssembly="false"
                         OutputItemType="WorkerOutput"
-                        SetTargetFramework="TargetFramework=net8.0-windows10.0.22621.0" />
+                        SetTargetFramework="TargetFramework=net10.0-windows10.0.22621.0" />
       <ProjectReference Include="..\Easydict.Workers.LocalAi\Easydict.Workers.LocalAi.csproj"
                         Condition="'$(BuildWorkerOutputs)' != 'false'"
                         ReferenceOutputAssembly="false"
                         OutputItemType="WorkerOutput"
-                        SetTargetFramework="TargetFramework=net8.0-windows10.0.22621.0" />
+                        SetTargetFramework="TargetFramework=net10.0-windows10.0.22621.0" />
       <ProjectReference Include="..\Easydict.Workers.Ocr\Easydict.Workers.Ocr.csproj"
                         Condition="'$(BuildWorkerOutputs)' != 'false'"
                         ReferenceOutputAssembly="false"
                         OutputItemType="WorkerOutput"
-                        SetTargetFramework="TargetFramework=net8.0-windows10.0.22621.0" />
+                        SetTargetFramework="TargetFramework=net10.0-windows10.0.22621.0" />
       <ProjectReference Include="..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj"
                         Condition="'$(BuildWorkerOutputs)' != 'false'"
                         ReferenceOutputAssembly="false"
                         OutputItemType="WorkerOutput"
-                        SetTargetFramework="TargetFramework=net8.0" />
+                        SetTargetFramework="TargetFramework=net10.0" />
     </ItemGroup>
 
     <!-- Copy worker build outputs into $(TargetDir)workers\<kind>\ so dev runs from
@@ -414,27 +415,27 @@
          first, but we accept the no-op fallback to keep CI clean. -->
     <Target Name="CopyWorkerOutput" AfterTargets="Build" Condition="'$(BuildWorkerOutputs)' != 'false'">
       <ItemGroup>
-        <_LongDocWorkerFilesPlatform Include="..\Easydict.Workers.LongDoc\bin\$(Platform)\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_LongDocWorkerFilesPlatform Include="..\Easydict.Workers.LongDoc\bin\$(Platform)\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                      Condition="'$(Platform)' != '' AND '$(Platform)' != 'AnyCPU'" />
-        <_LongDocWorkerFilesAnyCpu  Include="..\Easydict.Workers.LongDoc\bin\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_LongDocWorkerFilesAnyCpu  Include="..\Easydict.Workers.LongDoc\bin\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                      Condition="'$(Platform)' == '' OR '$(Platform)' == 'AnyCPU'" />
-        <_LocalAiWorkerFilesPlatform Include="..\Easydict.Workers.LocalAi\bin\$(Platform)\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_LocalAiWorkerFilesPlatform Include="..\Easydict.Workers.LocalAi\bin\$(Platform)\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                      Condition="'$(Platform)' != '' AND '$(Platform)' != 'AnyCPU'" />
-        <_LocalAiWorkerFilesAnyCpu  Include="..\Easydict.Workers.LocalAi\bin\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_LocalAiWorkerFilesAnyCpu  Include="..\Easydict.Workers.LocalAi\bin\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                      Condition="'$(Platform)' == '' OR '$(Platform)' == 'AnyCPU'" />
-        <_OcrWorkerFilesPlatform Include="..\Easydict.Workers.Ocr\bin\$(Platform)\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_OcrWorkerFilesPlatform Include="..\Easydict.Workers.Ocr\bin\$(Platform)\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                      Condition="'$(Platform)' != '' AND '$(Platform)' != 'AnyCPU'" />
-        <_CopilotWorkerFilesPlatform Include="..\Easydict.Workers.Copilot\bin\$(Platform)\$(Configuration)\net8.0\**\*.*"
+        <_CopilotWorkerFilesPlatform Include="..\Easydict.Workers.Copilot\bin\$(Platform)\$(Configuration)\net10.0\**\*.*"
                                      Condition="'$(Platform)' != '' AND '$(Platform)' != 'AnyCPU'" />
-        <_OcrWorkerFilesAnyCpu  Include="..\Easydict.Workers.Ocr\bin\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_OcrWorkerFilesAnyCpu  Include="..\Easydict.Workers.Ocr\bin\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                      Condition="'$(Platform)' == '' OR '$(Platform)' == 'AnyCPU'" />
-        <_CopilotWorkerFilesAnyCpu Include="..\Easydict.Workers.Copilot\bin\$(Configuration)\net8.0\**\*.*"
+        <_CopilotWorkerFilesAnyCpu Include="..\Easydict.Workers.Copilot\bin\$(Configuration)\net10.0\**\*.*"
                                      Condition="'$(Platform)' == '' OR '$(Platform)' == 'AnyCPU'" />
-        <_LongDocWorkerFilesPlatformX64 Include="..\Easydict.Workers.LongDoc\bin\x64\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_LongDocWorkerFilesPlatformX64 Include="..\Easydict.Workers.LongDoc\bin\x64\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                         Condition="'$(Platform)' == 'x64'" />
-        <_LocalAiWorkerFilesPlatformX64 Include="..\Easydict.Workers.LocalAi\bin\x64\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_LocalAiWorkerFilesPlatformX64 Include="..\Easydict.Workers.LocalAi\bin\x64\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                         Condition="'$(Platform)' == 'x64'" />
-        <_OcrWorkerFilesPlatformX64 Include="..\Easydict.Workers.Ocr\bin\x64\$(Configuration)\net8.0-windows10.0.22621.0\**\*.*"
+        <_OcrWorkerFilesPlatformX64 Include="..\Easydict.Workers.Ocr\bin\x64\$(Configuration)\net10.0-windows10.0.22621.0\**\*.*"
                                     Condition="'$(Platform)' == 'x64'" />
       </ItemGroup>
       <Copy SourceFiles="@(_LongDocWorkerFilesPlatform);@(_LongDocWorkerFilesAnyCpu);@(_LongDocWorkerFilesPlatformX64)"
@@ -483,7 +484,7 @@
       <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\Easydict.Workers.Ocr\Easydict.Workers.Ocr.csproj&quot; --configuration $(Configuration) --runtime $(_WorkerRid) $(_WorkerPublishArgs) --output &quot;$(PublishDir)workers\ocr&quot; -p:Platform=$(_WorkerPublishPlatform) -p:PublishReadyToRun=false"
             Condition="Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Ocr\Easydict.Workers.Ocr.csproj') and '$(_WorkerRid)' != 'win-x86'" />
       <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj&quot; --configuration $(Configuration) --runtime $(_WorkerRid) $(_WorkerPublishArgs) --output &quot;$(PublishDir)workers\copilot&quot; -p:Platform=$(_WorkerPublishPlatform) -p:PublishReadyToRun=false"
-              Condition="Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj') and '$(_WorkerRid)' != 'win-x86'" />
+              Condition="'$(IncludeCopilotWorker)' != 'false' and Exists('$(MSBuildThisFileDirectory)..\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj') and '$(_WorkerRid)' != 'win-x86'" />
       <Warning Condition="'$(_WorkerRid)' == 'win-x86'" Text="[Workers] win-x86 has no workers (ONNX Runtime lacks a stable x86 runtime). Host will fall back to in-proc paths." />
     </Target>
 
@@ -496,7 +497,7 @@
              Text="Worker publish failed: $(PublishDir)workers\longdoc\Easydict.Workers.LongDoc.exe not found." />
       <Error Condition="!Exists('$(PublishDir)workers\localai\Easydict.Workers.LocalAi.exe')"
              Text="Worker publish failed: $(PublishDir)workers\localai\Easydict.Workers.LocalAi.exe not found." />
-        <Error Condition="!Exists('$(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe')"
+        <Error Condition="'$(IncludeCopilotWorker)' != 'false' and !Exists('$(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe')"
                Text="Worker publish failed: $(PublishDir)workers\copilot\Easydict.Workers.Copilot.exe not found." />
     </Target>
 

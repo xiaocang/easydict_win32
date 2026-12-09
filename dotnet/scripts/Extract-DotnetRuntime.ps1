@@ -1,14 +1,14 @@
 #!/usr/bin/env pwsh
 <#!
 .SYNOPSIS
-  Bundle a .NET 8 runtime into the MSIX package as a shared runtime for the
+  Bundle a .NET 10 runtime into the MSIX package as a shared runtime for the
   out-of-process workers.
 
 .DESCRIPTION
-  The host (Easydict.WinUI.exe) is self-contained — it carries the .NET 8 runtime
+  The host (Easydict.WinUI.exe) is self-contained — it carries the .NET 10 runtime
   files flat in its publish output. The workers (Easydict.Workers.LongDoc /
   Easydict.Workers.LocalAi) used to publish self-contained too, which duplicated
-  the entire .NET 8 runtime (~30 MB per worker per arch). To save MSIX size, the
+  the entire .NET 10 runtime (~30 MB per worker per arch). To save MSIX size, the
   workers now publish framework-dependent and find the runtime via DOTNET_ROOT
   pointing at the directory this script produces.
 
@@ -35,7 +35,7 @@
   subdirectories are placed directly here.
 
 .PARAMETER Version
-  Concrete .NET 8 runtime version. Defaults to a recent 8.0.x; bump alongside
+  Concrete .NET 10 runtime version. Defaults to a recent 10.0.x; bump alongside
   global.json when raising the SDK floor.
 
 .EXAMPLE
@@ -50,14 +50,14 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$OutputDir,
 
-    [string]$Version = "8.0.11"
+    [string]$Version = "10.0.10"
 )
 
 $ErrorActionPreference = "Stop"
 
 # URL pattern documented at
 # https://learn.microsoft.com/en-us/dotnet/core/install/windows#scripted-install
-# Microsoft maintains the CDN host for the LTS lifetime of .NET 8.
+# Microsoft maintains the CDN host for the LTS lifetime of .NET 10.
 $url = "https://builds.dotnet.microsoft.com/dotnet/Runtime/$Version/dotnet-runtime-$Version-$Rid.zip"
 $tmpZip = Join-Path $env:TEMP ("dotnet-runtime-$Version-$Rid-" + [System.IO.Path]::GetRandomFileName() + ".zip")
 

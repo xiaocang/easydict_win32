@@ -315,7 +315,7 @@ dotnet run --project src/Easydict.WinUI/Easydict.WinUI.csproj
 | 页面范围选择 | 支持 | 支持（`1-3,5,7-10` 或 `all`） |
 | 用户界面 | CLI + 简易 GUI | 原生 WinUI 3，含进度、预览、取消 |
 | 集成度 | 独立工具 | 完整翻译词典应用的一部分（OCR、划词、快捷键、流式翻译等） |
-| 平台 | 跨平台（Python） | Windows 10/11（原生 .NET 8） |
+| 平台 | 跨平台（Python） | Windows 10/11（原生 .NET 10） |
 
 <p align="right"><a href="#目录">回到顶部</a></p>
 

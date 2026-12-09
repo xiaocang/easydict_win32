@@ -175,15 +175,17 @@ public sealed class MarkdownRenderingDemoTests
             catch (COMException)
             {
                 // The invoke may have crossed the view swap before it reported the exception.
-                invokeAttempted = false;
+                invokeAttempted = true;
             }
             catch (ElementNotAvailableException)
             {
-                invokeAttempted = false;
+                // The element may disappear exactly when the invoke reaches the view swap.
+                invokeAttempted = true;
             }
             catch (InvalidOperationException)
             {
-                invokeAttempted = false;
+                // It may be a transient stale interface after the click was delivered.
+                invokeAttempted = true;
             }
 
             if (invokeAttempted)

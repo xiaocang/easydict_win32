@@ -309,6 +309,9 @@ public sealed partial class ServiceResultItem
 
     private void HideMarkdownRendering(bool release)
     {
+#if WINUI_TEST
+        var diagnosticLateSizeToken = _markdownRenderVersion;
+#endif
         // Invalidate any reply still in flight for the document being hidden.
         _markdownRenderVersion++;
         StopMarkdownSizingTimer();
@@ -321,6 +324,10 @@ public sealed partial class ServiceResultItem
         }
 
         _markdownHost.Hide();
+
+#if WINUI_TEST
+        _markdownHost.RejectDiagnosticLateSize(diagnosticLateSizeToken, 123);
+#endif
 
         if (release)
         {

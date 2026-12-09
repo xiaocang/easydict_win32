@@ -1169,6 +1169,9 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             {
                 DemoInteractiveTranslationText.Blocks.Clear();
                 DemoInteractiveTranslationText.Blocks.Add(paragraph);
+#if WINUI_TEST
+                AutomationProperties.SetName(DemoInteractiveTranslationText, text);
+#endif
             }
             var ranges = new List<(string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End)>();
             completed = await CooperativeBatchProcessor.ProcessAsync(runs, (item, index) =>
@@ -1218,9 +1221,18 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             StartIndex = wordRange.TextStartIndex,
             Length = wordRange.TextLength
         });
+#if WINUI_TEST
+        AutomationProperties.SetHelpText(DemoInteractiveTranslationText, "Demo word highlight active");
+#endif
     }
 
-    private void ClearDemoWordHighlight() => _demoWordHighlighter?.Ranges.Clear();
+    private void ClearDemoWordHighlight()
+    {
+        _demoWordHighlighter?.Ranges.Clear();
+#if WINUI_TEST
+        AutomationProperties.SetHelpText(DemoInteractiveTranslationText, "No demo word highlight");
+#endif
+    }
 
     /// <summary>
     /// Drops an open word-refinement selection: the candidate popup, the highlight and the active

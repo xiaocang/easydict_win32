@@ -148,6 +148,16 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
         return true;
     }
 
+#if WINUI_TEST
+    internal void RejectDiagnosticLateSize(int token, double height)
+    {
+        var accepted = !_pipeline.IsDisposed
+            && _pipeline.Tracker.TryAcceptSize(token, height, MaxReportedHeight);
+        MarkdownRenderDiagnostics.Write(
+            $"host diagnostic late-size token={token} height={height.ToString(CultureInfo.InvariantCulture)} accepted={accepted}");
+    }
+#endif
+
     private WebView2 EnsureView()
     {
         if (_view is not null)

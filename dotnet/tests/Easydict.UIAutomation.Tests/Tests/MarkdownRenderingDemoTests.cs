@@ -147,12 +147,32 @@ public sealed class MarkdownRenderingDemoTests
             ToggleBadge(window, ShowRaw, TimeSpan.FromSeconds(30));
             WaitForBadge(window, ShowRaw, TimeSpan.FromSeconds(30))
                 .Should().BeTrue("the formatted view must take over after the word handoff");
-            Retry.WhileFalse(() =>
-            {
-                var candidates = Attempt(() => FindAlternatives(launcher));
-                return candidates is null;
-            }, TimeSpan.FromSeconds(8)).Success.Should().BeTrue(
-                "switching to formatted text must close the candidate flyout");
+            var candidateClosure = Retry.WhileFalse(
+                () =>
+                {
+                    var state = FindAlternativesState(launcher);
+                    if (!state.LookupSucceeded)
+                    {
+                        return false;
+                    }
+                    Console.WriteLine($"Candidate flyout lookup status: lookup succeeded, visible={state.Visible}");
+                    return !state.Visible;
+                },
+                TimeSpan.FromSeconds(8)).Success;
+            candidateClosure.Should().BeTrue(
+                "a successful UIA lookup must confirm that the candidate flyout is closed");
+
+            var highlightCleared = Retry.WhileFalse(
+                () =>
+                {
+                    var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+                    var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("AiRefinementDemoInteractiveTranslation"));
+                    return text is not null
+                        && HelpText(text).Contains("No demo word highlight", StringComparison.Ordinal);
+                },
+                TimeSpan.FromSeconds(8)).Result;
+            highlightCleared.Should().BeTrue(
+                "switching to formatted text must clear the raw-word highlight");
 
             ToggleBadge(window, ShowFormatted, TimeSpan.FromSeconds(20));
             WaitForBadge(window, ShowFormatted, TimeSpan.FromSeconds(20))
@@ -246,13 +266,23 @@ public sealed class MarkdownRenderingDemoTests
     private static string? ReadRawText(Window window) => Attempt(() =>
     {
         var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+        var matches = new List<string>();
         foreach (var automationId in new[] { "AiRefinementDemoInteractiveTranslation", "ResultText" })
         {
             var text = card?.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
-            if (text is null || text.IsOffscreen) continue;
+            if (text is null) continue;
+            var visible = text.BoundingRectangle.Width > 0
+                && text.BoundingRectangle.Height > 0
+                && !text.IsOffscreen;
             var value = text.Properties.Name.ValueOrDefault;
-            if (value?.Contains("870 GiB", StringComparison.Ordinal) == true) return value;
+            matches.Add($"{automationId}:visible={visible}:text={value ?? "<null>"}");
+            if (visible && value?.Contains("870 GiB", StringComparison.Ordinal) == true)
+            {
+                Console.WriteLine("Raw-text UIA match: " + matches[^1]);
+                return value;
+            }
         }
+        Console.WriteLine("Raw-text UIA candidates: " + string.Join(" | ", matches));
         return null;
     });
 
@@ -372,10 +402,34 @@ public sealed class MarkdownRenderingDemoTests
         TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");
 
-    private static AutomationElement? FindAlternatives(AppLauncher launcher) => launcher.Automation.GetDesktop()
-        .FindAllDescendants(cf => cf.ByAutomationId("AiRefinementAlternatives")
-            .And(cf.ByProcessId(launcher.Application.ProcessId)))
-        .FirstOrDefault(element => !element.IsOffscreen);
+    private static (bool LookupSucceeded, bool Visible) FindAlternativesState(AppLauncher launcher)
+    {
+        try
+        {
+            var elements = launcher.Automation.GetDesktop()
+                .FindAllDescendants(cf => cf.ByAutomationId("AiRefinementAlternatives")
+                    .And(cf.ByProcessId(launcher.Application.ProcessId)));
+            return (true, elements.Any(element => !element.IsOffscreen));
+        }
+        catch (COMException)
+        {
+            return (false, false);
+        }
+        catch (ElementNotAvailableException)
+        {
+            return (false, false);
+        }
+    }
+
+    private static AutomationElement? FindAlternatives(AppLauncher launcher)
+    {
+        var state = FindAlternativesState(launcher);
+        if (!state.LookupSucceeded) return null;
+        return launcher.Automation.GetDesktop()
+            .FindAllDescendants(cf => cf.ByAutomationId("AiRefinementAlternatives")
+                .And(cf.ByProcessId(launcher.Application.ProcessId)))
+            .FirstOrDefault(element => !element.IsOffscreen);
+    }
 
     private static void PauseForRecording(int milliseconds)
     {

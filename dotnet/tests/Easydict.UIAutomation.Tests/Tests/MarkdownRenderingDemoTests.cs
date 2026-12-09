@@ -109,6 +109,15 @@ public sealed class MarkdownRenderingDemoTests
             ToggleBadge(window, ShowFormatted, TimeSpan.FromSeconds(20));
             WaitForBadge(window, ShowFormatted, TimeSpan.FromSeconds(20))
                 .Should().BeTrue("the badge must return the card to raw text");
+
+            var rawText = Retry.WhileNull(
+                () => ReadRawText(window),
+                TimeSpan.FromSeconds(10)).Result;
+            rawText.Should().Contain("870 GiB",
+                "the raw view must show the fixed Markdown sample instead of another result");
+            ScreenshotHelper.CaptureWindow(window, "markdown-raw");
+            PauseForRecording(1400);
+
             var rawView = Retry.WhileNull(
                 () => Attempt(() =>
                 {
@@ -138,6 +147,34 @@ public sealed class MarkdownRenderingDemoTests
             ToggleBadge(window, ShowRaw, TimeSpan.FromSeconds(30));
             WaitForBadge(window, ShowRaw, TimeSpan.FromSeconds(30))
                 .Should().BeTrue("the formatted view must take over after the word handoff");
+            Retry.WhileFalse(() =>
+            {
+                var candidates = Attempt(() => FindAlternatives(launcher));
+                return candidates is null;
+            }, TimeSpan.FromSeconds(8)).Success.Should().BeTrue(
+                "switching to formatted text must close the candidate flyout");
+
+            ToggleBadge(window, ShowFormatted, TimeSpan.FromSeconds(20));
+            WaitForBadge(window, ShowFormatted, TimeSpan.FromSeconds(20))
+                .Should().BeTrue("the badge must return to raw text for a second word selection");
+            var secondInteractiveText = Retry.WhileNull(
+                () => Attempt(() => Wait(window, "AiRefinementDemoInteractiveTranslation")),
+                TimeSpan.FromSeconds(10)).Result;
+            secondInteractiveText.Should().NotBeNull("raw text must restore the selectable demo word layer");
+            if (secondInteractiveText is not null)
+            {
+                var bounds = secondInteractiveText.BoundingRectangle;
+                Mouse.Click(new Point(
+                    bounds.Left + 8,
+                    bounds.Top + Math.Min(10, bounds.Height / 2)));
+                Retry.WhileNull(() => FindAlternatives(launcher),
+                    TimeSpan.FromSeconds(8)).Result.Should().NotBeNull(
+                    "the same word must open alternatives again after switching back to raw text");
+            }
+
+            ToggleBadge(window, ShowRaw, TimeSpan.FromSeconds(30));
+            WaitForBadge(window, ShowRaw, TimeSpan.FromSeconds(30))
+                .Should().BeTrue("formatted text must take over before the grammar handoff");
 
             window.SetForeground();
             input.Focus();
@@ -187,9 +224,6 @@ public sealed class MarkdownRenderingDemoTests
                 return hostHidden && correctedVisible && alternativesHidden;
             }, TimeSpan.FromSeconds(10)).Success.Should().BeTrue(
                 "grammar mode must hide Markdown and any word alternatives");
-
-            ScreenshotHelper.CaptureWindow(window, "markdown-raw");
-            PauseForRecording(1400);
 
             Console.WriteLine("Markdown render timeline:" + Environment.NewLine + ReadDiagnostics(diagnosticsPath));
             FinishRecordingBeforeClosingApp();

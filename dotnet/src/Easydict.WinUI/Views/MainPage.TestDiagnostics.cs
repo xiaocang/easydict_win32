@@ -4,6 +4,8 @@ using Easydict.TranslationService.Models;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.SavedItems;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 
@@ -122,6 +124,13 @@ public sealed partial class MainPage
             // The switch is read when the card renders, so turning it on here is enough for
             // this one result and leaves the user's saved settings untouched.
             SettingsService.Instance.MarkdownResultRenderingEnabled = true;
+            SettingsService.Instance.AiContextLabEnabled = true;
+            SettingsService.Instance.AiWordRefinementLabEnabled = true;
+            var aiRefinement = new AiRefinementDemoState(
+                MarkdownDiagnosticsTranslation,
+                supportsAiExtensions: true,
+                contextFeatureEnabled: true,
+                wordRefinementEnabled: true);
             result.Error = null;
             result.IsExpanded = true;
             result.IsLoading = false;
@@ -134,10 +143,80 @@ public sealed partial class MainPage
                 TargetLanguage = Easydict.TranslationService.Models.Language.SimplifiedChinese,
                 ServiceName = result.ServiceDisplayName
             };
+            result.AiRefinementDemo = aiRefinement;
             result.MarkQueried();
             RefreshServiceResultView(result);
         };
         KeyboardAccelerators.Add(seed);
+
+        var grammarSeed = new KeyboardAccelerator
+        {
+            Key = VirtualKey.F8,
+            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift
+        };
+        grammarSeed.Invoked += (_, args) =>
+        {
+            args.Handled = true;
+            DispatcherQueue.TryEnqueue(ApplyMarkdownGrammarDemo);
+        };
+        KeyboardAccelerators.Add(grammarSeed);
+
+        var grammarSeedTrigger = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Content = "Grammar fixture",
+            HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Top,
+            Visibility = Microsoft.UI.Xaml.Visibility.Visible
+        };
+        AutomationProperties.SetAutomationId(grammarSeedTrigger, "MarkdownGrammarDemoTrigger");
+        AutomationProperties.SetName(grammarSeedTrigger, "Markdown grammar demo");
+        grammarSeedTrigger.Click += (_, _) => DispatcherQueue.TryEnqueue(ApplyMarkdownGrammarDemo);
+        RootGrid.Children.Add(grammarSeedTrigger);
+
+    }
+
+    private void ApplyMarkdownGrammarDemo()
+    {
+        var result = _serviceResults.FirstOrDefault(
+            candidate => string.Equals(candidate.ServiceId, "bing", StringComparison.OrdinalIgnoreCase));
+        var trigger = RootGrid.Children
+            .OfType<Button>()
+            .FirstOrDefault(candidate =>
+                string.Equals(
+                    AutomationProperties.GetAutomationId(candidate),
+                    "MarkdownGrammarDemoTrigger",
+                    StringComparison.Ordinal));
+        if (result is null)
+        {
+            if (trigger is not null)
+            {
+                trigger.Content = "Grammar fixture: no Bing card";
+            }
+            return;
+        }
+
+        if (trigger is not null)
+        {
+            var cardIndex = _serviceResults.IndexOf(result);
+            trigger.Content = $"Grammar fixture received: bing:{cardIndex}";
+            AutomationProperties.SetName(trigger, $"Markdown grammar demo received for bing {cardIndex}");
+        }
+
+        result.CurrentMode = Easydict.TranslationService.Models.QueryMode.GrammarCorrection;
+        result.GrammarResult = new Easydict.TranslationService.Models.GrammarCorrectionResult
+        {
+            OriginalText = "Disk cleanup report",
+            CorrectedText = "Disk cleanup report",
+            Explanation = "No grammar issues found.",
+            ServiceName = result.ServiceDisplayName
+        };
+        result.Error = null;
+        result.IsExpanded = true;
+        result.IsLoading = false;
+        result.IsStreaming = false;
+        RefreshServiceResultView(result);
     }
 }
 #endif

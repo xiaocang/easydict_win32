@@ -396,6 +396,7 @@
                                  when the setting is on and the text actually contains Markdown. -->
                             <Grid
                                 x:Name="MarkdownWebViewHost"
+                                AutomationProperties.AutomationId="MarkdownWebViewHost"
                                 Grid.Row="4"
                                 Visibility="Collapsed"/>
 
@@ -438,6 +439,7 @@
                             <!-- Grammar Correction Result (visible only in grammar mode) -->
                             <StackPanel
                                 x:Name="GrammarResultPanel"
+                                AutomationProperties.AutomationId="GrammarResultPanel"
                                 Grid.Row="6"
                                 Spacing="8"
                                 Visibility="Collapsed">
@@ -445,6 +447,7 @@
                                 <!-- Corrected text (primary result, same style as ResultText) -->
                                 <TextBlock
                                     x:Name="CorrectedText"
+                                    AutomationProperties.AutomationId="GrammarCorrectedText"
                                     TextWrapping="Wrap"
                                     IsTextSelectionEnabled="True"
                                     Foreground="{ThemeResource QueryTextBrush}"

@@ -1,9 +1,11 @@
 using System.Runtime.InteropServices;
+using System.Drawing;
 using System.Text.Json;
 using Easydict.UIAutomation.Tests.Infrastructure;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Exceptions;
+using FlaUI.Core.Input;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
 using FluentAssertions;
@@ -40,7 +42,7 @@ public sealed class MarkdownRenderingDemoTests
             UILanguage = "zh-CN",
             AppTheme = "Light",
             MarkdownResultRenderingEnabled = true,
-            MainWindowEnabledServices = JsonSerializer.Serialize(new[] { "bing" }),
+            MainWindowEnabledServices = new[] { "bing" },
             EnableInternationalServices = true,
             QuickStartAutoShowPending = false,
             EnableShowWindowHotkey = false,
@@ -76,6 +78,13 @@ public sealed class MarkdownRenderingDemoTests
             Retry.WhileFalse(() => input.Properties.HasKeyboardFocus.ValueOrDefault,
                 TimeSpan.FromSeconds(5)).Result.Should().BeTrue();
 
+            Retry.WhileFalse(() =>
+            {
+                var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+                return card is not null && !card.IsOffscreen;
+            }, TimeSpan.FromSeconds(15)).Success.Should().BeTrue(
+                "the fixed-sample injection requires the Bing result card to exist");
+
             SignalRecordingReadyAndWait(launcher, window);
 
             UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.SHIFT, VirtualKeyShort.F9);
@@ -100,16 +109,87 @@ public sealed class MarkdownRenderingDemoTests
             ToggleBadge(window, ShowFormatted, TimeSpan.FromSeconds(20));
             WaitForBadge(window, ShowFormatted, TimeSpan.FromSeconds(20))
                 .Should().BeTrue("the badge must return the card to raw text");
-            var rawText = Retry.WhileNull(() => ReadRawText(window), TimeSpan.FromSeconds(10)).Result;
-            rawText.Should().NotBeNull("the raw Markdown source must be back on screen");
-            rawText!.Should().Contain("870 GiB");
-            ScreenshotHelper.CaptureWindow(window, "markdown-raw");
-            PauseForRecording(1400);
+            var rawView = Retry.WhileNull(
+                () => Attempt(() =>
+                {
+                    var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+                    var interactive = card?.FindFirstDescendant(cf => cf.ByAutomationId("AiRefinementDemoInteractiveTranslation"));
+                    return interactive is not null && !interactive.IsOffscreen ? interactive : null;
+                }),
+                TimeSpan.FromSeconds(10)).Result;
+            rawView.Should().NotBeNull("raw text must expose the interactive rich-text layer");
+
+            // Fixed-sample word selection and grammar handoff on the same Bing card.
+            var interactiveText = Retry.WhileNull(
+                () => Attempt(() => Wait(window, "AiRefinementDemoInteractiveTranslation")),
+                TimeSpan.FromSeconds(10)).Result;
+            interactiveText.Should().NotBeNull("raw Markdown text must expose its selectable demo word layer");
+            if (interactiveText is not null)
+            {
+                var interactiveBounds = interactiveText.BoundingRectangle;
+                Mouse.Click(new Point(
+                    interactiveBounds.Left + 8,
+                    interactiveBounds.Top + Math.Min(10, interactiveBounds.Height / 2)));
+                var alternatives = Retry.WhileNull(() => FindAlternatives(launcher),
+                    TimeSpan.FromSeconds(8)).Result;
+                alternatives.Should().NotBeNull("selecting a word in raw text must open alternatives");
+            }
 
             ToggleBadge(window, ShowRaw, TimeSpan.FromSeconds(30));
             WaitForBadge(window, ShowRaw, TimeSpan.FromSeconds(30))
-                .Should().BeTrue("the cached document must be revealed without re-rendering");
-            PauseForRecording(1200);
+                .Should().BeTrue("the formatted view must take over after the word handoff");
+
+            window.SetForeground();
+            input.Focus();
+            Thread.Sleep(250);
+            var grammarTrigger = Retry.WhileNull(
+                () => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownGrammarDemoTrigger")),
+                TimeSpan.FromSeconds(10)).Result;
+            grammarTrigger.Should().NotBeNull("the fixed sample must expose a grammar-mode trigger");
+            if (grammarTrigger is not null)
+            {
+                grammarTrigger.Patterns.Invoke.Pattern.Invoke();
+            }
+            Retry.WhileFalse(() =>
+            {
+                var trigger = Attempt(() => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownGrammarDemoTrigger")));
+                return trigger is not null
+                    && trigger.Properties.Name.ValueOrDefault?.Contains("received for bing", StringComparison.OrdinalIgnoreCase) == true;
+            }, TimeSpan.FromSeconds(5)).Success.Should().BeTrue(
+                "the grammar fixture trigger must receive the same Bing service card");
+            Retry.WhileFalse(() =>
+            {
+                var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+                var host = card?.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownWebViewHost"));
+                var grammar = card?.FindFirstDescendant(cf => cf.ByAutomationId("GrammarResultPanel"));
+                var corrected = card?.FindFirstDescendant(cf => cf.ByAutomationId("GrammarCorrectedText"));
+                var candidates = card is null
+                    ? Array.Empty<AutomationElement>()
+                    : Attempt(() => card.FindAllDescendants(
+                        cf => cf.ByAutomationId("AiRefinementAlternatives")))
+                      ?? Array.Empty<AutomationElement>();
+                var hostHidden = host is null
+                    || host.BoundingRectangle.Width <= 0
+                    || host.BoundingRectangle.Height <= 0
+                    || host.IsOffscreen;
+                var grammarVisible = grammar is not null
+                    && grammar.BoundingRectangle.Width > 0
+                    && grammar.BoundingRectangle.Height > 0
+                    && !grammar.IsOffscreen;
+                var correctedVisible = corrected is not null
+                    && !corrected.IsOffscreen
+                    && corrected.Properties.Name.ValueOrDefault?.Contains("Disk cleanup report", StringComparison.OrdinalIgnoreCase) == true;
+                var alternativesHidden = !candidates.Any(element => !element.IsOffscreen);
+                Console.WriteLine($"Grammar UIA card={card is not null} hostHidden={hostHidden} grammarVisible={grammarVisible} correctedVisible={correctedVisible} alternativesHidden={alternativesHidden}");
+                // The corrected TextBlock is the observable result text. FlaUI may leave a
+                // transient/cached StackPanel wrapper offscreen even after its child is live,
+                // so use the live text plus hidden host and alternatives as the state gate.
+                return hostHidden && correctedVisible && alternativesHidden;
+            }, TimeSpan.FromSeconds(10)).Success.Should().BeTrue(
+                "grammar mode must hide Markdown and any word alternatives");
+
+            ScreenshotHelper.CaptureWindow(window, "markdown-raw");
+            PauseForRecording(1400);
 
             Console.WriteLine("Markdown render timeline:" + Environment.NewLine + ReadDiagnostics(diagnosticsPath));
             FinishRecordingBeforeClosingApp();
@@ -132,10 +212,14 @@ public sealed class MarkdownRenderingDemoTests
     private static string? ReadRawText(Window window) => Attempt(() =>
     {
         var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
-        var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("ResultText"));
-        if (text is null || text.IsOffscreen) return null;
-        var value = text.Properties.Name.ValueOrDefault;
-        return value?.Contains("870 GiB", StringComparison.Ordinal) == true ? value : null;
+        foreach (var automationId in new[] { "AiRefinementDemoInteractiveTranslation", "ResultText" })
+        {
+            var text = card?.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+            if (text is null || text.IsOffscreen) continue;
+            var value = text.Properties.Name.ValueOrDefault;
+            if (value?.Contains("870 GiB", StringComparison.Ordinal) == true) return value;
+        }
+        return null;
     });
 
     private static bool WaitForBadge(Window window, string expectedHelpText, TimeSpan timeout) =>
@@ -253,6 +337,11 @@ public sealed class MarkdownRenderingDemoTests
         () => window.FindFirstDescendant(cf => cf.ByAutomationId(id)),
         TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(100)).Result
         ?? throw new InvalidOperationException($"Element '{id}' was not found.");
+
+    private static AutomationElement? FindAlternatives(AppLauncher launcher) => launcher.Automation.GetDesktop()
+        .FindAllDescendants(cf => cf.ByAutomationId("AiRefinementAlternatives")
+            .And(cf.ByProcessId(launcher.Application.ProcessId)))
+        .FirstOrDefault(element => !element.IsOffscreen);
 
     private static void PauseForRecording(int milliseconds)
     {

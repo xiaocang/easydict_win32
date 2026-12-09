@@ -97,7 +97,7 @@ public sealed class MarkdownRenderingDemoTests
 
             // Every step re-locates the badge and the card: swapping the two views rebuilds parts
             // of the card, and a cached UIA element starts answering 0x80040201 once that happens.
-            ToggleBadge(window);
+            ToggleBadge(window, ShowFormatted, TimeSpan.FromSeconds(20));
             WaitForBadge(window, ShowFormatted, TimeSpan.FromSeconds(20))
                 .Should().BeTrue("the badge must return the card to raw text");
             var rawText = Retry.WhileNull(() => ReadRawText(window), TimeSpan.FromSeconds(10)).Result;
@@ -106,7 +106,7 @@ public sealed class MarkdownRenderingDemoTests
             ScreenshotHelper.CaptureWindow(window, "markdown-raw");
             PauseForRecording(1400);
 
-            ToggleBadge(window);
+            ToggleBadge(window, ShowRaw, TimeSpan.FromSeconds(30));
             WaitForBadge(window, ShowRaw, TimeSpan.FromSeconds(30))
                 .Should().BeTrue("the cached document must be revealed without re-rendering");
             PauseForRecording(1200);
@@ -143,11 +143,49 @@ public sealed class MarkdownRenderingDemoTests
             () => Attempt(() => HelpText(Wait(window, "MarkdownViewToggle")) == expectedHelpText) == true,
             timeout, TimeSpan.FromMilliseconds(100)).Success;
 
-    private static void ToggleBadge(Window window) => Attempt(() =>
+    private static void ToggleBadge(Window window, string expectedHelpText, TimeSpan timeout)
     {
-        Wait(window, "MarkdownViewToggle").Patterns.Invoke.Pattern.Invoke();
-        return true;
-    });
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var badge = Attempt(() => Wait(window, "MarkdownViewToggle"));
+            if (badge is null)
+            {
+                Thread.Sleep(100);
+                continue;
+            }
+
+            if (Attempt(() => HelpText(badge) == expectedHelpText) == true)
+            {
+                return;
+            }
+
+            try
+            {
+                badge.Patterns.Invoke.Pattern.Invoke();
+            }
+            catch (COMException)
+            {
+                // The invoke may have crossed the view swap before it reported the exception.
+            }
+            catch (ElementNotAvailableException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            if (Attempt(() => HelpText(Wait(window, "MarkdownViewToggle")) == expectedHelpText) == true)
+            {
+                return;
+            }
+
+            Thread.Sleep(100);
+        }
+
+        throw new InvalidOperationException(
+            $"the Markdown view toggle did not reach help text '{expectedHelpText}' within {timeout.TotalSeconds:0} seconds.");
+    }
 
     /// <summary>
     /// A control that is being replaced under UIA answers with a transient HRESULT rather than

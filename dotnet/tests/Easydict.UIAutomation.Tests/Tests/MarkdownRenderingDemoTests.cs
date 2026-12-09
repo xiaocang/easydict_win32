@@ -142,6 +142,16 @@ public sealed class MarkdownRenderingDemoTests
                 var alternatives = Retry.WhileNull(() => FindAlternatives(launcher),
                     TimeSpan.FromSeconds(8)).Result;
                 alternatives.Should().NotBeNull("selecting a word in raw text must open alternatives");
+                var highlightActive = Retry.WhileFalse(
+                    () =>
+                    {
+                        var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+                        var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("AiRefinementDemoInteractiveTranslation"));
+                        return text is not null
+                            && HelpText(text).Contains("Demo word highlight active", StringComparison.Ordinal);
+                    },
+                    TimeSpan.FromSeconds(8)).Result;
+                highlightActive.Should().BeTrue("selecting a raw demo word must expose an active highlight");
             }
 
             ToggleBadge(window, ShowRaw, TimeSpan.FromSeconds(30));
@@ -214,6 +224,23 @@ public sealed class MarkdownRenderingDemoTests
                     && trigger.Properties.Name.ValueOrDefault?.Contains("received for bing", StringComparison.OrdinalIgnoreCase) == true;
             }, TimeSpan.FromSeconds(5)).Success.Should().BeTrue(
                 "the grammar fixture trigger must receive the same Bing service card");
+
+            var lateSizeTrigger = Retry.WhileNull(
+                () => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownGrammarLateSizeTrigger")),
+                TimeSpan.FromSeconds(5)).Result;
+            lateSizeTrigger.Should().NotBeNull("the fixed sample must expose the stale-size probe");
+            if (lateSizeTrigger is not null)
+            {
+                lateSizeTrigger.Patterns.Invoke.Pattern.Invoke();
+            }
+            Retry.WhileFalse(() =>
+            {
+                var trigger = Attempt(() => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownGrammarLateSizeTrigger")));
+                return trigger is not null
+                    && trigger.Properties.Name.ValueOrDefault?.Contains("rejected", StringComparison.OrdinalIgnoreCase) == true;
+            }, TimeSpan.FromSeconds(5)).Success.Should().BeTrue(
+                "the captured pre-hide token must be delivered to the shared size handler and rejected");
+
             Retry.WhileFalse(() =>
             {
                 var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));

@@ -289,6 +289,21 @@ public sealed partial class ServiceResultItem
     }
 
     private int _pendingMarkdownToken;
+#if WINUI_TEST
+    /// <summary>
+    /// Delivers the request token captured immediately before Grammar mode hid Markdown
+    /// through the same size-message handler used by WebView2.
+    /// </summary>
+    internal bool InjectDiagnosticGrammarLateSize(double height)
+    {
+        if (_markdownHost is null)
+        {
+            return false;
+        }
+
+        return _markdownHost.InjectDiagnosticSize(height);
+    }
+#endif
 
     private void OnMarkdownSizingTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
@@ -310,7 +325,7 @@ public sealed partial class ServiceResultItem
     private void HideMarkdownRendering(bool release)
     {
 #if WINUI_TEST
-        var diagnosticLateSizeToken = _markdownRenderVersion;
+        _markdownHost?.CaptureDiagnosticLateSizeToken();
 #endif
         // Invalidate any reply still in flight for the document being hidden.
         _markdownRenderVersion++;
@@ -324,10 +339,6 @@ public sealed partial class ServiceResultItem
         }
 
         _markdownHost.Hide();
-
-#if WINUI_TEST
-        _markdownHost.RejectDiagnosticLateSize(diagnosticLateSizeToken, 123);
-#endif
 
         if (release)
         {

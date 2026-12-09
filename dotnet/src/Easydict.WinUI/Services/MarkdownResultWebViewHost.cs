@@ -149,12 +149,21 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
     }
 
 #if WINUI_TEST
-    internal void RejectDiagnosticLateSize(int token, double height)
+    private int _diagnosticCapturedToken;
+
+    internal void CaptureDiagnosticLateSizeToken()
     {
-        var accepted = !_pipeline.IsDisposed
-            && _pipeline.Tracker.TryAcceptSize(token, height, MaxReportedHeight);
+        _diagnosticCapturedToken = _pipeline.Tracker.CurrentToken;
+        MarkdownRenderDiagnostics.Write($"host diagnostic capture token={_diagnosticCapturedToken}");
+    }
+
+    internal bool InjectDiagnosticSize(double height)
+    {
+        var token = _diagnosticCapturedToken;
+        var accepted = HandleSizeMessage(token, height);
         MarkdownRenderDiagnostics.Write(
-            $"host diagnostic late-size token={token} height={height.ToString(CultureInfo.InvariantCulture)} accepted={accepted}");
+            $"host diagnostic late-size token={token} height={height.ToString(CultureInfo.InvariantCulture)} delivered={accepted}");
+        return accepted;
     }
 #endif
 
@@ -362,13 +371,23 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
                 return;
             }
 
+            HandleSizeMessage(token, height);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[MarkdownResultWebViewHost] size message failed: {ex.Message}");
+        }
+    }
+
+    private bool HandleSizeMessage(int token, double height)
+    {
             // Decide before changing anything: a reply for a document that has been hidden
             // or replaced must have no visible effect at all.
             if (_pipeline.IsDisposed || !_pipeline.Tracker.TryAcceptSize(token, height, MaxReportedHeight))
             {
                 MarkdownRenderDiagnostics.Write(
                     $"host size rejected token={token} height={height.ToString(CultureInfo.InvariantCulture)}");
-                return;
+                return false;
             }
 
             MarkdownRenderDiagnostics.Write(
@@ -376,7 +395,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
 
             if (_view is not { } view)
             {
-                return;
+                return true;
             }
 
             // Size the host grid, not the WebView itself: a Height set on the WebView2 does not
@@ -392,11 +411,7 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
             view.Visibility = Visibility.Visible;
             _container.Visibility = Visibility.Visible;
             SizingCompleted?.Invoke(this, new MarkdownSizingEventArgs(token, height));
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[MarkdownResultWebViewHost] size message failed: {ex.Message}");
-        }
+            return true;
     }
 
     public void Dispose()

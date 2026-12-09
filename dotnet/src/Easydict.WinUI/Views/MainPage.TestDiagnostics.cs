@@ -175,6 +175,51 @@ public sealed partial class MainPage
         grammarSeedTrigger.Click += (_, _) => DispatcherQueue.TryEnqueue(ApplyMarkdownGrammarDemo);
         RootGrid.Children.Add(grammarSeedTrigger);
 
+        var lateSizeTrigger = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Content = "Late size",
+            HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Top,
+            Visibility = Microsoft.UI.Xaml.Visibility.Visible
+        };
+        AutomationProperties.SetAutomationId(lateSizeTrigger, "MarkdownGrammarLateSizeTrigger");
+        AutomationProperties.SetName(lateSizeTrigger, "Markdown grammar late size pending");
+        lateSizeTrigger.Click += (_, _) => DispatcherQueue.TryEnqueue(ApplyMarkdownGrammarLateSizeDemo);
+        RootGrid.Children.Add(lateSizeTrigger);
+
+    }
+
+    private void ApplyMarkdownGrammarLateSizeDemo()
+    {
+        var trigger = RootGrid.Children
+            .OfType<Button>()
+            .FirstOrDefault(candidate =>
+                string.Equals(
+                    AutomationProperties.GetAutomationId(candidate),
+                    "MarkdownGrammarLateSizeTrigger",
+                    StringComparison.Ordinal));
+        var delivered = false;
+        foreach (var control in _resultControls)
+        {
+            if (control is ServiceResultItem item
+                && string.Equals(item.ServiceResult?.ServiceId, "bing", StringComparison.OrdinalIgnoreCase)
+                && item.InjectDiagnosticGrammarLateSize(123))
+            {
+                delivered = true;
+                break;
+            }
+        }
+
+        if (trigger is not null)
+        {
+            AutomationProperties.SetName(
+                trigger,
+                delivered
+                    ? "Markdown grammar late size delivered"
+                    : "Markdown grammar late size rejected");
+        }
     }
 
     private void ApplyMarkdownGrammarDemo()

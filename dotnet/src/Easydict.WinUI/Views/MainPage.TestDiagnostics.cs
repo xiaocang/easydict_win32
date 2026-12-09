@@ -127,11 +127,6 @@ public sealed partial class MainPage
             SettingsService.Instance.MarkdownResultRenderingEnabled = true;
             SettingsService.Instance.AiContextLabEnabled = true;
             SettingsService.Instance.AiWordRefinementLabEnabled = true;
-            var aiRefinement = new AiRefinementDemoState(
-                MarkdownDiagnosticsTranslation,
-                supportsAiExtensions: true,
-                contextFeatureEnabled: true,
-                wordRefinementEnabled: true);
             result.Error = null;
             result.IsExpanded = true;
             result.IsLoading = false;
@@ -144,7 +139,7 @@ public sealed partial class MainPage
                 TargetLanguage = Easydict.TranslationService.Models.Language.SimplifiedChinese,
                 ServiceName = result.ServiceDisplayName
             };
-            result.AiRefinementDemo = aiRefinement;
+            result.AiRefinementDemo = null;
             result.MarkQueried();
             RefreshServiceResultView(result);
         };
@@ -240,7 +235,7 @@ public sealed partial class MainPage
         result.Result = new TranslationResult
         {
             OriginalText = "A quiet space lets ideas grow.",
-            TranslatedText = wordText,
+            TranslatedText = MarkdownDiagnosticsTranslation,
             TargetLanguage = Easydict.TranslationService.Models.Language.SimplifiedChinese,
             ServiceName = result.ServiceDisplayName
         };

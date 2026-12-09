@@ -2,26 +2,26 @@
   "schemaVersion": 1,
   "branchName": "scratch/memory-nightly",
   "outputRoot": "memory-nightly",
-  "runKey": "20261208T063518Z-cfca17e-run48002193820-attempt1",
-  "runId": "48002193820",
+  "runKey": "20261209T041503Z-e71880a-run48225840325-attempt1",
+  "runId": "48225840325",
   "runAttempt": "1",
-  "sourceSha": "cfca17e55a654e2a9e3b53bb5a163f1923824131",
+  "sourceSha": "e71880a228c578b313dc1b96bcaa33a4d97aa35d",
   "sourceRef": "master",
-  "capturedAtUtc": "2026-12-08T06:35:18.5946679Z",
+  "capturedAtUtc": "2026-12-09T04:15:03.7609692Z",
   "retentionDays": 60,
   "retentionRuns": 60,
   "copiedArtifacts": [
     {
       "path": "summary.json",
-      "bytes": 639
+      "bytes": 640
     },
     {
       "path": "typeperf.csv",
-      "bytes": 12411
+      "bytes": 12471
     },
     {
       "path": "dotnet-counters.json",
-      "bytes": 1169736
+      "bytes": 1179600
     },
     {
       "path": "dotnet-counters.err.log",
@@ -51,11 +51,11 @@
   "skippedHeavyArtifacts": [
     {
       "path": "gc-verbose.nettrace",
-      "bytes": 4905038
+      "bytes": 4960618
     },
     {
       "path": "wpr-reference-set.etl",
-      "bytes": 858783744
+      "bytes": 1058013184
     }
   ]
 }

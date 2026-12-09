@@ -424,11 +424,13 @@ public sealed partial class ServiceResultItem
         // returns to raw text, while raw it switches to the formatted view.
         var showingFormatted = _markdownHost is { IsShown: true } && !_markdownPreferRaw;
         var loc = LocalizationService.Instance;
-        ToolTipService.SetToolTip(
-            MarkdownViewToggle,
-            showingFormatted
-                ? loc.GetStringOrDefault("MarkdownViewToggleShowRaw", "Show raw text")
-                : loc.GetStringOrDefault("MarkdownViewToggleShowFormatted", "Show formatted"));
+        var description = showingFormatted
+            ? loc.GetStringOrDefault("MarkdownViewToggleShowRaw", "Show raw text")
+            : loc.GetStringOrDefault("MarkdownViewToggleShowFormatted", "Show formatted");
+        ToolTipService.SetToolTip(MarkdownViewToggle, description);
+        // The label only names the format; the action (and therefore which view is up) has to be
+        // readable for assistive technology and for the UI automation that records the demos.
+        AutomationProperties.SetHelpText(MarkdownViewToggle, description);
     }
 
     /// <summary>

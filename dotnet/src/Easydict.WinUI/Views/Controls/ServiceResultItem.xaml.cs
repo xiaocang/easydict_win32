@@ -689,11 +689,14 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _cachedIconMissing = false;
         _iconLoadPending = false;
         InvalidateRenderedResultCaches();
+
+        // A live theme switch has to repaint the card before the result is rebuilt. UpdateUI()
+        // re-renders a formatted document while it lays the translation out, and that palette
+        // reads the brush painted behind the result (MarkdownCardBackground). Applying the
+        // chrome afterwards would hand the document the brush of the theme we just left, so
+        // the block and the card would disagree until some later update ran.
+        ApplyServiceChromeForCurrentTheme(force: true);
         UpdateUI();
-        if (_serviceResult is null)
-        {
-            ApplyServiceChromeForCurrentTheme(force: true);
-        }
     }
 
     private ElementTheme GetEffectiveIconTheme()

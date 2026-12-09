@@ -84,5 +84,60 @@ public sealed partial class MainPage
         };
         KeyboardAccelerators.Add(seed);
     }
+
+    /// <summary>
+    /// Fixed, credential-free sample for the Markdown + LaTeX recording and the card-level
+    /// regression tests. It deliberately contains every construct the feature adds: a heading,
+    /// emphasis, a list, inline code, inline and display math, a table and a quote with math.
+    /// </summary>
+    internal const string MarkdownDiagnosticsTranslation =
+        "## 磁盘清理报告\n\n"
+        + "本次回收了 **870 GiB**，逻辑大小 301 GB，实际占用 294 GB。\n\n"
+        + "- `wsl --shutdown` 之后才能压缩\n"
+        + "- 压缩期间不要打开 VS Code\n\n"
+        + "行内公式 \\(x^2 + y^2\\)，块级公式：\n\n"
+        + "\\[\n"
+        + "a^2 + b^2 = c^2\n"
+        + "\\]\n\n"
+        + "| 项目 | 数值 |\n"
+        + "| --- | --- |\n"
+        + "| 逻辑 | 301 GB |\n"
+        + "| 实际 | 294 GB |\n\n"
+        + "> 引用里的公式 \\(a + b\\) 也要保留。\n";
+
+    private void InitializeMarkdownDiagnostics()
+    {
+        if (Environment.GetEnvironmentVariable("EASYDICT_MARKDOWN_DIAGNOSTICS") != "1") return;
+        var seed = new KeyboardAccelerator
+        {
+            Key = VirtualKey.F9,
+            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift
+        };
+        seed.Invoked += (_, args) =>
+        {
+            args.Handled = true;
+            var result = _serviceResults.FirstOrDefault();
+            if (result is null) return;
+
+            // The switch is read when the card renders, so turning it on here is enough for
+            // this one result and leaves the user's saved settings untouched.
+            SettingsService.Instance.MarkdownResultRenderingEnabled = true;
+            result.Error = null;
+            result.IsExpanded = true;
+            result.IsLoading = false;
+            result.IsStreaming = false;
+            result.StreamingText = string.Empty;
+            result.Result = new TranslationResult
+            {
+                OriginalText = "Markdown + LaTeX fixture",
+                TranslatedText = MarkdownDiagnosticsTranslation,
+                TargetLanguage = Easydict.TranslationService.Models.Language.SimplifiedChinese,
+                ServiceName = result.ServiceDisplayName
+            };
+            result.MarkQueried();
+            RefreshServiceResultView(result);
+        };
+        KeyboardAccelerators.Add(seed);
+    }
 }
 #endif

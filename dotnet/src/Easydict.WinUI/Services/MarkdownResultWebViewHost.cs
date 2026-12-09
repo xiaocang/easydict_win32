@@ -9,6 +9,13 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Easydict.WinUI.Services;
 
+internal enum MarkdownDiagnosticLateSizeResult
+{
+    NotDelivered,
+    DeliveredRejected,
+    DeliveredAccepted
+}
+
 /// <summary>Height reported by one specific rendered document.</summary>
 internal sealed class MarkdownSizingEventArgs : EventArgs
 {
@@ -157,13 +164,21 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
         MarkdownRenderDiagnostics.Write($"host diagnostic capture token={_diagnosticCapturedToken}");
     }
 
-    internal bool InjectDiagnosticSize(double height)
+    internal MarkdownDiagnosticLateSizeResult InjectDiagnosticSize(double height)
     {
         var token = _diagnosticCapturedToken;
+        if (token == 0)
+        {
+            MarkdownRenderDiagnostics.Write("host diagnostic late-size not-delivered: no captured token");
+            return MarkdownDiagnosticLateSizeResult.NotDelivered;
+        }
+
         var accepted = HandleSizeMessage(token, height);
         MarkdownRenderDiagnostics.Write(
             $"host diagnostic late-size token={token} height={height.ToString(CultureInfo.InvariantCulture)} delivered={accepted}");
-        return accepted;
+        return accepted
+            ? MarkdownDiagnosticLateSizeResult.DeliveredAccepted
+            : MarkdownDiagnosticLateSizeResult.DeliveredRejected;
     }
 #endif
 

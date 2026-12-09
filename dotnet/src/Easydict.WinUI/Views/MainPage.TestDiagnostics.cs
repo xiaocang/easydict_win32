@@ -201,14 +201,13 @@ public sealed partial class MainPage
                     AutomationProperties.GetAutomationId(candidate),
                     "MarkdownGrammarLateSizeTrigger",
                     StringComparison.Ordinal));
-        var delivered = false;
+        var probeResult = MarkdownDiagnosticLateSizeResult.NotDelivered;
         foreach (var control in _resultControls)
         {
             if (control is ServiceResultItem item
-                && string.Equals(item.ServiceResult?.ServiceId, "bing", StringComparison.OrdinalIgnoreCase)
-                && item.InjectDiagnosticGrammarLateSize(123))
+                && string.Equals(item.ServiceResult?.ServiceId, "bing", StringComparison.OrdinalIgnoreCase))
             {
-                delivered = true;
+                probeResult = item.InjectDiagnosticGrammarLateSize(123);
                 break;
             }
         }
@@ -217,9 +216,14 @@ public sealed partial class MainPage
         {
             AutomationProperties.SetName(
                 trigger,
-                delivered
-                    ? "Markdown grammar late size delivered"
-                    : "Markdown grammar late size rejected");
+                probeResult switch
+                {
+                    MarkdownDiagnosticLateSizeResult.DeliveredRejected =>
+                        "Markdown grammar late size delivered and rejected",
+                    MarkdownDiagnosticLateSizeResult.DeliveredAccepted =>
+                        "Markdown grammar late size delivered and accepted",
+                    _ => "Markdown grammar late size not delivered"
+                });
         }
     }
 

@@ -294,11 +294,11 @@ public sealed partial class ServiceResultItem
     /// Delivers the request token captured immediately before Grammar mode hid Markdown
     /// through the same size-message handler used by WebView2.
     /// </summary>
-    internal bool InjectDiagnosticGrammarLateSize(double height)
+    internal MarkdownDiagnosticLateSizeResult InjectDiagnosticGrammarLateSize(double height)
     {
         if (_markdownHost is null)
         {
-            return false;
+            return MarkdownDiagnosticLateSizeResult.NotDelivered;
         }
 
         return _markdownHost.InjectDiagnosticSize(height);

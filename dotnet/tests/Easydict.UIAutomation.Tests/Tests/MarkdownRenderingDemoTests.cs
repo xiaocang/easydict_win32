@@ -225,6 +225,15 @@ public sealed class MarkdownRenderingDemoTests
             }, TimeSpan.FromSeconds(5)).Success.Should().BeTrue(
                 "the grammar fixture trigger must receive the same Bing service card");
 
+            Retry.WhileFalse(() =>
+            {
+                var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+                var corrected = card?.FindFirstDescendant(cf => cf.ByAutomationId("GrammarCorrectedText"));
+                return corrected is not null
+                    && corrected.Properties.Name.ValueOrDefault?.Contains("Disk cleanup report", StringComparison.OrdinalIgnoreCase) == true;
+            }, TimeSpan.FromSeconds(10)).Success.Should().BeTrue(
+                "the fixed corrected grammar text must appear before the stale-height probe");
+
             var lateSizeTrigger = Retry.WhileNull(
                 () => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownGrammarLateSizeTrigger")),
                 TimeSpan.FromSeconds(5)).Result;
@@ -237,7 +246,7 @@ public sealed class MarkdownRenderingDemoTests
             {
                 var trigger = Attempt(() => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownGrammarLateSizeTrigger")));
                 return trigger is not null
-                    && trigger.Properties.Name.ValueOrDefault?.Contains("rejected", StringComparison.OrdinalIgnoreCase) == true;
+                    && trigger.Properties.Name.ValueOrDefault?.Contains("delivered and rejected", StringComparison.OrdinalIgnoreCase) == true;
             }, TimeSpan.FromSeconds(5)).Success.Should().BeTrue(
                 "the captured pre-hide token must be delivered to the shared size handler and rejected");
 

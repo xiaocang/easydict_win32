@@ -34,6 +34,31 @@ public sealed class MarkdownRenderRequestTrackerTests
     }
 
     [Fact]
+    public void GrammarModeInvalidatesARequestWhoseFormattedViewWasAlreadyShown()
+    {
+        var tracker = new MarkdownRenderRequestTracker();
+        tracker.Begin(7);
+        tracker.TryAcceptSize(7, 120, Max).Should().BeTrue();
+
+        tracker.Invalidate();
+
+        tracker.TryAcceptSize(7, 121, Max).Should().BeFalse();
+        tracker.IsCurrent(7).Should().BeFalse();
+    }
+
+    [Fact]
+    public void GrammarModeInvalidatesARequestStillWaitingForItsFirstHeight()
+    {
+        var tracker = new MarkdownRenderRequestTracker();
+        tracker.Begin(7);
+
+        tracker.Invalidate();
+
+        tracker.TryAcceptSize(7, 120, Max).Should().BeFalse();
+        tracker.IsCurrent(7).Should().BeFalse();
+    }
+
+    [Fact]
     public void RejectsReplyFromASupersededDocument()
     {
         var tracker = new MarkdownRenderRequestTracker();

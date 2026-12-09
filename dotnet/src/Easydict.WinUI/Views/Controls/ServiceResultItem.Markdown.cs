@@ -392,7 +392,7 @@ public sealed partial class ServiceResultItem
         try
         {
             if (MarkdownRenderingEnabled()
-                && _serviceResult is { IsStreaming: false, Error: null }
+                && _serviceResult is { IsGrammarMode: false, IsStreaming: false, Error: null }
                 && _serviceResult.Result is { } result
                 && string.IsNullOrEmpty(result.RawHtml))
             {

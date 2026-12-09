@@ -1763,6 +1763,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void UpdateGrammarUI()
     {
+        HideMarkdownRendering(release: true);
+
         // Hide translation-specific elements
         ResultText.Visibility = Visibility.Collapsed;
         PhoneticPanel.Visibility = Visibility.Collapsed;

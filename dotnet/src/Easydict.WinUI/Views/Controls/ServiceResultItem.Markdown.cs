@@ -146,9 +146,13 @@ public sealed partial class ServiceResultItem
         _markdownRenderedDark = isDark;
         _markdownRenderedFontSize = fontSize;
         UpdateMarkdownToggleButton();
-        StartMarkdownSizingTimer(token);
+        MarkdownRenderDiagnostics.Write($"card request token={token} dark={isDark} fontSize={fontSize.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
 
-        _ = _markdownHost.ShowAsync(translatedText, palette, token)!.ContinueWith(
+        // The height timer is armed once the WebView is ready, not before: initialising a cold
+        // WebView2 environment can take seconds, and that time must not count against the
+        // document's budget. On a clean CI runner the old order burned all five seconds before
+        // the page had even been navigated, so the first render always fell back to raw text.
+        _ = _markdownHost.ShowAsync(translatedText, palette, token, () => StartMarkdownSizingTimer(token))!.ContinueWith(
             task =>
             {
                 if (task.Status == TaskStatus.RanToCompletion && task.Result)
@@ -207,6 +211,7 @@ public sealed partial class ServiceResultItem
         }
 
         Debug.WriteLine($"[ServiceResultItem] markdown fallback (token {token}): {reason}");
+        MarkdownRenderDiagnostics.Write($"card fallback token={token} reason={reason}");
 
         StopMarkdownSizingTimer();
         _markdownPreferRaw = true;
@@ -274,6 +279,7 @@ public sealed partial class ServiceResultItem
         _markdownSizingTimer.Tick += OnMarkdownSizingTimerTick;
         _markdownSizingTimer.Start();
         _pendingMarkdownToken = token;
+        MarkdownRenderDiagnostics.Write($"card timer start token={token}");
     }
 
     private void StopMarkdownSizingTimer()
@@ -294,6 +300,8 @@ public sealed partial class ServiceResultItem
         {
             return;
         }
+
+        MarkdownRenderDiagnostics.Write($"card timer fired token={token}");
 
         // No height arrived for the current document: keep the text the user can read.
         FallBackToRawText(token, "no height reported");

@@ -92,6 +92,30 @@ public sealed class MarkdownRenderPipelineTests
         surface.Calls.Should().Equal("prepare");
     }
 
+    [Fact]
+    public async Task PreparedCallbackRunsAfterInitialisationAndOnlyForTheCurrentRequest()
+    {
+        var pipeline = new MarkdownRenderPipeline();
+        var surface = new FakeSurface();
+        var firstPrepared = 0;
+        var secondPrepared = 0;
+
+        var first = pipeline.ShowAsync(1, "A", Palette(), surface, () => firstPrepared++);
+        var second = pipeline.ShowAsync(2, "B", Palette(), surface, () => secondPrepared++);
+
+        // While the WebView is still initialising the card must not arm its height timeout.
+        firstPrepared.Should().Be(0);
+        secondPrepared.Should().Be(0);
+
+        surface.Prepares[0].SetResult(true);
+        (await first).Result.Should().Be(MarkdownShowResult.Superseded);
+        firstPrepared.Should().Be(0, "a replaced request must not start a timer for a new document");
+
+        surface.Prepares[1].SetResult(true);
+        (await second).Result.Should().Be(MarkdownShowResult.Shown);
+        secondPrepared.Should().Be(1);
+    }
+
     private sealed class FakeSurface : IMarkdownRenderSurface
     {
         public List<string> Calls { get; } = new();

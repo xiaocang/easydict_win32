@@ -70,7 +70,8 @@ internal sealed class MarkdownRenderPipeline
         int token,
         string markdown,
         MarkdownRenderPalette palette,
-        IMarkdownRenderSurface surface)
+        IMarkdownRenderSurface surface,
+        Action? onPrepared = null)
     {
         if (IsDisposed || surface is null)
         {
@@ -82,11 +83,19 @@ internal sealed class MarkdownRenderPipeline
             // Claim the request before any await: a reply for an older document is
             // rejected from this moment on.
             Tracker.Begin(token);
+            MarkdownRenderDiagnostics.Write($"pipeline begin token={token} markdown={markdown.Length} chars");
+
+            var prepareStarted = Environment.TickCount64;
 
             if (!await surface.PrepareAsync())
             {
+                MarkdownRenderDiagnostics.Write(
+                    $"pipeline prepare failed token={token} after={Environment.TickCount64 - prepareStarted}ms");
                 return MarkdownShowOutcome.Superseded;
             }
+
+            MarkdownRenderDiagnostics.Write(
+                $"pipeline prepare ok token={token} after={Environment.TickCount64 - prepareStarted}ms");
 
             // The await above is a suspension point. The card may have switched back to raw,
             // shown a different result, or been unloaded during it, so re-check before
@@ -95,12 +104,19 @@ internal sealed class MarkdownRenderPipeline
             // document is built after this check for the same reason.
             if (IsDisposed || !Tracker.IsCurrent(token))
             {
+                MarkdownRenderDiagnostics.Write($"pipeline superseded after prepare token={token}");
                 return MarkdownShowOutcome.Superseded;
             }
+
+            // The height timeout starts here, not before the WebView existed: a cold
+            // WebView2 environment can take seconds to initialise, and that must not eat the
+            // document's budget (it made the first render on a clean runner fall back to raw).
+            onPrepared?.Invoke();
 
             surface.ApplyBackground(palette.Background);
             surface.BeginLoad();
             surface.Navigate(MarkdownResultRenderer.BuildDocumentHtml(markdown, palette, token));
+            MarkdownRenderDiagnostics.Write($"pipeline navigate token={token} bg={palette.Background}");
             return MarkdownShowOutcome.Shown;
         }
         catch (Exception ex)
@@ -113,6 +129,7 @@ internal sealed class MarkdownRenderPipeline
                 return MarkdownShowOutcome.Superseded;
             }
 
+            MarkdownRenderDiagnostics.Write($"pipeline exception token={token}: {ex.GetType().Name}: {ex.Message}");
             Tracker.Invalidate();
             surface.Abandon();
             return MarkdownShowOutcome.Failed(ex.Message);

@@ -88,14 +88,18 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
     /// Builds the document and navigates to it. Returns false when this request no longer
     /// applies (nothing was shown), in which case the caller keeps its plain text.
     /// </summary>
-    public async Task<bool> ShowAsync(string markdown, MarkdownRenderPalette palette, int token)
+    public async Task<bool> ShowAsync(
+        string markdown,
+        MarkdownRenderPalette palette,
+        int token,
+        Action? onPrepared = null)
     {
         if (_pipeline.IsDisposed || string.IsNullOrWhiteSpace(markdown) || palette is null)
         {
             return false;
         }
 
-        var outcome = await _pipeline.ShowAsync(token, markdown, palette, this);
+        var outcome = await _pipeline.ShowAsync(token, markdown, palette, this, onPrepared);
         if (outcome.Result == MarkdownShowResult.Failed)
         {
             Debug.WriteLine($"[MarkdownResultWebViewHost] Show failed: {outcome.Error}");
@@ -352,8 +356,13 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
             // or replaced must have no visible effect at all.
             if (_pipeline.IsDisposed || !_pipeline.Tracker.TryAcceptSize(token, height, MaxReportedHeight))
             {
+                MarkdownRenderDiagnostics.Write(
+                    $"host size rejected token={token} height={height.ToString(CultureInfo.InvariantCulture)}");
                 return;
             }
+
+            MarkdownRenderDiagnostics.Write(
+                $"host size accepted token={token} height={height.ToString(CultureInfo.InvariantCulture)}");
 
             if (_view is not { } view)
             {

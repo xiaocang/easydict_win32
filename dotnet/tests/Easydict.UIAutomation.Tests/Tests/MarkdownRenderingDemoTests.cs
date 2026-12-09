@@ -51,6 +51,14 @@ public sealed class MarkdownRenderingDemoTests
         }));
         Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
         Environment.SetEnvironmentVariable("EASYDICT_MARKDOWN_DIAGNOSTICS", "1");
+        var diagnosticsPath = Path.Combine(Path.GetTempPath(), "easydict-markdown-diag.log");
+        try
+        {
+            File.Delete(diagnosticsPath);
+        }
+        catch
+        {
+        }
 
         using var launcher = new AppLauncher();
         try
@@ -71,13 +79,22 @@ public sealed class MarkdownRenderingDemoTests
             var toggle = Wait(window, "MarkdownViewToggle");
 
             // Enabling the feature renders a Markdown result on its own; the badge is the way back.
-            Retry.WhileFalse(() => HelpText(toggle) == ShowRaw, TimeSpan.FromSeconds(20))
-                .Success.Should().BeTrue("the formatted document must report its height and take over");
+            // Generous on purpose: a cold WebView2 environment on a CI runner can take a while
+            // to initialise, and the product's own five-second budget now starts only after that.
+            var formatted = Retry.WhileFalse(() => HelpText(toggle) == ShowRaw, TimeSpan.FromSeconds(40));
+            if (!formatted.Success)
+            {
+                // The steps up to the failure are the whole point of the diagnostics: did the
+                // WebView initialise, did the page report a height, and did something fall back?
+                throw new InvalidOperationException(
+                    "the formatted document did not take over. Timeline:" + Environment.NewLine +
+                    ReadDiagnostics(diagnosticsPath));
+            }
             ScreenshotHelper.CaptureWindow(window, "markdown-formatted");
             PauseForRecording(1400);
 
             toggle.Patterns.Invoke.Pattern.Invoke();
-            Retry.WhileFalse(() => HelpText(toggle) == ShowFormatted, TimeSpan.FromSeconds(10))
+            Retry.WhileFalse(() => HelpText(toggle) == ShowFormatted, TimeSpan.FromSeconds(20))
                 .Success.Should().BeTrue("the badge must return the card to raw text");
             Retry.WhileNull(() => FindTextContaining(window, "870 GiB"), TimeSpan.FromSeconds(10))
                 .Result.Should().NotBeNull("the raw Markdown source must be back on screen");
@@ -85,10 +102,11 @@ public sealed class MarkdownRenderingDemoTests
             PauseForRecording(1400);
 
             toggle.Patterns.Invoke.Pattern.Invoke();
-            Retry.WhileFalse(() => HelpText(toggle) == ShowRaw, TimeSpan.FromSeconds(20))
+            Retry.WhileFalse(() => HelpText(toggle) == ShowRaw, TimeSpan.FromSeconds(30))
                 .Success.Should().BeTrue("the cached document must be revealed without re-rendering");
             PauseForRecording(1200);
 
+            Console.WriteLine("Markdown render timeline:" + Environment.NewLine + ReadDiagnostics(diagnosticsPath));
             FinishRecordingBeforeClosingApp();
         }
         finally
@@ -100,6 +118,18 @@ public sealed class MarkdownRenderingDemoTests
 
     private static string HelpText(AutomationElement element) =>
         element.Properties.HelpText.ValueOrDefault ?? string.Empty;
+
+    private static string ReadDiagnostics(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path) : "<no diagnostics file>";
+        }
+        catch (Exception ex)
+        {
+            return $"<diagnostics unreadable: {ex.Message}>";
+        }
+    }
 
     private static AutomationElement? FindTextContaining(Window window, string text) =>
         window.FindAllDescendants()

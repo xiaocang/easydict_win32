@@ -167,9 +167,7 @@ public sealed class MarkdownRenderingDemoTests
                     () =>
                     {
                         var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
-                        var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("AiRefinementDemoInteractiveTranslation"));
-                        return text is not null
-                            && HelpText(text).Contains("Demo word highlight active", StringComparison.Ordinal);
+                        return ReadDemoWordHighlightRangeCount(card) == 1;
                     },
                     TimeSpan.FromSeconds(8)).Result;
                 highlightActive.Should().BeTrue("selecting a raw demo word must expose an active highlight");
@@ -197,9 +195,7 @@ public sealed class MarkdownRenderingDemoTests
                 () =>
                 {
                     var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
-                    var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("AiRefinementDemoInteractiveTranslation"));
-                    return text is not null
-                        && HelpText(text).Contains("No demo word highlight", StringComparison.Ordinal);
+                    return ReadDemoWordHighlightRangeCount(card) == 0;
                 },
                 TimeSpan.FromSeconds(8)).Result;
             highlightCleared.Should().BeTrue(
@@ -319,6 +315,15 @@ public sealed class MarkdownRenderingDemoTests
 
     private static string HelpText(AutomationElement element) =>
         element.Properties.HelpText.ValueOrDefault ?? string.Empty;
+
+    private static int? ReadDemoWordHighlightRangeCount(AutomationElement? card)
+    {
+        if (card is null) return null;
+        var text = HelpText(card);
+        const string prefix = "Demo word highlight ranges=";
+        if (!text.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        return int.TryParse(text[prefix.Length..], out var count) ? count : null;
+    }
 
     /// <summary>
     /// The raw text of this fixture lives in the result card only. Locating it there (instead of

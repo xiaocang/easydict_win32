@@ -1223,6 +1223,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         });
 #if WINUI_TEST
         AutomationProperties.SetHelpText(DemoInteractiveTranslationText, "Demo word highlight active");
+        AutomationProperties.SetHelpText(this, "Demo word highlight ranges=1");
 #endif
     }
 
@@ -1231,6 +1232,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _demoWordHighlighter?.Ranges.Clear();
 #if WINUI_TEST
         AutomationProperties.SetHelpText(DemoInteractiveTranslationText, "No demo word highlight");
+        AutomationProperties.SetHelpText(this, "Demo word highlight ranges=0");
 #endif
     }
 

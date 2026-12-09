@@ -190,6 +190,68 @@ public sealed partial class MainPage
         lateSizeTrigger.Click += (_, _) => DispatcherQueue.TryEnqueue(ApplyMarkdownGrammarLateSizeDemo);
         RootGrid.Children.Add(lateSizeTrigger);
 
+        var wordFixtureTrigger = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Content = "Word fixture",
+            HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Top,
+            Visibility = Microsoft.UI.Xaml.Visibility.Visible
+        };
+        AutomationProperties.SetAutomationId(wordFixtureTrigger, "MarkdownWordFixtureTrigger");
+        AutomationProperties.SetName(wordFixtureTrigger, "Markdown word fixture pending");
+        wordFixtureTrigger.Click += (_, _) => DispatcherQueue.TryEnqueue(ApplyMarkdownWordFixtureDemo);
+        RootGrid.Children.Add(wordFixtureTrigger);
+
+    }
+
+    private void ApplyMarkdownWordFixtureDemo()
+    {
+        var trigger = RootGrid.Children
+            .OfType<Button>()
+            .FirstOrDefault(candidate =>
+                string.Equals(
+                    AutomationProperties.GetAutomationId(candidate),
+                    "MarkdownWordFixtureTrigger",
+                    StringComparison.Ordinal));
+        var result = _serviceResults.FirstOrDefault(
+            candidate => string.Equals(candidate.ServiceId, "bing", StringComparison.OrdinalIgnoreCase));
+        if (result is null)
+        {
+            if (trigger is not null)
+            {
+                AutomationProperties.SetName(trigger, "Markdown word fixture no Bing card");
+            }
+            return;
+        }
+
+        const string wordText = "安静的空间，让想法自由生长。";
+        var aiRefinement = new AiRefinementDemoState(
+            wordText,
+            supportsAiExtensions: true,
+            contextFeatureEnabled: true,
+            wordRefinementEnabled: true);
+        result.Error = null;
+        result.IsExpanded = true;
+        result.IsLoading = false;
+        result.IsStreaming = false;
+        result.StreamingText = string.Empty;
+        result.Result = new TranslationResult
+        {
+            OriginalText = "A quiet space lets ideas grow.",
+            TranslatedText = wordText,
+            TargetLanguage = Easydict.TranslationService.Models.Language.SimplifiedChinese,
+            ServiceName = result.ServiceDisplayName
+        };
+        result.AiRefinementDemo = aiRefinement;
+        result.MarkQueried();
+        RefreshServiceResultView(result);
+
+        if (trigger is not null)
+        {
+            AutomationProperties.SetName(trigger, "Markdown word fixture received for bing");
+        }
     }
 
     private void ApplyMarkdownGrammarLateSizeDemo()

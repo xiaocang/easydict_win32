@@ -118,6 +118,27 @@ public sealed class MarkdownRenderingDemoTests
             ScreenshotHelper.CaptureWindow(window, "markdown-raw");
             PauseForRecording(1400);
 
+            var wordFixtureTrigger = Retry.WhileNull(
+                () => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownWordFixtureTrigger")),
+                TimeSpan.FromSeconds(5)).Result;
+            wordFixtureTrigger.Should().NotBeNull("the fixed sample must expose a separate word fixture");
+            if (wordFixtureTrigger is not null)
+            {
+                wordFixtureTrigger.Patterns.Invoke.Pattern.Invoke();
+            }
+            Retry.WhileFalse(() =>
+            {
+                var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
+                var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("AiRefinementDemoInteractiveTranslation"));
+                var trigger = Attempt(() => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownWordFixtureTrigger")));
+                return text is not null
+                    && text.Properties.Name.ValueOrDefault?.Contains("安静的空间", StringComparison.Ordinal)
+                    == true
+                    && trigger is not null
+                    && trigger.Properties.Name.ValueOrDefault?.Contains("received for bing", StringComparison.OrdinalIgnoreCase) == true;
+            }, TimeSpan.FromSeconds(10)).Success.Should().BeTrue(
+                "the Markdown sample must remain until the raw assertion, then inject a separate word-sample state");
+
             var rawView = Retry.WhileNull(
                 () => Attempt(() =>
                 {
@@ -254,6 +275,7 @@ public sealed class MarkdownRenderingDemoTests
             {
                 var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
                 var host = card?.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownWebViewHost"));
+                var badge = card?.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownViewToggle"));
                 var grammar = card?.FindFirstDescendant(cf => cf.ByAutomationId("GrammarResultPanel"));
                 var corrected = card?.FindFirstDescendant(cf => cf.ByAutomationId("GrammarCorrectedText"));
                 var candidates = card is null
@@ -265,6 +287,10 @@ public sealed class MarkdownRenderingDemoTests
                     || host.BoundingRectangle.Width <= 0
                     || host.BoundingRectangle.Height <= 0
                     || host.IsOffscreen;
+                var badgeHidden = badge is null
+                    || badge.BoundingRectangle.Width <= 0
+                    || badge.BoundingRectangle.Height <= 0
+                    || badge.IsOffscreen;
                 var grammarVisible = grammar is not null
                     && grammar.BoundingRectangle.Width > 0
                     && grammar.BoundingRectangle.Height > 0
@@ -273,11 +299,11 @@ public sealed class MarkdownRenderingDemoTests
                     && !corrected.IsOffscreen
                     && corrected.Properties.Name.ValueOrDefault?.Contains("Disk cleanup report", StringComparison.OrdinalIgnoreCase) == true;
                 var alternativesHidden = !candidates.Any(element => !element.IsOffscreen);
-                Console.WriteLine($"Grammar UIA card={card is not null} hostHidden={hostHidden} grammarVisible={grammarVisible} correctedVisible={correctedVisible} alternativesHidden={alternativesHidden}");
+                Console.WriteLine($"Grammar UIA card={card is not null} hostHidden={hostHidden} badgeHidden={badgeHidden} grammarVisible={grammarVisible} correctedVisible={correctedVisible} alternativesHidden={alternativesHidden}");
                 // The corrected TextBlock is the observable result text. FlaUI may leave a
                 // transient/cached StackPanel wrapper offscreen even after its child is live,
                 // so use the live text plus hidden host and alternatives as the state gate.
-                return hostHidden && correctedVisible && alternativesHidden;
+                return hostHidden && badgeHidden && correctedVisible && alternativesHidden;
             }, TimeSpan.FromSeconds(10)).Success.Should().BeTrue(
                 "grammar mode must hide Markdown and any word alternatives");
 

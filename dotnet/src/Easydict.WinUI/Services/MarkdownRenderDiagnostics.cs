@@ -10,7 +10,7 @@ namespace Easydict.WinUI.Services;
 ///
 /// Inert unless <c>EASYDICT_MARKDOWN_DIAGNOSTICS=1</c> is set, which is also what enables the
 /// test-only fixture. Nothing here changes behaviour; it only appends one line per step to
-/// <c>%TEMP%\easydict-markdown-diag.log</c> so the UI automation test can print it when a
+/// the fixture instance's <c>logs/easydict-markdown-diag.log</c> so the UI automation test can print it when a
 /// render does not take over.
 /// </summary>
 internal static class MarkdownRenderDiagnostics
@@ -20,8 +20,41 @@ internal static class MarkdownRenderDiagnostics
 
     private static readonly object Gate = new();
 
-    private static readonly string LogPath =
+    private static string LogPath =
         Path.Combine(Path.GetTempPath(), "easydict-markdown-diag.log");
+
+    public static void ConfigureInstance(string? instanceId)
+    {
+        var suffix = string.IsNullOrWhiteSpace(instanceId)
+            ? "default"
+            : instanceId.Trim();
+
+        var fixtureRoot = Environment.GetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR");
+        if (string.IsNullOrWhiteSpace(fixtureRoot))
+        {
+            LogPath = Path.Combine(
+                Path.GetTempPath(),
+                "easydict-fixture",
+                suffix,
+                "logs",
+                "easydict-markdown-diag.log");
+        }
+        else
+        {
+            LogPath = Path.Combine(
+                fixtureRoot,
+                "easydict-markdown-" + suffix + ".log");
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
+        }
+        catch
+        {
+            // Diagnostics must never take the feature down.
+        }
+    }
 
     public static void Write(string message)
     {

@@ -157,6 +157,30 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             UIElement.PointerExitedEvent,
             new PointerEventHandler(OnDemoTranslationPointerExited),
             handledEventsToo: true);
+        ResultContentScrollViewer.AddHandler(
+            UIElement.PointerPressedEvent,
+            new PointerEventHandler(OnResultContentPointerPressed),
+            handledEventsToo: true);
+        ResultContentScrollViewer.AddHandler(
+            UIElement.PointerMovedEvent,
+            new PointerEventHandler(OnResultContentPointerMoved),
+            handledEventsToo: true);
+        ResultContentScrollViewer.AddHandler(
+            UIElement.PointerReleasedEvent,
+            new PointerEventHandler(OnResultContentPointerReleased),
+            handledEventsToo: true);
+        RootBorder.AddHandler(
+            UIElement.PointerPressedEvent,
+            new PointerEventHandler(OnCardPointerPressed),
+            handledEventsToo: true);
+        RootBorder.AddHandler(
+            UIElement.PointerMovedEvent,
+            new PointerEventHandler(OnCardPointerMoved),
+            handledEventsToo: true);
+        RootBorder.AddHandler(
+            UIElement.PointerReleasedEvent,
+            new PointerEventHandler(OnCardPointerReleased),
+            handledEventsToo: true);
         DemoInteractiveTranslationText.KeyDown += OnDemoTranslationKeyDown;
         DemoInteractiveTranslationText.PointerCaptureLost += OnDemoTranslationPointerCaptureLost;
         DemoInteractiveTranslationText.PointerCanceled += OnDemoTranslationPointerCanceled;
@@ -1249,6 +1273,16 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         DemoCandidateFlyout.Hide();
         _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
         ClearDemoWordHighlight();
+        DemoInteractiveTranslationText.Select(
+            DemoInteractiveTranslationText.ContentStart,
+            DemoInteractiveTranslationText.ContentStart);
+    }
+
+    private void HandleDemoBlankClick()
+    {
+        // This is the same state transition used by the real released-pointer path:
+        // dismiss the candidate flyout, clear selected/highlight state, and repaint the card.
+        CancelDemoWordSelection();
     }
 
     private void EnsureDemoWordHighlighter()
@@ -1268,18 +1302,61 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         if (!e.GetCurrentPoint(DemoInteractiveTranslationText).Properties.IsLeftButtonPressed) return;
 
         var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-        var anchor = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        if (anchor is null) return;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer press original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({point.X:F1},{point.Y:F1})");
+        WriteFixturePointerRectDiagnostics(point, "press");
+        if (!TryGetTextPositionAtPoint(point, out var anchor) || anchor is null)
+        {
+            CancelDemoWordSelection();
+            _demoSelectionAnchor = null;
+            _demoSelectionWordId = null;
+            _demoSelectionPointerId = null;
+            _demoSelectionDragActive = false;
+            _demoClickGesture.Cancel();
+            HandleDemoBlankClick();
+            MarkdownRenderDiagnostics.Write(
+                $"fixture.pointer press blank text=({point.X:F1},{point.Y:F1})");
+            e.Handled = true;
+            return;
+        }
 
+        var pressedWord = FindDemoWordRange(anchor.Offset)?.WordId
+            ?? FindDemoWordRangeAtPoint(point)?.WordId;
+        if (pressedWord is null)
+        {
+            CancelDemoWordSelection();
+        }
+        else
+        {
+            DemoInteractiveTranslationText.Select(
+                DemoInteractiveTranslationText.ContentStart,
+                DemoInteractiveTranslationText.ContentStart);
+        }
         _demoSuppressHoverUntilPointerExit = false;
         _demoSelectionAnchor = anchor;
-        _demoSelectionWordId = FindDemoWordRange(anchor.Offset)?.WordId;
+        _demoSelectionWordId = pressedWord;
         _demoClickGesture.Press(e.Pointer.PointerId, _demoSelectionWordId, point.X, point.Y);
         _demoSelectionPointerId = e.Pointer.PointerId;
         _demoSelectionStartPoint = point;
         _demoSelectionDragActive = false;
         DemoInteractiveTranslationText.Focus(FocusState.Pointer);
-        DemoInteractiveTranslationText.CapturePointer(e.Pointer);
+        var capturedByText = DemoInteractiveTranslationText.CapturePointer(e.Pointer);
+        if (!capturedByText)
+        {
+            try
+            {
+                capturedByText = ResultContentScrollViewer.CapturePointer(e.Pointer);
+            }
+            catch
+            {
+                capturedByText = false;
+            }
+        }
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer capture original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"pointer={e.Pointer.PointerId} anchor={anchor.Offset} "
+            + $"captured={capturedByText}");
         e.Handled = true;
     }
 
@@ -1301,6 +1378,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         var deltaX = point.X - _demoSelectionStartPoint.X;
         var deltaY = point.Y - _demoSelectionStartPoint.Y;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer move-check pointer={e.Pointer.PointerId} "
+            + $"text=({point.X:F1},{point.Y:F1}) delta=({deltaX:F1},{deltaY:F1}) "
+            + $"drag={_demoSelectionDragActive}");
         if (!_demoSelectionDragActive && deltaX * deltaX + deltaY * deltaY < 16) return;
 
         if (!_demoSelectionDragActive)
@@ -1310,17 +1391,165 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             ClearDemoWordHighlight();
         }
         _demoSelectionDragActive = true;
-        if (DemoInteractiveTranslationText.GetPositionFromPoint(point) is null) return;
-        UpdateDemoTranslationSelection(point);
+        if (TryGetTextPositionAtPoint(point, out _))
+            UpdateDemoTranslationSelection(point);
+        else
+            DemoInteractiveTranslationText.Select(
+                DemoInteractiveTranslationText.ContentStart,
+                DemoInteractiveTranslationText.ContentStart);
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer move original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({point.X:F1},{point.Y:F1}) drag=true");
+        e.Handled = true;
+    }
+
+    private void OnResultContentPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(ResultContentScrollViewer).Properties.IsLeftButtonPressed)
+            return;
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (TryGetTextPositionAtPoint(textPoint, out _))
+            return;
+        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
+            return;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer press original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1}) anchor=null");
+        HandleDemoBlankClick();
+        e.Handled = true;
+    }
+
+    private void OnResultContentPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        TryGetTextPositionAtPoint(textPoint, out var textPosition);
+        if (textPosition is not null)
+            return;
+        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
+            return;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer release original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1}) anchor=null");
+        if (_demoSelectionDragActive)
+            DemoInteractiveTranslationText.Select(
+                DemoInteractiveTranslationText.ContentStart,
+                DemoInteractiveTranslationText.ContentStart);
+        HandleDemoBlankClick();
+        try
+        {
+            ResultContentScrollViewer.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+            // Capture may already have been transferred to or lost from the result text.
+        }
+        e.Handled = true;
+    }
+
+    private void OnResultContentPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_demoSelectionPointerId != e.Pointer.PointerId || _demoSelectionAnchor is null)
+            return;
+
+        var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer move pointer={e.Pointer.PointerId} "
+            + $"text=({point.X:F1},{point.Y:F1}) drag={_demoSelectionDragActive}");
+        if (TryGetTextPositionAtPoint(point, out _))
+            UpdateDemoTranslationSelection(point);
+        else
+        {
+            DemoInteractiveTranslationText.Select(
+                DemoInteractiveTranslationText.ContentStart,
+                DemoInteractiveTranslationText.ContentStart);
+        }
+        e.Handled = true;
+    }
+
+    private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(RootBorder).Properties.IsLeftButtonPressed)
+            return;
+        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
+            return;
+
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (TryGetTextPositionAtPoint(textPoint, out _))
+            return;
+
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer card press original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"card=({e.GetCurrentPoint(RootBorder).Position.X:F1},{e.GetCurrentPoint(RootBorder).Position.Y:F1}) "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1})");
+        HandleDemoBlankClick();
+        try
+        {
+            RootBorder.CapturePointer(e.Pointer);
+        }
+        catch
+        {
+            // Capture is best-effort for card-level blank clicks.
+        }
+        e.Handled = true;
+    }
+
+    private void OnCardPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_demoSelectionPointerId == e.Pointer.PointerId)
+        {
+            var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+            if (TryGetTextPositionAtPoint(textPoint, out _))
+                UpdateDemoTranslationSelection(textPoint);
+            else
+                DemoInteractiveTranslationText.Select(
+                    DemoInteractiveTranslationText.ContentStart,
+                    DemoInteractiveTranslationText.ContentStart);
+        }
+    }
+
+    private void OnCardPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
+            return;
+
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (TryGetTextPositionAtPoint(textPoint, out _))
+            return;
+
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer card release original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"card=({e.GetCurrentPoint(RootBorder).Position.X:F1},{e.GetCurrentPoint(RootBorder).Position.Y:F1}) "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1})");
+        DemoInteractiveTranslationText.Select(
+            DemoInteractiveTranslationText.ContentStart,
+            DemoInteractiveTranslationText.ContentStart);
+        HandleDemoBlankClick();
+        try
+        {
+            RootBorder.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+            // Capture may already have been released.
+        }
         e.Handled = true;
     }
 
     private void OnDemoTranslationPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-        var position = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        var releasedWord = position is null ? null : FindDemoWordRange(position.Offset)?.WordId;
-        var activatedWord = _demoClickGesture.Release(e.Pointer.PointerId, releasedWord, point.X, point.Y);
+        TryGetTextPositionAtPoint(point, out var position);
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer release original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({point.X:F1},{point.Y:F1}) anchor={position?.Offset.ToString() ?? "null"} "
+            + $"drag={_demoSelectionDragActive}");
+        var releasedWord = position is null
+            ? null
+            : FindDemoWordRange(position.Offset)?.WordId
+                ?? FindDemoWordRangeAtPoint(point)?.WordId;
+        var activatedWord = _demoSelectionDragActive
+            ? null
+            : _demoClickGesture.Release(e.Pointer.PointerId, releasedWord, point.X, point.Y);
         if (_demoSelectionPointerId != e.Pointer.PointerId)
         {
             if (activatedWord is { } activated && FindDemoWordRange(activated) is { } activeRange)
@@ -1337,9 +1566,17 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         {
             selection = GetDemoTranslationSelectionRange(
                 e.GetCurrentPoint(DemoInteractiveTranslationText).Position);
-            if (selection is { } selectedRange)
+            if (position is not null)
             {
-                DemoInteractiveTranslationText.Select(selectedRange.Start, selectedRange.End);
+                if (selection is { } selectedRange)
+                {
+                    DemoInteractiveTranslationText.Select(selectedRange.Start, selectedRange.End);
+                }
+            }
+            else
+            {
+                selection = null;
+                HandleDemoBlankClick();
             }
             _demoSuppressHoverUntilPointerExit = true;
             _demoActiveWordId = null;
@@ -1364,22 +1601,31 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _demoSelectionAnchor = null;
         _demoSelectionWordId = null;
         _demoSelectionPointerId = null;
+        var wasSelectionDrag = _demoSelectionDragActive;
         _demoSelectionDragActive = false;
         DemoInteractiveTranslationText.ReleasePointerCapture(e.Pointer);
         if (activatedWord is { } clicked && FindDemoWordRange(clicked) is { } wordRange)
             SelectDemoWord(wordRange);
+        else if (activatedWord is null && !wasSelectionDrag)
+        {
+            HandleDemoBlankClick();
+        }
     }
 
     private void OnDemoTranslationPointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        _demoSelectionAnchor = null;
-        _demoSelectionWordId = null;
-        _demoSelectionPointerId = null;
-        _demoSelectionDragActive = false;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer capture-lost original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"pointer={e.Pointer.PointerId} drag={_demoSelectionDragActive}");
+        // Capture loss is not a cancellation signal. Keep press/drag state until
+        // PointerReleased or PointerCanceled owns state cleanup.
     }
 
     private void OnDemoTranslationPointerCanceled(object sender, PointerRoutedEventArgs e)
     {
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer cancel original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"pointer={e.Pointer.PointerId}");
         _demoClickGesture.Cancel();
         OnDemoTranslationPointerCaptureLost(sender, e);
     }
@@ -1411,9 +1657,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         var tick = Environment.TickCount64;
         if (tick - _lastDemoHoverTick < 32) return;
         _lastDemoHoverTick = tick;
-        var position = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        if (position is null) return;
-        if (FindDemoWordRange(position.Offset) is { } wordRange)
+        if (!TryGetTextPositionAtPoint(point, out var position) || position is null) return;
+        if ((FindDemoWordRange(position.Offset) ?? FindDemoWordRangeAtPoint(point)) is { } wordRange)
         {
             if (_demoActiveWordId == wordRange.WordId) return;
             _demoActiveWordId = wordRange.WordId;
@@ -1440,6 +1685,34 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         return null;
     }
 
+    private (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End)? FindDemoWordRangeAtPoint(
+        Windows.Foundation.Point point)
+    {
+        foreach (var range in _demoWordSelectionRanges)
+        {
+            try
+            {
+                var startRect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+                var endRect = range.End.GetCharacterRect(LogicalDirection.Backward);
+                var left = Math.Min(startRect.Left, endRect.Left);
+                var right = Math.Max(startRect.Right, endRect.Right);
+                var top = Math.Min(startRect.Top, endRect.Top);
+                var bottom = Math.Max(startRect.Bottom, endRect.Bottom);
+                if (point.X >= left - 1 && point.X <= right + 1
+                    && point.Y >= top - 1 && point.Y <= bottom + 1)
+                {
+                    return range;
+                }
+            }
+            catch
+            {
+                // Continue with the next known demo word.
+            }
+        }
+
+        return null;
+    }
+
     private (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End)? FindDemoWordRange(string wordId)
     {
         foreach (var range in _demoWordSelectionRanges)
@@ -1451,6 +1724,46 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         }
 
         return null;
+    }
+
+    internal async Task SelectDemoWordForFixtureAsync(string wordId, CancellationToken cancellationToken)
+    {
+        var wait = Stopwatch.StartNew();
+        var selectionRequested = false;
+        while (wait.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DemoInteractiveTranslationText.IsLoaded
+                && _serviceResult?.AiRefinementDemo is { } state
+                && ReferenceEquals(_renderedDemoState, state)
+                && ReferenceEquals(_renderedDemoWords, state.Words)
+                && FindDemoWordRange(wordId) is { } range
+                && range.Start.GetCharacterRect(LogicalDirection.Forward).Height > 0)
+            {
+                if (!selectionRequested)
+                {
+                    SelectDemoWord(range, showCandidates: true);
+                    selectionRequested = true;
+                }
+                if (state.SelectedWordId == wordId && state.SelectedCandidates.Count > 0
+                    && _candidateFlyoutWordId == wordId && DemoCandidateFlyout.IsOpen)
+                {
+                    return;
+                }
+            }
+            await Task.Delay(25, cancellationToken);
+        }
+        throw new TimeoutException($"The candidate flyout for '{wordId}' did not become ready.");
+    }
+
+    public void ClickBlankForFixture()
+    {
+        _demoSelectionAnchor = null;
+        _demoSelectionWordId = null;
+        _demoSelectionPointerId = null;
+        _demoSelectionDragActive = false;
+        _demoClickGesture.Cancel();
+        HandleDemoBlankClick();
     }
 
     private void SelectDemoWord(
@@ -1509,12 +1822,320 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         }
     }
 
+    private bool TryCharacterRectContainsPoint(TextPointer pointer, Windows.Foundation.Point point)
+    {
+        foreach (var direction in new[] { LogicalDirection.Forward, LogicalDirection.Backward })
+        {
+            try
+            {
+                var rect = pointer.GetCharacterRect(direction);
+                if (rect.Width <= 0 || rect.Height <= 0)
+                    continue;
+                if (point.X >= rect.Left - 1 && point.X <= rect.Right + 1
+                    && point.Y >= rect.Top - 1 && point.Y <= rect.Bottom + 1)
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Try the opposite logical direction.
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsPointOnRenderedTextLine(Windows.Foundation.Point point)
+    {
+        if (!DemoInteractiveTranslationText.IsLoaded || DemoInteractiveTranslationText.ContentEnd is null)
+            return false;
+
+        var endOffset = DemoInteractiveTranslationText.ContentEnd.Offset;
+
+        for (var offset = 0; offset <= endOffset; offset++)
+        {
+            try
+            {
+                var pointer = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                    offset, LogicalDirection.Forward);
+                foreach (var direction in new[] { LogicalDirection.Forward, LogicalDirection.Backward })
+                {
+                    try
+                    {
+                        var rect = pointer.GetCharacterRect(direction);
+                        if (rect.Height <= 0)
+                            continue;
+                        var insideX = point.X >= rect.Left - 1
+                            && point.X <= rect.Right + 1;
+                        var insideY = point.Y >= rect.Top - 1
+                            && point.Y <= rect.Bottom + 1;
+                        if (insideX && insideY)
+                            return true;
+                    }
+                    catch
+                    {
+                        // Try another text position.
+                    }
+                }
+            }
+            catch
+            {
+                // Continue to the next offset.
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryGetRenderedLineBounds(
+        Windows.Foundation.Point point,
+        out double lineLeft,
+        out double lineRight)
+    {
+        lineLeft = double.PositiveInfinity;
+        lineRight = double.NegativeInfinity;
+        var matchedTop = 0d;
+        var matched = false;
+
+        var endOffset = DemoInteractiveTranslationText.ContentEnd?.Offset ?? 0;
+        for (var offset = 0; offset <= endOffset; offset++)
+        {
+            try
+            {
+                var pointer = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                    offset, LogicalDirection.Forward);
+                foreach (var direction in new[] { LogicalDirection.Forward, LogicalDirection.Backward })
+                {
+                    try
+                    {
+                        var rect = pointer.GetCharacterRect(direction);
+                        if (rect.Height <= 0)
+                            continue;
+                        if (point.Y < rect.Top - 1 || point.Y > rect.Bottom + 1)
+                            continue;
+
+                        if (!matched)
+                        {
+                            matched = true;
+                            matchedTop = rect.Top;
+                        }
+
+                        if (Math.Abs(rect.Top - matchedTop) <= 2)
+                        {
+                            lineLeft = Math.Min(lineLeft, rect.Left);
+                            lineRight = Math.Max(lineRight, rect.Right);
+                        }
+                    }
+                    catch
+                    {
+                        // Try the next character position.
+                    }
+                }
+            }
+            catch
+            {
+                // Continue to the next offset.
+            }
+        }
+
+        if (!matched)
+            return false;
+
+        return lineRight >= lineLeft;
+    }
+
+    private void WriteFixturePointerRectDiagnostics(Windows.Foundation.Point point, string phase)
+    {
+        try
+        {
+            var native = DemoInteractiveTranslationText.GetPositionFromPoint(point);
+            var nativeOffset = native?.Offset.ToString() ?? "null";
+            string nativeRect = "null";
+            if (native is not null)
+            {
+                try
+                {
+                    var forward = native.GetCharacterRect(LogicalDirection.Forward);
+                    var backward = native.GetCharacterRect(LogicalDirection.Backward);
+                    nativeRect = $"forward=[{forward.Left:F1},{forward.Top:F1},{forward.Right:F1},{forward.Bottom:F1}] "
+                        + $"backward=[{backward.Left:F1},{backward.Top:F1},{backward.Right:F1},{backward.Bottom:F1}]";
+                }
+                catch
+                {
+                    nativeRect = "throw";
+                }
+            }
+
+            var bounds = $"[{0:F1},{0:F1},{DemoInteractiveTranslationText.ActualWidth:F1},{DemoInteractiveTranslationText.ActualHeight:F1}]";
+            MarkdownRenderDiagnostics.Write(
+                $"fixture.pointer rect phase={phase} point=({point.X:F1},{point.Y:F1}) "
+                + $"bounds={bounds} native={nativeOffset} nativeRect={nativeRect}");
+        }
+        catch
+        {
+            MarkdownRenderDiagnostics.Write(
+                $"fixture.pointer rect phase={phase} point=({point.X:F1},{point.Y:F1}) native=throw");
+        }
+    }
+
+    private bool TryGetTextPositionAtPoint(Windows.Foundation.Point point, out TextPointer? position)
+    {
+        position = null;
+        if (!DemoInteractiveTranslationText.IsLoaded || DemoInteractiveTranslationText.Blocks.Count == 0)
+            return false;
+
+        var endOffset = DemoInteractiveTranslationText.ContentEnd.Offset;
+
+        // GetPositionFromPoint is the primary WinUI hit-test API and has the most
+        // accurate offsets for wrapped text. Preserve its native offset when the
+        // point is on the rendered text line. A fallback character scan must not
+        // replace offsets such as sentence-start native=2 with a later anchor.
+        var nativePosition = DemoInteractiveTranslationText.GetPositionFromPoint(point);
+        if (nativePosition is not null)
+        {
+            if (IsPointOnRenderedTextLine(point)
+                && TryGetRenderedLineBounds(point, out var lineLeft, out var lineRight))
+            {
+                if (point.X >= lineLeft - 1 && point.X <= lineRight + 1)
+                {
+                    position = nativePosition;
+                    return true;
+                }
+            }
+
+            // Character rectangles can be zero-width at some line ends in WinUI.
+            // Use the content-end rectangle to retain native hit-test without
+            // accepting a point in the blank area to the right of the text.
+            try
+            {
+                var endRect = DemoInteractiveTranslationText.ContentEnd.GetCharacterRect(
+                    LogicalDirection.Backward);
+                if (endRect.Height > 0
+                    && point.Y >= endRect.Top - 1
+                    && point.Y <= endRect.Bottom + 1
+                    && point.X >= 0
+                    && point.X <= endRect.Right + 1)
+                {
+                    position = nativePosition;
+                    return true;
+                }
+            }
+            catch
+            {
+                // Continue with the existing character scan.
+            }
+
+            var adjacentStart = Math.Max(0, nativePosition.Offset - 4);
+            var adjacentEnd = Math.Min(endOffset, nativePosition.Offset + 4);
+            for (var offset = adjacentStart; offset <= adjacentEnd; offset++)
+            {
+                try
+                {
+                    var adjacent = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                        offset, LogicalDirection.Forward);
+                    if (TryCharacterRectContainsPoint(adjacent, point))
+                    {
+                        position = adjacent;
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Continue with the next adjacent text position.
+                }
+            }
+        }
+
+        // The demo word ranges already contain exact start/end TextPointers.
+        // Their character rectangles are useful for a second hit-test path when
+        // WinUI does not return a position from a dense or wrapped run.
+        foreach (var range in _demoWordSelectionRanges)
+        {
+            try
+            {
+                var startRect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+                var endRect = range.End.GetCharacterRect(LogicalDirection.Backward);
+                var left = Math.Min(startRect.Left, endRect.Left);
+                var right = Math.Max(startRect.Right, endRect.Right);
+                var top = Math.Min(startRect.Top, endRect.Top);
+                var bottom = Math.Max(startRect.Bottom, endRect.Bottom);
+                if (point.X >= left - 1 && point.X <= right + 1
+                    && point.Y >= top - 1 && point.Y <= bottom + 1)
+                {
+                    position = point.X >= startRect.Left + startRect.Width * 0.5
+                        ? range.End
+                        : range.Start;
+                    return true;
+                }
+            }
+            catch
+            {
+                // Continue with the next known word range.
+            }
+        }
+
+        for (var offset = 0; offset <= endOffset; offset++)
+        {
+            TextPointer pointer;
+            try
+            {
+                pointer = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                    offset, LogicalDirection.Forward);
+            }
+            catch
+            {
+                continue;
+            }
+
+            Windows.Foundation.Rect rect;
+            try
+            {
+                rect = pointer.GetCharacterRect(LogicalDirection.Forward);
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (rect.Width <= 0 || rect.Height <= 0)
+                continue;
+
+            var insideX = point.X >= rect.Left - 1 && point.X <= rect.Right + 1;
+            var insideY = point.Y >= rect.Top - 1 && point.Y <= rect.Bottom + 1;
+            if (insideX && insideY)
+            {
+                var side = point.X >= rect.Left + rect.Width * 0.5
+                    ? LogicalDirection.Forward
+                    : LogicalDirection.Backward;
+                try
+                {
+                    position = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                        side == LogicalDirection.Forward
+                            ? Math.Min(offset + 1, endOffset)
+                            : offset,
+                        LogicalDirection.Forward);
+                    return position is not null;
+                }
+                catch
+                {
+                    position = pointer;
+                    return true;
+                }
+            }
+        }
+
+        position = null;
+        return false;
+    }
+
     private (TextPointer Start, TextPointer End)? GetDemoTranslationSelectionRange(
         Windows.Foundation.Point point)
     {
         var anchor = _demoSelectionAnchor;
-        var end = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        if (anchor is null || end is null) return null;
+        TryGetTextPositionAtPoint(point, out var end);
+        if (anchor is null) return null;
+        if (end is null) return null;
 
         return anchor.Offset <= end.Offset ? (anchor, end) : (end, anchor);
     }

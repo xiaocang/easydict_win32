@@ -532,8 +532,19 @@ public sealed partial class SettingsPage : Page
     }
 #endif
 
-    public SettingsPage()
+    public SettingsPage() : this(fixture: false)
     {
+    }
+
+    internal SettingsPage(bool fixture)
+    {
+        if (fixture)
+        {
+            InitializeComponent();
+            InitializeAiProfilesEditor();
+            return;
+        }
+
 #if DEBUG
         _perfWatch.Start();
         _debugInstanceId = RegisterDebugInstance(this);

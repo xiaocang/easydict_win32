@@ -67,6 +67,8 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
 
     private WebView2? _view;
     private bool _isHardened;
+    private readonly HashSet<int> _fixtureSuppressedSizingTokens = [];
+    private bool _fixtureSizingSuppressionActive;
 
     public MarkdownResultWebViewHost(Panel container)
     {
@@ -181,6 +183,29 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
             : MarkdownDiagnosticLateSizeResult.DeliveredRejected;
     }
 #endif
+
+    /// <summary>
+    /// Used only by UI fixtures that deliberately suppress a current document's
+    /// height response, so the card's normal sizing timer remains the only path
+    /// that can complete the fallback.
+    /// </summary>
+    public void SuppressSizingResponse(int token)
+    {
+        _fixtureSuppressedSizingTokens.Add(token);
+    }
+
+    public void BeginFixtureSizingSuppression()
+    {
+        _fixtureSizingSuppressionActive = true;
+        MarkdownRenderDiagnostics.Write("fixture sizing suppression began");
+    }
+
+    public void EndFixtureSizingSuppression()
+    {
+        _fixtureSizingSuppressionActive = false;
+        _fixtureSuppressedSizingTokens.Clear();
+        MarkdownRenderDiagnostics.Write("fixture sizing suppression ended");
+    }
 
     private WebView2 EnsureView()
     {
@@ -396,6 +421,13 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
 
     private bool HandleSizeMessage(int token, double height)
     {
+            if (_fixtureSizingSuppressionActive || _fixtureSuppressedSizingTokens.Contains(token))
+            {
+                MarkdownRenderDiagnostics.Write(
+                    $"host size suppressed token={token} height={height.ToString(CultureInfo.InvariantCulture)}");
+                return false;
+            }
+
             // Decide before changing anything: a reply for a document that has been hidden
             // or replaced must have no visible effect at all.
             if (_pipeline.IsDisposed || !_pipeline.Tracker.TryAcceptSize(token, height, MaxReportedHeight))

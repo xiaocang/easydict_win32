@@ -143,6 +143,13 @@ public sealed class SettingsService
     public bool AiContextLabEnabled { get; set; }
     public bool AiWordRefinementLabEnabled { get; set; }
 
+    /// <summary>
+    /// Render Markdown and LaTeX in service results instead of showing the raw text.
+    /// Opt-in and off by default: turning it on changes how every result looks, and a
+    /// result that is not Markdown at all must keep its plain, selectable text.
+    /// </summary>
+    public bool MarkdownResultRenderingEnabled { get; set; }
+
     // AnkiConnect settings (field templates are stored per note type).
     public bool AnkiEnabled { get; set; }
     public bool AnkiQuickAdd { get; set; }
@@ -914,6 +921,7 @@ public sealed class SettingsService
 
         AiContextLabEnabled = GetValue(nameof(AiContextLabEnabled), false);
         AiWordRefinementLabEnabled = GetValue(nameof(AiWordRefinementLabEnabled), false);
+        MarkdownResultRenderingEnabled = GetValue(nameof(MarkdownResultRenderingEnabled), false);
         AnkiEnabled = GetValue(nameof(AnkiEnabled), false);
         AnkiQuickAdd = GetValue(nameof(AnkiQuickAdd), false);
         AnkiRememberLast = GetValue(nameof(AnkiRememberLast), false);
@@ -1916,6 +1924,7 @@ public sealed class SettingsService
 
         _settings[nameof(AiContextLabEnabled)] = AiContextLabEnabled;
         _settings[nameof(AiWordRefinementLabEnabled)] = AiWordRefinementLabEnabled;
+        _settings[nameof(MarkdownResultRenderingEnabled)] = MarkdownResultRenderingEnabled;
         _settings[nameof(AnkiEnabled)] = AnkiEnabled;
         _settings[nameof(AnkiQuickAdd)] = AnkiQuickAdd;
         _settings[nameof(AnkiRememberLast)] = AnkiRememberLast;

@@ -4854,6 +4854,7 @@ public sealed partial class SettingsPage : Page
         ShowSwapButtonToggle.Header = loc.GetString("ShowSwapButton");
         LaunchAtStartupToggle.Header = loc.GetString("LaunchAtStartup");
         HideEmptyServiceResultsToggle.Header = loc.GetString("HideEmptyServiceResults");
+        MarkdownResultRenderingToggle.Header = loc.GetString("MarkdownResultRenderingEnabled");
         EnableLocalDictionarySuggestionsLabelText.Text = loc.GetString("EnableLocalDictionarySuggestions");
         AutomationProperties.SetName(EnableLocalDictionarySuggestionsToggle, loc.GetString("EnableLocalDictionarySuggestions"));
         AnkiEnabledToggle.Header = loc.GetStringOrDefault("AnkiEnabled", "AnkiConnect");
@@ -5581,6 +5582,7 @@ public sealed partial class SettingsPage : Page
         AttachToggled(ShowSwapButtonToggle, OnSettingChanged);
         AttachToggled(LaunchAtStartupToggle, OnSettingChanged);
         AttachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
+        AttachToggled(MarkdownResultRenderingToggle, OnSettingChanged);
         AttachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
         AttachToggled(ProxyEnabledToggle, OnSettingChanged);
         AttachToggled(ProxyBypassLocalToggle, OnSettingChanged);
@@ -5721,6 +5723,7 @@ public sealed partial class SettingsPage : Page
         DetachToggled(AlwaysOnTopToggle, OnSettingChanged);
         DetachToggled(LaunchAtStartupToggle, OnSettingChanged);
         DetachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
+        DetachToggled(MarkdownResultRenderingToggle, OnSettingChanged);
         DetachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
         DetachToggled(ShowOcrButtonToggle, OnSettingChanged);
         DetachToggled(CompactModeToggle, OnSettingChanged);
@@ -6338,6 +6341,7 @@ public sealed partial class SettingsPage : Page
             || !SameSetting(_pendingTtsVoiceId, _settings.SelectedTtsVoiceId)
             || AutoPlayTranslationToggle.IsOn != _settings.AutoPlayTranslation
             || HideEmptyServiceResultsToggle.IsOn != _settings.HideEmptyServiceResults
+            || MarkdownResultRenderingToggle.IsOn != _settings.MarkdownResultRenderingEnabled
             || EnableLocalDictionarySuggestionsToggle.IsOn != _settings.EnableLocalDictionarySuggestions
             || !SameDouble(ResultFontScaleSlider.Value, _settings.ResultFontScale)
             || !SameDouble(PhoneticFontScaleSlider.Value, _settings.PhoneticFontScale)
@@ -6689,6 +6693,7 @@ public sealed partial class SettingsPage : Page
             LaunchAtStartupToggle.IsOn = _settings.LaunchAtStartup;
             _ = SyncLaunchAtStartupToggleFromSystemAsync();
             HideEmptyServiceResultsToggle.IsOn = _settings.HideEmptyServiceResults;
+            MarkdownResultRenderingToggle.IsOn = _settings.MarkdownResultRenderingEnabled;
             EnableLocalDictionarySuggestionsToggle.IsOn = _settings.EnableLocalDictionarySuggestions;
             var localDictionarySuggestionsState = GetLocalDictionarySuggestionsToggleState(_settings.ImportedMdxDictionaries.Count);
             EnableLocalDictionarySuggestionsToggle.IsEnabled = localDictionarySuggestionsState.IsEnabled;
@@ -8303,6 +8308,7 @@ public sealed partial class SettingsPage : Page
         _settings.SelectedTtsVoiceId = _pendingTtsVoiceId;
         _settings.AutoPlayTranslation = AutoPlayTranslationToggle.IsOn;
         _settings.HideEmptyServiceResults = HideEmptyServiceResultsToggle.IsOn;
+        _settings.MarkdownResultRenderingEnabled = MarkdownResultRenderingToggle.IsOn;
         _settings.EnableLocalDictionarySuggestions = EnableLocalDictionarySuggestionsToggle.IsOn;
 
         // Apply startup setting to Windows (StartupTask on MSIX builds, Run key on portable).

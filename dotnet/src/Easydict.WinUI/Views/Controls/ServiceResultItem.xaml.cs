@@ -196,6 +196,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         DemoInteractiveTranslationText.FontSize = ResultText.FontSize;
         CorrectedText.FontSize = _isSavedItemView ? 14 * AppearanceService.FontScale : settings.ResultFontSize;
         ApplyPhoneticAppearance(settings.PhoneticFontSize);
+        RefreshMarkdownAppearance();
         if (_dictWebView is not null && _dictWebViewRenderedFontScale != AppearanceService.FontScale) QueueUpdateUI();
     }
 
@@ -248,6 +249,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         CancelDictionaryWebViewRelease();
         ReleaseDictionaryWebView();
+        DetachMarkdownRendering();
         if (_webViewReleaseTimer is not null)
         {
             _webViewReleaseTimer.Tick -= OnDictionaryWebViewReleaseTimerTick;
@@ -280,6 +282,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         ReplaceButton.Visibility = Visibility.Collapsed;
         ResultText.Text = string.Empty;
         DemoInteractiveTranslationText.Blocks.Clear();
+        _markdownReplacedDemoText = false;
         _demoWordHighlighter?.Ranges.Clear();
         _demoWordSelectionRanges.Clear();
         _demoSelectionAnchor = null;
@@ -686,11 +689,14 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _cachedIconMissing = false;
         _iconLoadPending = false;
         InvalidateRenderedResultCaches();
+
+        // A live theme switch has to repaint the card before the result is rebuilt. UpdateUI()
+        // re-renders a formatted document while it lays the translation out, and that palette
+        // reads the brush painted behind the result (MarkdownCardBackground). Applying the
+        // chrome afterwards would hand the document the brush of the theme we just left, so
+        // the block and the card would disagree until some later update ran.
+        ApplyServiceChromeForCurrentTheme(force: true);
         UpdateUI();
-        if (_serviceResult is null)
-        {
-            ApplyServiceChromeForCurrentTheme(force: true);
-        }
     }
 
     private ElementTheme GetEffectiveIconTheme()
@@ -856,6 +862,9 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             ?? resultTextBrush;
 
         // Result text - handle streaming state
+        // The formatted view never owns the card by default: every update starts from the
+        // plain-text state, and only the plain-text branch below may take it back over.
+        HideMarkdownRendering(release: false);
         if (_serviceResult!.IsStreaming)
         {
             // Show streaming text or placeholder while waiting for first chunk
@@ -936,6 +945,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
                     ResultText.Text = _serviceResult.Result.TranslatedText;
                     ResultText.Foreground = resultTextBrush;
                     ResultText.Visibility = Visibility.Visible;
+                    // Markdown + LaTeX rendering (task #62). Takes over only when the setting
+                    // is on and the text really contains Markdown; otherwise the plain text
+                    // stays exactly as before.
+                    TryShowMarkdownRendering(_serviceResult.Result.TranslatedText);
                 }
 
                 HideErrorPanel();
@@ -1043,8 +1056,20 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         }
         RenderAiRefinementDemoTranslation(state);
         var wordsReady = ReferenceEquals(_renderedDemoState, state) && ReferenceEquals(_renderedDemoWords, state.Words);
-        ResultText.Visibility = wordsReady ? Visibility.Collapsed : Visibility.Visible;
-        DemoInteractiveTranslationText.Visibility = wordsReady ? Visibility.Visible : Visibility.Collapsed;
+        if (IsFormattedViewVisible)
+        {
+            // The formatted document owns the result cell. The height reply may reach the card
+            // before this runs, so hiding the plain text there is not enough: whoever shows it
+            // last has to keep it down while the formatted view is up.
+            _markdownReplacedDemoText = wordsReady;
+            ResultText.Visibility = Visibility.Collapsed;
+            DemoInteractiveTranslationText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ResultText.Visibility = wordsReady ? Visibility.Collapsed : Visibility.Visible;
+            DemoInteractiveTranslationText.Visibility = wordsReady ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (!wordsReady)
         {
             DemoCandidateFlyout.Hide();
@@ -1144,6 +1169,9 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             {
                 DemoInteractiveTranslationText.Blocks.Clear();
                 DemoInteractiveTranslationText.Blocks.Add(paragraph);
+#if WINUI_TEST
+                AutomationProperties.SetName(DemoInteractiveTranslationText, text);
+#endif
             }
             var ranges = new List<(string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End)>();
             completed = await CooperativeBatchProcessor.ProcessAsync(runs, (item, index) =>
@@ -1193,9 +1221,35 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             StartIndex = wordRange.TextStartIndex,
             Length = wordRange.TextLength
         });
+#if WINUI_TEST
+        AutomationProperties.SetHelpText(DemoInteractiveTranslationText, "Demo word highlight active");
+        AutomationProperties.SetHelpText(this, "Demo word highlight ranges=1");
+#endif
     }
 
-    private void ClearDemoWordHighlight() => _demoWordHighlighter?.Ranges.Clear();
+    private void ClearDemoWordHighlight()
+    {
+        _demoWordHighlighter?.Ranges.Clear();
+#if WINUI_TEST
+        AutomationProperties.SetHelpText(DemoInteractiveTranslationText, "No demo word highlight");
+        AutomationProperties.SetHelpText(this, "Demo word highlight ranges=0");
+#endif
+    }
+
+    /// <summary>
+    /// Drops an open word-refinement selection: the candidate popup, the highlight and the active
+    /// word. Resetting the active id matters too - without it, clicking the same word after the
+    /// formatted view goes away counts as "already active" and never reopens the popup.
+    /// </summary>
+    private void CancelDemoWordSelection()
+    {
+        _candidateFlyoutWordId = null;
+        _demoActiveWordId = null;
+        _demoKeyboardWordIndex = -1;
+        DemoCandidateFlyout.Hide();
+        _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
+        ClearDemoWordHighlight();
+    }
 
     private void EnsureDemoWordHighlighter()
     {
@@ -1741,6 +1795,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void UpdateGrammarUI()
     {
+        HideMarkdownRendering(release: true);
+
         // Hide translation-specific elements
         ResultText.Visibility = Visibility.Collapsed;
         PhoneticPanel.Visibility = Visibility.Collapsed;

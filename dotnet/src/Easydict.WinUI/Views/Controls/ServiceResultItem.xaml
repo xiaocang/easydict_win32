@@ -315,6 +315,30 @@
                                 Visibility="Collapsed">
                             </StackPanel>
 
+                            <!-- Render toggle: a small corner label above the result. It is the only
+                                 control for switching between raw and formatted text, and it stays in
+                                 the same place in both states so the switch does not move it. -->
+                            <Button
+                                x:Name="MarkdownViewToggle"
+                                AutomationProperties.AutomationId="MarkdownViewToggle"
+                                Grid.Row="3"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,0,0,4"
+                                Padding="6,1"
+                                MinHeight="0"
+                                Height="20"
+                                CornerRadius="4"
+                                BorderThickness="0"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                Click="OnMarkdownToggleClicked"
+                                Visibility="Collapsed">
+                                <TextBlock
+                                    x:Name="MarkdownViewToggleLabel"
+                                    FontSize="11"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Button>
+
                             <!-- Translation Result -->
                             <TextBlock
                                 x:Name="ResultText"
@@ -368,6 +392,14 @@
                                 Grid.Row="4"
                                 Visibility="Collapsed"/>
 
+                            <!-- Markdown/LaTeX rendering host. WebView2 is created lazily and only
+                                 when the setting is on and the text actually contains Markdown. -->
+                            <Grid
+                                x:Name="MarkdownWebViewHost"
+                                AutomationProperties.AutomationId="MarkdownWebViewHost"
+                                Grid.Row="4"
+                                Visibility="Collapsed"/>
+
                             <!-- Error Message and Recovery Actions -->
                             <StackPanel
                                 x:Name="ErrorPanel"
@@ -407,6 +439,7 @@
                             <!-- Grammar Correction Result (visible only in grammar mode) -->
                             <StackPanel
                                 x:Name="GrammarResultPanel"
+                                AutomationProperties.AutomationId="GrammarResultPanel"
                                 Grid.Row="6"
                                 Spacing="8"
                                 Visibility="Collapsed">
@@ -414,6 +447,7 @@
                                 <!-- Corrected text (primary result, same style as ResultText) -->
                                 <TextBlock
                                     x:Name="CorrectedText"
+                                    AutomationProperties.AutomationId="GrammarCorrectedText"
                                     TextWrapping="Wrap"
                                     IsTextSelectionEnabled="True"
                                     Foreground="{ThemeResource QueryTextBrush}"

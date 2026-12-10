@@ -182,6 +182,7 @@ namespace Easydict.WinUI.Views
             InitializeFluentLayout();
 #if WINUI_TEST
             InitializeSavedQueryDiagnostics();
+            InitializeMarkdownDiagnostics();
 #endif
             this.Loaded += OnPageLoaded;
             this.Unloaded += OnPageUnloaded;

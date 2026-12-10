@@ -1267,6 +1267,18 @@
   <data name="HideEmptyServiceResults" xml:space="preserve">
     <value>隱藏無結果的字典</value>
   </data>
+  <data name="MarkdownResultRenderingEnabled" xml:space="preserve">
+    <value>Render Markdown and LaTeX in results</value>
+  </data>
+  <data name="MarkdownResultRenderingDescription" xml:space="preserve">
+    <value>Formats headings, lists, tables, code and formulas. Each result gets a small label that switches it back to plain text.</value>
+  </data>
+  <data name="MarkdownViewToggleShowRaw" xml:space="preserve">
+    <value>Show raw text</value>
+  </data>
+  <data name="MarkdownViewToggleShowFormatted" xml:space="preserve">
+    <value>Show formatted</value>
+  </data>
   <data name="EnableLocalDictionarySuggestions" xml:space="preserve">
     <value>啟用自訂字典輸入建議</value>
   </data>

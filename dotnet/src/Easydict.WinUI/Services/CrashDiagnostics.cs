@@ -103,6 +103,21 @@ exception={exception?.ToString() ?? "<null>"}
 
     private static void AppendToLog(string fileName, string entry, string fallbackFileName)
     {
+        var fixtureLogDir = Environment.GetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR");
+        if (!string.IsNullOrWhiteSpace(fixtureLogDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(fixtureLogDir);
+                File.AppendAllText(Path.Combine(fixtureLogDir, fileName), entry);
+                return;
+            }
+            catch
+            {
+                // Fall through to the normal fallback.
+            }
+        }
+
         try
         {
             var logDir = Path.Combine(

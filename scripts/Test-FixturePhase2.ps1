@@ -1,0 +1,151 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [string]$EvidenceDirectory
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$launcher = Join-Path $PSScriptRoot 'run-fixture.ps1'
+$snapshot = Join-Path $PSScriptRoot '../dotnet/src/Easydict.WinUI/Fixtures/Presets/legacy-copilot.json'
+$runId = 'phase2-' + [Guid]::NewGuid().ToString('N')
+$evidence = Join-Path ([IO.Path]::GetFullPath($EvidenceDirectory)) $runId
+$profileId = 'fixture-legacy-copilot'
+$serviceId = "ai-profile:$profileId"
+$originalName = 'Fixture legacy Copilot'
+$renamedName = "$originalName (renamed)"
+
+function Invoke-FixtureExport {
+    param(
+        [string]$Name,
+        [string]$InstanceId,
+        [string]$Scenario,
+        [string]$Theme,
+        [hashtable]$Options = @{}
+    )
+
+    $pngPath = Join-Path $evidence "$Name.png"
+    $statePath = Join-Path $evidence "$Name.json"
+    & $launcher -InstanceId $InstanceId -ScenarioId $Scenario -Theme $Theme `
+        -Width 1024 -Height 800 -DumpPng $pngPath -DumpState $statePath -ExitAfterDump @Options
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Name exited with code $LASTEXITCODE. Evidence directory is '$evidence'."
+    }
+
+    $png = [IO.File]::ReadAllBytes($pngPath)
+    if ($png.Length -lt 24 -or [BitConverter]::ToString($png, 0, 8) -cne '89-50-4E-47-0D-0A-1A-0A') {
+        throw "$Name did not export a valid PNG header."
+    }
+
+    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+    if ($state.actualTheme -ne $Theme) {
+        throw "$Name rendered '$($state.actualTheme)' instead of '$Theme'."
+    }
+    return $state
+}
+
+function Test-ThemeBrushes {
+    param([hashtable]$State, [string]$Theme)
+
+    $expected = if ($Theme -eq 'Light') { '#FF262626' } else { '#FFE2E4E9' }
+    foreach ($sampleName in 'Resting', 'PointerOver', 'Pressed') {
+        $sample = $State.samples[$sampleName]
+        if ($sampleName -eq 'Resting') {
+            $fields = 'serviceHeader', 'expanderHeader', 'expanderChevron', 'checkedLabel'
+            if ($sample.forced -ne $false) { throw 'The resting sample must use native state.' }
+        } else {
+            $fields = 'serviceHeader', 'expanderHeader', 'expanderChevron', 'checkedLabel'
+            if ($sample.forced -ne $true -or $sample.expanderState -cne $sampleName -or
+                $sample.checkBoxState -cne "Checked$sampleName") {
+                throw "$Theme template did not enter the requested $sampleName state."
+            }
+        }
+        foreach ($field in $fields) {
+            if ($sample[$field] -cne $expected) {
+                throw "Expected $Theme $sampleName $field to be $expected, found '$($sample[$field])'."
+            }
+        }
+    }
+}
+
+function Merge-BrushColor {
+    param([string]$Brush, [double[]]$Background)
+
+    if ($Brush -notmatch '^#[0-9A-Fa-f]{8}$') { throw "Invalid rendered brush '$Brush'." }
+    $opacity = [Convert]::ToInt32($Brush.Substring(1, 2), 16) / 255.0
+    for ($channel = 0; $channel -lt 3; $channel++) {
+        $foreground = [Convert]::ToInt32($Brush.Substring(3 + 2 * $channel, 2), 16)
+        $foreground * $opacity + $Background[$channel] * (1 - $opacity)
+    }
+}
+
+function Get-RelativeLuminance {
+    param([double[]]$Color)
+
+    $linear = foreach ($channel in $Color) {
+        $scaled = $channel / 255.0
+        if ($scaled -le 0.04045) { $scaled / 12.92 } else { [Math]::Pow(($scaled + 0.055) / 1.055, 2.4) }
+    }
+    return 0.2126 * $linear[0] + 0.7152 * $linear[1] + 0.0722 * $linear[2]
+}
+
+function Test-LegacyEditor {
+    param([hashtable]$State, [string]$ExpectedName)
+
+    if ($State.configuredServiceIds -cnotcontains 'copilot' -or
+        $State.configuredServiceIds -cnotcontains $serviceId -or
+        @($State.resultCardIds).Count -ne 1 -or $State.resultCardIds[0] -cne 'bing') {
+        throw 'The Copilot references did not survive loading or appeared among the rendered result cards.'
+    }
+
+    $editor = $State.editor
+    if ($editor.profileId -cne $profileId -or $editor.serviceId -cne $serviceId -or
+        $editor.profileName -cne $ExpectedName -or $editor.enabled -ne $true -or
+        $editor.configurationCount -ne 0 -or $editor.providerFields -ne 0 -or
+        $editor.editorVisible -ne $true -or $editor.noticeVisible -ne $true -or
+        [string]::IsNullOrWhiteSpace($editor.noticeText)) {
+        throw "The unavailable provider editor did not render the enabled '$ExpectedName' profile."
+    }
+
+    if ($State.canvasBackground -notmatch '^#FF[0-9A-Fa-f]{6}$') { throw 'The fixture canvas needs an opaque background.' }
+    $canvas = Merge-BrushColor $State.canvasBackground @(0, 0, 0)
+    $background = Merge-BrushColor $editor.editorBackground $canvas
+    $foreground = Merge-BrushColor $editor.noticeForeground $background
+    $foregroundLuminance = Get-RelativeLuminance $foreground
+    $backgroundLuminance = Get-RelativeLuminance $background
+    $contrast = ([Math]::Max($foregroundLuminance, $backgroundLuminance) + 0.05) /
+        ([Math]::Min($foregroundLuminance, $backgroundLuminance) + 0.05)
+    if ($contrast -lt 4.5) {
+        throw "Expected notice contrast of at least 4.5:1, measured $contrast."
+    }
+}
+
+foreach ($theme in 'Light', 'Dark') {
+    $themeId = $theme.ToLowerInvariant()
+    $gallery = Invoke-FixtureExport "theme-$themeId" "$runId-$themeId" 'theme.brushes-gallery' $theme
+    Test-ThemeBrushes $gallery $theme
+}
+
+$legacyInstance = "$runId-legacy"
+$snapshotHash = (Get-FileHash -LiteralPath $snapshot).Hash
+$initial = Invoke-FixtureExport 'legacy-light' $legacyInstance 'config.legacy-copilot' Light @{ Config = $snapshot }
+Test-LegacyEditor $initial $originalName
+$edited = Invoke-FixtureExport 'legacy-dark-edited' $legacyInstance 'config.legacy-copilot' Dark @{ Action = 'rename-and-save' }
+Test-LegacyEditor $edited $renamedName
+$reopened = Invoke-FixtureExport 'legacy-dark-reopened' $legacyInstance 'config.legacy-copilot' Dark
+Test-LegacyEditor $reopened $renamedName
+
+$saved = Join-Path ([IO.Path]::GetTempPath()) "EasydictFixture/$legacyInstance/config/settings.json"
+$settings = Get-Content -LiteralPath $saved -Raw | ConvertFrom-Json -AsHashtable
+$profiles = @($settings.AiServiceProfiles)
+if ($profiles.Count -ne 1 -or $profiles[0].ProfileId -cne $profileId -or $profiles[0].ServiceId -cne $serviceId -or
+    $profiles[0].ProviderType -cne 'copilot' -or $profiles[0].Name -cne $renamedName -or
+    $profiles[0].IsEnabled -ne $true -or $profiles[0].Configuration -isnot [System.Collections.IDictionary] -or
+    $profiles[0].Configuration.Count -ne 0) {
+    throw 'Sandbox settings did not preserve the edited legacy profile.'
+}
+if ((Get-FileHash -LiteralPath $snapshot).Hash -cne $snapshotHash) {
+    throw 'The source configuration snapshot was modified.'
+}
+Write-Output $evidence

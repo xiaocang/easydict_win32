@@ -1,0 +1,29 @@
+<Window
+    x:Class="Easydict.WinUI.Fixtures.FixtureHostWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Easydict Fixture">
+    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Padding="12">
+            <ComboBox x:Name="ScenarioCombo" Header="Scenario" Width="180"/>
+            <ComboBox x:Name="ThemeCombo" Header="Theme" Width="120">
+                <ComboBoxItem Content="Light" Tag="Light"/>
+                <ComboBoxItem Content="Dark" Tag="Dark"/>
+            </ComboBox>
+            <ComboBox x:Name="PresetCombo" Header="Preset" Width="180"/>
+            <ComboBox x:Name="ActionCombo" Header="Action" Width="180"/>
+            <Button x:Name="ApplyPresetButton" Content="Apply preset"/>
+            <Button x:Name="RunActionButton" Content="Run action"/>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <Border x:Name="Canvas" Padding="24" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+            </Border>
+        </ScrollViewer>
+    </Grid>
+</Window>

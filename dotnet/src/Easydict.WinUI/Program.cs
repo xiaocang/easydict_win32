@@ -1,5 +1,7 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Threading;
+using Easydict.WinUI.Fixtures;
 using Microsoft.UI.Dispatching;
 using Microsoft.Windows.AppLifecycle;
 using Easydict.WinUI.Services;
@@ -36,6 +38,17 @@ public static class Program
     static void Main(string[] args)
     {
         CrashDiagnostics.RegisterGlobalHandlers();
+        var fixtureOptions = FixtureLaunchOptions.Parse(args);
+        Mutex? fixtureInstanceMutex = null;
+        if (fixtureOptions.IsFixtureMode)
+        {
+            if (!TryConfigureFixtureEnvironment(fixtureOptions, out fixtureInstanceMutex, out var fixtureError))
+            {
+                Console.Error.WriteLine(fixtureError);
+                Environment.ExitCode = 2;
+                return;
+            }
+        }
 #if LOCAL_DEBUG_LONGDOC_CLI
         if (LongDocumentCliCommand.IsCommand(args))
         {
@@ -56,7 +69,10 @@ public static class Program
             if (!popButtonPreview)
             {
 #endif
-            ProtocolRegistrationService.EnsureRegistered();
+            if (!fixtureOptions.IsFixtureMode)
+            {
+                ProtocolRegistrationService.EnsureRegistered();
+            }
 #if WINUI_TEST
             }
 #endif
@@ -90,8 +106,8 @@ public static class Program
         }
 
         // Determine if this launch should trigger OCR
-        var shouldTriggerOcr = IsOcrTranslateCommandLine(args)
-            || IsOcrProtocolActivation();
+        var shouldTriggerOcr = !fixtureOptions.IsFixtureMode &&
+            (IsOcrTranslateCommandLine(args) || IsOcrProtocolActivation());
 
         if (shouldTriggerOcr)
         {
@@ -121,7 +137,7 @@ public static class Program
         // running instance. If the primary is still starting and has not created the named
         // event yet, the activation is redirected and the primary replays the OCR intent.
 #if WINUI_TEST
-        var popButtonTransparencyPreview = string.Equals(
+        var popButtonTransparencyPreview = fixtureOptions.IsFixtureMode || string.Equals(
             Environment.GetEnvironmentVariable("EASYDICT_UIA_POPBUTTON_TRANSPARENCY_PREVIEW"),
             "1",
             StringComparison.Ordinal);
@@ -130,7 +146,7 @@ public static class Program
             return; // This activation was redirected to the already-running instance.
         }
 #else
-        if (!TryClaimPrimaryInstance())
+        if (!fixtureOptions.IsFixtureMode && !TryClaimPrimaryInstance())
         {
             return; // This activation was redirected to the already-running instance.
         }
@@ -143,7 +159,7 @@ public static class Program
             var context = new DispatcherQueueSynchronizationContext(
                 DispatcherQueue.GetForCurrentThread());
             SynchronizationContext.SetSynchronizationContext(context);
-            new App();
+            new App(fixtureOptions);
         });
     }
 
@@ -254,6 +270,98 @@ public static class Program
     private const uint CWMO_DEFAULT = 0;
     private const uint INFINITE = 0xFFFFFFFF;
     private const uint S_OK = 0;
+
+    private static bool TryConfigureFixtureEnvironment(
+        FixtureLaunchOptions options,
+        out Mutex? instanceMutex,
+        out string? error)
+    {
+        instanceMutex = null;
+        error = null;
+
+        var instanceId = string.IsNullOrWhiteSpace(options.InstanceId)
+            ? "fixture"
+            : SanitizeFixtureSegment(options.InstanceId).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(instanceId))
+        {
+            error = "[Easydict Fixture] Invalid --instance-id.";
+            return false;
+        }
+
+        try
+        {
+            var mutex = new Mutex(
+                initiallyOwned: true,
+                name: @"Local\Easydict-Fixture-" + instanceId,
+                createdNew: out var createdNew);
+            if (!createdNew)
+            {
+                mutex.Dispose();
+                error = $"[Easydict Fixture] Instance '{instanceId}' is already running.";
+                return false;
+            }
+            instanceMutex = mutex;
+        }
+        catch (Exception ex)
+        {
+            error = $"[Easydict Fixture] Could not claim instance '{instanceId}': {ex.Message}";
+            return false;
+        }
+
+        var root = Path.Combine(
+            Path.GetTempPath(),
+            "EasydictFixture",
+            instanceId);
+        var configDir = Path.Combine(root, "config");
+        var logDir = Path.Combine(root, "logs");
+        var webView2Dir = Path.Combine(root, "webview2");
+        Directory.CreateDirectory(configDir);
+        Directory.CreateDirectory(logDir);
+        Directory.CreateDirectory(webView2Dir);
+
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", configDir);
+        Environment.SetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR", logDir);
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", webView2Dir);
+        Environment.SetEnvironmentVariable("EASYDICT_DISABLE_LONGDOC_WORKER", "1");
+        Environment.SetEnvironmentVariable("EASYDICT_DISABLE_LOCALAI_WORKER", "1");
+        Environment.SetEnvironmentVariable("EASYDICT_DISABLE_OCR_WORKER", "1");
+
+        if (!string.IsNullOrWhiteSpace(options.ConfigPath))
+        {
+            try
+            {
+                var configFullPath = Path.GetFullPath(
+                    Environment.ExpandEnvironmentVariables(options.ConfigPath));
+                if (!File.Exists(configFullPath))
+                {
+                    error = $"[Easydict Fixture] Config snapshot not found: {configFullPath}";
+                    instanceMutex?.Dispose();
+                    instanceMutex = null;
+                    return false;
+                }
+                File.Copy(configFullPath, Path.Combine(configDir, "settings.json"), overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                error = $"[Easydict Fixture] Could not load config snapshot: {ex.Message}";
+                instanceMutex?.Dispose();
+                instanceMutex = null;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static string SanitizeFixtureSegment(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = value.Trim().Select(ch =>
+            invalid.Contains(ch) || ch is '<' or '>' or ':' or '"' or '/' or '\\' or '|'
+                ? '-'
+                : ch).ToArray();
+        var sanitized = new string(chars).Trim('.', '-', ' ');
+        return sanitized.Length > 64 ? sanitized[..64] : sanitized;
+    }
 
     [DllImport("ole32.dll")]
     private static extern uint CoWaitForMultipleObjects(

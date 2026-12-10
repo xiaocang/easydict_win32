@@ -22,6 +22,98 @@ namespace Easydict.WinUI.Views.Controls;
 /// </summary>
 public sealed partial class ServiceResultItem
 {
+    public bool MarkdownViewVisible => IsFormattedViewVisible;
+    public bool RawTextVisible => ResultText.Visibility == Visibility.Visible
+        || DemoInteractiveTranslationText.Visibility == Visibility.Visible;
+    public bool MarkdownToggleBadgeVisible => MarkdownViewToggle.Visibility == Visibility.Visible;
+    public bool CandidateFlyoutIsOpen => DemoCandidateFlyout.IsOpen;
+    public bool DemoWordHighlightVisible => _demoWordHighlighter is { Ranges.Count: > 0 };
+    public bool MarkdownHasUsableHeight => _markdownHost is { IsShown: true };
+    public int MarkdownActiveRequestToken => _fixtureActiveRequestToken;
+
+    private int _fixtureActiveRequestToken;
+    private int _fixtureFallbackRequestToken;
+    private bool _fixtureTimeoutSuppressionActive;
+
+    public async Task WaitForMarkdownReadyAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (MarkdownHasUsableHeight)
+                return;
+            await Task.Delay(50, cancellationToken);
+        }
+
+        throw new TimeoutException("The Markdown fixture did not report a usable height.");
+    }
+
+    public async Task WaitForMarkdownFallbackAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var activeToken = _fixtureActiveRequestToken;
+            if (activeToken != 0 && _fixtureFallbackRequestToken == activeToken)
+                return;
+            await Task.Delay(50, cancellationToken);
+        }
+
+        throw new TimeoutException("The Markdown fixture did not reach either a usable height or raw-text fallback.");
+    }
+
+    public void ApplyMarkdownFixtureTimeoutFallback()
+    {
+        FallBackToRawText(_markdownRenderVersion, "Fixture timeout-fallback");
+    }
+
+    public void BeginMarkdownFixtureTimeoutFallback()
+    {
+        _markdownPreferRaw = false;
+        _markdownHost ??= CreateMarkdownHost();
+        _fixtureTimeoutSuppressionActive = true;
+        _markdownHost.BeginFixtureSizingSuppression();
+        MarkdownRenderDiagnostics.Write("fixture timeout preset began");
+    }
+
+    public void EndMarkdownFixtureTimeoutFallback()
+    {
+        _fixtureTimeoutSuppressionActive = false;
+        _markdownHost?.EndFixtureSizingSuppression();
+        _markdownPreferRaw = false;
+        MarkdownRenderDiagnostics.Write("fixture timeout preset ended");
+    }
+
+    public void ToggleMarkdownRawForFixture()
+    {
+        ApplyMarkdownRawPreference(preferRaw: true);
+    }
+
+    public Task ApplyMarkdownFixtureTimeoutFallbackAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        BeginMarkdownFixtureTimeoutFallback();
+        _markdownPreferRaw = false;
+        _markdownRenderedText = null;
+        var text = _serviceResult?.Result?.TranslatedText;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            text = _serviceResult?.AiRefinementDemo?.TranslationText;
+        }
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return Task.CompletedTask;
+        }
+
+        ShowMarkdownRendering(text, forceNewRequest: true, fixtureSuppressSizing: true);
+        _fixtureActiveRequestToken = _markdownRenderVersion;
+        _fixtureFallbackRequestToken = 0;
+        return Task.CompletedTask;
+    }
+
     /// <summary>How long a document may take to report its height before we give up.</summary>
     private static readonly TimeSpan MarkdownSizingTimeout = TimeSpan.FromSeconds(5);
 
@@ -100,12 +192,16 @@ public sealed partial class ServiceResultItem
         }
     }
 
-    private void ShowMarkdownRendering(string translatedText)
+    private void ShowMarkdownRendering(
+        string translatedText,
+        bool forceNewRequest = false,
+        bool fixtureSuppressSizing = false)
     {
         var isDark = GetEffectiveIconTheme() == ElementTheme.Dark;
         var fontSize = EffectiveMarkdownFontSize();
 
-        if (_markdownHost is { IsShown: true }
+        if (!forceNewRequest
+            && _markdownHost is { IsShown: true }
             && string.Equals(_markdownRenderedText, translatedText, StringComparison.Ordinal)
             && _markdownRenderedDark == isDark
             && Math.Abs(_markdownRenderedFontSize - fontSize) < 0.001)
@@ -118,7 +214,8 @@ public sealed partial class ServiceResultItem
 
         // The document may still be alive from before a hide; re-show it rather than
         // paying for another navigation.
-        if (_markdownHost is { } existing
+        if (!forceNewRequest
+            && _markdownHost is { } existing
             && string.Equals(_markdownRenderedText, translatedText, StringComparison.Ordinal)
             && _markdownRenderedDark == isDark
             && Math.Abs(_markdownRenderedFontSize - fontSize) < 0.001
@@ -133,6 +230,14 @@ public sealed partial class ServiceResultItem
 
         var palette = BuildMarkdownPalette(isDark, fontSize);
         var token = ++_markdownRenderVersion;
+
+        var suppressSizing = fixtureSuppressSizing || _fixtureTimeoutSuppressionActive;
+        if (suppressSizing)
+        {
+            _markdownHost.SuppressSizingResponse(token);
+            _fixtureActiveRequestToken = token;
+            _fixtureFallbackRequestToken = 0;
+        }
 
         // Keep a readable text control on screen until this exact document reports a height.
         // This is what makes a failed or stalled navigation degrade to raw text instead
@@ -209,6 +314,8 @@ public sealed partial class ServiceResultItem
         {
             return;
         }
+
+        _fixtureFallbackRequestToken = token;
 
         Debug.WriteLine($"[ServiceResultItem] markdown fallback (token {token}): {reason}");
         MarkdownRenderDiagnostics.Write($"card fallback token={token} reason={reason}");
@@ -397,9 +504,27 @@ public sealed partial class ServiceResultItem
             return;
         }
 
-        _markdownPreferRaw = !_markdownPreferRaw;
+        ApplyMarkdownRawPreference(preferRaw: !_markdownPreferRaw);
+    }
 
-        if (_markdownPreferRaw)
+    private void ApplyMarkdownRawPreference(bool preferRaw)
+    {
+        if (_markdownPreferRaw == preferRaw)
+        {
+            if (preferRaw)
+            {
+                RestorePlainText();
+                UpdateMarkdownToggleButton();
+            }
+            else
+            {
+                UpdateTranslationUI();
+            }
+            return;
+        }
+
+        _markdownPreferRaw = preferRaw;
+        if (preferRaw)
         {
             HideMarkdownRendering(release: false);
             RestorePlainText();

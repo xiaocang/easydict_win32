@@ -2,7 +2,7 @@ name: UI Automation Tests
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, verify/ui-fixture-phase2]
     paths-ignore:
       - '**.md'
       - '.vscode/**'
@@ -40,6 +40,10 @@ jobs:
       - name: Export and verify fixture states
         shell: pwsh
         run: ./scripts/Test-FixturePhase2.ps1 -EvidenceDirectory "${{ runner.temp }}/fixture-evidence"
+      - name: Verify issue 278 theme brush regression
+        if: success() || failure()
+        shell: pwsh
+        run: ./scripts/Test-ThemeBrushRegression.ps1 -EvidenceDirectory "${{ runner.temp }}/fixture-evidence"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

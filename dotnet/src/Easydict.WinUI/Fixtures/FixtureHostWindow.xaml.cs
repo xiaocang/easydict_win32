@@ -90,7 +90,7 @@ public sealed partial class FixtureHostWindow : Window
             throw new ArgumentException($"Unknown fixture scenario '{options.ScenarioId}'.");
 
         // The word card measures character rects, so it must load before automation touches it.
-        if (_scenario is ThemeBrushesGalleryScenario or LegacyCopilotConfigScenario or WordClickCardScenario)
+        if (_scenario is ThemeBrushesGalleryScenario or ThemeBrushRegressionScenario or LegacyCopilotConfigScenario or WordClickCardScenario)
             ((FrameworkElement)Content).Loaded += OnFixtureLoaded;
         else
             _ = RunInitialAutomationSafelyAsync();
@@ -166,6 +166,8 @@ public sealed partial class FixtureHostWindow : Window
         }
         if (!string.IsNullOrWhiteSpace(_options.Preset))
             await _scenario.ApplyPresetAsync(_options.Preset);
+        if (_scenario is ThemeBrushRegressionScenario regression && _options.Actions.Count == 0)
+            await regression.CaptureStepAsync();
         foreach (var action in _options.Actions)
             await _scenario.InvokeActionAsync(action);
 

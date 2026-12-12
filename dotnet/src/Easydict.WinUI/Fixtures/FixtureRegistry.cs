@@ -34,6 +34,7 @@ public static class FixtureRegistry
         ["card.word-click"] = () => new Scenarios.WordClickCardScenario(),
         ["card.markdown-latex"] = () => new Scenarios.MarkdownLatexCardScenario(),
         ["theme.brushes-gallery"] = () => new Scenarios.ThemeBrushesGalleryScenario(),
+        ["theme.brushes-regression"] = () => new Scenarios.ThemeBrushRegressionScenario(),
         ["config.legacy-copilot"] = () => new Scenarios.LegacyCopilotConfigScenario(),
     };
 

@@ -1371,22 +1371,35 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     private void OnDemoTranslationPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
-        var point = currentPoint.Position;
+        if (ProcessDemoPointerMove(
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed))
+            e.Handled = true;
+    }
+
+    /// <summary>
+    /// One move frame of the word gesture: advance the click guard, cross the drag threshold and
+    /// extend the selection. Shared by the text handler and the scroll-viewer/card handlers, which
+    /// receive the move when capture fell back to them. Returns whether a live press owned this
+    /// move, which lets the caller stop the same routed event from being handled again.
+    /// </summary>
+    private bool ProcessDemoPointerMove(
+        uint pointerId, Windows.Foundation.Point point, bool isLeftButtonPressed)
+    {
         if (_demoSelectionAnchor is null)
         {
-            _demoClickGesture.Move(e.Pointer.PointerId, point.X, point.Y);
-            if (!_demoSuppressHoverUntilPointerExit && !currentPoint.Properties.IsLeftButtonPressed)
+            _demoClickGesture.Move(pointerId, point.X, point.Y);
+            if (!_demoSuppressHoverUntilPointerExit && !isLeftButtonPressed)
             {
                 SelectDemoWordAtPoint(point);
             }
-            return;
+            return false;
         }
 
-        if (_demoSelectionPointerId != e.Pointer.PointerId) return;
+        if (_demoSelectionPointerId != pointerId) return false;
 
-        _demoClickGesture.Move(e.Pointer.PointerId, point.X, point.Y);
-        if (UpdateDemoPointerDrag(e.Pointer.PointerId, point))
-            e.Handled = true;
+        _demoClickGesture.Move(pointerId, point.X, point.Y);
+        UpdateDemoPointerDrag(pointerId, point);
+        return true;
     }
 
     /// <summary>
@@ -1479,22 +1492,16 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnResultContentPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_demoSelectionPointerId != e.Pointer.PointerId || _demoSelectionAnchor is null)
-            return;
-
-        var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        // The text handler already processed this routed move if it owned the press.
+        if (e.Handled) return;
+        var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
         MarkdownRenderDiagnostics.Write(
-            $"fixture.pointer move pointer={e.Pointer.PointerId} "
-            + $"text=({point.X:F1},{point.Y:F1}) drag={_demoSelectionDragActive}");
-        if (TryGetTextPositionAtPoint(point, out _))
-            UpdateDemoTranslationSelection(point);
-        else
-        {
-            DemoInteractiveTranslationText.Select(
-                DemoInteractiveTranslationText.ContentStart,
-                DemoInteractiveTranslationText.ContentStart);
-        }
-        e.Handled = true;
+            $"fixture.pointer move original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"pointer={e.Pointer.PointerId} text=({currentPoint.Position.X:F1},{currentPoint.Position.Y:F1}) "
+            + $"drag={_demoSelectionDragActive}");
+        if (ProcessDemoPointerMove(
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed))
+            e.Handled = true;
     }
 
     private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -1526,16 +1533,12 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnCardPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_demoSelectionPointerId == e.Pointer.PointerId)
-        {
-            var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-            if (TryGetTextPositionAtPoint(textPoint, out _))
-                UpdateDemoTranslationSelection(textPoint);
-            else
-                DemoInteractiveTranslationText.Select(
-                    DemoInteractiveTranslationText.ContentStart,
-                    DemoInteractiveTranslationText.ContentStart);
-        }
+        // The scroll viewer above this card already processed the event when it owned the press.
+        if (e.Handled) return;
+        var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
+        if (ProcessDemoPointerMove(
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed))
+            e.Handled = true;
     }
 
     private void OnCardPointerReleased(object sender, PointerRoutedEventArgs e)

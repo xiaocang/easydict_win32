@@ -15,6 +15,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
     private bool _otherCancelKeptClick;
     private bool _transferKeptDrag;
     private bool _transferDragFinished;
+    private bool _transferKeptPress;
     private int _transferSelectionLength;
     private bool _transferKeptSelection;
     private bool _capturedReleaseHandled;
@@ -127,13 +128,13 @@ public sealed class WordClickCardScenario : IFixtureScenario
             case "transfer-then-drag":
                 if (_card is not null)
                 {
-                    // Press a word, record a drag past the threshold, transfer capture through the
-                    // real capture-lost handler, then release through the real path: a capture
-                    // transfer is not a cancellation, so the press and drag survive the transfer
-                    // and the release finishes the drag.
+                    // Press a word, transfer capture through the real capture-lost handler, then
+                    // cross the drag threshold and release: a capture transfer is not a
+                    // cancellation, so the press survives it and the drag still arms afterwards.
                     _card.BeginDemoWordPressForFixture(pointerId: 22, wordTextStart: WordStart("ideas"));
-                    _card.DragDemoWordForFixture(pointerId: 22, deltaX: 40);
                     _card.TransferDemoPointerCaptureForFixture(pointerId: 22);
+                    _transferKeptPress = _card.HasPendingDemoPress;
+                    _card.DragDemoWordForFixture(pointerId: 22, deltaX: 40);
                     _transferKeptDrag = _card.IsDemoSelectionDragActive;
                     // Release over a different word so the committed range spans real text; a release
                     // back on the press character would collapse the selection to zero.
@@ -178,6 +179,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
             ["otherCancelKeptClick"] = _otherCancelKeptClick,
             ["transferKeptDrag"] = _transferKeptDrag,
             ["transferDragFinished"] = _transferDragFinished,
+            ["transferKeptPress"] = _transferKeptPress,
             ["transferSelectionLength"] = _transferSelectionLength,
             ["transferKeptSelection"] = _transferKeptSelection,
             ["capturedReleaseHandled"] = _capturedReleaseHandled,

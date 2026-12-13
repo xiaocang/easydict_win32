@@ -13,7 +13,8 @@ param(
     [string[]]$Action,
     [string]$DumpPng,
     [string]$DumpState,
-    [switch]$ExitAfterDump
+    [switch]$ExitAfterDump,
+    [switch]$ExpectDuplicateInstanceExit
 )
 
 $ErrorActionPreference = "Stop"
@@ -110,6 +111,12 @@ try {
         while (-not $process.HasExited) {
             Start-Sleep -Milliseconds 250
         }
+    }
+    if ($ExpectDuplicateInstanceExit) {
+        if ($process.ExitCode -ne 2) {
+            throw "A second launch with instance id '$sanitized' exited with $($process.ExitCode) instead of 2."
+        }
+        exit 0
     }
     exit $process.ExitCode
 } finally {

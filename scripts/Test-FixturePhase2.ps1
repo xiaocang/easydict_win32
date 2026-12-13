@@ -158,7 +158,7 @@ Test-WordClickScenario $otherCancel 'other-cancel' @('otherCancelKeptClick')
 $transfer = Invoke-FixtureExport 'word-transfer-then-drag' "$wordInstance-transfer" 'card.word-click' Light `
     @{ Preset = 'word-click'; Action = 'transfer-then-drag' }
 Test-WordClickScenario $transfer 'transfer-then-drag' `
-    @('transferKeptDrag', 'transferDragFinished', 'transferKeptSelection')
+    @('transferKeptPress', 'transferKeptDrag', 'transferDragFinished', 'transferKeptSelection')
 if ($transfer.transferSelectionLength -lt 2) {
     throw "The transfer-then-drag run released a collapsed selection of $($transfer.transferSelectionLength) characters."
 }
@@ -168,6 +168,29 @@ $captured = Invoke-FixtureExport 'word-captured-release' "$wordInstance-captured
 Test-WordClickScenario $captured 'captured-release' @('capturedReleaseHandled', 'capturedReleaseSelected')
 if ($captured.selectedWordId -cne 'ideas') {
     throw "The captured-release run ended on word '$($captured.selectedWordId)' instead of 'ideas'."
+}
+
+# A second process with the same instance id must be rejected while the first is alive.
+$mutexInstance = "$runId-mutex"
+$first = Start-Process -FilePath 'powershell' -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher,
+    '-InstanceId', $mutexInstance, '-ScenarioId', 'card.word-click', '-Preset', 'word-click'
+) -PassThru -WindowStyle Hidden
+$sandboxConfig = Join-Path ([IO.Path]::GetTempPath()) "EasydictFixture/$mutexInstance/config"
+try {
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+        Start-Sleep -Milliseconds 250
+        if (Test-Path -LiteralPath (Join-Path $sandboxConfig 'settings.json')) {
+            $ready = $true
+            break
+        }
+    }
+    if (-not $ready) { throw 'The first fixture instance never created its sandbox.' }
+    & $launcher -InstanceId $mutexInstance -ScenarioId card.word-click -Preset word-click `
+        -Width 640 -Height 480 -ExpectDuplicateInstanceExit
+} finally {
+    if (-not $first.HasExited) { Stop-Process -Id $first.Id -Force }
 }
 
 $legacyInstance = "$runId-legacy"

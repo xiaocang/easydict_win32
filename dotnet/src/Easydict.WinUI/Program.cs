@@ -154,13 +154,24 @@ public static class Program
 
         // Replicates the auto-generated Main suppressed by DISABLE_XAML_GENERATED_MAIN.
         WinRT.ComWrappersSupport.InitializeComWrappers();
-        Application.Start(p =>
+        try
         {
-            var context = new DispatcherQueueSynchronizationContext(
-                DispatcherQueue.GetForCurrentThread());
-            SynchronizationContext.SetSynchronizationContext(context);
-            new App(fixtureOptions);
-        });
+            Application.Start(p =>
+            {
+                var context = new DispatcherQueueSynchronizationContext(
+                    DispatcherQueue.GetForCurrentThread());
+                SynchronizationContext.SetSynchronizationContext(context);
+                new App(fixtureOptions);
+            });
+        }
+        finally
+        {
+            // The fixture instance mutex must outlive the whole UI thread. Holding it in a local
+            // that is not read again lets the GC collect and close it while the window is still
+            // open, which would let a second process claim the same --instance-id.
+            GC.KeepAlive(fixtureInstanceMutex);
+            fixtureInstanceMutex?.Dispose();
+        }
     }
 
     /// <summary>

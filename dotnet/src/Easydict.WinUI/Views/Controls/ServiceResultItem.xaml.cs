@@ -1482,6 +1482,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             e.Handled = true;
             return;
         }
+        // A button already handled its own press and release; this handler runs with handledEventsToo
+        // and must not turn that release into a blank-area click that clears the selection.
+        if (IsInteractiveDescendant(e.OriginalSource))
+            return;
         TryGetTextPositionAtPoint(textPoint, out var textPosition);
         if (textPosition is not null)
             return;
@@ -1591,6 +1595,9 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             e.Handled = true;
             return;
         }
+        // Same as the scroll viewer: leave a card button's release to the button.
+        if (IsInteractiveDescendant(e.OriginalSource))
+            return;
         if (TryGetTextPositionAtPoint(textPoint, out _))
             return;
 

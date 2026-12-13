@@ -258,6 +258,32 @@ jobs:
         with:
           name: tract-evidence-src-control
           path: tract-evidence-src-control
+      - name: Checkout Tract baseline
+        uses: actions/checkout@v4
+        with:
+          repository: xiaocang/tract
+          ref: 3a88ad3b92f69615721a8652c17b5bdbfc34825e
+          path: tract-baseline
+      - name: Checkout Tract Project 2 candidate
+        uses: actions/checkout@v4
+        with:
+          repository: xiaocang/tract
+          ref: ff0bbe9986da92feebfc426d42f4943c8f5e40d3
+          path: tract-candidate
+      - name: Verify Project 2 against WinUI evidence
+        id: project2
+        shell: bash
+        run: |
+          (cd tract-baseline && go build -o "$RUNNER_TEMP/tract-baseline" ./cmd/tract)
+          (cd tract-candidate && go build -o "$RUNNER_TEMP/tract-candidate" ./cmd/tract)
+          bash dotnet/scripts/ci/Test-TractProject2.sh "$RUNNER_TEMP/tract-baseline" "$RUNNER_TEMP/tract-candidate" tract-project2-report
+      - name: Upload Project 2 reports
+        if: always() && steps.project2.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tract-project2-reports
+          path: tract-project2-report/
+          if-no-files-found: error
       - name: Reject evidence without a call site
         uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
         with:

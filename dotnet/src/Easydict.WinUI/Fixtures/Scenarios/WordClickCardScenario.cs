@@ -10,6 +10,8 @@ public sealed class WordClickCardScenario : IFixtureScenario
     private ServiceResultItem? _card;
     private ServiceQueryResult? _result;
     private AiRefinementDemoState? _refinement;
+    private bool _canceledPressCleared;
+    private bool _hoverSelectedAfterCancel;
     private readonly FakeTranslationFixtureProvider _provider = new();
 
     public FixtureScenarioDescriptor Descriptor { get; } = new(
@@ -17,7 +19,8 @@ public sealed class WordClickCardScenario : IFixtureScenario
         "译文卡片 · 点词切换",
         "ServiceResultItem",
         ["word-click"],
-        ["select-ideas", "select-growth", "clear-selection", "click-blank", "apply-candidate"]);
+        ["select-ideas", "select-growth", "clear-selection", "click-blank", "apply-candidate",
+            "cancel-then-hover", "transfer-then-drag"]);
 
     public FrameworkElement BuildContent(FixtureContext context)
     {
@@ -91,6 +94,27 @@ public sealed class WordClickCardScenario : IFixtureScenario
                     _refinement.ApplyCandidate(wordId, _refinement.SelectedCandidates[0]);
                 }
                 break;
+            case "cancel-then-hover":
+                if (_card is not null)
+                {
+                    // Press one word, cancel like a PointerCanceled with no release, then hover a
+                    // different word: hover must still select, which requires the cancel to have
+                    // dropped the anchor and drag state.
+                    _card.BeginDemoWordPressForFixture(pointerId: 21, wordTextStart: 0);
+                    _card.CancelDemoPointerGestureForFixture(pointerId: 21);
+                    _canceledPressCleared = !_card.HasPendingDemoPress && _card.PendingDemoPointerId is null;
+                    _hoverSelectedAfterCancel = _card.HoverDemoWordForFixture("growth");
+                }
+                break;
+            case "transfer-then-drag":
+                if (_card is not null)
+                {
+                    // A capture transfer is not a cancellation: the press and drag stay live.
+                    _card.BeginDemoWordPressForFixture(pointerId: 22, wordTextStart: 0);
+                    _card.DragDemoWordForFixture(pointerId: 22, deltaX: 40);
+                    _card.TransferDemoPointerCaptureForFixture(pointerId: 22);
+                }
+                break;
         }
     }
 
@@ -105,6 +129,11 @@ public sealed class WordClickCardScenario : IFixtureScenario
             ["demoWordHighlightVisible"] = _card?.DemoWordHighlightVisible,
             ["isCandidatePrefetching"] = _refinement?.IsCandidatePrefetching ?? false,
             ["isSelectedWordLoading"] = _refinement?.IsSelectedWordLoading ?? false,
+            ["hasPendingDemoPress"] = _card?.HasPendingDemoPress,
+            ["demoSelectionDragActive"] = _card?.IsDemoSelectionDragActive,
+            ["pendingDemoPointerId"] = _card?.PendingDemoPointerId,
+            ["canceledPressCleared"] = _canceledPressCleared,
+            ["hoverSelectedAfterCancel"] = _hoverSelectedAfterCancel,
             ["selectedCandidates"] = _refinement?.SelectedCandidates,
             ["translatedText"] = _result?.DisplayText,
             ["cardBackground"] = _card is null ? null : FixtureRegistry.BrushToHex(_card.Background)

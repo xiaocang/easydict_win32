@@ -1626,8 +1626,33 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         MarkdownRenderDiagnostics.Write(
             $"fixture.pointer cancel original={e.OriginalSource?.GetType().Name ?? "null"} "
             + $"pointer={e.Pointer.PointerId}");
+        CancelDemoPointerGesture(e.Pointer.PointerId);
+    }
+
+    private void CancelDemoPointerGesture(uint pointerId)
+    {
         _demoClickGesture.Cancel();
-        OnDemoTranslationPointerCaptureLost(sender, e);
+        // A canceled gesture is never followed by PointerReleased, so nothing else will clear this
+        // press. Leaving the anchor set blocks hover selection (the entered/moved handlers require a
+        // null anchor) and lets mouse movement keep extending a selection with no button pressed.
+        if (_demoSelectionPointerId == pointerId)
+        {
+            ClearDemoPointerPress();
+        }
+        // Capture loss is deliberately not a cancellation: a capture transfer can still finish as a
+        // drag, so that handler keeps its state and must stay separate from this one.
+    }
+
+    /// <summary>
+    /// Drops the in-flight press so the next hover or press starts from a clean slate. Drag state is
+    /// part of the same gesture and has to go with it; whoever finishes a drag reads it first.
+    /// </summary>
+    private void ClearDemoPointerPress()
+    {
+        _demoSelectionAnchor = null;
+        _demoSelectionWordId = null;
+        _demoSelectionPointerId = null;
+        _demoSelectionDragActive = false;
     }
 
     private void OnDemoTranslationPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -1765,6 +1790,64 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _demoClickGesture.Cancel();
         HandleDemoBlankClick();
     }
+
+    /// <summary>
+    /// Test seam for the pointer lifecycle that a headless runner cannot produce with real input.
+    /// Each helper runs the same state transition its pointer handler runs.
+    /// </summary>
+    internal void BeginDemoWordPressForFixture(uint pointerId, int wordTextStart)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.TextStartIndex == wordTextStart);
+        _demoSelectionAnchor = range.Start;
+        _demoSelectionWordId = range.WordId;
+        _demoClickGesture.Press(pointerId, range.WordId, 0, 0);
+        _demoSelectionPointerId = pointerId;
+        _demoSelectionStartPoint = new Windows.Foundation.Point(0, 0);
+        _demoSelectionDragActive = false;
+    }
+
+    /// <summary>
+    /// A capture transfer (a drag's pointer leaving this control) is not a cancellation: the press
+    /// stays live so the gesture can still finish as a drag.
+    /// </summary>
+    internal void TransferDemoPointerCaptureForFixture(uint pointerId)
+    {
+        if (_demoSelectionPointerId != pointerId) return;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer capture-lost pointer={pointerId} drag={_demoSelectionDragActive}");
+    }
+
+    internal void CancelDemoPointerGestureForFixture(uint pointerId) =>
+        CancelDemoPointerGesture(pointerId);
+
+    /// <summary>
+    /// Drives one hover frame through the real hit-test path at the word's own character rect, so
+    /// the anchor guard and the point lookup both run as they do for a live pointer.
+    /// </summary>
+    internal bool HoverDemoWordForFixture(string wordId)
+    {
+        if (_demoSelectionAnchor is not null) return false;
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        _lastDemoHoverTick = 0;
+        SelectDemoWordAtPoint(new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2));
+        return string.Equals(_demoActiveWordId, wordId, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Records a drag through the same threshold and state the moved handler applies, without a
+    /// pointer event.
+    /// </summary>
+    internal void DragDemoWordForFixture(uint pointerId, double deltaX)
+    {
+        if (_demoSelectionPointerId != pointerId || _demoSelectionAnchor is null) return;
+        _demoClickGesture.Move(pointerId, deltaX, 0);
+        _demoSelectionDragActive = true;
+    }
+
+    internal bool HasPendingDemoPress => _demoSelectionAnchor is not null;
+    internal bool IsDemoSelectionDragActive => _demoSelectionDragActive;
+    internal uint? PendingDemoPointerId => _demoSelectionPointerId;
 
     private void SelectDemoWord(
         (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End) wordRange,

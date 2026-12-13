@@ -1449,7 +1449,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         // press would outlive it. A press that is still pending here means the text handler did not
         // run (it clears the press before the event bubbles), so finish it.
         if (FinishCapturedDemoPointerRelease(e, textPoint))
+        {
+            e.Handled = true;
             return;
+        }
         TryGetTextPositionAtPoint(textPoint, out var textPosition);
         if (textPosition is not null)
             return;
@@ -1542,7 +1545,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
         if (FinishCapturedDemoPointerRelease(e, textPoint))
+        {
+            e.Handled = true;
             return;
+        }
         if (TryGetTextPositionAtPoint(textPoint, out _))
             return;
 
@@ -1572,15 +1578,32 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     /// </summary>
     private bool FinishCapturedDemoPointerRelease(PointerRoutedEventArgs e, Windows.Foundation.Point textPoint)
     {
-        if (_demoSelectionPointerId != e.Pointer.PointerId || _demoSelectionAnchor is null)
-            return false;
-        return EndDemoPointerRelease(
-            e.Pointer.PointerId, textPoint, e.Pointer, e.OriginalSource?.GetType().Name ?? "null");
+        var pointer = e.Pointer;
+        var source = e.OriginalSource?.GetType().Name ?? "null";
+        return CompleteCapturedDemoPointerRelease(
+            pointer.PointerId, textPoint, pointer, source, () => e.Handled = true);
     }
 
-    private bool FinishCapturedDemoPointerRelease(uint pointerId, Windows.Foundation.Point textPoint) =>
-        _demoSelectionPointerId == pointerId && _demoSelectionAnchor is not null
-            && EndDemoPointerRelease(pointerId, textPoint, null!, "fixture");
+    /// <summary>
+    /// The single completion point for a captured release: finish the press through the shared
+    /// release transition, then mark the owning event handled. The live handlers pass their event's
+    /// handled setter and the fixture passes a stand-in, so both run the same code and the test can
+    /// assert the event would be consumed.
+    /// </summary>
+    private bool CompleteCapturedDemoPointerRelease(
+        uint pointerId,
+        Windows.Foundation.Point textPoint,
+        Microsoft.UI.Xaml.Input.Pointer? pointer,
+        string source,
+        Action markHandled)
+    {
+        if (_demoSelectionPointerId != pointerId || _demoSelectionAnchor is null)
+            return false;
+        if (!EndDemoPointerRelease(pointerId, textPoint, pointer, source))
+            return false;
+        markHandled();
+        return true;
+    }
 
     private void OnDemoTranslationPointerReleased(object sender, PointerRoutedEventArgs e)
     {
@@ -1887,14 +1910,17 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     /// <summary>
     /// Releases a press whose captured input went to the scroll viewer or card instead of the text:
     /// the text handler never runs, so the recovery path on the outer handlers must finish it.
-    /// Returns whether the release was consumed for the owning pointer.
+    /// Runs the same completion point the live handlers use and reports whether it would mark the
+    /// event handled, which is what stops routing.
     /// </summary>
     internal bool ReleaseCapturedPointerOverWordForFixture(uint pointerId, string wordId)
     {
         var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
         var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
         var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
-        return FinishCapturedDemoPointerRelease(pointerId, point);
+        var handled = false;
+        CompleteCapturedDemoPointerRelease(pointerId, point, null!, "fixture", () => handled = true);
+        return handled;
     }
 
     internal void CancelDemoPointerGestureForFixture(uint pointerId) =>

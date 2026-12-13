@@ -30,6 +30,9 @@ public sealed partial class ServiceResultItem
     public bool DemoWordHighlightVisible => _demoWordHighlighter is { Ranges.Count: > 0 };
     public bool MarkdownHasUsableHeight => _markdownHost is { IsShown: true };
     public int MarkdownActiveRequestToken => _fixtureActiveRequestToken;
+    public bool MarkdownFixtureSizingSuppressed => _fixtureTimeoutSuppressionActive;
+    public bool MarkdownFixtureFallbackReached =>
+        _fixtureActiveRequestToken != 0 && _fixtureFallbackRequestToken == _fixtureActiveRequestToken;
 
     private int _fixtureActiveRequestToken;
     private int _fixtureFallbackRequestToken;

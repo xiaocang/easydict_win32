@@ -141,16 +141,28 @@ function Test-WordClickScenario {
 }
 
 function Test-MarkdownTimeoutScenario {
-    param([hashtable]$State, [string]$Action)
+    param([hashtable]$State, [string]$Action, [switch]$ExpectFallback, [switch]$ExpectRawSwitch)
 
-    # The timeout preset ends in the raw-text fallback. An action that hides the document first
-    # (toggle-raw) must reach the same exported state instead of waiting on a render it cancelled.
     if ($State.markdownViewVisible -ne $false -or $State.rawTextVisible -ne $true) {
-        throw "The $Action run did not end on the raw-text fallback " +
+        throw "The $Action run did not end on raw text " +
             "(markdown=$($State.markdownViewVisible), raw=$($State.rawTextVisible))."
     }
     if ($State.displayText -notmatch 'Fixture timeout fallback') {
         throw "The $Action run exported '$($State.displayText)' instead of the timeout preset text."
+    }
+
+    # distinguish the document's own timeout fallback from an action that switched the card to raw
+    # text: only the fallback keeps rendering enabled and reports the matching request token.
+    if ($ExpectFallback) {
+        if ($State.fallbackReached -ne $true) {
+            throw "The $Action run exported before the timeout fallback reached the current render token."
+        }
+        if ($State.markdownEnabled -ne $true) {
+            throw "The $Action run reported the timeout fallback but rendering is disabled."
+        }
+    }
+    if ($ExpectRawSwitch -and $State.markdownEnabled -ne $false) {
+        throw "The $Action run switched to raw text but still reports rendering enabled."
     }
 }
 
@@ -204,11 +216,17 @@ Test-WordClickScenario $buttonPress 'button-press' @('buttonPressIgnored')
 # the render the preset was waiting on, so the host must wait on the state the action left behind.
 $markdownTimeout = Invoke-FixtureExport 'markdown-timeout-fallback' "$runId-md-timeout" 'card.markdown-latex' Light `
     @{ Preset = 'timeout-fallback' }
-Test-MarkdownTimeoutScenario $markdownTimeout 'timeout-fallback'
+Test-MarkdownTimeoutScenario $markdownTimeout 'timeout-fallback' -ExpectFallback
+
+# font-scale keeps the sizing suppression, so this must still wait for the document's own fallback
+# even though its raw text is visible from the first frame.
+$markdownTimeoutScale = Invoke-FixtureExport 'markdown-timeout-fallback-font-scale' "$runId-md-timeout-scale" `
+    'card.markdown-latex' Light @{ Preset = 'timeout-fallback'; Action = 'font-scale-1.4' }
+Test-MarkdownTimeoutScenario $markdownTimeoutScale 'timeout-fallback + font-scale-1.4' -ExpectFallback
 
 $markdownTimeoutRaw = Invoke-FixtureExport 'markdown-timeout-fallback-toggle-raw' "$runId-md-timeout-raw" `
     'card.markdown-latex' Light @{ Preset = 'timeout-fallback'; Action = 'toggle-raw' }
-Test-MarkdownTimeoutScenario $markdownTimeoutRaw 'timeout-fallback + toggle-raw'
+Test-MarkdownTimeoutScenario $markdownTimeoutRaw 'timeout-fallback + toggle-raw' -ExpectRawSwitch
 
 # A second process with the same instance id must be rejected while the first is alive. Both are
 # started from the real exe here so the script owns each process handle: a rejection turns into a

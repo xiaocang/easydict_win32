@@ -169,23 +169,25 @@ public sealed partial class FixtureHostWindow : Window
         foreach (var action in _options.Actions)
             await _scenario.InvokeActionAsync(action);
 
-        // An action can supersede the state the preset was waiting for: --preset timeout-fallback
-        // --action toggle-raw hides the document that the timeout request was watching, so waiting
-        // on the preset token alone would never finish. Wait on the state the run actually ended in.
+        // An action can supersede the state the preset was waiting for. What matters is not whether
+        // an action ran but whether the timeout preset's sizing suppression still governs the current
+        // document: toggle-raw ends it (the request is invalidated, the action's state is terminal),
+        // while font-scale-1.4 keeps it (the document still owes its fallback). Waiting on the action
+        // count alone would export a still-suppressed document on its first visible raw text.
         // Do not export at a fixed delay: cold WebView startup varies between machines.
         if (_scenario is MarkdownLatexCardScenario markdownScenario)
         {
             try
             {
-                if (_options.Actions.Count > 0)
+                if (markdownScenario.RequiresFallbackWait)
                 {
-                    await markdownScenario.WaitForActionTerminalStateAsync(
+                    await markdownScenario.WaitForTerminalStateAsync(
                         TimeSpan.FromSeconds(10),
                         CancellationToken.None);
                 }
-                else if (string.Equals(_options.Preset, "timeout-fallback", StringComparison.OrdinalIgnoreCase))
+                else if (_options.Actions.Count > 0)
                 {
-                    await markdownScenario.WaitForTerminalStateAsync(
+                    await markdownScenario.WaitForActionTerminalStateAsync(
                         TimeSpan.FromSeconds(10),
                         CancellationToken.None);
                 }

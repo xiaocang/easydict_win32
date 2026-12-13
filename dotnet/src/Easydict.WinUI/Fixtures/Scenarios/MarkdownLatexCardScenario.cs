@@ -113,6 +113,13 @@ public sealed class MarkdownLatexCardScenario : IFixtureScenario
             await _card.WaitForMarkdownFallbackAsync(timeout, ct);
     }
 
+    /// <summary>
+    /// True while the timeout preset's sizing suppression still governs the current document, which
+    /// is the only case where the export has to wait for that document's own fallback. An action that
+    /// ends the suppression (toggle-raw) invalidates the request, so its outcome is the terminal state.
+    /// </summary>
+    public bool RequiresFallbackWait => _card?.MarkdownFixtureSizingSuppressed == true;
+
     public async Task WaitForReadyStateAsync(TimeSpan timeout, CancellationToken ct = default)
     {
         if (_card is not null)
@@ -129,7 +136,14 @@ public sealed class MarkdownLatexCardScenario : IFixtureScenario
                 throw new TimeoutException("The Markdown fixture card is unavailable.");
 
             if (_card.RawTextVisible && !_card.MarkdownViewVisible)
-                return;
+            {
+                // Raw text can be visible for two different reasons: the document genuinely fell
+                // back, or an action simply hid it while the raw text had never been replaced.
+                // While sizing suppression is still in force the request is still pending, so only
+                // the fallback token proves the wait is over.
+                if (!_card.MarkdownFixtureSizingSuppressed || _card.MarkdownFixtureFallbackReached)
+                    return;
+            }
             if (_card.MarkdownViewVisible && _card.MarkdownHasUsableHeight)
                 return;
 
@@ -150,6 +164,8 @@ public sealed class MarkdownLatexCardScenario : IFixtureScenario
             ["markdownViewVisible"] = _card?.MarkdownViewVisible,
             ["rawTextVisible"] = _card?.RawTextVisible,
             ["badgeVisible"] = _card?.MarkdownToggleBadgeVisible,
+            ["sizingSuppressed"] = _card?.MarkdownFixtureSizingSuppressed,
+            ["fallbackReached"] = _card?.MarkdownFixtureFallbackReached,
             ["cardBackground"] = _card is null ? null : FixtureRegistry.BrushToHex(_card.Background)
         };
     }

@@ -169,53 +169,40 @@ public sealed partial class FixtureHostWindow : Window
         foreach (var action in _options.Actions)
             await _scenario.InvokeActionAsync(action);
 
-        // Timeout fixtures wait for either a usable WebView height or the real card fallback.
+        // An action can supersede the state the preset was waiting for: --preset timeout-fallback
+        // --action toggle-raw hides the document that the timeout request was watching, so waiting
+        // on the preset token alone would never finish. Wait on the state the run actually ended in.
         // Do not export at a fixed delay: cold WebView startup varies between machines.
-        if (string.Equals(_options.Preset, "timeout-fallback", StringComparison.OrdinalIgnoreCase)
-            && _scenario is MarkdownLatexCardScenario markdownScenario)
+        if (_scenario is MarkdownLatexCardScenario markdownScenario)
         {
             try
             {
-                await markdownScenario.WaitForTerminalStateAsync(
-                    TimeSpan.FromSeconds(10),
-                    CancellationToken.None);
+                if (_options.Actions.Count > 0)
+                {
+                    await markdownScenario.WaitForActionTerminalStateAsync(
+                        TimeSpan.FromSeconds(10),
+                        CancellationToken.None);
+                }
+                else if (string.Equals(_options.Preset, "timeout-fallback", StringComparison.OrdinalIgnoreCase))
+                {
+                    await markdownScenario.WaitForTerminalStateAsync(
+                        TimeSpan.FromSeconds(10),
+                        CancellationToken.None);
+                }
+                else
+                {
+                    await markdownScenario.WaitForReadyStateAsync(
+                        TimeSpan.FromSeconds(10),
+                        CancellationToken.None);
+                }
             }
             catch (TimeoutException ex)
             {
-                Console.Error.WriteLine($"[Easydict Fixture] Terminal state failed: {ex.Message}");
+                Console.Error.WriteLine($"[Easydict Fixture] Markdown terminal state failed: {ex.Message}");
                 Environment.ExitCode = 4;
                 if (_options.ExitAfterDump)
                     Close();
                 return;
-            }
-        }
-        else
-        {
-            if (_scenario is MarkdownLatexCardScenario markdownReadyScenario)
-            {
-                try
-                {
-                    if (_options.Actions.Count > 0)
-                    {
-                        await markdownReadyScenario.WaitForActionTerminalStateAsync(
-                            TimeSpan.FromSeconds(10),
-                            CancellationToken.None);
-                    }
-                    else
-                    {
-                        await markdownReadyScenario.WaitForReadyStateAsync(
-                            TimeSpan.FromSeconds(10),
-                            CancellationToken.None);
-                    }
-                }
-                catch (TimeoutException ex)
-                {
-                    Console.Error.WriteLine($"[Easydict Fixture] Ready state failed: {ex.Message}");
-                    Environment.ExitCode = 4;
-                    if (_options.ExitAfterDump)
-                        Close();
-                    return;
-                }
             }
         }
         await FixtureAutomationBridge.WaitForRenderIdleAsync();

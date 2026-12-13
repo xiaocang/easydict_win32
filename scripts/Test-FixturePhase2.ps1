@@ -140,6 +140,20 @@ function Test-WordClickScenario {
     }
 }
 
+function Test-MarkdownTimeoutScenario {
+    param([hashtable]$State, [string]$Action)
+
+    # The timeout preset ends in the raw-text fallback. An action that hides the document first
+    # (toggle-raw) must reach the same exported state instead of waiting on a render it cancelled.
+    if ($State.markdownViewVisible -ne $false -or $State.rawTextVisible -ne $true) {
+        throw "The $Action run did not end on the raw-text fallback " +
+            "(markdown=$($State.markdownViewVisible), raw=$($State.rawTextVisible))."
+    }
+    if ($State.displayText -notmatch 'Fixture timeout fallback') {
+        throw "The $Action run exported '$($State.displayText)' instead of the timeout preset text."
+    }
+}
+
 foreach ($theme in 'Light', 'Dark') {
     $themeId = $theme.ToLowerInvariant()
     $gallery = Invoke-FixtureExport "theme-$themeId" "$runId-$themeId" 'theme.brushes-gallery' $theme
@@ -185,6 +199,16 @@ Test-WordClickScenario $noPresetCaptured 'captured-release (no preset)' @('captu
 $buttonPress = Invoke-FixtureExport 'word-button-press' "$wordInstance-button" 'card.word-click' Light `
     @{ Action = 'button-press' }
 Test-WordClickScenario $buttonPress 'button-press' @('buttonPressIgnored')
+
+# The timeout preset is exported after its fallback is observable; with toggle-raw the action ends
+# the render the preset was waiting on, so the host must wait on the state the action left behind.
+$markdownTimeout = Invoke-FixtureExport 'markdown-timeout-fallback' "$runId-md-timeout" 'card.markdown-latex' Light `
+    @{ Preset = 'timeout-fallback' }
+Test-MarkdownTimeoutScenario $markdownTimeout 'timeout-fallback'
+
+$markdownTimeoutRaw = Invoke-FixtureExport 'markdown-timeout-fallback-toggle-raw' "$runId-md-timeout-raw" `
+    'card.markdown-latex' Light @{ Preset = 'timeout-fallback'; Action = 'toggle-raw' }
+Test-MarkdownTimeoutScenario $markdownTimeoutRaw 'timeout-fallback + toggle-raw'
 
 # A second process with the same instance id must be rejected while the first is alive. Both are
 # started from the real exe here so the script owns each process handle: a rejection turns into a

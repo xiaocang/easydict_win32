@@ -143,6 +143,7 @@ public sealed class MarkdownLatexCardScenario : IFixtureScenario
     {
         return new Dictionary<string, object?>
         {
+            ["actualTheme"] = _card?.ActualTheme.ToString(),
             ["markdownEnabled"] = SettingsService.Instance.MarkdownResultRenderingEnabled,
             ["currentMode"] = _result?.CurrentMode.ToString(),
             ["displayText"] = _result?.DisplayText,

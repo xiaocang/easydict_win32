@@ -27,7 +27,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Lint behavior contracts
-        uses: xiaocang/tract/lint@v1.1.1
+        uses: xiaocang/tract/lint@v1.2.0
         with:
           contracts: 'contracts/*.behavior.yaml'
           strict: true
@@ -259,7 +259,7 @@ jobs:
           name: tract-evidence-src-control
           path: tract-evidence-src-control
       - name: Reject evidence without a call site
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence-src-control/${{ needs.tract-evidence.outputs.stripped-file }}
@@ -269,7 +269,7 @@ jobs:
       - name: Create the Tract report directory
         run: mkdir -p tract-report
       - name: Check Settings behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence/settings.jsonl
@@ -277,7 +277,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/settings.svg
       - name: Check Settings no-op save behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-evidence/settings-noop-save.jsonl
@@ -285,7 +285,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/settings-noop-save.svg
       - name: Check translation behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/translation.tract.yaml
           evidence: tract-evidence/translation.jsonl
@@ -293,7 +293,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/translation.svg
       - name: Check translation cache behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/translation-cache.tract.yaml
           evidence: tract-evidence/translation-cache.jsonl
@@ -301,7 +301,7 @@ jobs:
           dialect-dir: dialects
           svg: tract-report/translation-cache.svg
       - name: Check saved items behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/saved-items.tract.yaml
           evidence: tract-evidence/saved-items.jsonl
@@ -310,21 +310,21 @@ jobs:
           svg: tract-report/saved-items.svg
 
       - name: Check copilot.prompt.automatic behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-prompt-automatic.tract.yaml
           evidence: tract-evidence/copilot-prompt-automatic.jsonl
           src-hygiene: strict
           svg: tract-report/copilot-prompt-automatic.svg
       - name: Check copilot.prompt.explicit behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-prompt-explicit.tract.yaml
           evidence: tract-evidence/copilot-prompt-explicit.jsonl
           src-hygiene: strict
           svg: tract-report/copilot-prompt-explicit.svg
       - name: Check copilot.proxy behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-proxy.tract.yaml
           evidence: tract-evidence/copilot-proxy.jsonl
@@ -332,7 +332,7 @@ jobs:
           svg: tract-report/copilot-proxy.svg
 
       - name: Check Copilot long-document selection
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-longdoc.tract.yaml
           evidence: tract-evidence/copilot-longdoc.jsonl
@@ -340,35 +340,35 @@ jobs:
           svg: tract-report/copilot-longdoc.svg
 
       - name: Check Copilot auth cancel behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-auth-cancel.tract.yaml
           evidence: tract-evidence/copilot-auth-cancel.jsonl
           src-hygiene: strict
           svg: tract-report/copilot-auth-cancel.svg
       - name: Check Copilot auth failure behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-auth-failure.tract.yaml
           evidence: tract-evidence/copilot-auth-failure.jsonl
           src-hygiene: strict
           svg: tract-report/copilot-auth-failure.svg
       - name: Check Copilot auth success behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-auth-success.tract.yaml
           evidence: tract-evidence/copilot-auth-success.jsonl
           src-hygiene: strict
           svg: tract-report/copilot-auth-success.svg
       - name: Check Copilot auth refresh behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-auth-refresh.tract.yaml
           evidence: tract-evidence/copilot-auth-refresh.jsonl
           src-hygiene: strict
           svg: tract-report/copilot-auth-refresh.svg
       - name: Check Copilot auth device behavior
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-auth-device.tract.yaml
           evidence: tract-evidence/copilot-auth-device.jsonl
@@ -376,7 +376,7 @@ jobs:
           svg: tract-report/copilot-auth-device.svg
 
       - name: Check shared AI profile confirmation
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-profile-confirm.tract.yaml
           evidence: tract-evidence/copilot-profile-confirm.jsonl
@@ -384,7 +384,7 @@ jobs:
           svg: tract-report/copilot-profile-confirm.svg
 
       - name: Check Copilot device code copy feedback
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-device-copy.tract.yaml
           evidence: tract-evidence/copilot-device-copy.jsonl
@@ -392,14 +392,14 @@ jobs:
           svg: tract-report/copilot-device-copy.svg
 
       - name: Check Copilot correction prompt
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-correction-prompt.tract.yaml
           evidence: tract-evidence/copilot-correction-prompt.jsonl
           src-hygiene: strict
           svg: tract-report/copilot-correction-prompt.svg
       - name: Check Copilot context prompt
-        uses: xiaocang/tract@35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/copilot-context-prompt.tract.yaml
           evidence: tract-evidence/copilot-context-prompt.jsonl
@@ -410,7 +410,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: xiaocang/tract
-          ref: 35e7b32676f8270c1afe6a12e60823b5f8aeaf27
+          ref: v1.2.0
           path: tract-checker
       - name: Reject invalid source hygiene controls
         env:
@@ -461,7 +461,7 @@ jobs:
         shell: pwsh
         run: ./dotnet/scripts/ci/New-TractNegativeControl.ps1 -OutputDirectory tract-negative-control
       - name: Control - an untouched settings file passes
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-negative-control/untouched.jsonl
@@ -469,7 +469,7 @@ jobs:
       - name: Control - a moved modification time must be rejected
         id: mtime-control
         continue-on-error: true
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/settings.noop-save.tract.yaml
           evidence: tract-negative-control/mtime-moved.jsonl
@@ -485,7 +485,7 @@ jobs:
       - name: Control - the contracts cannot load without the external dialect
         id: no-dialect-control
         continue-on-error: true
-        uses: xiaocang/tract@v1.1.1
+        uses: xiaocang/tract@v1.2.0
         with:
           contract: contracts/settings.tract.yaml
           evidence: tract-evidence/settings.jsonl

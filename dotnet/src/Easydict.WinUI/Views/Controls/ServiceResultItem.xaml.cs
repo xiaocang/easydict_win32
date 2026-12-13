@@ -1558,14 +1558,16 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     private void OnDemoTranslationPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-        EndDemoPointerRelease(e.Pointer.PointerId, point, e.Pointer, e.OriginalSource?.GetType().Name ?? "null");
+        if (EndDemoPointerRelease(e.Pointer.PointerId, point, e.Pointer, e.OriginalSource?.GetType().Name ?? "null"))
+            e.Handled = true;
     }
 
     /// <summary>
     /// The release half of a word gesture: decide click versus drag, commit the selection, drop the
-    /// press and release capture. Shared with the fixture seam.
+    /// press and release capture. Shared with the fixture seam. Returns whether this release consumed
+    /// the event, which the live handler uses to stop further routing.
     /// </summary>
-    private void EndDemoPointerRelease(uint pointerId, Windows.Foundation.Point point, Microsoft.UI.Xaml.Input.Pointer? pointer, string source)
+    private bool EndDemoPointerRelease(uint pointerId, Windows.Foundation.Point point, Microsoft.UI.Xaml.Input.Pointer? pointer, string source)
     {
         TryGetTextPositionAtPoint(point, out var position);
         MarkdownRenderDiagnostics.Write(
@@ -1584,8 +1586,9 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             if (activatedWord is { } activated && FindDemoWordRange(activated) is { } activeRange)
             {
                 SelectDemoWord(activeRange);
+                return true;
             }
-            return;
+            return false;
         }
         // Release capture before opening a flyout, which can otherwise retain mouse input.
 
@@ -1634,6 +1637,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         {
             HandleDemoBlankClick();
         }
+        return true;
     }
 
     private void OnDemoTranslationPointerCaptureLost(object sender, PointerRoutedEventArgs e)
@@ -1866,6 +1870,22 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
         var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
         EndDemoPointerRelease(pointerId, point, null!, "fixture");
+    }
+
+    /// <summary>
+    /// Releases a drag at the word's end so the committed range spans the whole word, then reports
+    /// the selected length. Releasing back on the press character would collapse the text range to
+    /// zero, which hides a regression in the drag commit.
+    /// </summary>
+    internal int ReleaseDemoDragAtWordEndForFixture(uint pointerId, string wordId)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.End.GetCharacterRect(LogicalDirection.Backward);
+        var point = new Windows.Foundation.Point(rect.Right - 1, rect.Top + rect.Height / 2);
+        EndDemoPointerRelease(pointerId, point, null!, "fixture");
+        var start = DemoInteractiveTranslationText.SelectionStart.Offset;
+        var end = DemoInteractiveTranslationText.SelectionEnd.Offset;
+        return Math.Max(0, end - start);
     }
 
     /// <summary>

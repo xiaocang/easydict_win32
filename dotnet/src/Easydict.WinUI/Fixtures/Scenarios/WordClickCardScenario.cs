@@ -15,6 +15,8 @@ public sealed class WordClickCardScenario : IFixtureScenario
     private bool _otherCancelKeptClick;
     private bool _transferKeptDrag;
     private bool _transferDragFinished;
+    private int _transferSelectionLength;
+    private bool _transferKeptSelection;
     private readonly FakeTranslationFixtureProvider _provider = new();
 
     public FixtureScenarioDescriptor Descriptor { get; } = new(
@@ -131,8 +133,13 @@ public sealed class WordClickCardScenario : IFixtureScenario
                     _card.DragDemoWordForFixture(pointerId: 22, deltaX: 40);
                     _card.TransferDemoPointerCaptureForFixture(pointerId: 22);
                     _transferKeptDrag = _card.IsDemoSelectionDragActive;
-                    _card.ReleaseDemoPointerForFixture(pointerId: 22, wordId: "ideas");
+                    // Release over a different word so the committed range spans real text; a release
+                    // back on the press character would collapse the selection to zero.
+                    _transferSelectionLength = _card.ReleaseDemoDragAtWordEndForFixture(pointerId: 22, wordId: "growth");
                     _transferDragFinished = !_card.IsDemoSelectionDragActive && !_card.HasPendingDemoPress;
+                    _transferKeptSelection = _transferSelectionLength > 0
+                        && _card.CandidateFlyoutIsOpen == false
+                        && _refinement.SelectedWordId is null;
                 }
                 break;
         }
@@ -158,6 +165,8 @@ public sealed class WordClickCardScenario : IFixtureScenario
             ["otherCancelKeptClick"] = _otherCancelKeptClick,
             ["transferKeptDrag"] = _transferKeptDrag,
             ["transferDragFinished"] = _transferDragFinished,
+            ["transferSelectionLength"] = _transferSelectionLength,
+            ["transferKeptSelection"] = _transferKeptSelection,
             ["selectedCandidates"] = _refinement?.SelectedCandidates,
             ["translatedText"] = _result?.DisplayText,
             ["cardBackground"] = _card is null ? null : FixtureRegistry.BrushToHex(_card.Background)

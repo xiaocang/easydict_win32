@@ -23,5 +23,6 @@ produce with real input, and `Test-FixturePhase2.ps1` asserts each one:
 - `other-cancel` presses with pointer A and cancels pointer B, then releases A: only the owning
   pointer may drop its pending click, so A must still select the word it pressed.
 - `transfer-then-drag` presses a word, records a drag, runs the real capture-lost transition, then
-  releases: the press and drag survive because a capture transfer is not a cancellation, and the
-  release finishes the drag with no state left pending.
+  releases over a different word: the press and drag survive because a capture transfer is not a
+  cancellation, and the release commits a non-empty selection with no candidate flyout, treating the
+  gesture as a drag rather than a click.

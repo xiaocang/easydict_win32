@@ -157,7 +157,11 @@ Test-WordClickScenario $otherCancel 'other-cancel' @('otherCancelKeptClick')
 
 $transfer = Invoke-FixtureExport 'word-transfer-then-drag' "$wordInstance-transfer" 'card.word-click' Light `
     @{ Preset = 'word-click'; Action = 'transfer-then-drag' }
-Test-WordClickScenario $transfer 'transfer-then-drag' @('transferKeptDrag', 'transferDragFinished')
+Test-WordClickScenario $transfer 'transfer-then-drag' `
+    @('transferKeptDrag', 'transferDragFinished', 'transferKeptSelection')
+if ($transfer.transferSelectionLength -lt 2) {
+    throw "The transfer-then-drag run released a collapsed selection of $($transfer.transferSelectionLength) characters."
+}
 
 $legacyInstance = "$runId-legacy"
 $snapshotHash = (Get-FileHash -LiteralPath $snapshot).Hash

@@ -1444,15 +1444,28 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         if (!e.GetCurrentPoint(ResultContentScrollViewer).Properties.IsLeftButtonPressed)
             return;
         var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-        if (TryGetTextPositionAtPoint(textPoint, out _))
-            return;
-        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
+        if (!IsBlankAreaPress(e.OriginalSource, textPoint))
             return;
         MarkdownRenderDiagnostics.Write(
             $"fixture.pointer press original={e.OriginalSource?.GetType().Name ?? "null"} "
             + $"text=({textPoint.X:F1},{textPoint.Y:F1}) anchor=null");
         HandleDemoBlankClick();
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// Whether a press belongs to the card itself as a blank-area click. A press on a card button
+    /// (copy, retry, context) bubbles here too because these handlers run with handledEventsToo;
+    /// taking its pointer would cancel the button's own press, so interactive descendants and presses
+    /// on the translation text are excluded first.
+    /// </summary>
+    private bool IsBlankAreaPress(object? originalSource, Windows.Foundation.Point textPoint)
+    {
+        if (IsInteractiveDescendant(originalSource))
+            return false;
+        if (TryGetTextPositionAtPoint(textPoint, out _))
+            return false;
+        return _serviceResult?.AiRefinementDemo?.CanShowWordRefinement == true;
     }
 
     private void OnResultContentPointerReleased(object sender, PointerRoutedEventArgs e)
@@ -1515,11 +1528,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     {
         if (!e.GetCurrentPoint(RootBorder).Properties.IsLeftButtonPressed)
             return;
-        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
-            return;
-
         var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-        if (TryGetTextPositionAtPoint(textPoint, out _))
+        if (!IsBlankAreaPress(e.OriginalSource, textPoint))
             return;
 
         MarkdownRenderDiagnostics.Write(
@@ -1536,6 +1546,24 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             // Capture is best-effort for card-level blank clicks.
         }
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// True when the pointer landed on a control that owns its own press gesture (a button,
+    /// hyperlink, toggle or the line-edit itself). The blank-area handlers run with
+    /// handledEventsToo, so they also see presses the control already handled; taking the pointer
+    /// for a card-level blank click would cancel that control's own press.
+    /// </summary>
+    private bool IsInteractiveDescendant(object? originalSource)
+    {
+        for (var node = originalSource as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is ButtonBase or HyperlinkButton or ToggleButton or TextBox or RichEditBox)
+                return true;
+            if (ReferenceEquals(node, RootBorder))
+                return false;
+        }
+        return false;
     }
 
     private void OnCardPointerMoved(object sender, PointerRoutedEventArgs e)
@@ -1890,6 +1918,71 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _demoSelectionDragActive = false;
         _demoClickGesture.Cancel();
         HandleDemoBlankClick();
+    }
+
+    /// <summary>
+    /// Presses the header copy button and reports whether the card treated the press as its own
+    /// blank-area gesture. A button keeps its pointer, so the card must not start a press for it.
+    /// </summary>
+    internal bool PressHeaderCopyButtonForFixture()
+    {
+        var originalSource = (object?)FindDescendant<Button>(this, "HeaderCopyButton")
+            ?? throw new InvalidOperationException("The card has no header copy button.");
+        var blankPoint = new Windows.Foundation.Point(4, 4);
+        // The same predicate both live handlers run: a button press must not be a blank-area press.
+        return !IsBlankAreaPress(originalSource, blankPoint);
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root, string? name = null) where T : FrameworkElement
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T match && (name is null || string.Equals(match.Name, name, StringComparison.Ordinal)))
+                return match;
+            if (FindDescendant<T>(child, name) is { } nested)
+                return nested;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Waits until the rendered word ranges have real character rectangles. Pointer actions drive
+    /// the gesture from a word's own rect, so running them before the text is laid out (for example
+    /// straight from the window constructor, with no preset prefetch delay) finds empty rects and
+    /// cannot establish a press.
+    /// </summary>
+    internal async Task<bool> WaitForDemoWordLayoutAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DemoInteractiveTranslationText.IsLoaded && _demoWordSelectionRanges.Count > 0)
+            {
+                try
+                {
+                    var rect = _demoWordSelectionRanges[0].Start.GetCharacterRect(LogicalDirection.Forward);
+                    // Height is the signal the existing word-selection seam uses: a laid-out run has a
+                    // real line height, while Width can legitimately be zero at a run boundary.
+                    if (rect.Height > 0)
+                        return true;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    // A range from an older layout can briefly be invalid while the text re-renders.
+                }
+            }
+            // A freshly rendered paragraph reports an empty rect until its first layout pass runs.
+            // The fixture's dispatcher is busy awaiting this method, so force that pass here; the
+            // whole tree is needed because the text's own UpdateLayout only sees an unarranged parent.
+            var squashed = (Content as FrameworkElement) ?? this;
+            squashed.InvalidateMeasure();
+            squashed.UpdateLayout();
+            await Task.Delay(25, cancellationToken);
+        }
+        return false;
     }
 
     /// <summary>

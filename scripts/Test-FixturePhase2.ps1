@@ -170,6 +170,22 @@ if ($captured.selectedWordId -cne 'ideas') {
     throw "The captured-release run ended on word '$($captured.selectedWordId)' instead of 'ideas'."
 }
 
+# The same pointer actions without --preset: nothing else forces the layout, so this fails unless the
+# host waits for real word rectangles before it presses.
+$noPresetOther = Invoke-FixtureExport 'word-other-cancel-no-preset' "$wordInstance-other-np" 'card.word-click' Light `
+    @{ Action = 'other-cancel' }
+Test-WordClickScenario $noPresetOther 'other-cancel (no preset)' @('otherCancelKeptClick')
+
+$noPresetCaptured = Invoke-FixtureExport 'word-captured-release-no-preset' "$wordInstance-captured-np" 'card.word-click' Light `
+    @{ Action = 'captured-release' }
+Test-WordClickScenario $noPresetCaptured 'captured-release (no preset)' @('capturedReleaseHandled', 'capturedReleaseSelected')
+
+# A press on the header copy button must not be mistaken for a card blank-area click, which would
+# steal the button's pointer and stop its Click from firing.
+$buttonPress = Invoke-FixtureExport 'word-button-press' "$wordInstance-button" 'card.word-click' Light `
+    @{ Action = 'button-press' }
+Test-WordClickScenario $buttonPress 'button-press' @('buttonPressIgnored')
+
 # A second process with the same instance id must be rejected while the first is alive. Both are
 # started from the real exe here so the script owns each process handle: a rejection turns into a
 # real window if the mutex leaks, and killing only a wrapper PID would leave that window behind.

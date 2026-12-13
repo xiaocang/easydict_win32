@@ -89,7 +89,8 @@ public sealed partial class FixtureHostWindow : Window
         if (_scenario is null && !string.IsNullOrWhiteSpace(options.ScenarioId))
             throw new ArgumentException($"Unknown fixture scenario '{options.ScenarioId}'.");
 
-        if (_scenario is ThemeBrushesGalleryScenario or LegacyCopilotConfigScenario)
+        // The word card measures character rects, so it must load before automation touches it.
+        if (_scenario is ThemeBrushesGalleryScenario or LegacyCopilotConfigScenario or WordClickCardScenario)
             ((FrameworkElement)Content).Loaded += OnFixtureLoaded;
         else
             _ = RunInitialAutomationSafelyAsync();
@@ -157,6 +158,12 @@ public sealed partial class FixtureHostWindow : Window
         if (_scenario is null)
             return;
 
+        // A pointer scenario needs its target controls laid out before any action runs; waiting here
+        // (rather than inside each action) also covers a preset that would otherwise touch them first.
+        if (_options.Actions.Count > 0 && !await _scenario.WaitForActionReadyAsync(CancellationToken.None))
+        {
+            throw new TimeoutException("The fixture scenario did not become ready for its actions.");
+        }
         if (!string.IsNullOrWhiteSpace(_options.Preset))
             await _scenario.ApplyPresetAsync(_options.Preset);
         foreach (var action in _options.Actions)

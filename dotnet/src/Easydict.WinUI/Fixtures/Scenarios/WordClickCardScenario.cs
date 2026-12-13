@@ -20,6 +20,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
     private bool _transferKeptSelection;
     private bool _capturedReleaseHandled;
     private bool _capturedReleaseSelected;
+    private bool _buttonPressIgnored;
     private readonly FakeTranslationFixtureProvider _provider = new();
 
     public FixtureScenarioDescriptor Descriptor { get; } = new(
@@ -28,7 +29,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
         "ServiceResultItem",
         ["word-click"],
         ["select-ideas", "select-growth", "clear-selection", "click-blank", "apply-candidate",
-            "cancel-then-hover", "other-cancel", "transfer-then-drag", "captured-release"]);
+            "cancel-then-hover", "other-cancel", "transfer-then-drag", "captured-release", "button-press"]);
 
     public FrameworkElement BuildContent(FixtureContext context)
     {
@@ -78,6 +79,14 @@ public sealed class WordClickCardScenario : IFixtureScenario
     {
         if (_refinement is null)
             return;
+
+        // Pointer actions resolve a word from its character rect. Without --preset nothing has
+        // otherwise forced the layout, so wait for real rects before driving the gesture.
+        if (_card is not null && IsPointerAction(actionName))
+        {
+            if (!await _card.WaitForDemoWordLayoutAsync(TimeSpan.FromSeconds(5), ct))
+                throw new TimeoutException("The word card did not lay out its text before the pointer action.");
+        }
 
         switch (actionName)
         {
@@ -156,6 +165,17 @@ public sealed class WordClickCardScenario : IFixtureScenario
                     _capturedReleaseSelected = _refinement.SelectedWordId is "ideas";
                 }
                 break;
+            case "button-press":
+                if (_card is not null)
+                {
+                    // A press on a card button must not start a blank-area gesture: the button keeps
+                    // its own pointer, so the card stays free of a pending press and capture.
+                    _buttonPressIgnored = _card.PressHeaderCopyButtonForFixture()
+                        && !_card.HasPendingDemoPress
+                        && _card.PendingDemoPointerId is null
+                        && !_card.IsDemoSelectionDragActive;
+                }
+                break;
         }
     }
 
@@ -184,6 +204,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
             ["transferKeptSelection"] = _transferKeptSelection,
             ["capturedReleaseHandled"] = _capturedReleaseHandled,
             ["capturedReleaseSelected"] = _capturedReleaseSelected,
+            ["buttonPressIgnored"] = _buttonPressIgnored,
             ["selectedCandidates"] = _refinement?.SelectedCandidates,
             ["translatedText"] = _result?.DisplayText,
             ["cardBackground"] = _card is null ? null : FixtureRegistry.BrushToHex(_card.Background)
@@ -197,6 +218,21 @@ public sealed class WordClickCardScenario : IFixtureScenario
         _card = null;
         _result = null;
     }
+
+    /// <summary>
+    /// Lets the host wait for the same condition the pointer actions require before it starts a
+    /// preset, so a run that launches a pointer action without --preset still presses a laid-out word.
+    /// </summary>
+    public Task<bool> WaitForActionReadyAsync(CancellationToken ct = default) =>
+        _card is null
+            ? Task.FromResult(true)
+            : _card.WaitForDemoWordLayoutAsync(TimeSpan.FromSeconds(5), ct);
+
+    /// <summary>
+    /// The actions that press, move or release a pointer and therefore need the word text laid out.
+    /// </summary>
+    private static bool IsPointerAction(string actionName) => actionName is
+        "cancel-then-hover" or "other-cancel" or "transfer-then-drag" or "captured-release";
 
     /// <summary>
     /// Text offset at which the given word starts inside the rendered paragraph. The pointer seam
@@ -214,3 +250,4 @@ public sealed class WordClickCardScenario : IFixtureScenario
         throw new InvalidOperationException($"The fixture text has no word '{wordId}'.");
     }
 }
+

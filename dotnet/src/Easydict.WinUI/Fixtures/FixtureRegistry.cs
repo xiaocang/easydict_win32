@@ -25,6 +25,12 @@ public interface IFixtureScenario : IDisposable
     Task ApplyPresetAsync(string presetName, CancellationToken ct = default);
     Task InvokeActionAsync(string actionName, CancellationToken ct = default);
     IReadOnlyDictionary<string, object?> CaptureState();
+
+    /// <summary>
+    /// Lets a scenario hold the start of automation until the UI it drives is laid out. The default
+    /// is ready immediately, so only scenarios that press real controls override it.
+    /// </summary>
+    Task<bool> WaitForActionReadyAsync(CancellationToken ct = default) => Task.FromResult(true);
 }
 
 public static class FixtureRegistry

@@ -15,8 +15,13 @@ The script then opens `config.legacy-copilot` with the bundled credential-free s
 
 The UI Automation workflow runs the same script and uploads the exported evidence as `ui-fixture-evidence`.
 
-`card.word-click` also exposes two pointer-lifecycle actions for the states a test runner cannot
-produce with real input. `cancel-then-hover` presses a word, cancels the gesture without a release,
-and then hovers a different word: the canceled press must have dropped its anchor so hover can still
-select. `transfer-then-drag` presses a word, records a drag, and transfers pointer capture: the press
-and drag must survive because a capture transfer is not a cancellation.
+`card.word-click` also exposes three pointer-lifecycle actions for the states a test runner cannot
+produce with real input, and `Test-FixturePhase2.ps1` asserts each one:
+
+- `cancel-then-hover` presses a word, cancels that pointer without a release, then hovers a different
+  word: the canceled press must have dropped its anchor so hover can still select.
+- `other-cancel` presses with pointer A and cancels pointer B, then releases A: only the owning
+  pointer may drop its pending click, so A must still select the word it pressed.
+- `transfer-then-drag` presses a word, records a drag, runs the real capture-lost transition, then
+  releases: the press and drag survive because a capture transfer is not a cancellation, and the
+  release finishes the drag with no state left pending.

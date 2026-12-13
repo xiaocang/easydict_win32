@@ -1299,25 +1299,32 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnDemoTranslationPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (!e.GetCurrentPoint(DemoInteractiveTranslationText).Properties.IsLeftButtonPressed) return;
-
-        var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
+        if (!currentPoint.Properties.IsLeftButtonPressed) return;
+        var point = currentPoint.Position;
         MarkdownRenderDiagnostics.Write(
             $"fixture.pointer press original={e.OriginalSource?.GetType().Name ?? "null"} "
             + $"text=({point.X:F1},{point.Y:F1})");
         WriteFixturePointerRectDiagnostics(point, "press");
+        BeginDemoPointerPress(e.Pointer.PointerId, e.Pointer, point,
+            e.OriginalSource?.GetType().Name ?? "null");
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// The press half of a word gesture: resolve the pressed word, record the click guard and take
+    /// pointer capture. Shared with the fixture seam so both run the same state transition.
+    /// </summary>
+    private void BeginDemoPointerPress(uint pointerId, Microsoft.UI.Xaml.Input.Pointer? pointer, Windows.Foundation.Point point, string source)
+    {
         if (!TryGetTextPositionAtPoint(point, out var anchor) || anchor is null)
         {
             CancelDemoWordSelection();
-            _demoSelectionAnchor = null;
-            _demoSelectionWordId = null;
-            _demoSelectionPointerId = null;
-            _demoSelectionDragActive = false;
+            ClearDemoPointerPress();
             _demoClickGesture.Cancel();
             HandleDemoBlankClick();
             MarkdownRenderDiagnostics.Write(
                 $"fixture.pointer press blank text=({point.X:F1},{point.Y:F1})");
-            e.Handled = true;
             return;
         }
 
@@ -1336,17 +1343,19 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _demoSuppressHoverUntilPointerExit = false;
         _demoSelectionAnchor = anchor;
         _demoSelectionWordId = pressedWord;
-        _demoClickGesture.Press(e.Pointer.PointerId, _demoSelectionWordId, point.X, point.Y);
-        _demoSelectionPointerId = e.Pointer.PointerId;
+        _demoClickGesture.Press(pointerId, _demoSelectionWordId, point.X, point.Y);
+        _demoSelectionPointerId = pointerId;
         _demoSelectionStartPoint = point;
         _demoSelectionDragActive = false;
         DemoInteractiveTranslationText.Focus(FocusState.Pointer);
-        var capturedByText = DemoInteractiveTranslationText.CapturePointer(e.Pointer);
-        if (!capturedByText)
+        // The fixture seam drives a gesture without a live pointer, so capture is skipped there.
+        var capturedByText = pointer is not null
+            && DemoInteractiveTranslationText.CapturePointer(pointer);
+        if (!capturedByText && pointer is not null)
         {
             try
             {
-                capturedByText = ResultContentScrollViewer.CapturePointer(e.Pointer);
+                capturedByText = ResultContentScrollViewer.CapturePointer(pointer);
             }
             catch
             {
@@ -1354,19 +1363,18 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             }
         }
         MarkdownRenderDiagnostics.Write(
-            $"fixture.pointer capture original={e.OriginalSource?.GetType().Name ?? "null"} "
-            + $"pointer={e.Pointer.PointerId} anchor={anchor.Offset} "
+            $"fixture.pointer capture original={source} "
+            + $"pointer={pointerId} anchor={anchor.Offset} "
             + $"captured={capturedByText}");
-        e.Handled = true;
     }
 
     private void OnDemoTranslationPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
         var point = currentPoint.Position;
-        _demoClickGesture.Move(e.Pointer.PointerId, point.X, point.Y);
         if (_demoSelectionAnchor is null)
         {
+            _demoClickGesture.Move(e.Pointer.PointerId, point.X, point.Y);
             if (!_demoSuppressHoverUntilPointerExit && !currentPoint.Properties.IsLeftButtonPressed)
             {
                 SelectDemoWordAtPoint(point);
@@ -1376,13 +1384,25 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         if (_demoSelectionPointerId != e.Pointer.PointerId) return;
 
+        _demoClickGesture.Move(e.Pointer.PointerId, point.X, point.Y);
+        if (UpdateDemoPointerDrag(e.Pointer.PointerId, point))
+            e.Handled = true;
+    }
+
+    /// <summary>
+    /// The drag half of a word gesture: cross the movement threshold, drop the hover highlight and
+    /// extend the text selection. Shared with the fixture seam.
+    /// </summary>
+    private bool UpdateDemoPointerDrag(uint pointerId, Windows.Foundation.Point point)
+    {
+        if (_demoSelectionPointerId != pointerId) return false;
         var deltaX = point.X - _demoSelectionStartPoint.X;
         var deltaY = point.Y - _demoSelectionStartPoint.Y;
         MarkdownRenderDiagnostics.Write(
-            $"fixture.pointer move-check pointer={e.Pointer.PointerId} "
+            $"fixture.pointer move-check pointer={pointerId} "
             + $"text=({point.X:F1},{point.Y:F1}) delta=({deltaX:F1},{deltaY:F1}) "
             + $"drag={_demoSelectionDragActive}");
-        if (!_demoSelectionDragActive && deltaX * deltaX + deltaY * deltaY < 16) return;
+        if (!_demoSelectionDragActive && deltaX * deltaX + deltaY * deltaY < 16) return false;
 
         if (!_demoSelectionDragActive)
         {
@@ -1398,9 +1418,9 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
                 DemoInteractiveTranslationText.ContentStart,
                 DemoInteractiveTranslationText.ContentStart);
         MarkdownRenderDiagnostics.Write(
-            $"fixture.pointer move original={e.OriginalSource?.GetType().Name ?? "null"} "
+            $"fixture.pointer move "
             + $"text=({point.X:F1},{point.Y:F1}) drag=true");
-        e.Handled = true;
+        return true;
     }
 
     private void OnResultContentPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -1538,9 +1558,18 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     private void OnDemoTranslationPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        EndDemoPointerRelease(e.Pointer.PointerId, point, e.Pointer, e.OriginalSource?.GetType().Name ?? "null");
+    }
+
+    /// <summary>
+    /// The release half of a word gesture: decide click versus drag, commit the selection, drop the
+    /// press and release capture. Shared with the fixture seam.
+    /// </summary>
+    private void EndDemoPointerRelease(uint pointerId, Windows.Foundation.Point point, Microsoft.UI.Xaml.Input.Pointer? pointer, string source)
+    {
         TryGetTextPositionAtPoint(point, out var position);
         MarkdownRenderDiagnostics.Write(
-            $"fixture.pointer release original={e.OriginalSource?.GetType().Name ?? "null"} "
+            $"fixture.pointer release original={source} "
             + $"text=({point.X:F1},{point.Y:F1}) anchor={position?.Offset.ToString() ?? "null"} "
             + $"drag={_demoSelectionDragActive}");
         var releasedWord = position is null
@@ -1549,13 +1578,12 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
                 ?? FindDemoWordRangeAtPoint(point)?.WordId;
         var activatedWord = _demoSelectionDragActive
             ? null
-            : _demoClickGesture.Release(e.Pointer.PointerId, releasedWord, point.X, point.Y);
-        if (_demoSelectionPointerId != e.Pointer.PointerId)
+            : _demoClickGesture.Release(pointerId, releasedWord, point.X, point.Y);
+        if (_demoSelectionPointerId != pointerId)
         {
             if (activatedWord is { } activated && FindDemoWordRange(activated) is { } activeRange)
             {
                 SelectDemoWord(activeRange);
-                e.Handled = true;
             }
             return;
         }
@@ -1564,8 +1592,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         (TextPointer Start, TextPointer End)? selection = null;
         if (_demoSelectionDragActive)
         {
-            selection = GetDemoTranslationSelectionRange(
-                e.GetCurrentPoint(DemoInteractiveTranslationText).Position);
+            selection = GetDemoTranslationSelectionRange(point);
             if (position is not null)
             {
                 if (selection is { } selectedRange)
@@ -1583,7 +1610,6 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             _demoKeyboardWordIndex = -1;
             ClearDemoWordHighlight();
         }
-        e.Handled = true;
         if (selection is { } range)
         {
             var selectedState = _renderedDemoState;
@@ -1598,12 +1624,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             });
         }
 
-        _demoSelectionAnchor = null;
-        _demoSelectionWordId = null;
-        _demoSelectionPointerId = null;
         var wasSelectionDrag = _demoSelectionDragActive;
-        _demoSelectionDragActive = false;
-        DemoInteractiveTranslationText.ReleasePointerCapture(e.Pointer);
+        ClearDemoPointerPress();
+        if (pointer is not null)
+            DemoInteractiveTranslationText.ReleasePointerCapture(pointer);
         if (activatedWord is { } clicked && FindDemoWordRange(clicked) is { } wordRange)
             SelectDemoWord(wordRange);
         else if (activatedWord is null && !wasSelectionDrag)
@@ -1614,11 +1638,18 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnDemoTranslationPointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        HandleDemoPointerCaptureLost(e.Pointer.PointerId, e.OriginalSource?.GetType().Name ?? "null");
+    }
+
+    /// <summary>
+    /// A capture transfer is not a cancellation: press and drag state stay live so the gesture can
+    /// still finish as a drag. Shared with the fixture seam so both run the same no-op transition.
+    /// </summary>
+    private void HandleDemoPointerCaptureLost(uint pointerId, string source)
+    {
         MarkdownRenderDiagnostics.Write(
-            $"fixture.pointer capture-lost original={e.OriginalSource?.GetType().Name ?? "null"} "
-            + $"pointer={e.Pointer.PointerId} drag={_demoSelectionDragActive}");
-        // Capture loss is not a cancellation signal. Keep press/drag state until
-        // PointerReleased or PointerCanceled owns state cleanup.
+            $"fixture.pointer capture-lost original={source} "
+            + $"pointer={pointerId} drag={_demoSelectionDragActive}");
     }
 
     private void OnDemoTranslationPointerCanceled(object sender, PointerRoutedEventArgs e)
@@ -1631,12 +1662,14 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void CancelDemoPointerGesture(uint pointerId)
     {
-        _demoClickGesture.Cancel();
         // A canceled gesture is never followed by PointerReleased, so nothing else will clear this
         // press. Leaving the anchor set blocks hover selection (the entered/moved handlers require a
         // null anchor) and lets mouse movement keep extending a selection with no button pressed.
         if (_demoSelectionPointerId == pointerId)
         {
+            // Only the pointer that owns the press may drop its pending click. Cancelling the click
+            // guard for any other pointer would lose the owner's click when it finally releases.
+            _demoClickGesture.Cancel();
             ClearDemoPointerPress();
         }
         // Capture loss is deliberately not a cancellation: a capture transfer can still finish as a
@@ -1798,27 +1831,42 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     internal void BeginDemoWordPressForFixture(uint pointerId, int wordTextStart)
     {
         var range = _demoWordSelectionRanges.First(entry => entry.TextStartIndex == wordTextStart);
-        _demoSelectionAnchor = range.Start;
-        _demoSelectionWordId = range.WordId;
-        _demoClickGesture.Press(pointerId, range.WordId, 0, 0);
-        _demoSelectionPointerId = pointerId;
-        _demoSelectionStartPoint = new Windows.Foundation.Point(0, 0);
-        _demoSelectionDragActive = false;
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
+        BeginDemoPointerPress(pointerId, null!, point, "fixture");
     }
 
     /// <summary>
-    /// A capture transfer (a drag's pointer leaving this control) is not a cancellation: the press
-    /// stays live so the gesture can still finish as a drag.
+    /// Moves horizontally past the drag threshold from the press point through the real drag path.
     /// </summary>
-    internal void TransferDemoPointerCaptureForFixture(uint pointerId)
+    internal void DragDemoWordForFixture(uint pointerId, double deltaX)
     {
-        if (_demoSelectionPointerId != pointerId) return;
-        MarkdownRenderDiagnostics.Write(
-            $"fixture.pointer capture-lost pointer={pointerId} drag={_demoSelectionDragActive}");
+        UpdateDemoPointerDrag(
+            pointerId,
+            new Windows.Foundation.Point(_demoSelectionStartPoint.X + deltaX, _demoSelectionStartPoint.Y));
     }
+
+    /// <summary>
+    /// Runs the real capture-lost transition for a pointer whose capture moved away, so the test
+    /// exercises the production path rather than poking the state it is supposed to preserve.
+    /// </summary>
+    internal void TransferDemoPointerCaptureForFixture(uint pointerId) =>
+        HandleDemoPointerCaptureLost(pointerId, "fixture");
 
     internal void CancelDemoPointerGestureForFixture(uint pointerId) =>
         CancelDemoPointerGesture(pointerId);
+
+    /// <summary>
+    /// Releases the press over the word's own character rect through the real release path, so a
+    /// click is detected exactly as a live pointer release would detect it.
+    /// </summary>
+    internal void ReleaseDemoPointerForFixture(uint pointerId, string wordId)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
+        EndDemoPointerRelease(pointerId, point, null!, "fixture");
+    }
 
     /// <summary>
     /// Drives one hover frame through the real hit-test path at the word's own character rect, so
@@ -1832,17 +1880,6 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _lastDemoHoverTick = 0;
         SelectDemoWordAtPoint(new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2));
         return string.Equals(_demoActiveWordId, wordId, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Records a drag through the same threshold and state the moved handler applies, without a
-    /// pointer event.
-    /// </summary>
-    internal void DragDemoWordForFixture(uint pointerId, double deltaX)
-    {
-        if (_demoSelectionPointerId != pointerId || _demoSelectionAnchor is null) return;
-        _demoClickGesture.Move(pointerId, deltaX, 0);
-        _demoSelectionDragActive = true;
     }
 
     internal bool HasPendingDemoPress => _demoSelectionAnchor is not null;

@@ -12,6 +12,9 @@ public sealed class WordClickCardScenario : IFixtureScenario
     private AiRefinementDemoState? _refinement;
     private bool _canceledPressCleared;
     private bool _hoverSelectedAfterCancel;
+    private bool _otherCancelKeptClick;
+    private bool _transferKeptDrag;
+    private bool _transferDragFinished;
     private readonly FakeTranslationFixtureProvider _provider = new();
 
     public FixtureScenarioDescriptor Descriptor { get; } = new(
@@ -20,7 +23,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
         "ServiceResultItem",
         ["word-click"],
         ["select-ideas", "select-growth", "clear-selection", "click-blank", "apply-candidate",
-            "cancel-then-hover", "transfer-then-drag"]);
+            "cancel-then-hover", "other-cancel", "transfer-then-drag"]);
 
     public FrameworkElement BuildContent(FixtureContext context)
     {
@@ -100,19 +103,36 @@ public sealed class WordClickCardScenario : IFixtureScenario
                     // Press one word, cancel like a PointerCanceled with no release, then hover a
                     // different word: hover must still select, which requires the cancel to have
                     // dropped the anchor and drag state.
-                    _card.BeginDemoWordPressForFixture(pointerId: 21, wordTextStart: 0);
+                    _card.BeginDemoWordPressForFixture(pointerId: 21, wordTextStart: WordStart("space"));
                     _card.CancelDemoPointerGestureForFixture(pointerId: 21);
                     _canceledPressCleared = !_card.HasPendingDemoPress && _card.PendingDemoPointerId is null;
                     _hoverSelectedAfterCancel = _card.HoverDemoWordForFixture("growth");
                 }
                 break;
+            case "other-cancel":
+                if (_card is not null)
+                {
+                    // Press a word with pointer A, then cancel pointer B. B may not consume A's
+                    // pending click, so releasing A must still select the pressed word.
+                    _card.BeginDemoWordPressForFixture(pointerId: 21, wordTextStart: WordStart("ideas"));
+                    _card.CancelDemoPointerGestureForFixture(pointerId: 99);
+                    _card.ReleaseDemoPointerForFixture(pointerId: 21, wordId: "ideas");
+                    _otherCancelKeptClick = _refinement.SelectedWordId is "ideas";
+                }
+                break;
             case "transfer-then-drag":
                 if (_card is not null)
                 {
-                    // A capture transfer is not a cancellation: the press and drag stay live.
-                    _card.BeginDemoWordPressForFixture(pointerId: 22, wordTextStart: 0);
+                    // Press a word, record a drag past the threshold, transfer capture through the
+                    // real capture-lost handler, then release through the real path: a capture
+                    // transfer is not a cancellation, so the press and drag survive the transfer
+                    // and the release finishes the drag.
+                    _card.BeginDemoWordPressForFixture(pointerId: 22, wordTextStart: WordStart("ideas"));
                     _card.DragDemoWordForFixture(pointerId: 22, deltaX: 40);
                     _card.TransferDemoPointerCaptureForFixture(pointerId: 22);
+                    _transferKeptDrag = _card.IsDemoSelectionDragActive;
+                    _card.ReleaseDemoPointerForFixture(pointerId: 22, wordId: "ideas");
+                    _transferDragFinished = !_card.IsDemoSelectionDragActive && !_card.HasPendingDemoPress;
                 }
                 break;
         }
@@ -122,6 +142,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
     {
         return new Dictionary<string, object?>
         {
+            ["actualTheme"] = _card?.ActualTheme.ToString(),
             ["selectedWordId"] = _refinement?.SelectedWordId,
             ["selectedWordText"] = _refinement?.SelectedWordText,
             ["hasSelectedWord"] = _refinement?.HasSelectedWord ?? false,
@@ -134,6 +155,9 @@ public sealed class WordClickCardScenario : IFixtureScenario
             ["pendingDemoPointerId"] = _card?.PendingDemoPointerId,
             ["canceledPressCleared"] = _canceledPressCleared,
             ["hoverSelectedAfterCancel"] = _hoverSelectedAfterCancel,
+            ["otherCancelKeptClick"] = _otherCancelKeptClick,
+            ["transferKeptDrag"] = _transferKeptDrag,
+            ["transferDragFinished"] = _transferDragFinished,
             ["selectedCandidates"] = _refinement?.SelectedCandidates,
             ["translatedText"] = _result?.DisplayText,
             ["cardBackground"] = _card is null ? null : FixtureRegistry.BrushToHex(_card.Background)
@@ -146,5 +170,21 @@ public sealed class WordClickCardScenario : IFixtureScenario
         _refinement?.Dispose();
         _card = null;
         _result = null;
+    }
+
+    /// <summary>
+    /// Text offset at which the given word starts inside the rendered paragraph. The pointer seam
+    /// resolves a word from a character rect, so it needs the word's own start rather than a
+    /// hand-counted constant that drifts when the fixture text changes.
+    /// </summary>
+    private int WordStart(string wordId)
+    {
+        var start = 0;
+        foreach (var word in _refinement?.Words ?? [])
+        {
+            if (string.Equals(word.Id, wordId, StringComparison.Ordinal)) return start;
+            start += word.Text.Length;
+        }
+        throw new InvalidOperationException($"The fixture text has no word '{wordId}'.");
     }
 }

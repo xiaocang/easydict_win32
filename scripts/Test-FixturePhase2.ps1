@@ -121,11 +121,43 @@ function Test-LegacyEditor {
     }
 }
 
+function Test-WordClickScenario {
+    param([hashtable]$State, [string]$Action, [string[]]$RequiredTrue)
+
+    if ($State.actualTheme -cne 'Light' -or $State.translatedText -cne '今天的天气怎么样？') {
+        throw "The $Action run did not render the card.word-click fixture."
+    }
+    foreach ($field in $RequiredTrue) {
+        if ($State[$field] -ne $true) {
+            throw "The $Action run expected '$field' to be true, found '$($State[$field])'."
+        }
+    }
+    if ($State.hasPendingDemoPress -ne $false -or $null -ne $State.pendingDemoPointerId) {
+        throw "The $Action run left a pointer press pending after it finished."
+    }
+    if ($State.demoSelectionDragActive -ne $false) {
+        throw "The $Action run left a selection drag active."
+    }
+}
+
 foreach ($theme in 'Light', 'Dark') {
     $themeId = $theme.ToLowerInvariant()
     $gallery = Invoke-FixtureExport "theme-$themeId" "$runId-$themeId" 'theme.brushes-gallery' $theme
     Test-ThemeBrushes $gallery $theme
 }
+
+$wordInstance = "$runId-word"
+$canceled = Invoke-FixtureExport 'word-cancel-then-hover' "$wordInstance-cancel" 'card.word-click' Light `
+    @{ Preset = 'word-click'; Action = 'cancel-then-hover' }
+Test-WordClickScenario $canceled 'cancel-then-hover' @('canceledPressCleared', 'hoverSelectedAfterCancel')
+
+$otherCancel = Invoke-FixtureExport 'word-other-cancel' "$wordInstance-other" 'card.word-click' Light `
+    @{ Preset = 'word-click'; Action = 'other-cancel' }
+Test-WordClickScenario $otherCancel 'other-cancel' @('otherCancelKeptClick')
+
+$transfer = Invoke-FixtureExport 'word-transfer-then-drag' "$wordInstance-transfer" 'card.word-click' Light `
+    @{ Preset = 'word-click'; Action = 'transfer-then-drag' }
+Test-WordClickScenario $transfer 'transfer-then-drag' @('transferKeptDrag', 'transferDragFinished')
 
 $legacyInstance = "$runId-legacy"
 $snapshotHash = (Get-FileHash -LiteralPath $snapshot).Hash

@@ -17,6 +17,8 @@ public sealed class WordClickCardScenario : IFixtureScenario
     private bool _transferDragFinished;
     private int _transferSelectionLength;
     private bool _transferKeptSelection;
+    private bool _capturedReleaseHandled;
+    private bool _capturedReleaseSelected;
     private readonly FakeTranslationFixtureProvider _provider = new();
 
     public FixtureScenarioDescriptor Descriptor { get; } = new(
@@ -25,7 +27,7 @@ public sealed class WordClickCardScenario : IFixtureScenario
         "ServiceResultItem",
         ["word-click"],
         ["select-ideas", "select-growth", "clear-selection", "click-blank", "apply-candidate",
-            "cancel-then-hover", "other-cancel", "transfer-then-drag"]);
+            "cancel-then-hover", "other-cancel", "transfer-then-drag", "captured-release"]);
 
     public FrameworkElement BuildContent(FixtureContext context)
     {
@@ -142,6 +144,17 @@ public sealed class WordClickCardScenario : IFixtureScenario
                         && _refinement.SelectedWordId is null;
                 }
                 break;
+            case "captured-release":
+                if (_card is not null)
+                {
+                    // Capture fell back to the scroll viewer, so the release is routed there and the
+                    // text handler never runs. The outer handler must still finish the press and
+                    // select the pressed word, or the gesture would hang with its anchor set.
+                    _card.BeginDemoWordPressForFixture(pointerId: 23, wordTextStart: WordStart("ideas"));
+                    _capturedReleaseHandled = _card.ReleaseCapturedPointerOverWordForFixture(pointerId: 23, wordId: "ideas");
+                    _capturedReleaseSelected = _refinement.SelectedWordId is "ideas";
+                }
+                break;
         }
     }
 
@@ -167,6 +180,8 @@ public sealed class WordClickCardScenario : IFixtureScenario
             ["transferDragFinished"] = _transferDragFinished,
             ["transferSelectionLength"] = _transferSelectionLength,
             ["transferKeptSelection"] = _transferKeptSelection,
+            ["capturedReleaseHandled"] = _capturedReleaseHandled,
+            ["capturedReleaseSelected"] = _capturedReleaseSelected,
             ["selectedCandidates"] = _refinement?.SelectedCandidates,
             ["translatedText"] = _result?.DisplayText,
             ["cardBackground"] = _card is null ? null : FixtureRegistry.BrushToHex(_card.Background)

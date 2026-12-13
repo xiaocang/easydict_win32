@@ -1441,7 +1441,15 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnResultContentPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        // The card handler bubbles up through here after it has already finished the release.
+        if (e.Handled) return;
         var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        // Captured input is delivered to the capturing element rather than its text descendant, so
+        // when capture fell back to this viewer the text handler never sees the release and the
+        // press would outlive it. A press that is still pending here means the text handler did not
+        // run (it clears the press before the event bubbles), so finish it.
+        if (FinishCapturedDemoPointerRelease(e, textPoint))
+            return;
         TryGetTextPositionAtPoint(textPoint, out var textPosition);
         if (textPosition is not null)
             return;
@@ -1533,6 +1541,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             return;
 
         var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (FinishCapturedDemoPointerRelease(e, textPoint))
+            return;
         if (TryGetTextPositionAtPoint(textPoint, out _))
             return;
 
@@ -1554,6 +1564,23 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         }
         e.Handled = true;
     }
+
+    /// <summary>
+    /// Completes a press whose captured input was delivered to the scroll viewer or the card. The
+    /// text handler clears the press before the event bubbles, so a press still pending here belongs
+    /// to a pointer whose release skipped the text. Returns true when this release consumed it.
+    /// </summary>
+    private bool FinishCapturedDemoPointerRelease(PointerRoutedEventArgs e, Windows.Foundation.Point textPoint)
+    {
+        if (_demoSelectionPointerId != e.Pointer.PointerId || _demoSelectionAnchor is null)
+            return false;
+        return EndDemoPointerRelease(
+            e.Pointer.PointerId, textPoint, e.Pointer, e.OriginalSource?.GetType().Name ?? "null");
+    }
+
+    private bool FinishCapturedDemoPointerRelease(uint pointerId, Windows.Foundation.Point textPoint) =>
+        _demoSelectionPointerId == pointerId && _demoSelectionAnchor is not null
+            && EndDemoPointerRelease(pointerId, textPoint, null!, "fixture");
 
     private void OnDemoTranslationPointerReleased(object sender, PointerRoutedEventArgs e)
     {
@@ -1856,6 +1883,19 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     /// </summary>
     internal void TransferDemoPointerCaptureForFixture(uint pointerId) =>
         HandleDemoPointerCaptureLost(pointerId, "fixture");
+
+    /// <summary>
+    /// Releases a press whose captured input went to the scroll viewer or card instead of the text:
+    /// the text handler never runs, so the recovery path on the outer handlers must finish it.
+    /// Returns whether the release was consumed for the owning pointer.
+    /// </summary>
+    internal bool ReleaseCapturedPointerOverWordForFixture(uint pointerId, string wordId)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
+        return FinishCapturedDemoPointerRelease(pointerId, point);
+    }
 
     internal void CancelDemoPointerGestureForFixture(uint pointerId) =>
         CancelDemoPointerGesture(pointerId);

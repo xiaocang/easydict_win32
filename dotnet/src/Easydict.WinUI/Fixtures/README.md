@@ -26,3 +26,6 @@ produce with real input, and `Test-FixturePhase2.ps1` asserts each one:
   releases over a different word: the press and drag survive because a capture transfer is not a
   cancellation, and the release commits a non-empty selection with no candidate flyout, treating the
   gesture as a drag rather than a click.
+- `captured-release` presses a word and releases while capture sits on the scroll viewer, so the
+  text element never receives the release. The outer handlers must still finish the press and select
+  the pressed word instead of leaving the anchor and pointer ID set.

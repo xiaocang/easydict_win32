@@ -163,6 +163,13 @@ if ($transfer.transferSelectionLength -lt 2) {
     throw "The transfer-then-drag run released a collapsed selection of $($transfer.transferSelectionLength) characters."
 }
 
+$captured = Invoke-FixtureExport 'word-captured-release' "$wordInstance-captured" 'card.word-click' Light `
+    @{ Preset = 'word-click'; Action = 'captured-release' }
+Test-WordClickScenario $captured 'captured-release' @('capturedReleaseHandled', 'capturedReleaseSelected')
+if ($captured.selectedWordId -cne 'ideas') {
+    throw "The captured-release run ended on word '$($captured.selectedWordId)' instead of 'ideas'."
+}
+
 $legacyInstance = "$runId-legacy"
 $snapshotHash = (Get-FileHash -LiteralPath $snapshot).Hash
 $initial = Invoke-FixtureExport 'legacy-light' $legacyInstance 'config.legacy-copilot' Light @{ Config = $snapshot }

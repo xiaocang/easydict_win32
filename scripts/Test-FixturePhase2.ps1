@@ -170,27 +170,60 @@ if ($captured.selectedWordId -cne 'ideas') {
     throw "The captured-release run ended on word '$($captured.selectedWordId)' instead of 'ideas'."
 }
 
-# A second process with the same instance id must be rejected while the first is alive.
+# A second process with the same instance id must be rejected while the first is alive. Both are
+# started from the real exe here so the script owns each process handle: a rejection turns into a
+# real window if the mutex leaks, and killing only a wrapper PID would leave that window behind.
+$fixtureExe = Join-Path $PSScriptRoot '../dotnet/src/Easydict.WinUI/bin/x64/Release/net10.0-windows10.0.22621.0/win-x64/Easydict.WinUI.exe'
+$fixtureExe = [IO.Path]::GetFullPath($fixtureExe)
+if (-not (Test-Path -LiteralPath $fixtureExe)) {
+    throw "Fixture executable not found: $fixtureExe"
+}
 $mutexInstance = "$runId-mutex"
-$first = Start-Process -FilePath 'powershell' -ArgumentList @(
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher,
-    '-InstanceId', $mutexInstance, '-ScenarioId', 'card.word-click', '-Preset', 'word-click'
-) -PassThru -WindowStyle Hidden
-$sandboxConfig = Join-Path ([IO.Path]::GetTempPath()) "EasydictFixture/$mutexInstance/config"
+$sandboxRoot = Join-Path ([IO.Path]::GetTempPath()) "EasydictFixture/$mutexInstance"
+$first = $null
+$second = $null
 try {
+    $first = Start-Process -FilePath $fixtureExe -ArgumentList @(
+        '--fixture', 'card.word-click', '--instance-id', $mutexInstance,
+        '--preset', 'word-click', '--theme', 'light'
+    ) -PassThru
     $ready = $false
     for ($attempt = 0; $attempt -lt 60; $attempt++) {
         Start-Sleep -Milliseconds 250
-        if (Test-Path -LiteralPath (Join-Path $sandboxConfig 'settings.json')) {
+        if (Test-Path -LiteralPath (Join-Path $sandboxRoot 'config/settings.json')) {
             $ready = $true
             break
         }
     }
     if (-not $ready) { throw 'The first fixture instance never created its sandbox.' }
-    & $launcher -InstanceId $mutexInstance -ScenarioId card.word-click -Preset word-click `
-        -Width 640 -Height 480 -ExpectDuplicateInstanceExit
+    if ($first.HasExited) { throw "The first fixture instance exited early with code $($first.ExitCode)." }
+
+    # Keep stderr on disk so the rejection message can be checked, not just the exit code.
+    $secondLog = Join-Path $evidence 'duplicate-instance.err.log'
+    $second = Start-Process -FilePath $fixtureExe -ArgumentList @(
+        '--fixture', 'card.word-click', '--instance-id', $mutexInstance,
+        '--preset', 'word-click', '--theme', 'light'
+    ) -PassThru -RedirectStandardError $secondLog
+    if (-not $second.WaitForExit(20000)) {
+        throw 'The duplicate fixture instance was not rejected within 20 seconds; it is still running.'
+    }
+    if ($second.ExitCode -ne 2) {
+        throw "The duplicate fixture instance exited with code $($second.ExitCode) instead of 2."
+    }
+    $rejection = if (Test-Path -LiteralPath $secondLog) { Get-Content -LiteralPath $secondLog -Raw } else { '' }
+    if ($rejection -notmatch "Instance '$([Regex]::Escape($mutexInstance))' is already running") {
+        throw "The duplicate fixture instance did not report the expected rejection. Log: $rejection"
+    }
 } finally {
-    if (-not $first.HasExited) { Stop-Process -Id $first.Id -Force }
+    foreach ($proc in @($second, $first)) {
+        if ($proc) {
+            $proc.Refresh()
+            if (-not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force
+                $proc.WaitForExit(10000) | Out-Null
+            }
+        }
+    }
 }
 
 $legacyInstance = "$runId-legacy"

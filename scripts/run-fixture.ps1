@@ -103,7 +103,14 @@ try {
     # An NTFS hard link under an alternate exe name loses ms-appx theme resources.
     # Use the real exe and isolate the instance by --instance-id instead.
     $process = [System.Diagnostics.Process]::Start($startInfo)
-    if ($ExitAfterDump) {
+    if ($ExpectDuplicateInstanceExit) {
+        # A rejected instance must exit on its own, and quickly. The window a second instance
+        # would open on success is real, so a missing rejection must time out, not hang.
+        if (-not $process.WaitForExit(20000)) {
+            throw "A second launch with instance id '$sanitized' was not rejected within 20 seconds; it is still running as pid $($process.Id)."
+        }
+    }
+    elseif ($ExitAfterDump) {
         if (-not $process.WaitForExit(45000)) {
             throw "Fixture '$sanitized' did not exit within 45 seconds."
         }

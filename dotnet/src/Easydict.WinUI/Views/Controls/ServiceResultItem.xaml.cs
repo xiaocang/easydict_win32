@@ -1379,16 +1379,19 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     /// <summary>
     /// One move frame of the word gesture: advance the click guard, cross the drag threshold and
     /// extend the selection. Shared by the text handler and the scroll-viewer/card handlers, which
-    /// receive the move when capture fell back to them. Returns whether a live press owned this
-    /// move, which lets the caller stop the same routed event from being handled again.
+    /// receive the move when capture fell back to them. Only a real left-button press may start a
+    /// hover selection; the scroll viewer and the card also see pointer moves with no button down,
+    /// and those must not select a word. Returns whether a live press owned this move, which lets
+    /// the caller stop the same routed event from being handled again.
     /// </summary>
     private bool ProcessDemoPointerMove(
-        uint pointerId, Windows.Foundation.Point point, bool isLeftButtonPressed)
+        uint pointerId, Windows.Foundation.Point point, bool isLeftButtonPressed,
+        bool allowHoverSelection = true)
     {
         if (_demoSelectionAnchor is null)
         {
             _demoClickGesture.Move(pointerId, point.X, point.Y);
-            if (!_demoSuppressHoverUntilPointerExit && !isLeftButtonPressed)
+            if (allowHoverSelection && !_demoSuppressHoverUntilPointerExit && !isLeftButtonPressed)
             {
                 SelectDemoWordAtPoint(point);
             }
@@ -1494,13 +1497,17 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     {
         // The text handler already processed this routed move if it owned the press.
         if (e.Handled) return;
+        // Only the pointer that owns the press may drive the gesture here. The scroll viewer also
+        // receives moves with no button down, and those must not enter the text hover branch.
+        if (_demoSelectionPointerId != e.Pointer.PointerId) return;
         var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
         MarkdownRenderDiagnostics.Write(
             $"fixture.pointer move original={e.OriginalSource?.GetType().Name ?? "null"} "
             + $"pointer={e.Pointer.PointerId} text=({currentPoint.Position.X:F1},{currentPoint.Position.Y:F1}) "
             + $"drag={_demoSelectionDragActive}");
         if (ProcessDemoPointerMove(
-                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed))
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed,
+                allowHoverSelection: false))
             e.Handled = true;
     }
 
@@ -1535,9 +1542,13 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     {
         // The scroll viewer above this card already processed the event when it owned the press.
         if (e.Handled) return;
+        // The card is the outermost target: a move that did not start on the text belongs to the
+        // card, not to the word gesture, so it must not drive text selection or hover.
+        if (_demoSelectionPointerId != e.Pointer.PointerId) return;
         var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
         if (ProcessDemoPointerMove(
-                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed))
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed,
+                allowHoverSelection: false))
             e.Handled = true;
     }
 
@@ -1894,13 +1905,15 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     }
 
     /// <summary>
-    /// Moves horizontally past the drag threshold from the press point through the real drag path.
+    /// Moves horizontally past the drag threshold from the press point through the shared move path,
+    /// the same transition the text, scroll-viewer and card handlers run.
     /// </summary>
     internal void DragDemoWordForFixture(uint pointerId, double deltaX)
     {
-        UpdateDemoPointerDrag(
+        ProcessDemoPointerMove(
             pointerId,
-            new Windows.Foundation.Point(_demoSelectionStartPoint.X + deltaX, _demoSelectionStartPoint.Y));
+            new Windows.Foundation.Point(_demoSelectionStartPoint.X + deltaX, _demoSelectionStartPoint.Y),
+            isLeftButtonPressed: true);
     }
 
     /// <summary>

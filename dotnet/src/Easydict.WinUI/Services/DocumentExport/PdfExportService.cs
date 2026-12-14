@@ -72,8 +72,7 @@ public sealed class PdfExportService : IDocumentExportService
         string outputPath,
         DocumentOutputMode outputMode = DocumentOutputMode.Monolingual)
     {
-        // Set up CJK font resolver if target language requires it
-        EnsureCjkFontSetup(checkpoint.TargetLanguage);
+        EnsureFontSetup(checkpoint.TargetLanguage);
 
         // 1. Always generate monolingual PDF first (existing backfill logic)
         var renderingMetrics = ExportPdfWithCoordinateBackfill(checkpoint, sourceFilePath, outputPath);
@@ -3486,16 +3485,16 @@ public sealed class PdfExportService : IDocumentExportService
     }
 
     /// <summary>
-    /// Ensures CJK font resolver is set up and fonts are registered if available.
+    /// Initializes PDF font resolution and registers cached CJK fonts when available.
     /// </summary>
-    private static void EnsureCjkFontSetup(Language? targetLanguage)
+    private static void EnsureFontSetup(Language? targetLanguage)
     {
+        CjkFontResolver.EnsureInitialized();
+
         if (targetLanguage == null || !RequiresCjkFont(targetLanguage.Value))
         {
             return;
         }
-
-        CjkFontResolver.EnsureInitialized();
 
         // Try to register font from the download cache
         var fontPath = GetCachedCjkFontPath(targetLanguage.Value);

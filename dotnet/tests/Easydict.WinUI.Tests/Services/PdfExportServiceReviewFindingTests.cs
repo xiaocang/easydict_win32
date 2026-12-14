@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.Loader;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Easydict.TranslationService.LongDocument;
 using Easydict.TranslationService.Models;
@@ -25,6 +27,53 @@ public class PdfExportServiceReviewFindingTests
 {
     private const double PageWidth = 612;
     private const double PageHeight = 792;
+
+    [Fact]
+    public void Export_EnglishWithUninitializedFonts_WritesTranslatedText()
+    {
+        const string translation = "Verified English translation";
+        var sourcePath = NewTempPath("cold-font-source");
+        var outputPath = NewTempPath("cold-font-output");
+        var context = new ColdPdfExportLoadContext();
+        try
+        {
+            WriteShortBlockSourcePdf(sourcePath);
+            var fixture = CreateShortBlockCheckpoint(sourcePath);
+            var checkpoint = new LongDocumentTranslationCheckpoint
+            {
+                InputMode = fixture.InputMode,
+                SourceFilePath = sourcePath,
+                TargetLanguage = Language.English,
+                SourceChunks = fixture.SourceChunks,
+                ChunkMetadata = fixture.ChunkMetadata,
+                TranslatedChunks = new Dictionary<int, string> { [0] = translation },
+                FailedChunkIndexes = []
+            };
+
+            var assembly = context.LoadFromAssemblyPath(typeof(PdfExportService).Assembly.Location);
+            var serviceType = assembly.GetType(typeof(PdfExportService).FullName!, throwOnError: true)!;
+            var export = serviceType.GetMethod(nameof(PdfExportService.Export))!;
+            var outputMode = Enum.Parse(export.GetParameters()[3].ParameterType, "Monolingual");
+            export.Invoke(Activator.CreateInstance(serviceType), [checkpoint, sourcePath, outputPath, outputMode]);
+
+            ReadPageText(outputPath).Should().Contain(translation);
+        }
+        finally
+        {
+            context.Unload();
+            Delete(sourcePath, outputPath);
+        }
+    }
+
+    private sealed class ColdPdfExportLoadContext() : AssemblyLoadContext(isCollectible: true)
+    {
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            return assemblyName.Name?.StartsWith("PdfSharp", StringComparison.Ordinal) == true
+                ? LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, $"{assemblyName.Name}.dll"))
+                : null;
+        }
+    }
 
     [Fact]
     public void TryRemoveSourceLinesInStream_KeepsProtectedCitationLineAndRemovesTheBodyLine()

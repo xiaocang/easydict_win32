@@ -149,7 +149,11 @@ namespace Easydict.WinUI.Views
             HidePopup
         }
 
-        public MainPage()
+        public MainPage() : this(fixture: false)
+        {
+        }
+
+        internal MainPage(bool fixture)
         {
             _targetLanguageSelector = new TargetLanguageSelector(_settings);
             _useMemoryAbVariantB = IsMemoryAbVariantB();
@@ -159,7 +163,8 @@ namespace Easydict.WinUI.Views
                 System.Diagnostics.Debug.WriteLine("[MainPage] Constructor starting...");
                 this.InitializeComponent();
 #if PORTABLE_UPDATE_CHECK
-                InitializePortableUpdateBanner();
+                if (!fixture)
+                    InitializePortableUpdateBanner();
 #endif
                 System.Diagnostics.Debug.WriteLine("[MainPage] InitializeComponent completed");
             }
@@ -168,6 +173,10 @@ namespace Easydict.WinUI.Views
                 System.Diagnostics.Debug.WriteLine($"[MainPage] InitializeComponent FAILED: {ex}");
                 throw;
             }
+
+            _suggestionDebounceTimer = DispatcherQueue.CreateTimer();
+            if (fixture)
+                return;
 
             if (_useMemoryAbVariantB)
             {
@@ -193,7 +202,6 @@ namespace Easydict.WinUI.Views
             // Subscribe to clipboard events from App
             App.ClipboardTextReceived += OnClipboardTextReceived;
 
-            _suggestionDebounceTimer = DispatcherQueue.CreateTimer();
             _suggestionDebounceTimer.IsRepeating = false;
             _suggestionDebounceTimer.Interval = TimeSpan.FromMilliseconds(150);
             _suggestionDebounceTimer.Tick += OnSuggestionDebounceTick;
@@ -1615,7 +1623,10 @@ namespace Easydict.WinUI.Views
         /// <summary>
         /// Initialize service result controls based on enabled services.
         /// </summary>
-        private void InitializeServiceResults(bool skipRebuildWhenDebugFlagSet = false, string reason = "Unspecified")
+        private void InitializeServiceResults(
+            bool skipRebuildWhenDebugFlagSet = false,
+            string reason = "Unspecified",
+            TranslationManager? fixtureManager = null)
         {
 #if DEBUG
             var initializeResultsBaseline = MemoryDiagnostics.GetTotalMemoryForDiagnostics();
@@ -1639,7 +1650,7 @@ namespace Easydict.WinUI.Views
             // Get enabled services and EnabledQuery settings from settings
             var enabledServices = _settings.MainWindowEnabledServices;
             var enabledQuerySettings = _settings.MainWindowServiceEnabledQuery;
-            var manager = TranslationManagerService.Instance.Manager;
+            var manager = fixtureManager ?? TranslationManagerService.Instance.Manager;
             var grammarSourceLanguage = _lastQuickQueryResolution?.EffectiveSourceLanguage
                 ?? TranslationLanguage.Auto;
             var descriptors = GetMainWindowServiceResultDescriptors(

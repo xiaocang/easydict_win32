@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Easydict.WinUI.Fixtures;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
 using Microsoft.UI;
@@ -72,6 +73,7 @@ namespace Easydict.WinUI
         private Task? _shutdownCleanupTask;
         private bool _shutdownCleanupCompleted;
         private static int _pendingRedirectedOcrTranslate;
+        private readonly FixtureLaunchOptions? _fixtureOptions;
 
         // IPC: named event for context menu --ocr-translate signaling
         private EventWaitHandle? _ocrSignalEvent;
@@ -148,7 +150,13 @@ namespace Easydict.WinUI
         public static event Action<string>? ClipboardTextReceived;
 
         public App()
+            : this(null)
         {
+        }
+
+        public App(FixtureLaunchOptions? fixtureOptions)
+        {
+            _fixtureOptions = fixtureOptions;
             // Language is managed by LocalizationService. SettingsPage.ApplyLocalization()
             // explicitly assigns each user-visible string from LocalizationService at runtime,
             // so x:Uid is intentionally not used in this codebase for app strings.
@@ -207,6 +215,14 @@ namespace Easydict.WinUI
 
         protected override void OnLaunched(LaunchActivatedEventArgs e)
         {
+            if (_fixtureOptions?.IsFixtureMode == true)
+            {
+                var fixtureWindow = new FixtureHostWindow(_fixtureOptions);
+                _window = fixtureWindow;
+                fixtureWindow.Activate();
+                return;
+            }
+
             LaunchAtStartupRead = ReadLaunchAtStartupAsync();
             CrashDiagnostics.Log($"[OnLaunched] Starting - Args: {e.Arguments}");
             if (EasydictConditions.IsPackaged)

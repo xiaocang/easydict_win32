@@ -19,6 +19,33 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
 
 jobs:
+  fixture-phase2:
+    name: UI Fixture CLI
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: dotnet/global.json
+      - name: Build Unpackaged WinUI app without Copilot
+        working-directory: dotnet
+        run: |
+          dotnet build src/Easydict.WinUI/Easydict.WinUI.csproj `
+            --configuration Release --runtime win-x64 `
+            -p:WindowsPackageType=None -p:Platform=x64 -p:BuildWorkerOutputs=false `
+            -p:IncludeCopilotWorker=false -p:PublishReadyToRun=false
+      - name: Export and verify fixture states
+        shell: pwsh
+        run: ./scripts/Test-FixturePhase2.ps1 -EvidenceDirectory "${{ runner.temp }}/fixture-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-fixture-evidence
+          path: ${{ runner.temp }}/fixture-evidence
+
   # ── Job 1: Shared Build & Package ──
   build:
     name: Build & Package

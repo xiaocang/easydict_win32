@@ -1,0 +1,22 @@
+{
+  "AppTheme": "Light",
+  "UILanguage": "en-US",
+  "HasUserConfiguredServices": true,
+  "MainWindowEnabledServices": ["bing", "copilot", "ai-profile:fixture-legacy-copilot"],
+  "MainWindowServiceEnabledQuery": {
+    "bing": false,
+    "copilot": false,
+    "ai-profile:fixture-legacy-copilot": false
+  },
+  "AiServiceProfilesSchemaVersion": 1,
+  "AiServiceProfiles": [
+    {
+      "ProfileId": "fixture-legacy-copilot",
+      "ServiceId": "ai-profile:fixture-legacy-copilot",
+      "ProviderType": "copilot",
+      "Name": "Fixture legacy Copilot",
+      "IsEnabled": true,
+      "Configuration": {}
+    }
+  ]
+}

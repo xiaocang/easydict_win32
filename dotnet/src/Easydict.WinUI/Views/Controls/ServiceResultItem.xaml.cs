@@ -157,6 +157,30 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             UIElement.PointerExitedEvent,
             new PointerEventHandler(OnDemoTranslationPointerExited),
             handledEventsToo: true);
+        ResultContentScrollViewer.AddHandler(
+            UIElement.PointerPressedEvent,
+            new PointerEventHandler(OnResultContentPointerPressed),
+            handledEventsToo: true);
+        ResultContentScrollViewer.AddHandler(
+            UIElement.PointerMovedEvent,
+            new PointerEventHandler(OnResultContentPointerMoved),
+            handledEventsToo: true);
+        ResultContentScrollViewer.AddHandler(
+            UIElement.PointerReleasedEvent,
+            new PointerEventHandler(OnResultContentPointerReleased),
+            handledEventsToo: true);
+        RootBorder.AddHandler(
+            UIElement.PointerPressedEvent,
+            new PointerEventHandler(OnCardPointerPressed),
+            handledEventsToo: true);
+        RootBorder.AddHandler(
+            UIElement.PointerMovedEvent,
+            new PointerEventHandler(OnCardPointerMoved),
+            handledEventsToo: true);
+        RootBorder.AddHandler(
+            UIElement.PointerReleasedEvent,
+            new PointerEventHandler(OnCardPointerReleased),
+            handledEventsToo: true);
         DemoInteractiveTranslationText.KeyDown += OnDemoTranslationKeyDown;
         DemoInteractiveTranslationText.PointerCaptureLost += OnDemoTranslationPointerCaptureLost;
         DemoInteractiveTranslationText.PointerCanceled += OnDemoTranslationPointerCanceled;
@@ -1249,6 +1273,16 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         DemoCandidateFlyout.Hide();
         _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
         ClearDemoWordHighlight();
+        DemoInteractiveTranslationText.Select(
+            DemoInteractiveTranslationText.ContentStart,
+            DemoInteractiveTranslationText.ContentStart);
+    }
+
+    private void HandleDemoBlankClick()
+    {
+        // This is the same state transition used by the real released-pointer path:
+        // dismiss the candidate flyout, clear selected/highlight state, and repaint the card.
+        CancelDemoWordSelection();
     }
 
     private void EnsureDemoWordHighlighter()
@@ -1265,43 +1299,126 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnDemoTranslationPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (!e.GetCurrentPoint(DemoInteractiveTranslationText).Properties.IsLeftButtonPressed) return;
+        var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
+        if (!currentPoint.Properties.IsLeftButtonPressed) return;
+        var point = currentPoint.Position;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer press original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({point.X:F1},{point.Y:F1})");
+        WriteFixturePointerRectDiagnostics(point, "press");
+        BeginDemoPointerPress(e.Pointer.PointerId, e.Pointer, point,
+            e.OriginalSource?.GetType().Name ?? "null");
+        e.Handled = true;
+    }
 
-        var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-        var anchor = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        if (anchor is null) return;
+    /// <summary>
+    /// The press half of a word gesture: resolve the pressed word, record the click guard and take
+    /// pointer capture. Shared with the fixture seam so both run the same state transition.
+    /// </summary>
+    private void BeginDemoPointerPress(uint pointerId, Microsoft.UI.Xaml.Input.Pointer? pointer, Windows.Foundation.Point point, string source)
+    {
+        if (!TryGetTextPositionAtPoint(point, out var anchor) || anchor is null)
+        {
+            CancelDemoWordSelection();
+            ClearDemoPointerPress();
+            _demoClickGesture.Cancel();
+            HandleDemoBlankClick();
+            MarkdownRenderDiagnostics.Write(
+                $"fixture.pointer press blank text=({point.X:F1},{point.Y:F1})");
+            return;
+        }
 
+        var pressedWord = FindDemoWordRange(anchor.Offset)?.WordId
+            ?? FindDemoWordRangeAtPoint(point)?.WordId;
+        if (pressedWord is null)
+        {
+            CancelDemoWordSelection();
+        }
+        else
+        {
+            DemoInteractiveTranslationText.Select(
+                DemoInteractiveTranslationText.ContentStart,
+                DemoInteractiveTranslationText.ContentStart);
+        }
         _demoSuppressHoverUntilPointerExit = false;
         _demoSelectionAnchor = anchor;
-        _demoSelectionWordId = FindDemoWordRange(anchor.Offset)?.WordId;
-        _demoClickGesture.Press(e.Pointer.PointerId, _demoSelectionWordId, point.X, point.Y);
-        _demoSelectionPointerId = e.Pointer.PointerId;
+        _demoSelectionWordId = pressedWord;
+        _demoClickGesture.Press(pointerId, _demoSelectionWordId, point.X, point.Y);
+        _demoSelectionPointerId = pointerId;
         _demoSelectionStartPoint = point;
         _demoSelectionDragActive = false;
         DemoInteractiveTranslationText.Focus(FocusState.Pointer);
-        DemoInteractiveTranslationText.CapturePointer(e.Pointer);
-        e.Handled = true;
+        // The fixture seam drives a gesture without a live pointer, so capture is skipped there.
+        var capturedByText = pointer is not null
+            && DemoInteractiveTranslationText.CapturePointer(pointer);
+        if (!capturedByText && pointer is not null)
+        {
+            try
+            {
+                capturedByText = ResultContentScrollViewer.CapturePointer(pointer);
+            }
+            catch
+            {
+                capturedByText = false;
+            }
+        }
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer capture original={source} "
+            + $"pointer={pointerId} anchor={anchor.Offset} "
+            + $"captured={capturedByText}");
     }
 
     private void OnDemoTranslationPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
-        var point = currentPoint.Position;
-        _demoClickGesture.Move(e.Pointer.PointerId, point.X, point.Y);
+        if (ProcessDemoPointerMove(
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed))
+            e.Handled = true;
+    }
+
+    /// <summary>
+    /// One move frame of the word gesture: advance the click guard, cross the drag threshold and
+    /// extend the selection. Shared by the text handler and the scroll-viewer/card handlers, which
+    /// receive the move when capture fell back to them. Only a real left-button press may start a
+    /// hover selection; the scroll viewer and the card also see pointer moves with no button down,
+    /// and those must not select a word. Returns whether a live press owned this move, which lets
+    /// the caller stop the same routed event from being handled again.
+    /// </summary>
+    private bool ProcessDemoPointerMove(
+        uint pointerId, Windows.Foundation.Point point, bool isLeftButtonPressed,
+        bool allowHoverSelection = true)
+    {
         if (_demoSelectionAnchor is null)
         {
-            if (!_demoSuppressHoverUntilPointerExit && !currentPoint.Properties.IsLeftButtonPressed)
+            _demoClickGesture.Move(pointerId, point.X, point.Y);
+            if (allowHoverSelection && !_demoSuppressHoverUntilPointerExit && !isLeftButtonPressed)
             {
                 SelectDemoWordAtPoint(point);
             }
-            return;
+            return false;
         }
 
-        if (_demoSelectionPointerId != e.Pointer.PointerId) return;
+        if (_demoSelectionPointerId != pointerId) return false;
 
+        _demoClickGesture.Move(pointerId, point.X, point.Y);
+        UpdateDemoPointerDrag(pointerId, point);
+        return true;
+    }
+
+    /// <summary>
+    /// The drag half of a word gesture: cross the movement threshold, drop the hover highlight and
+    /// extend the text selection. Shared with the fixture seam.
+    /// </summary>
+    private bool UpdateDemoPointerDrag(uint pointerId, Windows.Foundation.Point point)
+    {
+        if (_demoSelectionPointerId != pointerId) return false;
         var deltaX = point.X - _demoSelectionStartPoint.X;
         var deltaY = point.Y - _demoSelectionStartPoint.Y;
-        if (!_demoSelectionDragActive && deltaX * deltaX + deltaY * deltaY < 16) return;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer move-check pointer={pointerId} "
+            + $"text=({point.X:F1},{point.Y:F1}) delta=({deltaX:F1},{deltaY:F1}) "
+            + $"drag={_demoSelectionDragActive}");
+        if (!_demoSelectionDragActive && deltaX * deltaX + deltaY * deltaY < 16) return false;
 
         if (!_demoSelectionDragActive)
         {
@@ -1310,43 +1427,291 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             ClearDemoWordHighlight();
         }
         _demoSelectionDragActive = true;
-        if (DemoInteractiveTranslationText.GetPositionFromPoint(point) is null) return;
-        UpdateDemoTranslationSelection(point);
+        if (TryGetTextPositionAtPoint(point, out _))
+            UpdateDemoTranslationSelection(point);
+        else
+            DemoInteractiveTranslationText.Select(
+                DemoInteractiveTranslationText.ContentStart,
+                DemoInteractiveTranslationText.ContentStart);
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer move "
+            + $"text=({point.X:F1},{point.Y:F1}) drag=true");
+        return true;
+    }
+
+    private void OnResultContentPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(ResultContentScrollViewer).Properties.IsLeftButtonPressed)
+            return;
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (!IsBlankAreaPress(e.OriginalSource, textPoint))
+            return;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer press original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1}) anchor=null");
+        HandleDemoBlankClick();
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// Whether a press belongs to the card itself as a blank-area click. A press on a card button
+    /// (copy, retry, context) bubbles here too because these handlers run with handledEventsToo;
+    /// taking its pointer would cancel the button's own press, so interactive descendants and presses
+    /// on the translation text are excluded first.
+    /// </summary>
+    private bool IsBlankAreaPress(object? originalSource, Windows.Foundation.Point textPoint)
+    {
+        if (IsInteractiveDescendant(originalSource))
+            return false;
+        if (TryGetTextPositionAtPoint(textPoint, out _))
+            return false;
+        return _serviceResult?.AiRefinementDemo?.CanShowWordRefinement == true;
+    }
+
+    private void OnResultContentPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        // The card handler bubbles up through here after it has already finished the release.
+        if (e.Handled) return;
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        // Captured input is delivered to the capturing element rather than its text descendant, so
+        // when capture fell back to this viewer the text handler never sees the release and the
+        // press would outlive it. A press that is still pending here means the text handler did not
+        // run (it clears the press before the event bubbles), so finish it.
+        if (FinishCapturedDemoPointerRelease(e, textPoint))
+        {
+            e.Handled = true;
+            return;
+        }
+        // A button already handled its own press and release; this handler runs with handledEventsToo
+        // and must not turn that release into a blank-area click that clears the selection.
+        if (IsInteractiveDescendant(e.OriginalSource))
+            return;
+        TryGetTextPositionAtPoint(textPoint, out var textPosition);
+        if (textPosition is not null)
+            return;
+        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
+            return;
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer release original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1}) anchor=null");
+        if (_demoSelectionDragActive)
+            DemoInteractiveTranslationText.Select(
+                DemoInteractiveTranslationText.ContentStart,
+                DemoInteractiveTranslationText.ContentStart);
+        HandleDemoBlankClick();
+        try
+        {
+            ResultContentScrollViewer.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+            // Capture may already have been transferred to or lost from the result text.
+        }
+        e.Handled = true;
+    }
+
+    private void OnResultContentPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        // The text handler already processed this routed move if it owned the press.
+        if (e.Handled) return;
+        // Only the pointer that owns the press may drive the gesture here. The scroll viewer also
+        // receives moves with no button down, and those must not enter the text hover branch.
+        if (_demoSelectionPointerId != e.Pointer.PointerId) return;
+        var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer move original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"pointer={e.Pointer.PointerId} text=({currentPoint.Position.X:F1},{currentPoint.Position.Y:F1}) "
+            + $"drag={_demoSelectionDragActive}");
+        if (ProcessDemoPointerMove(
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed,
+                allowHoverSelection: false))
+            e.Handled = true;
+    }
+
+    private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(RootBorder).Properties.IsLeftButtonPressed)
+            return;
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (!IsBlankAreaPress(e.OriginalSource, textPoint))
+            return;
+
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer card press original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"card=({e.GetCurrentPoint(RootBorder).Position.X:F1},{e.GetCurrentPoint(RootBorder).Position.Y:F1}) "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1})");
+        HandleDemoBlankClick();
+        try
+        {
+            RootBorder.CapturePointer(e.Pointer);
+        }
+        catch
+        {
+            // Capture is best-effort for card-level blank clicks.
+        }
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// True when the pointer landed on a control that owns its own press gesture (a button,
+    /// hyperlink, toggle or the line-edit itself). The blank-area handlers run with
+    /// handledEventsToo, so they also see presses the control already handled; taking the pointer
+    /// for a card-level blank click would cancel that control's own press.
+    /// </summary>
+    private bool IsInteractiveDescendant(object? originalSource)
+    {
+        for (var node = originalSource as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is ButtonBase or HyperlinkButton or ToggleButton or TextBox or RichEditBox)
+                return true;
+            if (ReferenceEquals(node, RootBorder))
+                return false;
+        }
+        return false;
+    }
+
+    private void OnCardPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        // The scroll viewer above this card already processed the event when it owned the press.
+        if (e.Handled) return;
+        // The card is the outermost target: a move that did not start on the text belongs to the
+        // card, not to the word gesture, so it must not drive text selection or hover.
+        if (_demoSelectionPointerId != e.Pointer.PointerId) return;
+        var currentPoint = e.GetCurrentPoint(DemoInteractiveTranslationText);
+        if (ProcessDemoPointerMove(
+                e.Pointer.PointerId, currentPoint.Position, currentPoint.Properties.IsLeftButtonPressed,
+                allowHoverSelection: false))
+            e.Handled = true;
+    }
+
+    private void OnCardPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_serviceResult?.AiRefinementDemo?.CanShowWordRefinement != true)
+            return;
+
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (FinishCapturedDemoPointerRelease(e, textPoint))
+        {
+            e.Handled = true;
+            return;
+        }
+        // Same as the scroll viewer: leave a card button's release to the button.
+        if (IsInteractiveDescendant(e.OriginalSource))
+            return;
+        if (TryGetTextPositionAtPoint(textPoint, out _))
+            return;
+
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer card release original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"card=({e.GetCurrentPoint(RootBorder).Position.X:F1},{e.GetCurrentPoint(RootBorder).Position.Y:F1}) "
+            + $"text=({textPoint.X:F1},{textPoint.Y:F1})");
+        DemoInteractiveTranslationText.Select(
+            DemoInteractiveTranslationText.ContentStart,
+            DemoInteractiveTranslationText.ContentStart);
+        HandleDemoBlankClick();
+        try
+        {
+            RootBorder.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+            // Capture may already have been released.
+        }
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// Completes a press whose captured input was delivered to the scroll viewer or the card. The
+    /// text handler clears the press before the event bubbles, so a press still pending here belongs
+    /// to a pointer whose release skipped the text. Returns true when this release consumed it.
+    /// </summary>
+    private bool FinishCapturedDemoPointerRelease(PointerRoutedEventArgs e, Windows.Foundation.Point textPoint)
+    {
+        var pointer = e.Pointer;
+        var source = e.OriginalSource?.GetType().Name ?? "null";
+        return CompleteCapturedDemoPointerRelease(
+            pointer.PointerId, textPoint, pointer, source, () => e.Handled = true);
+    }
+
+    /// <summary>
+    /// The single completion point for a captured release: finish the press through the shared
+    /// release transition, then mark the owning event handled. The live handlers pass their event's
+    /// handled setter and the fixture passes a stand-in, so both run the same code and the test can
+    /// assert the event would be consumed.
+    /// </summary>
+    private bool CompleteCapturedDemoPointerRelease(
+        uint pointerId,
+        Windows.Foundation.Point textPoint,
+        Microsoft.UI.Xaml.Input.Pointer? pointer,
+        string source,
+        Action markHandled)
+    {
+        if (_demoSelectionPointerId != pointerId || _demoSelectionAnchor is null)
+            return false;
+        if (!EndDemoPointerRelease(pointerId, textPoint, pointer, source))
+            return false;
+        markHandled();
+        return true;
     }
 
     private void OnDemoTranslationPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
-        var position = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        var releasedWord = position is null ? null : FindDemoWordRange(position.Offset)?.WordId;
-        var activatedWord = _demoClickGesture.Release(e.Pointer.PointerId, releasedWord, point.X, point.Y);
-        if (_demoSelectionPointerId != e.Pointer.PointerId)
+        if (EndDemoPointerRelease(e.Pointer.PointerId, point, e.Pointer, e.OriginalSource?.GetType().Name ?? "null"))
+            e.Handled = true;
+    }
+
+    /// <summary>
+    /// The release half of a word gesture: decide click versus drag, commit the selection, drop the
+    /// press and release capture. Shared with the fixture seam. Returns whether this release consumed
+    /// the event, which the live handler uses to stop further routing.
+    /// </summary>
+    private bool EndDemoPointerRelease(uint pointerId, Windows.Foundation.Point point, Microsoft.UI.Xaml.Input.Pointer? pointer, string source)
+    {
+        TryGetTextPositionAtPoint(point, out var position);
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer release original={source} "
+            + $"text=({point.X:F1},{point.Y:F1}) anchor={position?.Offset.ToString() ?? "null"} "
+            + $"drag={_demoSelectionDragActive}");
+        var releasedWord = position is null
+            ? null
+            : FindDemoWordRange(position.Offset)?.WordId
+                ?? FindDemoWordRangeAtPoint(point)?.WordId;
+        var activatedWord = _demoSelectionDragActive
+            ? null
+            : _demoClickGesture.Release(pointerId, releasedWord, point.X, point.Y);
+        if (_demoSelectionPointerId != pointerId)
         {
             if (activatedWord is { } activated && FindDemoWordRange(activated) is { } activeRange)
             {
                 SelectDemoWord(activeRange);
-                e.Handled = true;
+                return true;
             }
-            return;
+            return false;
         }
         // Release capture before opening a flyout, which can otherwise retain mouse input.
 
         (TextPointer Start, TextPointer End)? selection = null;
         if (_demoSelectionDragActive)
         {
-            selection = GetDemoTranslationSelectionRange(
-                e.GetCurrentPoint(DemoInteractiveTranslationText).Position);
-            if (selection is { } selectedRange)
+            selection = GetDemoTranslationSelectionRange(point);
+            if (position is not null)
             {
-                DemoInteractiveTranslationText.Select(selectedRange.Start, selectedRange.End);
+                if (selection is { } selectedRange)
+                {
+                    DemoInteractiveTranslationText.Select(selectedRange.Start, selectedRange.End);
+                }
+            }
+            else
+            {
+                selection = null;
+                HandleDemoBlankClick();
             }
             _demoSuppressHoverUntilPointerExit = true;
             _demoActiveWordId = null;
             _demoKeyboardWordIndex = -1;
             ClearDemoWordHighlight();
         }
-        e.Handled = true;
         if (selection is { } range)
         {
             var selectedState = _renderedDemoState;
@@ -1361,27 +1726,69 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             });
         }
 
-        _demoSelectionAnchor = null;
-        _demoSelectionWordId = null;
-        _demoSelectionPointerId = null;
-        _demoSelectionDragActive = false;
-        DemoInteractiveTranslationText.ReleasePointerCapture(e.Pointer);
+        var wasSelectionDrag = _demoSelectionDragActive;
+        ClearDemoPointerPress();
+        if (pointer is not null)
+            DemoInteractiveTranslationText.ReleasePointerCapture(pointer);
         if (activatedWord is { } clicked && FindDemoWordRange(clicked) is { } wordRange)
             SelectDemoWord(wordRange);
+        else if (activatedWord is null && !wasSelectionDrag)
+        {
+            HandleDemoBlankClick();
+        }
+        return true;
     }
 
     private void OnDemoTranslationPointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        _demoSelectionAnchor = null;
-        _demoSelectionWordId = null;
-        _demoSelectionPointerId = null;
-        _demoSelectionDragActive = false;
+        HandleDemoPointerCaptureLost(e.Pointer.PointerId, e.OriginalSource?.GetType().Name ?? "null");
+    }
+
+    /// <summary>
+    /// A capture transfer is not a cancellation: press and drag state stay live so the gesture can
+    /// still finish as a drag. Shared with the fixture seam so both run the same no-op transition.
+    /// </summary>
+    private void HandleDemoPointerCaptureLost(uint pointerId, string source)
+    {
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer capture-lost original={source} "
+            + $"pointer={pointerId} drag={_demoSelectionDragActive}");
     }
 
     private void OnDemoTranslationPointerCanceled(object sender, PointerRoutedEventArgs e)
     {
-        _demoClickGesture.Cancel();
-        OnDemoTranslationPointerCaptureLost(sender, e);
+        MarkdownRenderDiagnostics.Write(
+            $"fixture.pointer cancel original={e.OriginalSource?.GetType().Name ?? "null"} "
+            + $"pointer={e.Pointer.PointerId}");
+        CancelDemoPointerGesture(e.Pointer.PointerId);
+    }
+
+    private void CancelDemoPointerGesture(uint pointerId)
+    {
+        // A canceled gesture is never followed by PointerReleased, so nothing else will clear this
+        // press. Leaving the anchor set blocks hover selection (the entered/moved handlers require a
+        // null anchor) and lets mouse movement keep extending a selection with no button pressed.
+        if (_demoSelectionPointerId == pointerId)
+        {
+            // Only the pointer that owns the press may drop its pending click. Cancelling the click
+            // guard for any other pointer would lose the owner's click when it finally releases.
+            _demoClickGesture.Cancel();
+            ClearDemoPointerPress();
+        }
+        // Capture loss is deliberately not a cancellation: a capture transfer can still finish as a
+        // drag, so that handler keeps its state and must stay separate from this one.
+    }
+
+    /// <summary>
+    /// Drops the in-flight press so the next hover or press starts from a clean slate. Drag state is
+    /// part of the same gesture and has to go with it; whoever finishes a drag reads it first.
+    /// </summary>
+    private void ClearDemoPointerPress()
+    {
+        _demoSelectionAnchor = null;
+        _demoSelectionWordId = null;
+        _demoSelectionPointerId = null;
+        _demoSelectionDragActive = false;
     }
 
     private void OnDemoTranslationPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -1411,9 +1818,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         var tick = Environment.TickCount64;
         if (tick - _lastDemoHoverTick < 32) return;
         _lastDemoHoverTick = tick;
-        var position = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        if (position is null) return;
-        if (FindDemoWordRange(position.Offset) is { } wordRange)
+        if (!TryGetTextPositionAtPoint(point, out var position) || position is null) return;
+        if ((FindDemoWordRange(position.Offset) ?? FindDemoWordRangeAtPoint(point)) is { } wordRange)
         {
             if (_demoActiveWordId == wordRange.WordId) return;
             _demoActiveWordId = wordRange.WordId;
@@ -1440,6 +1846,34 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         return null;
     }
 
+    private (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End)? FindDemoWordRangeAtPoint(
+        Windows.Foundation.Point point)
+    {
+        foreach (var range in _demoWordSelectionRanges)
+        {
+            try
+            {
+                var startRect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+                var endRect = range.End.GetCharacterRect(LogicalDirection.Backward);
+                var left = Math.Min(startRect.Left, endRect.Left);
+                var right = Math.Max(startRect.Right, endRect.Right);
+                var top = Math.Min(startRect.Top, endRect.Top);
+                var bottom = Math.Max(startRect.Bottom, endRect.Bottom);
+                if (point.X >= left - 1 && point.X <= right + 1
+                    && point.Y >= top - 1 && point.Y <= bottom + 1)
+                {
+                    return range;
+                }
+            }
+            catch
+            {
+                // Continue with the next known demo word.
+            }
+        }
+
+        return null;
+    }
+
     private (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End)? FindDemoWordRange(string wordId)
     {
         foreach (var range in _demoWordSelectionRanges)
@@ -1452,6 +1886,207 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         return null;
     }
+
+    internal async Task SelectDemoWordForFixtureAsync(string wordId, CancellationToken cancellationToken)
+    {
+        var wait = Stopwatch.StartNew();
+        var selectionRequested = false;
+        while (wait.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DemoInteractiveTranslationText.IsLoaded
+                && _serviceResult?.AiRefinementDemo is { } state
+                && ReferenceEquals(_renderedDemoState, state)
+                && ReferenceEquals(_renderedDemoWords, state.Words)
+                && FindDemoWordRange(wordId) is { } range
+                && range.Start.GetCharacterRect(LogicalDirection.Forward).Height > 0)
+            {
+                if (!selectionRequested)
+                {
+                    SelectDemoWord(range, showCandidates: true);
+                    selectionRequested = true;
+                }
+                if (state.SelectedWordId == wordId && state.SelectedCandidates.Count > 0
+                    && _candidateFlyoutWordId == wordId && DemoCandidateFlyout.IsOpen)
+                {
+                    return;
+                }
+            }
+            await Task.Delay(25, cancellationToken);
+        }
+        throw new TimeoutException($"The candidate flyout for '{wordId}' did not become ready.");
+    }
+
+    public void ClickBlankForFixture()
+    {
+        _demoSelectionAnchor = null;
+        _demoSelectionWordId = null;
+        _demoSelectionPointerId = null;
+        _demoSelectionDragActive = false;
+        _demoClickGesture.Cancel();
+        HandleDemoBlankClick();
+    }
+
+    /// <summary>
+    /// Presses the header copy button and reports whether the card treated the press as its own
+    /// blank-area gesture. A button keeps its pointer, so the card must not start a press for it.
+    /// </summary>
+    internal bool PressHeaderCopyButtonForFixture()
+    {
+        var originalSource = (object?)FindDescendant<Button>(this, "HeaderCopyButton")
+            ?? throw new InvalidOperationException("The card has no header copy button.");
+        var blankPoint = new Windows.Foundation.Point(4, 4);
+        // The same predicate both live handlers run: a button press must not be a blank-area press.
+        return !IsBlankAreaPress(originalSource, blankPoint);
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root, string? name = null) where T : FrameworkElement
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T match && (name is null || string.Equals(match.Name, name, StringComparison.Ordinal)))
+                return match;
+            if (FindDescendant<T>(child, name) is { } nested)
+                return nested;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Waits until the rendered word ranges have real character rectangles. Pointer actions drive
+    /// the gesture from a word's own rect, so running them before the text is laid out (for example
+    /// straight from the window constructor, with no preset prefetch delay) finds empty rects and
+    /// cannot establish a press.
+    /// </summary>
+    internal async Task<bool> WaitForDemoWordLayoutAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DemoInteractiveTranslationText.IsLoaded && _demoWordSelectionRanges.Count > 0)
+            {
+                try
+                {
+                    var rect = _demoWordSelectionRanges[0].Start.GetCharacterRect(LogicalDirection.Forward);
+                    // Height is the signal the existing word-selection seam uses: a laid-out run has a
+                    // real line height, while Width can legitimately be zero at a run boundary.
+                    if (rect.Height > 0)
+                        return true;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    // A range from an older layout can briefly be invalid while the text re-renders.
+                }
+            }
+            // A freshly rendered paragraph reports an empty rect until its first layout pass runs.
+            // The fixture's dispatcher is busy awaiting this method, so force that pass here; the
+            // whole tree is needed because the text's own UpdateLayout only sees an unarranged parent.
+            var squashed = (Content as FrameworkElement) ?? this;
+            squashed.InvalidateMeasure();
+            squashed.UpdateLayout();
+            await Task.Delay(25, cancellationToken);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Test seam for the pointer lifecycle that a headless runner cannot produce with real input.
+    /// Each helper runs the same state transition its pointer handler runs.
+    /// </summary>
+    internal void BeginDemoWordPressForFixture(uint pointerId, int wordTextStart)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.TextStartIndex == wordTextStart);
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
+        BeginDemoPointerPress(pointerId, null!, point, "fixture");
+    }
+
+    /// <summary>
+    /// Moves horizontally past the drag threshold from the press point through the shared move path,
+    /// the same transition the text, scroll-viewer and card handlers run.
+    /// </summary>
+    internal void DragDemoWordForFixture(uint pointerId, double deltaX)
+    {
+        ProcessDemoPointerMove(
+            pointerId,
+            new Windows.Foundation.Point(_demoSelectionStartPoint.X + deltaX, _demoSelectionStartPoint.Y),
+            isLeftButtonPressed: true);
+    }
+
+    /// <summary>
+    /// Runs the real capture-lost transition for a pointer whose capture moved away, so the test
+    /// exercises the production path rather than poking the state it is supposed to preserve.
+    /// </summary>
+    internal void TransferDemoPointerCaptureForFixture(uint pointerId) =>
+        HandleDemoPointerCaptureLost(pointerId, "fixture");
+
+    /// <summary>
+    /// Releases a press whose captured input went to the scroll viewer or card instead of the text:
+    /// the text handler never runs, so the recovery path on the outer handlers must finish it.
+    /// Runs the same completion point the live handlers use and reports whether it would mark the
+    /// event handled, which is what stops routing.
+    /// </summary>
+    internal bool ReleaseCapturedPointerOverWordForFixture(uint pointerId, string wordId)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
+        var handled = false;
+        CompleteCapturedDemoPointerRelease(pointerId, point, null!, "fixture", () => handled = true);
+        return handled;
+    }
+
+    internal void CancelDemoPointerGestureForFixture(uint pointerId) =>
+        CancelDemoPointerGesture(pointerId);
+
+    /// <summary>
+    /// Releases the press over the word's own character rect through the real release path, so a
+    /// click is detected exactly as a live pointer release would detect it.
+    /// </summary>
+    internal void ReleaseDemoPointerForFixture(uint pointerId, string wordId)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        var point = new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2);
+        EndDemoPointerRelease(pointerId, point, null!, "fixture");
+    }
+
+    /// <summary>
+    /// Releases a drag at the word's end so the committed range spans the whole word, then reports
+    /// the selected length. Releasing back on the press character would collapse the text range to
+    /// zero, which hides a regression in the drag commit.
+    /// </summary>
+    internal int ReleaseDemoDragAtWordEndForFixture(uint pointerId, string wordId)
+    {
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.End.GetCharacterRect(LogicalDirection.Backward);
+        var point = new Windows.Foundation.Point(rect.Right - 1, rect.Top + rect.Height / 2);
+        EndDemoPointerRelease(pointerId, point, null!, "fixture");
+        var start = DemoInteractiveTranslationText.SelectionStart.Offset;
+        var end = DemoInteractiveTranslationText.SelectionEnd.Offset;
+        return Math.Max(0, end - start);
+    }
+
+    /// <summary>
+    /// Drives one hover frame through the real hit-test path at the word's own character rect, so
+    /// the anchor guard and the point lookup both run as they do for a live pointer.
+    /// </summary>
+    internal bool HoverDemoWordForFixture(string wordId)
+    {
+        if (_demoSelectionAnchor is not null) return false;
+        var range = _demoWordSelectionRanges.First(entry => entry.WordId == wordId);
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        _lastDemoHoverTick = 0;
+        SelectDemoWordAtPoint(new Windows.Foundation.Point(rect.Left + 1, rect.Top + rect.Height / 2));
+        return string.Equals(_demoActiveWordId, wordId, StringComparison.Ordinal);
+    }
+
+    internal bool HasPendingDemoPress => _demoSelectionAnchor is not null;
+    internal bool IsDemoSelectionDragActive => _demoSelectionDragActive;
+    internal uint? PendingDemoPointerId => _demoSelectionPointerId;
 
     private void SelectDemoWord(
         (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End) wordRange,
@@ -1509,12 +2144,320 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         }
     }
 
+    private bool TryCharacterRectContainsPoint(TextPointer pointer, Windows.Foundation.Point point)
+    {
+        foreach (var direction in new[] { LogicalDirection.Forward, LogicalDirection.Backward })
+        {
+            try
+            {
+                var rect = pointer.GetCharacterRect(direction);
+                if (rect.Width <= 0 || rect.Height <= 0)
+                    continue;
+                if (point.X >= rect.Left - 1 && point.X <= rect.Right + 1
+                    && point.Y >= rect.Top - 1 && point.Y <= rect.Bottom + 1)
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Try the opposite logical direction.
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsPointOnRenderedTextLine(Windows.Foundation.Point point)
+    {
+        if (!DemoInteractiveTranslationText.IsLoaded || DemoInteractiveTranslationText.ContentEnd is null)
+            return false;
+
+        var endOffset = DemoInteractiveTranslationText.ContentEnd.Offset;
+
+        for (var offset = 0; offset <= endOffset; offset++)
+        {
+            try
+            {
+                var pointer = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                    offset, LogicalDirection.Forward);
+                foreach (var direction in new[] { LogicalDirection.Forward, LogicalDirection.Backward })
+                {
+                    try
+                    {
+                        var rect = pointer.GetCharacterRect(direction);
+                        if (rect.Height <= 0)
+                            continue;
+                        var insideX = point.X >= rect.Left - 1
+                            && point.X <= rect.Right + 1;
+                        var insideY = point.Y >= rect.Top - 1
+                            && point.Y <= rect.Bottom + 1;
+                        if (insideX && insideY)
+                            return true;
+                    }
+                    catch
+                    {
+                        // Try another text position.
+                    }
+                }
+            }
+            catch
+            {
+                // Continue to the next offset.
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryGetRenderedLineBounds(
+        Windows.Foundation.Point point,
+        out double lineLeft,
+        out double lineRight)
+    {
+        lineLeft = double.PositiveInfinity;
+        lineRight = double.NegativeInfinity;
+        var matchedTop = 0d;
+        var matched = false;
+
+        var endOffset = DemoInteractiveTranslationText.ContentEnd?.Offset ?? 0;
+        for (var offset = 0; offset <= endOffset; offset++)
+        {
+            try
+            {
+                var pointer = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                    offset, LogicalDirection.Forward);
+                foreach (var direction in new[] { LogicalDirection.Forward, LogicalDirection.Backward })
+                {
+                    try
+                    {
+                        var rect = pointer.GetCharacterRect(direction);
+                        if (rect.Height <= 0)
+                            continue;
+                        if (point.Y < rect.Top - 1 || point.Y > rect.Bottom + 1)
+                            continue;
+
+                        if (!matched)
+                        {
+                            matched = true;
+                            matchedTop = rect.Top;
+                        }
+
+                        if (Math.Abs(rect.Top - matchedTop) <= 2)
+                        {
+                            lineLeft = Math.Min(lineLeft, rect.Left);
+                            lineRight = Math.Max(lineRight, rect.Right);
+                        }
+                    }
+                    catch
+                    {
+                        // Try the next character position.
+                    }
+                }
+            }
+            catch
+            {
+                // Continue to the next offset.
+            }
+        }
+
+        if (!matched)
+            return false;
+
+        return lineRight >= lineLeft;
+    }
+
+    private void WriteFixturePointerRectDiagnostics(Windows.Foundation.Point point, string phase)
+    {
+        try
+        {
+            var native = DemoInteractiveTranslationText.GetPositionFromPoint(point);
+            var nativeOffset = native?.Offset.ToString() ?? "null";
+            string nativeRect = "null";
+            if (native is not null)
+            {
+                try
+                {
+                    var forward = native.GetCharacterRect(LogicalDirection.Forward);
+                    var backward = native.GetCharacterRect(LogicalDirection.Backward);
+                    nativeRect = $"forward=[{forward.Left:F1},{forward.Top:F1},{forward.Right:F1},{forward.Bottom:F1}] "
+                        + $"backward=[{backward.Left:F1},{backward.Top:F1},{backward.Right:F1},{backward.Bottom:F1}]";
+                }
+                catch
+                {
+                    nativeRect = "throw";
+                }
+            }
+
+            var bounds = $"[{0:F1},{0:F1},{DemoInteractiveTranslationText.ActualWidth:F1},{DemoInteractiveTranslationText.ActualHeight:F1}]";
+            MarkdownRenderDiagnostics.Write(
+                $"fixture.pointer rect phase={phase} point=({point.X:F1},{point.Y:F1}) "
+                + $"bounds={bounds} native={nativeOffset} nativeRect={nativeRect}");
+        }
+        catch
+        {
+            MarkdownRenderDiagnostics.Write(
+                $"fixture.pointer rect phase={phase} point=({point.X:F1},{point.Y:F1}) native=throw");
+        }
+    }
+
+    private bool TryGetTextPositionAtPoint(Windows.Foundation.Point point, out TextPointer? position)
+    {
+        position = null;
+        if (!DemoInteractiveTranslationText.IsLoaded || DemoInteractiveTranslationText.Blocks.Count == 0)
+            return false;
+
+        var endOffset = DemoInteractiveTranslationText.ContentEnd.Offset;
+
+        // GetPositionFromPoint is the primary WinUI hit-test API and has the most
+        // accurate offsets for wrapped text. Preserve its native offset when the
+        // point is on the rendered text line. A fallback character scan must not
+        // replace offsets such as sentence-start native=2 with a later anchor.
+        var nativePosition = DemoInteractiveTranslationText.GetPositionFromPoint(point);
+        if (nativePosition is not null)
+        {
+            if (IsPointOnRenderedTextLine(point)
+                && TryGetRenderedLineBounds(point, out var lineLeft, out var lineRight))
+            {
+                if (point.X >= lineLeft - 1 && point.X <= lineRight + 1)
+                {
+                    position = nativePosition;
+                    return true;
+                }
+            }
+
+            // Character rectangles can be zero-width at some line ends in WinUI.
+            // Use the content-end rectangle to retain native hit-test without
+            // accepting a point in the blank area to the right of the text.
+            try
+            {
+                var endRect = DemoInteractiveTranslationText.ContentEnd.GetCharacterRect(
+                    LogicalDirection.Backward);
+                if (endRect.Height > 0
+                    && point.Y >= endRect.Top - 1
+                    && point.Y <= endRect.Bottom + 1
+                    && point.X >= 0
+                    && point.X <= endRect.Right + 1)
+                {
+                    position = nativePosition;
+                    return true;
+                }
+            }
+            catch
+            {
+                // Continue with the existing character scan.
+            }
+
+            var adjacentStart = Math.Max(0, nativePosition.Offset - 4);
+            var adjacentEnd = Math.Min(endOffset, nativePosition.Offset + 4);
+            for (var offset = adjacentStart; offset <= adjacentEnd; offset++)
+            {
+                try
+                {
+                    var adjacent = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                        offset, LogicalDirection.Forward);
+                    if (TryCharacterRectContainsPoint(adjacent, point))
+                    {
+                        position = adjacent;
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Continue with the next adjacent text position.
+                }
+            }
+        }
+
+        // The demo word ranges already contain exact start/end TextPointers.
+        // Their character rectangles are useful for a second hit-test path when
+        // WinUI does not return a position from a dense or wrapped run.
+        foreach (var range in _demoWordSelectionRanges)
+        {
+            try
+            {
+                var startRect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+                var endRect = range.End.GetCharacterRect(LogicalDirection.Backward);
+                var left = Math.Min(startRect.Left, endRect.Left);
+                var right = Math.Max(startRect.Right, endRect.Right);
+                var top = Math.Min(startRect.Top, endRect.Top);
+                var bottom = Math.Max(startRect.Bottom, endRect.Bottom);
+                if (point.X >= left - 1 && point.X <= right + 1
+                    && point.Y >= top - 1 && point.Y <= bottom + 1)
+                {
+                    position = point.X >= startRect.Left + startRect.Width * 0.5
+                        ? range.End
+                        : range.Start;
+                    return true;
+                }
+            }
+            catch
+            {
+                // Continue with the next known word range.
+            }
+        }
+
+        for (var offset = 0; offset <= endOffset; offset++)
+        {
+            TextPointer pointer;
+            try
+            {
+                pointer = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                    offset, LogicalDirection.Forward);
+            }
+            catch
+            {
+                continue;
+            }
+
+            Windows.Foundation.Rect rect;
+            try
+            {
+                rect = pointer.GetCharacterRect(LogicalDirection.Forward);
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (rect.Width <= 0 || rect.Height <= 0)
+                continue;
+
+            var insideX = point.X >= rect.Left - 1 && point.X <= rect.Right + 1;
+            var insideY = point.Y >= rect.Top - 1 && point.Y <= rect.Bottom + 1;
+            if (insideX && insideY)
+            {
+                var side = point.X >= rect.Left + rect.Width * 0.5
+                    ? LogicalDirection.Forward
+                    : LogicalDirection.Backward;
+                try
+                {
+                    position = DemoInteractiveTranslationText.ContentStart.GetPositionAtOffset(
+                        side == LogicalDirection.Forward
+                            ? Math.Min(offset + 1, endOffset)
+                            : offset,
+                        LogicalDirection.Forward);
+                    return position is not null;
+                }
+                catch
+                {
+                    position = pointer;
+                    return true;
+                }
+            }
+        }
+
+        position = null;
+        return false;
+    }
+
     private (TextPointer Start, TextPointer End)? GetDemoTranslationSelectionRange(
         Windows.Foundation.Point point)
     {
         var anchor = _demoSelectionAnchor;
-        var end = DemoInteractiveTranslationText.GetPositionFromPoint(point);
-        if (anchor is null || end is null) return null;
+        TryGetTextPositionAtPoint(point, out var end);
+        if (anchor is null) return null;
+        if (end is null) return null;
 
         return anchor.Offset <= end.Offset ? (anchor, end) : (end, anchor);
     }

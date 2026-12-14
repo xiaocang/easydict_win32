@@ -6,7 +6,9 @@ namespace Easydict.WinUI.Services;
 /// </summary>
 public static class HotkeySuggestionProvider
 {
-    private const int MaxSuggestions = 12;
+    // 16 is the smallest cap that can show every OEM key at once (13 names) plus
+    // the remaining modifiers; a smaller cap silently hid Oem102.
+    private const int MaxSuggestions = 16;
 
     private static readonly string[] _modifiers = ["Ctrl", "Alt", "Shift", "Win"];
 
@@ -22,6 +24,9 @@ public static class HotkeySuggestionProvider
         for (var c = 'A'; c <= 'Z'; c++) keys.Add(c.ToString());
         for (var c = '0'; c <= '9'; c++) keys.Add(c.ToString());
         for (var i = 1; i <= 12; i++) keys.Add($"F{i}");
+        // Stable OEM names: the only spelling that works on every keyboard layout,
+        // and the only way to name the plus key ('+' is the combination separator).
+        foreach (var oemKey in HotkeyOemKeys.All) keys.Add(oemKey.Name);
         keys.AddRange([
             "Space", "Enter", "Tab", "Esc", "Backspace", "Delete", "Insert",
             "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right",

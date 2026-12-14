@@ -69,7 +69,7 @@ public static class HotkeyParser
                     return new HotkeyParseResult(false, 0, 0, $"Multiple keys found: already had a key, then found '{part}'");
                 }
 
-                var vk = MapKeyToVirtualKey(upperPart);
+                var vk = MapKeyToVirtualKey(upperPart, part);
                 if (vk == 0)
                 {
                     return new HotkeyParseResult(false, 0, 0, $"Unknown key: '{part}'");
@@ -130,9 +130,123 @@ public static class HotkeyParser
     }
 
     /// <summary>
+    /// Expands the base hotkey into every real registration owned by a slot.
+    /// Mini and Fixed windows register both the base and a base+Shift toggle;
+    /// when the base already contains Shift, the two registrations are identical
+    /// and the toggle is not registered a second time.
+    /// </summary>
+    public static IReadOnlyList<HotkeyParseResult> ExpandForRegistration(
+        HotkeyParseResult baseResult,
+        bool includeShiftToggle)
+    {
+        if (!baseResult.IsValid)
+        {
+            return [];
+        }
+
+        var registrations = new List<HotkeyParseResult> { baseResult };
+        if (!includeShiftToggle)
+        {
+            return registrations;
+        }
+
+        var shifted = AddShiftModifier(baseResult);
+        if (shifted.Modifiers != baseResult.Modifiers || shifted.VirtualKey != baseResult.VirtualKey)
+        {
+            registrations.Add(shifted);
+        }
+
+        return registrations;
+    }
+
+    /// <summary>
+    /// Rewrites any OEM token to its stable name, so <c>Ctrl+;</c> and
+    /// <c>Ctrl+OemSemicolon</c> become the same string. Everything else is kept
+    /// exactly as typed, so existing configs are not rewritten. Text that does
+    /// not parse comes back trimmed but otherwise unchanged.
+    /// </summary>
+    public static string Canonicalize(string? hotkeyString)
+    {
+        var trimmed = hotkeyString?.Trim() ?? "";
+        if (trimmed.Length == 0)
+        {
+            return trimmed;
+        }
+
+        var parts = trimmed.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (TryResolveOemToken(parts[i], out var oemKey))
+            {
+                parts[i] = oemKey.Name;
+            }
+        }
+
+        return string.Join('+', parts);
+    }
+
+    /// <summary>
+    /// The text to show in the settings box: OEM keys appear as the character
+    /// their name types on the active keyboard layout, or as the name when the
+    /// layout cannot produce it unambiguously.
+    /// </summary>
+    public static string FormatForDisplay(string? hotkeyString)
+    {
+        var trimmed = hotkeyString?.Trim() ?? "";
+        if (trimmed.Length == 0)
+        {
+            return trimmed;
+        }
+
+        var parts = trimmed.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!TryResolveOemToken(parts[i], out var oemKey))
+            {
+                continue;
+            }
+
+            parts[i] = HotkeyOemKeys.GetLayoutDisplayChar(oemKey.VirtualKey) is { } character
+                ? character.ToString()
+                : oemKey.Name;
+        }
+
+        return string.Join('+', parts);
+    }
+
+    /// <summary>
+    /// Resolves a token to an OEM key by stable name or by US-layout character.
+    /// </summary>
+    private static bool TryResolveOemToken(string token, out HotkeyOemKey oemKey)
+    {
+        if (HotkeyOemKeys.TryGetByName(token, out oemKey))
+        {
+            return true;
+        }
+
+        if (token.Length == 1 && HotkeyOemKeys.TryGetByAlias(token[0], out oemKey))
+        {
+            return true;
+        }
+
+        oemKey = null!;
+        return false;
+    }
+
+    /// <summary>
+    /// True when two hotkey strings mean the same combination. The settings box
+    /// shows "Ctrl+;" while the setting stores "Ctrl+OemSemicolon", so the page's
+    /// unsaved-changes check cannot compare raw text.
+    /// </summary>
+    public static bool AreEquivalent(string? left, string? right) =>
+        string.Equals(Canonicalize(left), Canonicalize(right), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Map a key name to its virtual key code.
     /// </summary>
-    private static uint MapKeyToVirtualKey(string keyName)
+    /// <param name="keyName">Upper-cased token, used for the ASCII key names.</param>
+    /// <param name="rawPart">Token as typed, so punctuation aliases keep their case.</param>
+    private static uint MapKeyToVirtualKey(string keyName, string rawPart)
     {
         // Single letter keys A-Z
         if (keyName.Length == 1 && keyName[0] >= 'A' && keyName[0] <= 'Z')
@@ -144,6 +258,17 @@ public static class HotkeyParser
         if (keyName.Length == 1 && keyName[0] >= '0' && keyName[0] <= '9')
         {
             return (uint)keyName[0]; // VK_0 (0x30) through VK_9 (0x39)
+        }
+
+        // OEM punctuation, by stable name ("OemSemicolon") or US-layout alias (";").
+        if (HotkeyOemKeys.TryGetByName(keyName, out var oemKey))
+        {
+            return oemKey.VirtualKey;
+        }
+
+        if (rawPart.Length == 1 && HotkeyOemKeys.TryGetByAlias(rawPart[0], out oemKey))
+        {
+            return oemKey.VirtualKey;
         }
 
         // Function keys F1-F24

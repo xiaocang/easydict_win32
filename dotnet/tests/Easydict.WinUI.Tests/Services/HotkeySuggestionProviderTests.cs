@@ -80,7 +80,9 @@ public class HotkeySuggestionProviderTests
     [Fact]
     public void SuggestionCount_IsCapped()
     {
-        HotkeySuggestionProvider.GetSuggestions("Ctrl+").Should().HaveCountLessThanOrEqualTo(12);
+        // The list stays bounded, but the cap must leave room for every OEM key:
+        // all 13 names share the "Oem" prefix, so a cap below that hides one.
+        HotkeySuggestionProvider.GetSuggestions("Ctrl+").Should().HaveCountLessThanOrEqualTo(16);
     }
 
     [Fact]

@@ -7,9 +7,9 @@ using Polyglot.TextLayout.FontFitting;
 using Polyglot.TextLayout.Preparation;
 using Easydict.TranslationService.LongDocument;
 using Easydict.TranslationService.Models;
-using PdfSharpCore.Drawing;
-using PdfSharpCore.Pdf;
-using PdfSharpCore.Pdf.IO;
+using PdfSharp.Drawing;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
 
 namespace Easydict.WinUI.Services.DocumentExport;
 
@@ -72,8 +72,7 @@ public sealed class PdfExportService : IDocumentExportService
         string outputPath,
         DocumentOutputMode outputMode = DocumentOutputMode.Monolingual)
     {
-        // Set up CJK font resolver if target language requires it
-        EnsureCjkFontSetup(checkpoint.TargetLanguage);
+        EnsureFontSetup(checkpoint.TargetLanguage);
 
         // 1. Always generate monolingual PDF first (existing backfill logic)
         var renderingMetrics = ExportPdfWithCoordinateBackfill(checkpoint, sourceFilePath, outputPath);
@@ -281,7 +280,7 @@ public sealed class PdfExportService : IDocumentExportService
     {
         try
         {
-            // PdfSharpCore's PdfOutline.DestinationPage returns the PdfPage
+            // PdfOutline.DestinationPage returns the PdfPage
             var destPage = outline.DestinationPage;
             if (destPage == null)
                 return -1;
@@ -350,7 +349,7 @@ public sealed class PdfExportService : IDocumentExportService
         var lineHeight = GetLineHeight(targetLanguage);
         var isCjkTarget = targetLanguage is Language.SimplifiedChinese or Language.TraditionalChinese
             or Language.Japanese or Language.Korean;
-        // Per-page glyph groups, read once from the untouched source before PdfSharpCore takes its
+        // Per-page glyph groups, read once from the untouched source before PDFsharp takes its
         // write handle. They let the overlay remove source text by position instead of by decoded text.
         var sourceLetterGroupsByPage = new Dictionary<int, IReadOnlyList<SourceTextLetterGroup>>();
         foreach (var pageNumber in checkpoint.ChunkMetadata.Select(metadata => metadata.PageNumber).Distinct())
@@ -777,7 +776,7 @@ public sealed class PdfExportService : IDocumentExportService
                             Kind = "readability-floor",
                             Detail = $"Raised {font.Size:F1}pt to {floorSize:F1}pt; block rewrapped at block width"
                         });
-                        font = new XFont(baseFont.Name, floorSize, baseFont.Style);
+                        font = new XFont(baseFont.FontFamily.Name, floorSize, baseFont.Style);
                         effectiveLineHeight = Math.Max(effectiveLineHeight, floorSize * 1.4);
                         renderLineRects = null;
                         floorApplied = true;
@@ -2087,7 +2086,7 @@ public sealed class PdfExportService : IDocumentExportService
             {
                 const int margin = 40;
                 var y = (double)margin;
-                var width = page.Width - margin * 2;
+                var width = page.Width.Point - margin * 2;
 
                 var headingFont = PickFont(SourceBlockType.Heading, false, targetLanguage);
                 gfx.DrawString($"Page {pageGroup.Key}", headingFont, XBrushes.Black, new XRect(margin, y, width, 24), XStringFormats.TopLeft);
@@ -2107,7 +2106,7 @@ public sealed class PdfExportService : IDocumentExportService
                     var font = PickFont(metadata.SourceBlockType, metadata.IsFormulaLike, targetLanguage);
                     foreach (var line in WrapText(content, 95))
                     {
-                        if (y > page.Height - margin)
+                        if (y > page.Height.Point - margin)
                         {
                             page = doc.AddPage();
                             var nextGraphics = XGraphics.FromPdfPage(page);
@@ -2264,7 +2263,7 @@ public sealed class PdfExportService : IDocumentExportService
     /// <summary>
     /// Reads the glyph group of every text-showing operator on <paramref name="pageNumber"/> from the
     /// source PDF. Groups come back in stream order, so group i belongs to the i-th text-showing
-    /// operator of that page's content stream. Reading the file before PdfSharpCore opens it for
+    /// operator of that page's content stream. Reading the file before PDFsharp opens it for
     /// writing keeps the two readers from fighting over the handle.
     /// </summary>
     internal static IReadOnlyList<SourceTextLetterGroup> ReadSourceLetterGroups(string sourcePdfPath, int pageNumber)
@@ -3194,7 +3193,7 @@ public sealed class PdfExportService : IDocumentExportService
     {
         if (sourceBlockType == SourceBlockType.Formula || isFormulaLike)
         {
-            return new XFont("Consolas", 11, XFontStyle.Italic);
+            return new XFont("Consolas", 11, XFontStyleEx.Italic);
         }
 
         var fontFamily = ResolveFontFamily(targetLanguage);
@@ -3216,20 +3215,20 @@ public sealed class PdfExportService : IDocumentExportService
         }
 
         // Use extracted bold/italic when available, otherwise infer from block type.
-        XFontStyle style;
+        XFontStyleEx style;
         if (textStyle != null)
         {
             style = (textStyle.IsBold, textStyle.IsItalic) switch
             {
-                (true, true) => XFontStyle.BoldItalic,
-                (true, false) => XFontStyle.Bold,
-                (false, true) => XFontStyle.Italic,
-                _ => XFontStyle.Regular
+                (true, true) => XFontStyleEx.BoldItalic,
+                (true, false) => XFontStyleEx.Bold,
+                (false, true) => XFontStyleEx.Italic,
+                _ => XFontStyleEx.Regular
             };
         }
         else
         {
-            style = sourceBlockType == SourceBlockType.Heading ? XFontStyle.Bold : XFontStyle.Regular;
+            style = sourceBlockType == SourceBlockType.Heading ? XFontStyleEx.Bold : XFontStyleEx.Regular;
         }
 
         return new XFont(fontFamily, fontSize, style);
@@ -3413,7 +3412,7 @@ public sealed class PdfExportService : IDocumentExportService
             return cjkFamily;
         }
 
-        // PdfSharpCore cannot read the TrueType collections used by Microsoft YaHei and
+        // The font resolver uses standalone TrueType files in place of the collections for Microsoft YaHei and
         // Microsoft JhengHei. Prefer standalone Windows CJK TTFs for Chinese fallback.
         if (targetLanguage is Language.SimplifiedChinese or Language.TraditionalChinese)
         {
@@ -3431,7 +3430,7 @@ public sealed class PdfExportService : IDocumentExportService
                 }
             }
 
-            // Avoid returning a TTC path that PdfSharpCore cannot parse.
+            // Keep the resolver on standalone font files.
             return "Arial";
         }
 
@@ -3486,16 +3485,16 @@ public sealed class PdfExportService : IDocumentExportService
     }
 
     /// <summary>
-    /// Ensures CJK font resolver is set up and fonts are registered if available.
+    /// Initializes PDF font resolution and registers cached CJK fonts when available.
     /// </summary>
-    private static void EnsureCjkFontSetup(Language? targetLanguage)
+    private static void EnsureFontSetup(Language? targetLanguage)
     {
+        CjkFontResolver.EnsureInitialized();
+
         if (targetLanguage == null || !RequiresCjkFont(targetLanguage.Value))
         {
             return;
         }
-
-        CjkFontResolver.EnsureInitialized();
 
         // Try to register font from the download cache
         var fontPath = GetCachedCjkFontPath(targetLanguage.Value);
@@ -3595,9 +3594,9 @@ public sealed class PdfExportService : IDocumentExportService
             LineHeightMultiplier = lineHeightMultiplier,
         };
         var result = FontFitSolver.Solve(request, engine,
-            fontSize => new XGraphicsMeasurer(gfx, new XFont(baseFont.Name, fontSize, baseFont.Style)));
+            fontSize => new XGraphicsMeasurer(gfx, new XFont(baseFont.FontFamily.Name, fontSize, baseFont.Style)));
 
-        return new XFont(baseFont.Name, result.ChosenFontSize, baseFont.Style);
+        return new XFont(baseFont.FontFamily.Name, result.ChosenFontSize, baseFont.Style);
     }
 
     /// <summary>
@@ -3622,9 +3621,9 @@ public sealed class PdfExportService : IDocumentExportService
             LineHeights = heights,
         };
         var result = FontFitSolver.Solve(request, engine,
-            fontSize => new XGraphicsMeasurer(gfx, new XFont(baseFont.Name, fontSize, baseFont.Style)));
+            fontSize => new XGraphicsMeasurer(gfx, new XFont(baseFont.FontFamily.Name, fontSize, baseFont.Style)));
 
-        return new XFont(baseFont.Name, result.ChosenFontSize, baseFont.Style);
+        return new XFont(baseFont.FontFamily.Name, result.ChosenFontSize, baseFont.Style);
     }
 
     internal static IEnumerable<string> WrapText(string text, int maxChars)
@@ -4046,7 +4045,7 @@ public sealed class PdfExportService : IDocumentExportService
     /// Creates a math-capable font (Cambria Math) at the specified size.
     /// Falls back to Times New Roman if Cambria Math is unavailable.
     /// </summary>
-    private static XFont CreateMathFont(double size, XFontStyle style)
+    private static XFont CreateMathFont(double size, XFontStyleEx style)
     {
         try
         {
@@ -4166,11 +4165,11 @@ public sealed class PdfExportService : IDocumentExportService
             switch (fragment.Kind)
             {
                 case FormulaFragmentKind.Subscript:
-                    font = new XFont(baseFont.Name, scriptSize, baseFont.Style);
+                    font = new XFont(baseFont.FontFamily.Name, scriptSize, baseFont.Style);
                     yOffset = baseFont.Size * 0.3; // shift down
                     break;
                 case FormulaFragmentKind.Superscript:
-                    font = new XFont(baseFont.Name, scriptSize, baseFont.Style);
+                    font = new XFont(baseFont.FontFamily.Name, scriptSize, baseFont.Style);
                     yOffset = -baseFont.Size * 0.35; // shift up
                     break;
                 default:

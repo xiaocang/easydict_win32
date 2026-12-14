@@ -5,8 +5,8 @@ using Easydict.TranslationService.LongDocument;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services.DocumentExport;
 using FluentAssertions;
-using PdfSharpCore.Drawing;
-using PdfSharpCore.Pdf;
+using PdfSharp.Drawing;
+using PdfSharp.Pdf;
 using PdfPigDocument = UglyToad.PdfPig.PdfDocument;
 using WorkerLongDocumentPipeline = LongDocWorker::Easydict.Workers.LongDoc.Infrastructure.WorkerLongDocumentPipeline;
 using WorkerLongDocumentSourceDocumentBuilder = LongDocWorker::Easydict.Workers.LongDoc.Infrastructure.WorkerLongDocumentSourceDocumentBuilder;
@@ -281,8 +281,8 @@ public sealed class LongDocWorkerPipelineTests
         foreach (var text in pages)
         {
             var page = doc.AddPage();
-            page.Width = 595;
-            page.Height = 842;
+            page.Width = XUnit.FromPoint(595);
+            page.Height = XUnit.FromPoint(842);
             using var gfx = XGraphics.FromPdfPage(page);
             gfx.DrawString(text, new XFont("Arial", 12), XBrushes.Black, new XRect(72, 72, 450, 24), XStringFormats.TopLeft);
         }

@@ -1,10 +1,10 @@
 using Polyglot.TextLayout;
-using PdfSharpCore.Drawing;
+using PdfSharp.Drawing;
 
 namespace Easydict.WinUI.Services.DocumentExport;
 
 /// <summary>
-/// Measures text advance widths using PdfSharpCore's XGraphics.MeasureString.
+/// Measures text advance widths using PDFsharp's XGraphics.MeasureString.
 /// Used by PdfExportService for TextLayout integration.
 /// </summary>
 internal sealed class XGraphicsMeasurer : ITextMeasurer

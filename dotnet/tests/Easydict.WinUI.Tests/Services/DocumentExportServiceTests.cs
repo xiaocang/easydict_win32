@@ -3,7 +3,8 @@ using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.DocumentExport;
 using FluentAssertions;
-using PdfSharpCore.Pdf;
+using PdfSharp.Drawing;
+using PdfSharp.Pdf;
 using Xunit;
 
 namespace Easydict.WinUI.Tests.Services;
@@ -381,8 +382,8 @@ public class DocumentExportServiceTests
             using (var sourceDoc = new PdfDocument())
             {
                 var page = sourceDoc.AddPage();
-                page.Width = 612;
-                page.Height = 792;
+                page.Width = XUnit.FromPoint(612);
+                page.Height = XUnit.FromPoint(792);
                 sourceDoc.Save(sourcePath);
             }
 

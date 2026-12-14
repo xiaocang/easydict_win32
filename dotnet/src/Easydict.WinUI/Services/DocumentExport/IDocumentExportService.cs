@@ -8,7 +8,7 @@ namespace Easydict.WinUI.Services.DocumentExport;
 public enum PdfExportMode
 {
     /// <summary>
-    /// Overlay mode (PdfSharpCore): draws white rectangles over source text, then draws translated text.
+    /// Overlay mode (PDFsharp): draws white rectangles over source text, then draws translated text.
     /// More compatible but lower quality for formula rendering. Default.
     /// </summary>
     Overlay,

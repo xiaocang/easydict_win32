@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using Easydict.TranslationService.LongDocument;
-using PdfSharpCore.Pdf;
-using PdfSharpCore.Pdf.IO;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
 
 namespace Easydict.WinUI.Services.DocumentExport;
 

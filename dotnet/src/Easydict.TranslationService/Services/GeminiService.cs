@@ -184,11 +184,8 @@ public sealed class GeminiService : BaseTranslationService, IStreamTranslationSe
         using var reader = new StreamReader(stream);
 
 
-        while (!reader.EndOfStream)
+        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
         {
-            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-            if (line == null) break;
-
             // Gemini streams JSON objects, sometimes prefixed with "data: "
             if (line.StartsWith("data: "))
             {

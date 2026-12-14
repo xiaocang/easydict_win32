@@ -1,4 +1,4 @@
-using PdfSharpCore.Drawing;
+using PdfSharp.Drawing;
 
 namespace Easydict.WinUI.Tests.Services;
 

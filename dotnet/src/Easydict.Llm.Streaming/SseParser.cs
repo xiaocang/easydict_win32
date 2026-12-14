@@ -24,13 +24,15 @@ public static class SseParser
     {
         using var reader = new StreamReader(responseStream);
 
-        while (!reader.EndOfStream)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (line is null)
+                yield break;
 
-            if (string.IsNullOrEmpty(line))
+            if (line.Length == 0)
                 continue;
 
             if (!line.StartsWith(DataPrefix))

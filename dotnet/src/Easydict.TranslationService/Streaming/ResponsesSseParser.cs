@@ -21,13 +21,15 @@ public static class ResponsesSseParser
         using var reader = new StreamReader(responseStream);
         string? currentEvent = null;
 
-        while (!reader.EndOfStream)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (line is null)
+                yield break;
 
-            if (string.IsNullOrEmpty(line))
+            if (line.Length == 0)
             {
                 currentEvent = null;
                 continue;

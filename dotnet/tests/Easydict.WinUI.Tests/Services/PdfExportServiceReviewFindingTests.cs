@@ -1,11 +1,13 @@
+using System.Reflection;
+using System.Runtime.Loader;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Easydict.TranslationService.LongDocument;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services.DocumentExport;
 using FluentAssertions;
-using PdfSharpCore.Drawing;
-using PdfSharpCore.Pdf;
-using PdfSharpCore.Pdf.IO;
+using PdfSharp.Drawing;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
 using PdfPageRenderOptions = Windows.Data.Pdf.PdfPageRenderOptions;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
@@ -25,6 +27,53 @@ public class PdfExportServiceReviewFindingTests
 {
     private const double PageWidth = 612;
     private const double PageHeight = 792;
+
+    [Fact]
+    public void Export_EnglishWithUninitializedFonts_WritesTranslatedText()
+    {
+        const string translation = "Verified English translation";
+        var sourcePath = NewTempPath("cold-font-source");
+        var outputPath = NewTempPath("cold-font-output");
+        var context = new ColdPdfExportLoadContext();
+        try
+        {
+            WriteShortBlockSourcePdf(sourcePath);
+            var fixture = CreateShortBlockCheckpoint(sourcePath);
+            var checkpoint = new LongDocumentTranslationCheckpoint
+            {
+                InputMode = fixture.InputMode,
+                SourceFilePath = sourcePath,
+                TargetLanguage = Language.English,
+                SourceChunks = fixture.SourceChunks,
+                ChunkMetadata = fixture.ChunkMetadata,
+                TranslatedChunks = new Dictionary<int, string> { [0] = translation },
+                FailedChunkIndexes = []
+            };
+
+            var assembly = context.LoadFromAssemblyPath(typeof(PdfExportService).Assembly.Location);
+            var serviceType = assembly.GetType(typeof(PdfExportService).FullName!, throwOnError: true)!;
+            var export = serviceType.GetMethod(nameof(PdfExportService.Export))!;
+            var outputMode = Enum.Parse(export.GetParameters()[3].ParameterType, "Monolingual");
+            export.Invoke(Activator.CreateInstance(serviceType), [checkpoint, sourcePath, outputPath, outputMode]);
+
+            ReadPageText(outputPath).Should().Contain(translation);
+        }
+        finally
+        {
+            context.Unload();
+            Delete(sourcePath, outputPath);
+        }
+    }
+
+    private sealed class ColdPdfExportLoadContext() : AssemblyLoadContext(isCollectible: true)
+    {
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            return assemblyName.Name?.StartsWith("PdfSharp", StringComparison.Ordinal) == true
+                ? LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, $"{assemblyName.Name}.dll"))
+                : null;
+        }
+    }
 
     [Fact]
     public void TryRemoveSourceLinesInStream_KeepsProtectedCitationLineAndRemovesTheBodyLine()
@@ -241,7 +290,7 @@ public class PdfExportServiceReviewFindingTests
         string outputPath)
     {
         CjkFontResolver.IsInstalled.Should().BeTrue(
-            "PdfSharpCore locks its font resolver on first use, so the CJK resolver has to be installed " +
+            "PDFsharp locks its font resolver on first use, so the CJK resolver has to be installed " +
             "before any font is created; otherwise Chinese exports lose their glyphs");
 
         var result = new PdfExportService().Export(checkpoint, sourcePath, outputPath);
@@ -283,10 +332,10 @@ public class PdfExportServiceReviewFindingTests
 
     private static void WriteTwoLineSourcePdf(string path)
     {
-        using var doc = new PdfSharpCore.Pdf.PdfDocument();
+        using var doc = new PdfSharp.Pdf.PdfDocument();
         var page = doc.AddPage();
-        page.Width = PageWidth;
-        page.Height = PageHeight;
+        page.Width = XUnit.FromPoint(PageWidth);
+        page.Height = XUnit.FromPoint(PageHeight);
         using var gfx = XGraphics.FromPdfPage(page);
         var bodyFont = new XFont("Arial", 9);
         var scriptFont = new XFont("Arial", 5);
@@ -297,10 +346,10 @@ public class PdfExportServiceReviewFindingTests
 
     private static void WriteShortBlockWithPreservedLineSourcePdf(string path)
     {
-        using var doc = new PdfSharpCore.Pdf.PdfDocument();
+        using var doc = new PdfSharp.Pdf.PdfDocument();
         var page = doc.AddPage();
-        page.Width = PageWidth;
-        page.Height = PageHeight;
+        page.Width = XUnit.FromPoint(PageWidth);
+        page.Height = XUnit.FromPoint(PageHeight);
         using var gfx = XGraphics.FromPdfPage(page);
         var font = new XFont("Arial", 9);
         gfx.DrawString("Dense retrieval is strong", font, XBrushes.Black, 60, 100);
@@ -322,10 +371,10 @@ public class PdfExportServiceReviewFindingTests
 
     private static void WriteShortBlockSourcePdf(string path)
     {
-        using var doc = new PdfSharpCore.Pdf.PdfDocument();
+        using var doc = new PdfSharp.Pdf.PdfDocument();
         var page = doc.AddPage();
-        page.Width = PageWidth;
-        page.Height = PageHeight;
+        page.Width = XUnit.FromPoint(PageWidth);
+        page.Height = XUnit.FromPoint(PageHeight);
         using var gfx = XGraphics.FromPdfPage(page);
         var font = new XFont("Arial", 9);
         // BoundingBox for the block is (60, 692, 180, 10): 10 pt tall, so a 7.5 pt CJK translation

@@ -332,7 +332,6 @@ jobs:
           $msix = Resolve-Path "msix/Easydict-v${{ needs.prepare.outputs.VERSION }}-${{ matrix.platform }}.msix"
           $forbiddenRootFiles = @(
             "Easydict.DocumentExport.dll",
-            "PdfSharpCore.dll",
             "UglyToad.PdfPig.dll",
             "libSkiaSharp.dll",
             "SkiaSharp.dll"
@@ -342,7 +341,7 @@ jobs:
           try {
             $rootHits = @(
               $zip.Entries |
-                Where-Object { $_.FullName -notlike "*/*" -and $forbiddenRootFiles -contains $_.Name } |
+                Where-Object { $_.FullName -notlike "*/*" -and ($forbiddenRootFiles -contains $_.Name -or $_.Name -like "PdfSharp*.dll") } |
                 Select-Object -ExpandProperty FullName
             )
 

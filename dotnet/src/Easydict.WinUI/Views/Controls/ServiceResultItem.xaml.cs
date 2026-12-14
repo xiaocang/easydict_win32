@@ -55,6 +55,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     private string? _renderedDemoText;
     private string? _renderedDemoCandidateKey;
     private string? _candidateFlyoutWordId;
+    private bool _demoKeepSelectionWhenFlyoutCloses;
     private TextPointer? _demoSelectionAnchor;
     private List<(string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End)> _demoWordSelectionRanges = new();
     private TextHighlighter? _demoWordHighlighter;
@@ -171,7 +172,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             handledEventsToo: true);
         RootBorder.AddHandler(
             UIElement.PointerPressedEvent,
-            new PointerEventHandler(OnCardPointerPressed),
+            new PointerEventHandler(OnDemoCardBlankPointerPressed),
             handledEventsToo: true);
         RootBorder.AddHandler(
             UIElement.PointerMovedEvent,
@@ -182,6 +183,11 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             new PointerEventHandler(OnCardPointerReleased),
             handledEventsToo: true);
         DemoInteractiveTranslationText.KeyDown += OnDemoTranslationKeyDown;
+        // The candidate flyout's light-dismiss overlay sits above the result text and consumes the
+        // press before it reaches that text element, so a press on another word never arrives. Passing
+        // input through to the control root (not to the text element the flyout is anchored to) is what
+        // actually routes the press back into this control's pointer handlers.
+        DemoCandidateFlyout.OverlayInputPassThroughElement = this;
         DemoInteractiveTranslationText.PointerCaptureLost += OnDemoTranslationPointerCaptureLost;
         DemoInteractiveTranslationText.PointerCanceled += OnDemoTranslationPointerCanceled;
         Loaded += OnLoaded;
@@ -713,13 +719,13 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         _cachedIconMissing = false;
         _iconLoadPending = false;
         InvalidateRenderedResultCaches();
-
         // A live theme switch has to repaint the card before the result is rebuilt. UpdateUI()
         // re-renders a formatted document while it lays the translation out, and that palette
         // reads the brush painted behind the result (MarkdownCardBackground). Applying the
         // chrome afterwards would hand the document the brush of the theme we just left, so
         // the block and the card would disagree until some later update ran.
         ApplyServiceChromeForCurrentTheme(force: true);
+        RefreshDemoWordHighlighterTheme();
         UpdateUI();
     }
 
@@ -1061,7 +1067,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         DemoContextApplyButton.Content = loc.GetStringOrDefault("AiRefinementDemoApplyContext", "Apply");
         DemoContextCancelButton.Content = loc.GetStringOrDefault("AiRefinementDemoCancel", "Cancel");
         DemoContextApplyButton.IsEnabled = !state.IsRefining;
-        DemoRefinementProgress.IsActive = state.IsRefining || state.IsCandidatePrefetching;
+        // Background candidate prefetch is silent on purpose: only a user-triggered refinement spins.
+        DemoRefinementProgress.IsActive = RefinementProgressPolicy.ShowsHeaderProgress(state.IsRefining);
         DemoRefinementProgress.Visibility = DemoRefinementProgress.IsActive ? Visibility.Visible : Visibility.Collapsed;
         DemoRefinementErrorText.Text = state.RefinementError ?? string.Empty;
         DemoRefinementErrorText.Visibility = string.IsNullOrEmpty(state.RefinementError) ? Visibility.Collapsed : Visibility.Visible;
@@ -1106,7 +1113,8 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             return;
         }
         DemoCandidateStatusText.Text = loc.GetStringOrDefault("AiRefinementDemoCandidatesPreparing", "Preparing word alternatives...");
-        DemoCandidateStatusText.Visibility = state.IsSelectedWordLoading ? Visibility.Visible : Visibility.Collapsed;
+        DemoCandidateStatusText.Visibility = RefinementProgressPolicy.ShowsCandidateStatus(state.HasSelectedWord, state.IsSelectedWordLoading)
+            ? Visibility.Visible : Visibility.Collapsed;
         var key = state.SelectedWordId + "\u001F" + string.Join("\u001E", state.SelectedCandidates);
         if (_renderedDemoCandidateKey != key)
         {
@@ -1119,15 +1127,24 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
             if (rect.Height > 0 && (!DemoCandidateFlyout.IsOpen || _candidateFlyoutWordId != state.SelectedWordId))
             {
-                _candidateFlyoutWordId = state.SelectedWordId;
-                DemoCandidateFlyout.ShowAt(DemoInteractiveTranslationText, new FlyoutShowOptions
-                {
-                    Position = new Windows.Foundation.Point(rect.Left, rect.Bottom + 2),
-                    Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
-                    ShowMode = FlyoutShowMode.Standard
-                });
+                ShowDemoCandidateFlyout(state.SelectedWordId!, range);
             }
         }
+    }
+
+    private void ShowDemoCandidateFlyout(
+        string wordId,
+        (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End) range)
+    {
+        var rect = range.Start.GetCharacterRect(LogicalDirection.Forward);
+        if (rect.Height <= 0) return;
+        _candidateFlyoutWordId = wordId;
+        DemoCandidateFlyout.ShowAt(DemoInteractiveTranslationText, new FlyoutShowOptions
+        {
+            Position = new Windows.Foundation.Point(rect.Left, rect.Bottom + 2),
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            ShowMode = FlyoutShowMode.Standard
+        });
     }
 
     private async void OnCandidateItemClicked(object sender, ItemClickEventArgs e)
@@ -1142,10 +1159,75 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
     private void OnCandidateFlyoutClosed(object sender, object e)
     {
+        // Consume the re-target flag first: a close event that arrives after the next flyout already
+        // opened returns below, and leaving the flag set would later swallow the dismiss on a
+        // click-empty-space close, stranding the highlight.
+        var reTargeting = _demoKeepSelectionWhenFlyoutCloses;
+        _demoKeepSelectionWhenFlyoutCloses = false;
+        TraceDemoStep($"fc:open={(DemoCandidateFlyout.IsOpen ? 1 : 0)},rt={(reTargeting ? 1 : 0)}");
         if (DemoCandidateFlyout.IsOpen) return;
         _candidateFlyoutWordId = null;
+        // Closing to re-target the selection (one click on another word) must not undo the choice;
+        // the release path owns the selection from here and will replace it.
+        if (reTargeting)
+        {
+            // This close is the overlay reacting to the press that re-targeted the word, and it can
+            // land after the new flyout was already requested (a show issued while a close is in
+            // flight is dropped). Re-open for the current selection so the alternatives are on
+            // screen without a second click.
+            var selected = _serviceResult?.AiRefinementDemo?.SelectedWordId;
+            if (selected is not null && FindDemoWordRange(selected) is { } selectedRange)
+            {
+                ShowDemoCandidateFlyout(selected, selectedRange);
+            }
+            return;
+        }
+
+        DismissDemoWordSelection();
+    }
+
+    /// <summary>
+    /// Clears the selected word and its highlight together. Every dismissal path goes through here so
+    /// a state that has been dismissed can never keep a highlight on screen.
+    /// </summary>
+    /// <remarks>
+    /// The model selection can be empty while a highlight is still on screen (hover preview and the
+    /// keyboard arrows clear the model but keep the visual), so callers must ask
+    /// <see cref="HasDemoWordSelection"/> rather than the model alone.
+    /// </remarks>
+    private void DismissDemoWordSelection()
+    {
+        TraceDemoStep($"dm:r={_demoWordHighlighter?.Ranges.Count ?? -1}");
         _serviceResult?.AiRefinementDemo?.DismissSelectedWord();
+        _demoActiveWordId = null;
+        _demoKeyboardWordIndex = -1;
         ClearDemoWordHighlight();
+    }
+
+    private bool HasDemoWordSelection =>
+        _demoActiveWordId is not null || _serviceResult?.AiRefinementDemo is { HasSelectedWord: true };
+
+    /// <summary>
+    /// A drag puts a native text selection on screen without giving the model a selected word, so the
+    /// blank-click handler has to look at both: gating on the word state alone let a drag selection
+    /// survive a click on the card padding.
+    /// </summary>
+    private bool HasDemoTextSelection =>
+        HasDemoWordSelection || !string.IsNullOrEmpty(DemoInteractiveTranslationText.SelectedText);
+
+    // Temporary diagnostic for the empty-space dismissal; the UI test reads it back as ItemStatus so
+    // a CI failure says which step was reached instead of only the pixel count.
+    private string _demoDismissTrace = string.Empty;
+
+    private void TraceDemoStep(string step)
+    {
+        _demoDismissTrace = _demoDismissTrace.Length == 0 ? step : _demoDismissTrace + ";" + step;
+        if (_demoDismissTrace.Length > 180)
+        {
+            _demoDismissTrace = _demoDismissTrace[^180..];
+        }
+
+        AutomationProperties.SetItemStatus(DemoInteractiveTranslationText, _demoDismissTrace);
     }
 
     private void OnContextFlyoutClosed(object sender, object e) =>
@@ -1239,6 +1321,11 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         (string WordId, int StartOffset, int EndOffset, int TextStartIndex, int TextLength, TextPointer Start, TextPointer End) wordRange)
     {
         EnsureDemoWordHighlighter();
+        // Resolve the brushes at the moment of use. A TextHighlighter keeps whatever brushes it was
+        // created with, and this control can be built while ActualTheme is still the default (a dark
+        // startup reports Light until the window theme lands), with no ActualThemeChanged to correct it
+        // afterwards. Asking for the theme here means the highlight is always the current theme's.
+        RefreshDemoWordHighlighterTheme();
         _demoWordHighlighter!.Ranges.Clear();
         _demoWordHighlighter.Ranges.Add(new TextRange
         {
@@ -1251,9 +1338,18 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 #endif
     }
 
+    /// <summary>
+    /// Removes the highlighter object, not just its ranges. Emptying <c>Ranges</c> leaves the
+    /// RichTextBlock's rendered text untouched (measured on CI: ranges 0, pixels unchanged), so the
+    /// visual only clears when the highlighter itself leaves <c>TextHighlighters</c>. The next
+    /// selection recreates it through <see cref="EnsureDemoWordHighlighter"/>.
+    /// </summary>
     private void ClearDemoWordHighlight()
     {
-        _demoWordHighlighter?.Ranges.Clear();
+        if (_demoWordHighlighter is null) return;
+        _demoWordHighlighter.Ranges.Clear();
+        DemoInteractiveTranslationText.TextHighlighters.Remove(_demoWordHighlighter);
+        _demoWordHighlighter = null;
 #if WINUI_TEST
         AutomationProperties.SetHelpText(DemoInteractiveTranslationText, "No demo word highlight");
         AutomationProperties.SetHelpText(this, "Demo word highlight ranges=0");
@@ -1285,15 +1381,24 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         CancelDemoWordSelection();
     }
 
+    /// <summary>The highlighter holds resolved brushes, so a theme switch has to re-resolve them.</summary>
+    private void RefreshDemoWordHighlighterTheme()
+    {
+        if (_demoWordHighlighter is null) return;
+        // Same root the rest of this control resolves through, so a hosted item follows its host theme.
+        var root = _themeRoot ?? this;
+        _demoWordHighlighter.Background = ThemeResourceService.GetBrush("AiSelectionHighlightBrush", root);
+        _demoWordHighlighter.Foreground = ThemeResourceService.GetBrush("AiSelectionTextBrush", root);
+    }
+
     private void EnsureDemoWordHighlighter()
     {
         if (_demoWordHighlighter is not null) return;
 
-        _demoWordHighlighter = new TextHighlighter
-        {
-            Background = ThemeResourceService.GetBrush("AccentFillColorDefaultBrush", this),
-            Foreground = ThemeResourceService.GetBrush("TextOnAccentFillColorPrimaryBrush", this)
-        };
+        // Selected-word highlight uses the AI accent family, not the primary system accent, so a
+        // selected word reads as a soft tint instead of a saturated block of system blue.
+        // Brushes are resolved by RefreshDemoWordHighlighterTheme when a word is highlighted.
+        _demoWordHighlighter = new TextHighlighter();
         DemoInteractiveTranslationText.TextHighlighters.Add(_demoWordHighlighter);
     }
 
@@ -1319,7 +1424,10 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
     {
         if (!TryGetTextPositionAtPoint(point, out var anchor) || anchor is null)
         {
-            CancelDemoWordSelection();
+            // Inside the text control but not over a glyph: end-of-line whitespace, or the empty
+            // area to the right of a short last line. The flyout is anchored to this control, so the
+            // press still means "dismiss".
+            TraceDemoStep("tp:null");
             ClearDemoPointerPress();
             _demoClickGesture.Cancel();
             HandleDemoBlankClick();
@@ -1328,11 +1436,40 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             return;
         }
 
+        // A click that dismisses the candidate flyout must also select the word under the pointer.
+        // The flyout's overlay passes input through to this control (see
+        // DemoCandidateFlyout.OverlayInputPassThroughElement), so close the flyout here instead of
+        // letting the light-dismiss layer swallow the click and force a second one.
+        //
+        // The overlay usually dismisses the flyout *before* this handler runs, so IsOpen is already
+        // false by the time we get here. Arm the guard from the word under the pointer rather than
+        // from IsOpen, or the close that is still on its way arrives after the new selection is in
+        // place and undoes it.
+        //
+        // Arm it only when a flyout was actually shown and has not finished closing
+        // (_candidateFlyoutWordId is cleared when the close completes). Arming on every press leaves
+        // the flag set from a press that started with no selection at all, and the next click on
+        // empty space would then re-open the flyout it was meant to dismiss.
         var pressedWord = FindDemoWordRange(anchor.Offset)?.WordId
             ?? FindDemoWordRangeAtPoint(point)?.WordId;
+        TraceDemoStep(pressedWord is null ? "tp:empty" : "tp:word");
+        _demoKeepSelectionWhenFlyoutCloses = _candidateFlyoutWordId is not null
+            && pressedWord is not null
+            && !string.Equals(pressedWord, _serviceResult?.AiRefinementDemo?.SelectedWordId, StringComparison.Ordinal);
+        if (DemoCandidateFlyout.IsOpen)
+        {
+            DemoCandidateFlyout.Hide();
+        }
+
+        // A press that is not on a word is a dismissal, and a dismissal must not depend on the
+        // flyout's Closed event: that event also covers re-targeting and can arrive while IsOpen is
+        // still true, in which case the closed handler keeps the selection on purpose. Clearing here
+        // makes the outcome a property of the click rather than of the close ordering.
         if (pressedWord is null)
         {
             CancelDemoWordSelection();
+            MarkdownRenderDiagnostics.Write(
+                $"fixture.pointer press not-on-word text=({point.X:F1},{point.Y:F1})");
         }
         else
         {
@@ -1528,11 +1665,23 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             e.Handled = true;
     }
 
-    private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
+    private void OnDemoCardBlankPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        if (!HasDemoTextSelection)
+        {
+            TraceDemoStep("cp:none");
+            return;
+        }
+
+        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
+        if (TryGetTextPositionAtPoint(textPoint, out _))
+        {
+            TraceDemoStep("cp:intxt");
+            return;
+        }
+
         if (!e.GetCurrentPoint(RootBorder).Properties.IsLeftButtonPressed)
             return;
-        var textPoint = e.GetCurrentPoint(DemoInteractiveTranslationText).Position;
         if (!IsBlankAreaPress(e.OriginalSource, textPoint))
             return;
 
@@ -1540,6 +1689,7 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
             $"fixture.pointer card press original={e.OriginalSource?.GetType().Name ?? "null"} "
             + $"card=({e.GetCurrentPoint(RootBorder).Position.X:F1},{e.GetCurrentPoint(RootBorder).Position.Y:F1}) "
             + $"text=({textPoint.X:F1},{textPoint.Y:F1})");
+        TraceDemoStep("cp:out");
         HandleDemoBlankClick();
         try
         {
@@ -2097,12 +2247,23 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
 
         var activeWordChanged = !string.Equals(_demoActiveWordId, wordRange.WordId, StringComparison.Ordinal);
         var selectedStateChanged = !string.Equals(state.SelectedWordId, wordRange.WordId, StringComparison.Ordinal);
-        if (!activeWordChanged && (!showCandidates || !selectedStateChanged)) return;
+        // The state can still hold this word while the flyout is gone (a re-target press that was then
+        // released as a drag leaves the selection without its flyout). Without this the early return
+        // below makes clicking that word again look dead: no state change, so nothing re-opens it.
+        var flyoutMissing = showCandidates && !selectedStateChanged && state.HasSelectedWord
+            && (!DemoCandidateFlyout.IsOpen
+                || !string.Equals(_candidateFlyoutWordId, wordRange.WordId, StringComparison.Ordinal));
+        if (!activeWordChanged && !flyoutMissing && (!showCandidates || !selectedStateChanged)) return;
 
         _demoActiveWordId = wordRange.WordId;
         _demoKeyboardWordIndex = _demoWordSelectionRanges.FindIndex(range => range.WordId == wordRange.WordId);
         DemoInteractiveTranslationText.Select(wordRange.Start, wordRange.End);
         SetDemoWordHighlight(wordRange);
+        if (flyoutMissing && FindDemoWordRange(wordRange.WordId) is { } existing)
+        {
+            ShowDemoCandidateFlyout(wordRange.WordId, existing);
+            return;
+        }
         if (showCandidates)
         {
             if (selectedStateChanged)

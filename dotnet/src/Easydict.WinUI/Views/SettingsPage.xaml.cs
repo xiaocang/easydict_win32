@@ -8109,10 +8109,18 @@ public sealed partial class SettingsPage : Page
         [
             new("ShowWindow", ShowHotkeyBox.Text, ShowHotkeyEnabledToggle.IsOn),
             new("TranslateSelection", TranslateHotkeyBox.Text, TranslateHotkeyEnabledToggle.IsOn),
-            new("ShowMiniWindow", ShowMiniHotkeyBox.Text, ShowMiniHotkeyEnabledToggle.IsOn),
-            new("ShowFixedWindow", ShowFixedHotkeyBox.Text, ShowFixedHotkeyEnabledToggle.IsOn),
+            new("ShowMiniWindow", ShowMiniHotkeyBox.Text, ShowMiniHotkeyEnabledToggle.IsOn, IncludeShiftToggle: true),
+            new("ShowFixedWindow", ShowFixedHotkeyBox.Text, ShowFixedHotkeyEnabledToggle.IsOn, IncludeShiftToggle: true),
             new("OcrScreenshotTranslate", OcrTranslateHotkeyBox.Text, OcrTranslateHotkeyEnabledToggle.IsOn),
             new("SilentOcr", SilentOcrHotkeyBox.Text, SilentOcrHotkeyEnabledToggle.IsOn),
+        ],
+        [
+            new("ShowWindow", _settings.ShowWindowHotkey, _settings.EnableShowWindowHotkey),
+            new("TranslateSelection", _settings.TranslateSelectionHotkey, _settings.EnableTranslateSelectionHotkey),
+            new("ShowMiniWindow", _settings.ShowMiniWindowHotkey, _settings.EnableShowMiniWindowHotkey, IncludeShiftToggle: true),
+            new("ShowFixedWindow", _settings.ShowFixedWindowHotkey, _settings.EnableShowFixedWindowHotkey, IncludeShiftToggle: true),
+            new("OcrScreenshotTranslate", _settings.OcrTranslateHotkey, _settings.EnableOcrTranslateHotkey),
+            new("SilentOcr", _settings.SilentOcrHotkey, _settings.EnableSilentOcrHotkey),
         ]);
 
         if (conflicts.Count > 0)

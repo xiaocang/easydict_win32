@@ -304,6 +304,89 @@ public class HotkeyConflictDetectorTests
         conflicts.Should().HaveCount(2);
         conflicts.Select(c => c.NameKey).Should().Equal("TranslateSelection", "ShowMiniWindow");
     }
+
+    [Fact]
+    public void MiniDerivedShiftCombination_CollidesWithExplicitSlot()
+    {
+        var conflicts = HotkeyConflictDetector.FindConflicts(
+        [
+            new HotkeySlot("ShowMiniWindow", "Ctrl+Alt+M", true, IncludeShiftToggle: true),
+            Slot("TranslateSelection", "Ctrl+Alt+Shift+M"),
+        ]);
+
+        conflicts.Should().ContainSingle()
+            .Which.NameKey.Should().Be("TranslateSelection");
+    }
+
+    [Fact]
+    public void FixedDerivedShiftCombination_CollidesWithExplicitSlot()
+    {
+        var conflicts = HotkeyConflictDetector.FindConflicts(
+        [
+            new HotkeySlot("ShowFixedWindow", "Ctrl+Alt+F", true, IncludeShiftToggle: true),
+            Slot("SilentOcr", "Ctrl+Alt+Shift+F"),
+        ]);
+
+        conflicts.Should().ContainSingle()
+            .Which.NameKey.Should().Be("SilentOcr");
+    }
+
+    [Fact]
+    public void DisabledDerivedSlot_DoesNotClaimShiftCombination()
+    {
+        HotkeyConflictDetector.FindConflicts(
+        [
+            new HotkeySlot("ShowMiniWindow", "Ctrl+Alt+M", false, IncludeShiftToggle: true),
+            Slot("TranslateSelection", "Ctrl+Alt+Shift+M"),
+        ]).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MainCombinationAlreadyContainingShift_DoesNotAddDuplicateDerivedRegistration()
+    {
+        var mini = HotkeyParser.Parse("Ctrl+Alt+Shift+M");
+        var registrations = HotkeyParser.ExpandForRegistration(mini, includeShiftToggle: true);
+
+        registrations.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ExistingLegacyConflict_IsIgnoredWhenNoHotkeySlotChanges()
+    {
+        var baseline = new[]
+        {
+            new HotkeySlot("ShowMiniWindow", "Ctrl+Alt+M", true, IncludeShiftToggle: true),
+            Slot("TranslateSelection", "Ctrl+Alt+Shift+M"),
+            Slot("OcrScreenshotTranslate", "Ctrl+Alt+O"),
+        };
+        var unchangedPair = new[]
+        {
+            new HotkeySlot("ShowMiniWindow", "Ctrl+Alt+M", true, IncludeShiftToggle: true),
+            Slot("TranslateSelection", "Ctrl+Alt+Shift+M"),
+            Slot("OcrScreenshotTranslate", "Ctrl+Alt+P"),
+        };
+
+        HotkeyConflictDetector.FindConflicts(unchangedPair, baseline).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NewConflictAgainstExistingConfiguration_IsReported()
+    {
+        var baseline = new[]
+        {
+            Slot("ShowWindow", "Ctrl+Alt+A"),
+            Slot("TranslateSelection", "Ctrl+Alt+B"),
+        };
+        var current = new[]
+        {
+            Slot("ShowWindow", "Ctrl+Alt+A"),
+            Slot("TranslateSelection", "Ctrl+Alt+A"),
+        };
+
+        HotkeyConflictDetector.FindConflicts(current, baseline)
+            .Should().ContainSingle()
+            .Which.NameKey.Should().Be("TranslateSelection");
+    }
 }
 
 /// <summary>

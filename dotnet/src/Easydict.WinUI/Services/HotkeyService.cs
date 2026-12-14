@@ -238,8 +238,11 @@ public sealed class HotkeyService : IDisposable
 
                 // Register Toggle Mini hotkey (base + Shift)
                 var toggleMini = HotkeyParser.AddShiftModifier(miniResult);
-                TryRegister(HOTKEY_ID_TOGGLE_MINI, toggleMini.Modifiers, toggleMini.VirtualKey,
-                    "TOGGLE_MINI", "ShowMiniWindow", miniDisplay + "+Shift", failures);
+                if (HotkeyParser.ExpandForRegistration(miniResult, includeShiftToggle: true).Count == 2)
+                {
+                    TryRegister(HOTKEY_ID_TOGGLE_MINI, toggleMini.Modifiers, toggleMini.VirtualKey,
+                        "TOGGLE_MINI", "ShowMiniWindow", miniDisplay + "+Shift", failures);
+                }
             }
             else
             {
@@ -263,8 +266,11 @@ public sealed class HotkeyService : IDisposable
 
                 // Register Toggle Fixed hotkey (base + Shift)
                 var toggleFixed = HotkeyParser.AddShiftModifier(fixedResult);
-                TryRegister(HOTKEY_ID_TOGGLE_FIXED, toggleFixed.Modifiers, toggleFixed.VirtualKey,
-                    "TOGGLE_FIXED", "ShowFixedWindow", fixedDisplay + "+Shift", failures);
+                if (HotkeyParser.ExpandForRegistration(fixedResult, includeShiftToggle: true).Count == 2)
+                {
+                    TryRegister(HOTKEY_ID_TOGGLE_FIXED, toggleFixed.Modifiers, toggleFixed.VirtualKey,
+                        "TOGGLE_FIXED", "ShowFixedWindow", fixedDisplay + "+Shift", failures);
+                }
             }
             else
             {

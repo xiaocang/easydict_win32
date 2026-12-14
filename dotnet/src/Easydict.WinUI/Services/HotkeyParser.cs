@@ -130,6 +130,36 @@ public static class HotkeyParser
     }
 
     /// <summary>
+    /// Expands the base hotkey into every real registration owned by a slot.
+    /// Mini and Fixed windows register both the base and a base+Shift toggle;
+    /// when the base already contains Shift, the two registrations are identical
+    /// and the toggle is not registered a second time.
+    /// </summary>
+    public static IReadOnlyList<HotkeyParseResult> ExpandForRegistration(
+        HotkeyParseResult baseResult,
+        bool includeShiftToggle)
+    {
+        if (!baseResult.IsValid)
+        {
+            return [];
+        }
+
+        var registrations = new List<HotkeyParseResult> { baseResult };
+        if (!includeShiftToggle)
+        {
+            return registrations;
+        }
+
+        var shifted = AddShiftModifier(baseResult);
+        if (shifted.Modifiers != baseResult.Modifiers || shifted.VirtualKey != baseResult.VirtualKey)
+        {
+            registrations.Add(shifted);
+        }
+
+        return registrations;
+    }
+
+    /// <summary>
     /// Rewrites any OEM token to its stable name, so <c>Ctrl+;</c> and
     /// <c>Ctrl+OemSemicolon</c> become the same string. Everything else is kept
     /// exactly as typed, so existing configs are not rewritten. Text that does

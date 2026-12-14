@@ -232,13 +232,14 @@ public sealed class HotkeyService : IDisposable
             var miniResult = HotkeyParser.Parse(settings.ShowMiniWindowHotkey);
             if (miniResult.IsValid)
             {
+                var miniDisplay = HotkeyParser.FormatForDisplay(settings.ShowMiniWindowHotkey);
                 TryRegister(HOTKEY_ID_SHOW_MINI, miniResult.Modifiers, miniResult.VirtualKey,
-                    "MINI", "ShowMiniWindow", settings.ShowMiniWindowHotkey, failures);
+                    "MINI", "ShowMiniWindow", miniDisplay, failures);
 
                 // Register Toggle Mini hotkey (base + Shift)
                 var toggleMini = HotkeyParser.AddShiftModifier(miniResult);
                 TryRegister(HOTKEY_ID_TOGGLE_MINI, toggleMini.Modifiers, toggleMini.VirtualKey,
-                    "TOGGLE_MINI", "ShowMiniWindow", settings.ShowMiniWindowHotkey + "+Shift", failures);
+                    "TOGGLE_MINI", "ShowMiniWindow", miniDisplay + "+Shift", failures);
             }
             else
             {
@@ -256,13 +257,14 @@ public sealed class HotkeyService : IDisposable
             var fixedResult = HotkeyParser.Parse(settings.ShowFixedWindowHotkey);
             if (fixedResult.IsValid)
             {
+                var fixedDisplay = HotkeyParser.FormatForDisplay(settings.ShowFixedWindowHotkey);
                 TryRegister(HOTKEY_ID_SHOW_FIXED, fixedResult.Modifiers, fixedResult.VirtualKey,
-                    "FIXED", "ShowFixedWindow", settings.ShowFixedWindowHotkey, failures);
+                    "FIXED", "ShowFixedWindow", fixedDisplay, failures);
 
                 // Register Toggle Fixed hotkey (base + Shift)
                 var toggleFixed = HotkeyParser.AddShiftModifier(fixedResult);
                 TryRegister(HOTKEY_ID_TOGGLE_FIXED, toggleFixed.Modifiers, toggleFixed.VirtualKey,
-                    "TOGGLE_FIXED", "ShowFixedWindow", settings.ShowFixedWindowHotkey + "+Shift", failures);
+                    "TOGGLE_FIXED", "ShowFixedWindow", fixedDisplay + "+Shift", failures);
             }
             else
             {
@@ -312,7 +314,9 @@ public sealed class HotkeyService : IDisposable
         var parseResult = HotkeyParser.Parse(hotkeyString);
         if (parseResult.IsValid)
         {
-            TryRegister(hotkeyId, parseResult.Modifiers, parseResult.VirtualKey, debugName, nameKey, hotkeyString, failures);
+            // Display the layout character the user typed, not the stored OEM name,
+            // so a warning dialog matches what the settings box shows.
+            TryRegister(hotkeyId, parseResult.Modifiers, parseResult.VirtualKey, debugName, nameKey, HotkeyParser.FormatForDisplay(hotkeyString), failures);
         }
         else
         {

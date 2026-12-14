@@ -2044,4 +2044,10 @@
   <data name="AiContextLabButtonAppliedTooltip" xml:space="preserve">
     <value>编辑这条译文的上下文。当前内容：{0}</value>
   </data>
+  <data name="DuplicateHotkeyTitle" xml:space="preserve">
+    <value>Duplicate Hotkey</value>
+  </data>
+  <data name="DuplicateHotkeyMessage" xml:space="preserve">
+    <value>These hotkeys are already used by another action. Two actions cannot share one combination. Give one of them a different key:</value>
+  </data>
 </root>

@@ -6391,12 +6391,12 @@ public sealed partial class SettingsPage : Page
 
     private bool HotkeyTabSettingsDifferFromSettings()
     {
-        return !SameSetting(ShowHotkeyBox.Text, _settings.ShowWindowHotkey)
-            || !SameSetting(TranslateHotkeyBox.Text, _settings.TranslateSelectionHotkey)
-            || !SameSetting(ShowMiniHotkeyBox.Text, _settings.ShowMiniWindowHotkey)
-            || !SameSetting(ShowFixedHotkeyBox.Text, _settings.ShowFixedWindowHotkey)
-            || !SameSetting(OcrTranslateHotkeyBox.Text, _settings.OcrTranslateHotkey)
-            || !SameSetting(SilentOcrHotkeyBox.Text, _settings.SilentOcrHotkey)
+        return !SameHotkey(ShowHotkeyBox.Text, _settings.ShowWindowHotkey)
+            || !SameHotkey(TranslateHotkeyBox.Text, _settings.TranslateSelectionHotkey)
+            || !SameHotkey(ShowMiniHotkeyBox.Text, _settings.ShowMiniWindowHotkey)
+            || !SameHotkey(ShowFixedHotkeyBox.Text, _settings.ShowFixedWindowHotkey)
+            || !SameHotkey(OcrTranslateHotkeyBox.Text, _settings.OcrTranslateHotkey)
+            || !SameHotkey(SilentOcrHotkeyBox.Text, _settings.SilentOcrHotkey)
             || ShowHotkeyEnabledToggle.IsOn != _settings.EnableShowWindowHotkey
             || TranslateHotkeyEnabledToggle.IsOn != _settings.EnableTranslateSelectionHotkey
             || ShowMiniHotkeyEnabledToggle.IsOn != _settings.EnableShowMiniWindowHotkey
@@ -6441,6 +6441,16 @@ public sealed partial class SettingsPage : Page
     private static bool SameSetting(string? current, string? saved)
     {
         return string.Equals(current ?? "", saved ?? "", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Compares hotkeys by meaning, not text. The box shows "Ctrl+;" while the
+    /// setting stores "Ctrl+OemSemicolon", so a raw string comparison would mark
+    /// the page dirty the moment it loads.
+    /// </summary>
+    private static bool SameHotkey(string? current, string? saved)
+    {
+        return HotkeyParser.AreEquivalent(current, saved);
     }
 
     private static bool SameSecret(string? current, string? saved)
@@ -6752,12 +6762,14 @@ public sealed partial class SettingsPage : Page
 
         if (ShouldLoadSettingsTab(SettingsTabId.Hotkeys, deferLazyTabData))
         {
-            ShowHotkeyBox.Text = _settings.ShowWindowHotkey;
-            TranslateHotkeyBox.Text = _settings.TranslateSelectionHotkey;
-            ShowMiniHotkeyBox.Text = _settings.ShowMiniWindowHotkey;
-            ShowFixedHotkeyBox.Text = _settings.ShowFixedWindowHotkey;
-            OcrTranslateHotkeyBox.Text = _settings.OcrTranslateHotkey;
-            SilentOcrHotkeyBox.Text = _settings.SilentOcrHotkey;
+            // Saved values are canonical; show OEM keys as the character they type
+            // on the active layout so the box reads like the physical keyboard.
+            ShowHotkeyBox.Text = HotkeyParser.FormatForDisplay(_settings.ShowWindowHotkey);
+            TranslateHotkeyBox.Text = HotkeyParser.FormatForDisplay(_settings.TranslateSelectionHotkey);
+            ShowMiniHotkeyBox.Text = HotkeyParser.FormatForDisplay(_settings.ShowMiniWindowHotkey);
+            ShowFixedHotkeyBox.Text = HotkeyParser.FormatForDisplay(_settings.ShowFixedWindowHotkey);
+            OcrTranslateHotkeyBox.Text = HotkeyParser.FormatForDisplay(_settings.OcrTranslateHotkey);
+            SilentOcrHotkeyBox.Text = HotkeyParser.FormatForDisplay(_settings.SilentOcrHotkey);
             ShowHotkeyEnabledToggle.IsOn = _settings.EnableShowWindowHotkey;
             TranslateHotkeyEnabledToggle.IsOn = _settings.EnableTranslateSelectionHotkey;
             ShowMiniHotkeyEnabledToggle.IsOn = _settings.EnableShowMiniWindowHotkey;
@@ -8090,6 +8102,38 @@ public sealed partial class SettingsPage : Page
             return false;
         }
 
+        // Two enabled actions resolving to the same modifiers + key cannot both
+        // register; the second would silently lose. Compare parsed values, so
+        // "Ctrl+;" and "Ctrl+OemSemicolon" are caught as the same combination.
+        var conflicts = HotkeyConflictDetector.FindConflicts(
+        [
+            new("ShowWindow", ShowHotkeyBox.Text, ShowHotkeyEnabledToggle.IsOn),
+            new("TranslateSelection", TranslateHotkeyBox.Text, TranslateHotkeyEnabledToggle.IsOn),
+            new("ShowMiniWindow", ShowMiniHotkeyBox.Text, ShowMiniHotkeyEnabledToggle.IsOn),
+            new("ShowFixedWindow", ShowFixedHotkeyBox.Text, ShowFixedHotkeyEnabledToggle.IsOn),
+            new("OcrScreenshotTranslate", OcrTranslateHotkeyBox.Text, OcrTranslateHotkeyEnabledToggle.IsOn),
+            new("SilentOcr", SilentOcrHotkeyBox.Text, SilentOcrHotkeyEnabledToggle.IsOn),
+        ]);
+
+        if (conflicts.Count > 0)
+        {
+            var lines = conflicts
+                .Select(c => $"{loc.GetString(c.NameKey)}: {HotkeyParser.FormatForDisplay(c.Hotkey)}")
+                .Distinct();
+
+            var duplicateDialog = new ContentDialog
+            {
+                Title = loc.GetString("DuplicateHotkeyTitle"),
+                Content = loc.GetString("DuplicateHotkeyMessage")
+                    + "\n\n"
+                    + string.Join("\n", lines),
+                CloseButtonText = loc.GetString("OK"),
+                XamlRoot = this.XamlRoot
+            };
+            await ShowDialogAsync(duplicateDialog);
+            return false;
+        }
+
         if (!ValidateAiProfileDrafts(out var aiProfileValidationError))
         {
             var errorDialog = new ContentDialog
@@ -8346,12 +8390,14 @@ public sealed partial class SettingsPage : Page
         }
 
         // Save hotkey settings
-        _settings.ShowWindowHotkey = ShowHotkeyBox.Text;
-        _settings.TranslateSelectionHotkey = TranslateHotkeyBox.Text;
-        _settings.ShowMiniWindowHotkey = ShowMiniHotkeyBox.Text;
-        _settings.ShowFixedWindowHotkey = ShowFixedHotkeyBox.Text;
-        _settings.OcrTranslateHotkey = OcrTranslateHotkeyBox.Text;
-        _settings.SilentOcrHotkey = SilentOcrHotkeyBox.Text;
+        // Store OEM keys under their stable names, so a config written on one
+        // keyboard layout keeps working on another. All other tokens are untouched.
+        _settings.ShowWindowHotkey = HotkeyParser.Canonicalize(ShowHotkeyBox.Text);
+        _settings.TranslateSelectionHotkey = HotkeyParser.Canonicalize(TranslateHotkeyBox.Text);
+        _settings.ShowMiniWindowHotkey = HotkeyParser.Canonicalize(ShowMiniHotkeyBox.Text);
+        _settings.ShowFixedWindowHotkey = HotkeyParser.Canonicalize(ShowFixedHotkeyBox.Text);
+        _settings.OcrTranslateHotkey = HotkeyParser.Canonicalize(OcrTranslateHotkeyBox.Text);
+        _settings.SilentOcrHotkey = HotkeyParser.Canonicalize(SilentOcrHotkeyBox.Text);
         _settings.EnableShowWindowHotkey = ShowHotkeyEnabledToggle.IsOn;
         _settings.EnableTranslateSelectionHotkey = TranslateHotkeyEnabledToggle.IsOn;
         _settings.EnableShowMiniWindowHotkey = ShowMiniHotkeyEnabledToggle.IsOn;

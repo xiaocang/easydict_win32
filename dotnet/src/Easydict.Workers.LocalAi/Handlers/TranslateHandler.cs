@@ -42,7 +42,7 @@ internal sealed class TranslateHandler
                 var result = await svc.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
                 sw.Stop();
                 Trace.WriteLine(
-                    $"[LocalAiWorker] translate provider success. requestId={requestId}, provider={displayName}, elapsedMs={sw.ElapsedMilliseconds}, resultLength={result.TranslatedText?.Length ?? 0}");
+                    $"[LocalAiWorker] translate provider success. requestId={requestId}, provider={displayName}, elapsedMs={sw.ElapsedMilliseconds}, resultLength={result.TranslatedText.Length}");
                 return new LocalAiTranslateResult
                 {
                     TranslatedText = result.TranslatedText,

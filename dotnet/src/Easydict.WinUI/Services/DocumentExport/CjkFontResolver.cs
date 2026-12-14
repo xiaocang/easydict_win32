@@ -1,12 +1,12 @@
 using System.Diagnostics;
-using PdfSharpCore.Fonts;
+using PdfSharp.Fonts;
 
 namespace Easydict.WinUI.Services.DocumentExport;
 
 /// <summary>
-/// Custom font resolver for PdfSharpCore that supports CJK fonts loaded from disk
+/// Custom font resolver for PDFsharp that supports CJK fonts loaded from disk
 /// and system fonts (Arial, Consolas) from the Windows Fonts directory.
-/// Once registered as GlobalFontSettings.FontResolver, PdfSharpCore routes ALL
+/// Once registered as GlobalFontSettings.FontResolver, PDFsharp routes ALL
 /// font resolution through this class — returning null does NOT fall back to
 /// platform resolution, so we must handle system fonts ourselves.
 /// </summary>
@@ -76,7 +76,7 @@ internal sealed class CjkFontResolver : IFontResolver
         ["Times New Roman#B"] = "timesbd.ttf",
         ["Times New Roman#I"] = "timesi.ttf",
         ["Times New Roman#BI"] = "timesbi.ttf",
-        // Standalone TrueType CJK fonts supported by PdfSharpCore's font parser.
+        // Standalone TrueType CJK fonts supported by PDFsharp's font parser.
         ["DengXian#R"] = "Deng.ttf",
         ["DengXian#B"] = "Dengb.ttf",
         ["SimHei#R"] = "simhei.ttf",
@@ -115,7 +115,7 @@ internal sealed class CjkFontResolver : IFontResolver
     }
 
     /// <summary>
-    /// True when PdfSharpCore is actually resolving fonts through this class. PdfSharpCore locks
+    /// True when PDFsharp is actually resolving fonts through this class. PDFsharp locks
     /// its global resolver on first use, so this can be false even after EnsureInitialized ran,
     /// when something created a font before the resolver was installed.
     /// </summary>
@@ -139,7 +139,7 @@ internal sealed class CjkFontResolver : IFontResolver
             }
             catch (InvalidOperationException ex)
             {
-                // A resolver was already set and PdfSharpCore does not allow replacing it. Report
+                // A resolver was already set and PDFsharp does not allow replacing it. Report
                 // the real state instead of claiming success: callers check IsInstalled, and would
                 // otherwise believe CJK glyphs are wired up when they are not.
                 Debug.WriteLine($"[CjkFontResolver] Could not set font resolver: {ex.Message}; installed={IsInstalled}");
@@ -177,13 +177,13 @@ internal sealed class CjkFontResolver : IFontResolver
             if (fontPath != null && File.Exists(fontPath))
             {
                 // CJK fonts typically don't have bold/italic variants in the file we download,
-                // so we always return the regular face and let PdfSharpCore simulate bold/italic
+                // so we always return the regular face and let PDFsharp simulate bold/italic
                 return new FontResolverInfo(faceName, isBold, isItalic);
             }
         }
 
         // Try system fonts (Arial, Consolas, system CJK) — once this resolver is registered,
-        // PdfSharpCore does NOT fall back to platform resolution on null return.
+        // PDFsharp does NOT fall back to platform resolution on null return.
         var systemFace = MakeSystemFaceName(familyName, isBold, isItalic);
         if (SystemFontFiles.ContainsKey(systemFace))
         {
@@ -242,7 +242,7 @@ internal sealed class CjkFontResolver : IFontResolver
             }
         }
 
-        // PdfSharpCore requires non-null for any face returned by ResolveTypeface.
+        // PDFsharp requires non-null for any face returned by ResolveTypeface.
         // Fall back to Arial regular as a last resort (#12).
         var arialPath = Path.Combine(SystemFontsDir, "arial.ttf");
         if (File.Exists(arialPath))

@@ -8,8 +8,8 @@ using Easydict.WinUI.Services.DocumentExport;
 using WinUiLongDocumentTranslationService = Easydict.WinUI.Services.LongDocumentTranslationService;
 using CoreLongDocumentTranslationResult = Easydict.TranslationService.LongDocument.LongDocumentTranslationResult;
 using FluentAssertions;
-using PdfSharpCore.Drawing;
-using PdfSharpCore.Pdf;
+using PdfSharp.Drawing;
+using PdfSharp.Pdf;
 using PdfPigDocument = UglyToad.PdfPig.PdfDocument;
 using Xunit;
 
@@ -196,8 +196,8 @@ public class LongDocumentTranslationServiceReviewFixTests
 
         var doc = new PdfDocument();
         var page = doc.AddPage();
-        page.Width = 612;
-        page.Height = 792;
+        page.Width = XUnit.FromPoint(612);
+        page.Height = XUnit.FromPoint(792);
 
         var metadata = new LongDocumentChunkMetadata
         {
@@ -227,8 +227,8 @@ public class LongDocumentTranslationServiceReviewFixTests
 
         var doc = new PdfDocument();
         var page = doc.AddPage();
-        page.Width = 612;
-        page.Height = 792;
+        page.Width = XUnit.FromPoint(612);
+        page.Height = XUnit.FromPoint(792);
 
         var metadata = new LongDocumentChunkMetadata
         {

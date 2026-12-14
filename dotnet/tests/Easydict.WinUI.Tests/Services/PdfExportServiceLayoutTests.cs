@@ -1,8 +1,8 @@
 using Easydict.TranslationService.LongDocument;
 using Easydict.WinUI.Services.DocumentExport;
 using FluentAssertions;
-using PdfSharpCore.Drawing;
-using PdfSharpCore.Pdf;
+using PdfSharp.Drawing;
+using PdfSharp.Pdf;
 using Xunit;
 
 namespace Easydict.WinUI.Tests.Services;

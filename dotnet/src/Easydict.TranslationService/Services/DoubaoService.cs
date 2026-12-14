@@ -220,10 +220,10 @@ public sealed class DoubaoService : BaseTranslationService, IStreamTranslationSe
         using var reader = new StreamReader(stream);
         string? currentEvent = null;
 
-        while (!reader.EndOfStream && !cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested &&
+               await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
         {
-            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(line))
+            if (line.Length == 0)
             {
                 currentEvent = null;
                 continue;

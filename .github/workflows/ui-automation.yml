@@ -389,7 +389,7 @@ jobs:
         shell: pwsh
         run: |
           $tract = ./dotnet/scripts/ci/Download-TractRelease.ps1 `
-            -Version '1.3.0' `
+            -Version '1.3.1' `
             -Platform windows `
             -OutputDirectory $env:RUNNER_TEMP
           "TRACT_EXE_PATH=$tract" >> $env:GITHUB_ENV

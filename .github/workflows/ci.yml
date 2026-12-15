@@ -130,10 +130,12 @@ jobs:
           -Scopes settings.save
 
       - name: Check the Settings contract with Windows Tract
-        shell: pwsh
-        run: |
-          $tract = ./dotnet/scripts/ci/Download-TractRelease.ps1 -Version $env:TRACT_VERSION -Platform windows -OutputDirectory $env:RUNNER_TEMP
-          & $tract check contracts/settings.tract.yaml dotnet/TestResults/tract-settings-smoke/settings.jsonl --dialect-dir dialects --format json
+        uses: xiaocang/tract@v1.3.0
+        with:
+          contract: contracts/settings.tract.yaml
+          evidence: dotnet/TestResults/tract-settings-smoke/settings.jsonl
+          dialect-dir: dialects
+          format: json
 
   tract-check:
     needs: [build-and-test, winui-tests]

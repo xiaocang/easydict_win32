@@ -427,6 +427,7 @@ jobs:
           if ($LASTEXITCODE -ne 1) {
             throw "Pre-fix 8px control unexpectedly exited $LASTEXITCODE (expected 1)"
           }
+          exit 0
 
       - name: Control - a missing measurement must be insufficient
         if: matrix.shard.name == 'Core & Settings'
@@ -440,6 +441,7 @@ jobs:
           if ($LASTEXITCODE -ne 2) {
             throw "Missing-measurement control unexpectedly exited $LASTEXITCODE (expected 2)"
           }
+          exit 0
 
       - name: Control - a missing summary must be insufficient
         if: matrix.shard.name == 'Core & Settings'
@@ -453,6 +455,7 @@ jobs:
           if ($LASTEXITCODE -ne 2) {
             throw "Missing-summary control unexpectedly exited $LASTEXITCODE (expected 2)"
           }
+          exit 0
 
       - name: Verify quick result jitter behavior coverage
         if: matrix.shard.name == 'Core & Settings'

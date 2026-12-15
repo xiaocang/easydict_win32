@@ -121,9 +121,19 @@ jobs:
           path: dotnet/**/TestResults/*.trx
           retention-days: 30
 
-      - name: Verify Windows Tract on Settings test evidence
+      - name: Generate Settings evidence from WinUI test results
         shell: pwsh
-        run: ./dotnet/scripts/ci/Test-TractWindowsRelease.ps1 -Version $env:TRACT_VERSION -ResultsRoot dotnet/tests/Easydict.WinUI.Tests/TestResults -ReleaseDirectory $env:RUNNER_TEMP
+        run: >-
+          ./dotnet/scripts/ci/Convert-TrxToTractEvidence.ps1
+          -ResultsRoot dotnet/tests/Easydict.WinUI.Tests/TestResults
+          -EvidenceDirectory dotnet/TestResults/tract-settings-smoke
+          -Scopes settings.save
+
+      - name: Check the Settings contract with Windows Tract
+        shell: pwsh
+        run: |
+          $tract = ./dotnet/scripts/ci/Download-TractRelease.ps1 -Version $env:TRACT_VERSION -Platform windows -OutputDirectory $env:RUNNER_TEMP
+          & $tract check contracts/settings.tract.yaml dotnet/TestResults/tract-settings-smoke/settings.jsonl --dialect-dir dialects --format json
 
   tract-check:
     needs: [build-and-test, winui-tests]
@@ -143,7 +153,7 @@ jobs:
         with:
           name: winui-test-results
           path: TractInput/winui
-      - name: Generate and verify Tract evidence and reports
+      - name: Run Tract lint, batch check, coverage and negative controls
         shell: pwsh
         run: ./dotnet/scripts/ci/Test-TractProject.ps1 -Version $env:TRACT_VERSION -BaselineVersion 1.2.0 -ResultsRoot TractInput -ReleaseDirectory $env:RUNNER_TEMP
       - name: Upload the call-site negative control

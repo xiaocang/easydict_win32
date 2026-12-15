@@ -56,8 +56,7 @@ done
 
 contract_args=()
 for contract in contracts/*.tract.yaml; do
-  # Quick-result jitter evidence is produced by the UI Automation workflow,
-  # not by the core/WinUI tract-evidence job.
+  # Quick-result jitter evidence comes from the separate UI Automation workflow.
   if [[ $contract == contracts/quick-result-jitter.tract.yaml ]]; then
     continue
   fi

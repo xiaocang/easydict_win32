@@ -4,7 +4,7 @@ param(
     [string]$Version,
 
     [Parameter(Mandatory = $true)]
-    [ValidateSet('windows')]
+    [ValidateSet('windows', 'linux')]
     [string]$Platform,
 
     [Parameter(Mandatory = $true)]
@@ -15,7 +15,8 @@ $ErrorActionPreference = 'Stop'
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
-$archiveName = "tract_${Version}_windows_amd64.zip"
+$archiveExtension = if ($Platform -eq 'windows') { 'zip' } else { 'tar.gz' }
+$archiveName = "tract_${Version}_${Platform}_amd64.$archiveExtension"
 $base = "https://github.com/xiaocang/tract/releases/download/v$Version"
 $archivePath = Join-Path $OutputDirectory $archiveName
 $checksumsPath = Join-Path $OutputDirectory "checksums-v$Version.txt"
@@ -34,12 +35,22 @@ if ($actual -ne $expected) {
     throw "SHA-256 mismatch for ${archiveName}: expected $expected, got $actual"
 }
 
-$extractPath = Join-Path $OutputDirectory "tract-v$Version-windows"
+$extractPath = Join-Path $OutputDirectory "tract-v$Version-$Platform"
 New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
-Expand-Archive $archivePath -DestinationPath $extractPath -Force
-$tract = Join-Path $extractPath 'tract.exe'
+if ($Platform -eq 'windows') {
+    Expand-Archive $archivePath -DestinationPath $extractPath -Force
+    $tract = Join-Path $extractPath 'tract.exe'
+}
+else {
+    & tar -xzf $archivePath -C $extractPath tract
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not extract tract from $archiveName"
+    }
+    $tract = Join-Path $extractPath 'tract'
+}
 
-if ((& $tract --version).Trim() -ne $Version) {
+$actualVersion = & $tract --version
+if ($LASTEXITCODE -ne 0 -or $actualVersion -ne $Version) {
     throw "Tract CLI reported unexpected version"
 }
 

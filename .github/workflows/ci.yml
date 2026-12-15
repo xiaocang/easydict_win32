@@ -248,16 +248,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      - name: Lint behavior contracts
-        uses: xiaocang/tract/lint@v1.3.0
-        with:
-          contracts: 'contracts/*.behavior.yaml'
-          strict: true
-      - name: Validate executable behavior references
-        uses: xiaocang/tract/lint@v1.3.0
-        with:
-          contracts: 'contracts/*.tract.yaml'
-          strict: true
       - name: Download Tract evidence
         uses: actions/download-artifact@v4
         with:
@@ -287,14 +277,23 @@ jobs:
           }
           download_release 1.2.0
           download_release 1.3.0
-      - name: Verify v1.2.0 compatibility, batch routing and behavior coverage
+      - name: Generate the Settings no-op save negative control
+        shell: pwsh
+        run: ./dotnet/scripts/ci/New-TractNegativeControl.ps1 -OutputDirectory tract-negative-control
+      - name: Lint and verify Tract contracts, coverage and negative controls
         shell: bash
+        env:
+          STRIPPED_FILE: ${{ needs.tract-evidence.outputs.stripped-file }}
         run: |
           bash dotnet/scripts/ci/Test-TractBatchCoverage.sh \
             "$RUNNER_TEMP/tract-v1.2.0" \
             "$RUNNER_TEMP/tract-v1.3.0" \
             tract-evidence \
-            tract-project-v1.3-report
+            tract-project-v1.3-report \
+            tract-evidence-src-control \
+            "$STRIPPED_FILE" \
+            tract-negative-control \
+            tract-report
       - name: Upload Tract v1.3.0 project reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -302,242 +301,6 @@ jobs:
           name: tract-v1.3-project-reports
           path: tract-project-v1.3-report/
           if-no-files-found: error
-      - name: Reject evidence without a call site
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/settings.tract.yaml
-          evidence: tract-evidence-src-control/${{ needs.tract-evidence.outputs.stripped-file }}
-          dialect-dir: dialects
-          src-hygiene: strict
-          expect-exit-code: '3'
-      - name: Create the Tract report directory
-        run: mkdir -p tract-report
-      - name: Check Settings behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/settings.tract.yaml
-          evidence: tract-evidence/settings.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/settings.svg
-      - name: Check Settings no-op save behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/settings.noop-save.tract.yaml
-          evidence: tract-evidence/settings-noop-save.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/settings-noop-save.svg
-      - name: Check translation behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/translation.tract.yaml
-          evidence: tract-evidence/translation.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/translation.svg
-      - name: Check translation cache behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/translation-cache.tract.yaml
-          evidence: tract-evidence/translation-cache.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/translation-cache.svg
-      - name: Check saved items behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/saved-items.tract.yaml
-          evidence: tract-evidence/saved-items.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/saved-items.svg
-
-      - name: Check copilot.prompt.automatic behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-prompt-automatic.tract.yaml
-          evidence: tract-evidence/copilot-prompt-automatic.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-prompt-automatic.svg
-      - name: Check copilot.prompt.explicit behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-prompt-explicit.tract.yaml
-          evidence: tract-evidence/copilot-prompt-explicit.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-prompt-explicit.svg
-      - name: Check copilot.proxy behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-proxy.tract.yaml
-          evidence: tract-evidence/copilot-proxy.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-proxy.svg
-
-      - name: Check Copilot long-document selection
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-longdoc.tract.yaml
-          evidence: tract-evidence/copilot-longdoc.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-longdoc.svg
-
-      - name: Check Copilot auth cancel behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-auth-cancel.tract.yaml
-          evidence: tract-evidence/copilot-auth-cancel.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-cancel.svg
-      - name: Check Copilot auth failure behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-auth-failure.tract.yaml
-          evidence: tract-evidence/copilot-auth-failure.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-failure.svg
-      - name: Check Copilot auth success behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-auth-success.tract.yaml
-          evidence: tract-evidence/copilot-auth-success.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-success.svg
-      - name: Check Copilot auth refresh behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-auth-refresh.tract.yaml
-          evidence: tract-evidence/copilot-auth-refresh.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-refresh.svg
-      - name: Check Copilot auth device behavior
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-auth-device.tract.yaml
-          evidence: tract-evidence/copilot-auth-device.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-device.svg
-
-      - name: Check shared AI profile confirmation
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-profile-confirm.tract.yaml
-          evidence: tract-evidence/copilot-profile-confirm.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-profile-confirm.svg
-
-      - name: Check Copilot device code copy feedback
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-device-copy.tract.yaml
-          evidence: tract-evidence/copilot-device-copy.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-device-copy.svg
-
-      - name: Check Copilot correction prompt
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-correction-prompt.tract.yaml
-          evidence: tract-evidence/copilot-correction-prompt.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-correction-prompt.svg
-      - name: Check Copilot context prompt
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/copilot-context-prompt.tract.yaml
-          evidence: tract-evidence/copilot-context-prompt.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-context-prompt.svg
-
-      - name: Checkout Tract for source hygiene controls
-        uses: actions/checkout@v4
-        with:
-          repository: xiaocang/tract
-          ref: v1.3.0
-          path: tract-checker
-      - name: Reject invalid source hygiene controls
-        env:
-          STRIPPED_FILE: ${{ needs.tract-evidence.outputs.stripped-file }}
-        run: |
-          (cd tract-checker && go build -o "$RUNNER_TEMP/tract" ./cmd/tract)
-          for variant in free traversal no-function; do
-            "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml \
-              "tract-evidence-src-control/source-$variant.jsonl" --dialect-dir dialects
-          done
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml "tract-evidence-src-control/$STRIPPED_FILE" \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-stripped.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-stripped.log"
-          grep -E 'missing (both )?src[.]file( /| and) src[.]func' "$RUNNER_TEMP/src-stripped.log"
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-free.jsonl \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-control.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-control.log"
-          grep -E 'missing src[.]file$' "$RUNNER_TEMP/src-control.log"
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-traversal.jsonl \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-traversal.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-traversal.log"
-          grep -F 'contains a . or .. segment' "$RUNNER_TEMP/src-traversal.log"
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-no-function.jsonl \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-function.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-function.log"
-          grep -F 'missing src.func' "$RUNNER_TEMP/src-function.log"
-
-      # Negative control: the Settings no-op save contract must reject a rewrite that keeps
-      # identical bytes but moves the modification time, otherwise its name overstates what
-      # it checks. The evidence below is generated here, not taken from the test run.
-      - name: Generate the Settings no-op save negative control
-        shell: pwsh
-        run: ./dotnet/scripts/ci/New-TractNegativeControl.ps1 -OutputDirectory tract-negative-control
-      - name: Control - an untouched settings file passes
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/settings.noop-save.tract.yaml
-          evidence: tract-negative-control/untouched.jsonl
-          dialect-dir: dialects
-      - name: Control - a moved modification time must be rejected
-        id: mtime-control
-        continue-on-error: true
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/settings.noop-save.tract.yaml
-          evidence: tract-negative-control/mtime-moved.jsonl
-          dialect-dir: dialects
-      - name: Fail unless the modification-time control was rejected
-        if: steps.mtime-control.outcome != 'failure'
-        run: |
-          echo "::error::the Settings no-op save contract accepted evidence whose modification time moved, so it cannot see a same-content rewrite"
-          exit 1
-      # The checks above read their invariants from `dialects/easydict-win32.yaml`. If the
-      # dialect directory were ignored, every contract would still have to fail to load,
-      # so a passing check here would mean the external dialect was never used.
-      - name: Control - the contracts cannot load without the external dialect
-        id: no-dialect-control
-        continue-on-error: true
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/settings.tract.yaml
-          evidence: tract-evidence/settings.jsonl
-      - name: Fail unless the external dialect was required
-        if: steps.no-dialect-control.outcome != 'failure'
-        run: |
-          echo "::error::the contract loaded without --dialect-dir, so the external dialect was not what the checks used"
-          exit 1
       - name: Upload Tract reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -5,7 +5,11 @@ baseline=$1
 candidate=$2
 evidence_root=$3
 output=$4
-mkdir -p "$output"
+source_controls=$5
+stripped_file=$6
+settings_controls=$7
+svg_output=$8
+mkdir -p "$output" "$svg_output"
 
 control=$(mktemp -d -p . tract-batch-control.XXXXXX)
 trap 'rm -rf "$control"' EXIT
@@ -21,16 +25,20 @@ awk '
 run() {
   local label=$1 expected=$2 status=0
   shift 2
+  printf 'Checking %s (expected exit %s)\n' "$label" "$expected"
   printf '%q ' "$@" > "$output/$label.command"
   printf '\n' >> "$output/$label.command"
   "$@" > "$output/$label.stdout" 2> "$output/$label.stderr" || status=$?
   printf '%s\n' "$status" > "$output/$label.exit"
   if [[ $status != "$expected" ]]; then
     printf '%s: expected exit %s, got %s\n' "$label" "$expected" "$status" >&2
-    cat "$output/$label.stderr" >&2
+    cat "$output/$label.stdout" "$output/$label.stderr" >&2
     return 1
   fi
 }
+
+run lint 0 "$candidate" lint --strict contracts/*.behavior.yaml contracts/*.tract.yaml
+cat "$output/lint.stdout"
 
 for format in text json; do
   run "baseline-single-$format" 0 "$baseline" check "$compat_contract" "$evidence_root/translation-cache.jsonl" --dialect-dir dialects --format "$format"
@@ -110,3 +118,45 @@ jq -e '
   and (.counts.UNBOUND // 0) == 0
 ' "$output/coverage.stdout" > /dev/null
 run coverage-text 0 "$candidate" coverage "${behavior_args[@]}" "${contract_args[@]}" "${evidence_args[@]}" --dialect-dir dialects --format text
+
+for ((index = 1; index < ${#contract_args[@]}; index += 2)); do
+  contract=${contract_args[index]}
+  stem=$(basename "$contract" .tract.yaml)
+  stem=${stem//./-}
+  run "strict-$stem" 0 "$candidate" check "$contract" "$evidence_root/$stem.jsonl" \
+    --dialect-dir dialects --src-hygiene strict --svg "$svg_output/$stem.svg"
+  test -s "$svg_output/$stem.svg"
+done
+
+check_source_rejection() {
+  local label=$1 evidence=$2 diagnostic=$3
+  run "$label" 3 "$candidate" check contracts/settings.tract.yaml "$evidence" \
+    --dialect-dir dialects --src-hygiene strict
+  grep -F 'evidence hygiene error' "$output/$label.stdout"
+  grep -E "$diagnostic" "$output/$label.stdout"
+}
+
+for variant in free traversal no-function; do
+  run "relaxed-source-$variant" 0 "$candidate" check contracts/settings.tract.yaml \
+    "$source_controls/source-$variant.jsonl" --dialect-dir dialects
+done
+check_source_rejection strict-source-stripped "$source_controls/$stripped_file" \
+  'missing (both )?src[.]file( /| and) src[.]func'
+check_source_rejection strict-source-free "$source_controls/source-free.jsonl" 'missing src[.]file$'
+check_source_rejection strict-source-traversal "$source_controls/source-traversal.jsonl" 'contains a [.] or [.][.] segment'
+check_source_rejection strict-source-no-function "$source_controls/source-no-function.jsonl" 'missing src[.]func'
+
+run settings-untouched 0 "$candidate" check contracts/settings.noop-save.tract.yaml \
+  "$settings_controls/untouched.jsonl" --dialect-dir dialects
+run settings-mtime-moved 1 "$candidate" check contracts/settings.noop-save.tract.yaml \
+  "$settings_controls/mtime-moved.jsonl" --dialect-dir dialects --format json
+jq -e '
+  any(.evidence[].rules[];
+    .id == "avoid_rewriting_unchanged_settings_file"
+    and .status == "FAIL"
+    and any(.diagnostics[]; .code == "VALUE_CHANGED" and .path == ["last_write_time"])
+  )
+' "$output/settings-mtime-moved.stdout" > /dev/null
+
+run settings-no-dialect 3 "$candidate" check contracts/settings.tract.yaml "$evidence_root/settings.jsonl"
+grep -F 'unknown dialect "easydict-win32"' "$output/settings-no-dialect.stderr"

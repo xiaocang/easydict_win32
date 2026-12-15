@@ -129,6 +129,10 @@ jobs:
           -EvidenceDirectory dotnet/TestResults/tract-settings-smoke
           -Scopes settings.save
 
+      - name: Install unzip for the Windows Tract Action
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
       - name: Check the Settings contract with Windows Tract
         id: tract-settings
         uses: xiaocang/tract@v1.3.1

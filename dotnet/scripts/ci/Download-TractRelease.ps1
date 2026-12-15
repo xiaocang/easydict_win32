@@ -4,7 +4,7 @@ param(
     [string]$Version,
 
     [Parameter(Mandatory = $true)]
-    [ValidateSet('windows', 'linux')]
+    [ValidateSet('windows')]
     [string]$Platform,
 
     [Parameter(Mandatory = $true)]
@@ -15,8 +15,7 @@ $ErrorActionPreference = 'Stop'
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
-$suffix = if ($Platform -eq 'windows') { 'windows_amd64.zip' } else { 'linux_amd64.tar.gz' }
-$archiveName = "tract_${Version}_${suffix}"
+$archiveName = "tract_${Version}_windows_amd64.zip"
 $base = "https://github.com/xiaocang/tract/releases/download/v$Version"
 $archivePath = Join-Path $OutputDirectory $archiveName
 $checksumsPath = Join-Path $OutputDirectory "checksums-v$Version.txt"
@@ -35,14 +34,10 @@ if ($actual -ne $expected) {
     throw "SHA-256 mismatch for ${archiveName}: expected $expected, got $actual"
 }
 
-if ($Platform -eq 'windows') {
-    $extractPath = Join-Path $OutputDirectory "tract-v$Version-windows"
-    New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
-    Expand-Archive $archivePath -DestinationPath $extractPath -Force
-    $tract = Join-Path $extractPath 'tract.exe'
-} else {
-    throw 'Linux extraction is implemented by the bash caller.'
-}
+$extractPath = Join-Path $OutputDirectory "tract-v$Version-windows"
+New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
+Expand-Archive $archivePath -DestinationPath $extractPath -Force
+$tract = Join-Path $extractPath 'tract.exe'
 
 if ((& $tract --version).Trim() -ne $Version) {
     throw "Tract CLI reported unexpected version"

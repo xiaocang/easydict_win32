@@ -362,6 +362,7 @@ jobs:
           dotnet test tests/Easydict.UIAutomation.Tests/Easydict.UIAutomation.Tests.csproj `
             --configuration Release `
             --no-build `
+            --results-directory TestResults `
             --blame-hang-timeout 5m `
             --blame-hang-dump-type mini `
             --verbosity normal `
@@ -401,43 +402,57 @@ jobs:
 
       - name: Check the quick result jitter contract
         if: matrix.shard.name == 'Core & Settings'
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/quick-result-jitter.tract.yaml
-          evidence: dotnet/TestResults/tract-evidence/quick-result-jitter.jsonl
-          dialect-dir: dialects
-          src-hygiene: strict
-          svg: tract-report/quick-result-jitter.svg
+        shell: pwsh
+        run: |
+          & $env:TRACT_EXE_PATH check `
+            contracts/quick-result-jitter.tract.yaml `
+            dotnet/TestResults/tract-evidence/quick-result-jitter.jsonl `
+            --dialect-dir dialects `
+            --src-hygiene strict `
+            --format json `
+            --svg tract-report/quick-result-jitter.svg
+          if ($LASTEXITCODE -ne 0) {
+            throw "Quick result jitter contract failed with exit code $LASTEXITCODE"
+          }
 
       - name: Control - the pre-fix 8px jitter must fail
         if: matrix.shard.name == 'Core & Settings'
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/quick-result-jitter.tract.yaml
-          evidence: dotnet/TestResults/tract-negative-control/pre-fix-8px.jsonl
-          dialect-dir: dialects
-          src-hygiene: strict
-          expect-exit-code: '1'
+        shell: pwsh
+        run: |
+          & $env:TRACT_EXE_PATH check `
+            contracts/quick-result-jitter.tract.yaml `
+            dotnet/TestResults/tract-negative-control/pre-fix-8px.jsonl `
+            --dialect-dir dialects `
+            --src-hygiene strict
+          if ($LASTEXITCODE -ne 1) {
+            throw "Pre-fix 8px control unexpectedly exited $LASTEXITCODE (expected 1)"
+          }
 
       - name: Control - a missing measurement must be insufficient
         if: matrix.shard.name == 'Core & Settings'
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/quick-result-jitter.tract.yaml
-          evidence: dotnet/TestResults/tract-negative-control/missing-measurement.jsonl
-          dialect-dir: dialects
-          src-hygiene: strict
-          expect-exit-code: '2'
+        shell: pwsh
+        run: |
+          & $env:TRACT_EXE_PATH check `
+            contracts/quick-result-jitter.tract.yaml `
+            dotnet/TestResults/tract-negative-control/missing-measurement.jsonl `
+            --dialect-dir dialects `
+            --src-hygiene strict
+          if ($LASTEXITCODE -ne 2) {
+            throw "Missing-measurement control unexpectedly exited $LASTEXITCODE (expected 2)"
+          }
 
       - name: Control - a missing summary must be insufficient
         if: matrix.shard.name == 'Core & Settings'
-        uses: xiaocang/tract@v1.3.0
-        with:
-          contract: contracts/quick-result-jitter.tract.yaml
-          evidence: dotnet/TestResults/tract-negative-control/missing-summary.jsonl
-          dialect-dir: dialects
-          src-hygiene: strict
-          expect-exit-code: '2'
+        shell: pwsh
+        run: |
+          & $env:TRACT_EXE_PATH check `
+            contracts/quick-result-jitter.tract.yaml `
+            dotnet/TestResults/tract-negative-control/missing-summary.jsonl `
+            --dialect-dir dialects `
+            --src-hygiene strict
+          if ($LASTEXITCODE -ne 2) {
+            throw "Missing-summary control unexpectedly exited $LASTEXITCODE (expected 2)"
+          }
 
       - name: Verify quick result jitter behavior coverage
         if: matrix.shard.name == 'Core & Settings'

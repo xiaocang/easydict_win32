@@ -140,7 +140,7 @@ jobs:
       - name: Require official Windows Tract release
         if: steps.tract-settings.outputs.runner-path != 'download'
         shell: pwsh
-        run: throw "Tract did not use the official v1.3.0 Windows release (runner-path: ${{ steps.tract-settings.outputs.runner-path }})"
+        run: throw 'Tract did not use the official v1.3.0 Windows release'
 
   tract-check:
     needs: [build-and-test, winui-tests]

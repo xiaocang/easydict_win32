@@ -19,24 +19,6 @@ on:
       - 'LICENSE'
 
 jobs:
-  tract-behavior-contracts:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Lint behavior contracts
-        uses: xiaocang/tract/lint@v1.3.0
-        with:
-          contracts: 'contracts/*.behavior.yaml'
-          strict: true
-      - name: Validate executable behavior references
-        uses: xiaocang/tract/lint@v1.3.0
-        with:
-          contracts: 'contracts/*.tract.yaml'
-          strict: true
-
   build-and-test:
     runs-on: windows-latest
 
@@ -228,28 +210,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = '1.3.0'
-          $archive = "tract_${version}_windows_amd64.zip"
-          $base = "https://github.com/xiaocang/tract/releases/download/v${version}"
-          $archivePath = Join-Path $env:RUNNER_TEMP $archive
-          $checksumsPath = Join-Path $env:RUNNER_TEMP "checksums-v${version}.txt"
-          $extractPath = Join-Path $env:RUNNER_TEMP "tract-v${version}-windows"
-          Invoke-WebRequest "$base/$archive" -OutFile $archivePath
-          Invoke-WebRequest "$base/checksums.txt" -OutFile $checksumsPath
-          $checksumLine = Get-Content $checksumsPath | Where-Object { $_ -match "\s+$([Regex]::Escape($archive))$" }
-          if (@($checksumLine).Count -ne 1) {
-            throw "Expected exactly one checksum for $archive"
-          }
-          $expected = ($checksumLine -split '\s+', 2)[0].Trim().ToLowerInvariant()
-          $actual = (Get-FileHash $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "SHA-256 mismatch for $archive`: expected $expected, got $actual"
-          }
-          New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
-          Expand-Archive $archivePath -DestinationPath $extractPath -Force
-          $tract = Join-Path $extractPath 'tract.exe'
-          if ((& $tract --version).Trim() -ne $version) {
-            throw "Windows Tract CLI reported unexpected version"
-          }
+          $tract = ./dotnet/scripts/ci/Download-TractRelease.ps1 `
+            -Version $version `
+            -Platform windows `
+            -OutputDirectory $env:RUNNER_TEMP
           & $tract check contracts/settings.tract.yaml dotnet/TestResults/tract-evidence/settings.jsonl --dialect-dir dialects --format json
           if ($LASTEXITCODE -ne 0) {
             throw "Windows Tract CLI rejected real Settings evidence"
@@ -284,6 +248,16 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+      - name: Lint behavior contracts
+        uses: xiaocang/tract/lint@v1.3.0
+        with:
+          contracts: 'contracts/*.behavior.yaml'
+          strict: true
+      - name: Validate executable behavior references
+        uses: xiaocang/tract/lint@v1.3.0
+        with:
+          contracts: 'contracts/*.tract.yaml'
+          strict: true
       - name: Download Tract evidence
         uses: actions/download-artifact@v4
         with:

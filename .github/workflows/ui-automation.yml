@@ -516,7 +516,7 @@ jobs:
         run: New-Item -ItemType Directory -Force -Path tract-report | Out-Null
 
       - name: Check the quick result jitter contract
-        uses: xiaocang/tract@v1.2.0
+        uses: xiaocang/tract@v1.3.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-evidence/quick-result-jitter.jsonl
@@ -525,7 +525,7 @@ jobs:
           svg: tract-report/quick-result-jitter.svg
 
       - name: Control - the pre-fix 8px jitter must fail
-        uses: xiaocang/tract@v1.2.0
+        uses: xiaocang/tract@v1.3.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-negative-control/pre-fix-8px.jsonl
@@ -534,7 +534,7 @@ jobs:
           expect-exit-code: '1'
 
       - name: Control - a missing measurement must be insufficient
-        uses: xiaocang/tract@v1.2.0
+        uses: xiaocang/tract@v1.3.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-negative-control/missing-measurement.jsonl
@@ -543,13 +543,58 @@ jobs:
           expect-exit-code: '2'
 
       - name: Control - a missing summary must be insufficient
-        uses: xiaocang/tract@v1.2.0
+        uses: xiaocang/tract@v1.3.0
         with:
           contract: contracts/quick-result-jitter.tract.yaml
           evidence: dotnet/TestResults/tract-negative-control/missing-summary.jsonl
           dialect-dir: dialects
           src-hygiene: strict
           expect-exit-code: '2'
+
+      - name: Download verified Tract v1.3.0 CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=1.3.0
+          archive="tract_${version}_linux_amd64.tar.gz"
+          base="https://github.com/xiaocang/tract/releases/download/v${version}"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/checksums-v${version}.txt" "$base/checksums.txt"
+          expected=$(awk -v filename="$archive" '$2 == filename {print $1; count++} END {if (count != 1) exit 1}' "$RUNNER_TEMP/checksums-v${version}.txt")
+          actual=$(sha256sum "$RUNNER_TEMP/$archive" | awk '{print $1}')
+          test "$actual" = "$expected"
+          tar -xOzf "$RUNNER_TEMP/$archive" tract > "$RUNNER_TEMP/tract-v${version}"
+          chmod +x "$RUNNER_TEMP/tract-v${version}"
+          test "$("$RUNNER_TEMP/tract-v${version}" --version)" = "$version"
+
+      - name: Verify quick result jitter behavior coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/tract-v1.3.0" coverage \
+            --behavior contracts/quick-result-jitter.behavior.yaml \
+            --contract contracts/quick-result-jitter.tract.yaml \
+            --evidence dotnet/TestResults/tract-evidence/quick-result-jitter.jsonl \
+            --dialect-dir dialects \
+            --format json > tract-report/quick-result-jitter-coverage.json
+          jq -e '
+            ([.behaviors[].id] | sort) as $ids
+            | $ids == ([
+                "keep_quick_result_loading_layout_stable",
+                "keep_quick_result_streaming_observable"
+              ] | sort)
+            and ([.behaviors[] | select(.state != "VERIFIED")] | length == 0)
+            and (.counts.VIOLATED // 0) == 0
+            and (.counts.INSUFFICIENT // 0) == 0
+            and (.counts.UNEXERCISED // 0) == 0
+            and (.counts.UNBOUND // 0) == 0
+          ' tract-report/quick-result-jitter-coverage.json > /dev/null
+          "$RUNNER_TEMP/tract-v1.3.0" coverage \
+            --behavior contracts/quick-result-jitter.behavior.yaml \
+            --contract contracts/quick-result-jitter.tract.yaml \
+            --evidence dotnet/TestResults/tract-evidence/quick-result-jitter.jsonl \
+            --dialect-dir dialects \
+            --format text > tract-report/quick-result-jitter-coverage.txt
 
       - name: Upload Tract evidence and report
         if: always()

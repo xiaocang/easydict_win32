@@ -7,6 +7,8 @@ spec: tract/0.1
 scope: settings.noop_save
 description: A save with no pending change leaves the settings file's bytes and modification time untouched, exercised by SettingsServiceTests.Save_WithNoChanges_ShouldNotRewriteSettingsFile in the WinUI Unit Tests job.
 dialect: easydict-win32
+behavior_ref:
+  - settings.behavior.yaml#avoid_rewriting_unchanged_settings_file
 invariants:
   - id: avoid_rewriting_unchanged_settings_file
     settings_file_untouched: {}

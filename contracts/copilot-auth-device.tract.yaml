@@ -1,6 +1,8 @@
 spec: tract/0.1
 scope: copilot.auth.device
 description: "When device authorization completes, Settings MUST hide the device code, including when the account has no models."
+behavior_ref:
+  - copilot.behavior.yaml#device_code_visible_only_while_authorizing
 invariants:
   - id: device_code_visible_only_while_authorizing
     assert: >-

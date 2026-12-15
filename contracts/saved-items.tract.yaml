@@ -4,6 +4,8 @@ spec: tract/0.1
 scope: saved_items.persist
 description: A saved translation result is read back with the text it was stored with, exercised by SavedItemsStoreTests.Payloads_RoundTripAndProviderUpsertDoesNotDuplicateRows in the WinUI Unit Tests job.
 dialect: easydict-win32
+behavior_ref:
+  - saved-items.behavior.yaml#preserve_saved_result_text
 invariants:
   - id: preserve_saved_result_text
     translated_text_preserved:

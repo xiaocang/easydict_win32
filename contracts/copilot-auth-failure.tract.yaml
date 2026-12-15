@@ -1,6 +1,8 @@
 spec: tract/0.1
 scope: copilot.auth.failure
 description: "When Copilot remains authenticated after a failed sign-out, the settings controls MUST retain their signed-in state."
+behavior_ref:
+  - copilot.behavior.yaml#failed_sign_out_keeps_signed_in_controls
 invariants:
   - id: failed_sign_out_keeps_signed_in_controls
     assert: >-

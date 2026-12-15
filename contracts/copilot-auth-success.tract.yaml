@@ -1,6 +1,8 @@
 spec: tract/0.1
 scope: copilot.auth.success
 description: "When Copilot sign-out succeeds, Settings MUST enable sign-in, hide sign-out and disable model selection."
+behavior_ref:
+  - copilot.behavior.yaml#successful_sign_out_restores_signed_out_controls
 invariants:
   - id: successful_sign_out_restores_signed_out_controls
     assert: >-

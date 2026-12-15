@@ -1,6 +1,8 @@
 spec: tract/0.1
 scope: copilot.prompt.automatic
 description: "Automatic-direction requests include the configured language pair and both translation directions."
+behavior_ref:
+  - copilot.behavior.yaml#automatic_prompt_preserves_language_pair
 invariants:
   - id: automatic_prompt_preserves_language_pair
     preserve: [fingerprint]

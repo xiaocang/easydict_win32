@@ -19,7 +19,7 @@ on:
       - 'LICENSE'
 
 env:
-  TRACT_VERSION: 1.3.1
+  TRACT_VERSION: 1.3.2
 
 jobs:
   build-and-test:
@@ -135,7 +135,7 @@ jobs:
 
       - name: Check the Settings contract with Windows Tract
         id: tract-settings
-        uses: xiaocang/tract@v1.3.1
+        uses: xiaocang/tract@v1.3.2
         with:
           contract: contracts/settings.tract.yaml
           evidence: dotnet/TestResults/tract-settings-smoke/settings.jsonl
@@ -144,7 +144,7 @@ jobs:
       - name: Require official Windows Tract release
         if: steps.tract-settings.outputs.runner-path != 'download'
         shell: pwsh
-        run: throw 'Tract did not use the official v1.3.1 Windows release'
+        run: throw 'Tract did not use the official v1.3.2 Windows release'
 
   tract-check:
     needs: [build-and-test, winui-tests]
@@ -181,7 +181,7 @@ jobs:
           name: tract-evidence
           path: tract-evidence/*.jsonl
           if-no-files-found: error
-      - name: Upload Tract v1.3.1 project reports
+      - name: Upload Tract v1.3.2 project reports
         if: always()
         uses: actions/upload-artifact@v4
         with:

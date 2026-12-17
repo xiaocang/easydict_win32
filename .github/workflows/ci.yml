@@ -164,9 +164,132 @@ jobs:
         with:
           name: winui-test-results
           path: TractInput/winui
-      - name: Run Tract lint, batch check, coverage and negative controls
+
+      - name: Convert test results to Tract evidence
         shell: pwsh
-        run: ./dotnet/scripts/ci/Test-TractProject.ps1 -Version $env:TRACT_VERSION -BaselineVersion 1.2.0 -ResultsRoot TractInput -ReleaseDirectory $env:RUNNER_TEMP
+        run: ./dotnet/scripts/ci/Convert-TrxToTractEvidence.ps1 -ResultsRoot TractInput -EvidenceDirectory tract-evidence
+
+      - name: Verify Tract evidence source controls
+        shell: pwsh
+        run: |
+          ./dotnet/scripts/ci/Test-TractEvidenceSources.ps1 -EvidenceDirectory tract-evidence
+          $strippedFile = ./dotnet/scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory tract-evidence -OutputDirectory tract-evidence-src-control -EmitVariants
+          ./dotnet/scripts/ci/New-TractNegativeControl.ps1 -OutputDirectory tract-negative-control
+          "TRACT_STRIPPED_FILE=$strippedFile" >> $env:GITHUB_ENV
+
+      - name: Download the official Linux Tract CLI
+        shell: pwsh
+        run: |
+          $tract = ./dotnet/scripts/ci/Download-TractRelease.ps1 -Version $env:TRACT_VERSION -Platform linux -OutputDirectory $env:RUNNER_TEMP
+          "TRACT_EXE_PATH=$tract" >> $env:GITHUB_ENV
+
+      - name: Lint Tract contracts
+        shell: bash
+        run: $TRACT_EXE_PATH lint --strict contracts/*.behavior.yaml contracts/*.tract.yaml
+
+      - name: Batch-check Tract contracts
+        shell: bash
+        run: |
+          mkdir -p tract-report
+          contract_args=()
+          for contract in contracts/*.tract.yaml; do
+            case "$contract" in
+              contracts/quick-result-jitter.tract.yaml) continue ;;
+            esac
+            contract_args+=(--contract "$contract")
+          done
+          evidence_args=()
+          for evidence in tract-evidence/*.jsonl; do
+            evidence_args+=(--evidence "$evidence")
+          done
+          $TRACT_EXE_PATH check "${contract_args[@]}" "${evidence_args[@]}" \
+            --dialect-dir dialects \
+            --format json
+
+      - name: Report Tract coverage
+        shell: bash
+        run: |
+          behavior_args=()
+          for behavior in contracts/*.behavior.yaml; do
+            case "$behavior" in
+              contracts/quick-result-jitter.behavior.yaml) continue ;;
+            esac
+            behavior_args+=(--behavior "$behavior")
+          done
+          contract_args=()
+          for contract in contracts/*.tract.yaml; do
+            case "$contract" in
+              contracts/quick-result-jitter.tract.yaml) continue ;;
+            esac
+            contract_args+=(--contract "$contract")
+          done
+          evidence_args=()
+          for evidence in tract-evidence/*.jsonl; do
+            evidence_args+=(--evidence "$evidence")
+          done
+          $TRACT_EXE_PATH coverage "${behavior_args[@]}" "${contract_args[@]}" "${evidence_args[@]}" \
+            --dialect-dir dialects \
+            --format json
+
+      - name: Check individual Tract contracts and SVG reports
+        shell: bash
+        run: |
+          mkdir -p tract-report
+          for contract in contracts/*.tract.yaml; do
+            case "$contract" in
+              contracts/quick-result-jitter.tract.yaml) continue ;;
+            esac
+            stem=$(basename "$contract" .tract.yaml)
+            stem=${stem//./-}
+            $TRACT_EXE_PATH check "$contract" "tract-evidence/$stem.jsonl" \
+              --dialect-dir dialects \
+              --src-hygiene strict \
+              --svg "tract-report/$stem.svg"
+          done
+
+      - name: Reject stripped and relaxed Tract source evidence
+        shell: bash
+        run: |
+          set -e
+          set +e
+          $TRACT_EXE_PATH check contracts/settings.tract.yaml \
+            "tract-evidence-src-control/$TRACT_STRIPPED_FILE" \
+            --dialect-dir dialects \
+            --src-hygiene strict
+          stripped_status=$?
+          set -e
+          test "$stripped_status" -eq 3
+
+          for variant in free traversal no-function; do
+            set +e
+            $TRACT_EXE_PATH check contracts/settings.tract.yaml \
+              "tract-evidence-src-control/source-$variant.jsonl" \
+              --dialect-dir dialects \
+              --src-hygiene strict
+            status=$?
+            set -e
+            test "$status" -eq 3
+          done
+
+          set +e
+          $TRACT_EXE_PATH check contracts/settings.tract.yaml \
+            tract-evidence/settings.jsonl
+          no_dialect_status=$?
+          set -e
+          test "$no_dialect_status" -eq 3
+
+      - name: Control Tract Settings no-op save behavior
+        shell: bash
+        run: |
+          $TRACT_EXE_PATH check contracts/settings.noop-save.tract.yaml \
+            tract-negative-control/untouched.jsonl \
+            --dialect-dir dialects
+          set +e
+          $TRACT_EXE_PATH check contracts/settings.noop-save.tract.yaml \
+            tract-negative-control/mtime-moved.jsonl \
+            --dialect-dir dialects \
+            --format json
+          test $? -eq 1
       - name: Upload the call-site negative control
         if: always()
         uses: actions/upload-artifact@v4
@@ -180,13 +303,6 @@ jobs:
         with:
           name: tract-evidence
           path: tract-evidence/*.jsonl
-          if-no-files-found: error
-      - name: Upload Tract v1.3.2 project reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tract-v1.3-project-reports
-          path: tract-project-report/
           if-no-files-found: error
       - name: Upload Tract reports
         if: always()

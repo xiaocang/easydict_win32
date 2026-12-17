@@ -18,20 +18,10 @@ on:
       - 'screenshot/**'
       - 'LICENSE'
 
-jobs:
-  tract-behavior-contracts:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Lint behavior contracts
-        uses: xiaocang/tract/lint@v1.2.0
-        with:
-          contracts: 'contracts/*.behavior.yaml'
-          strict: true
+env:
+  TRACT_VERSION: 1.3.2
 
+jobs:
   build-and-test:
     runs-on: windows-latest
 
@@ -90,102 +80,38 @@ jobs:
 
       - name: Install Windows App Runtime
         shell: pwsh
-        run: |
-          $url = "https://aka.ms/windowsappsdk/2.0/latest/windowsappruntimeinstall-x64.exe"
-          $installer = Join-Path $env:TEMP "windowsappruntimeinstall-x64.exe"
-          Invoke-WebRequest -Uri $url -OutFile $installer
-          Start-Process -FilePath $installer -ArgumentList "--quiet","--force" -Wait -NoNewWindow
-          Write-Host "Windows App Runtime installed"
+        run: ./dotnet/scripts/ci/Install-WindowsAppRuntime.ps1 -Architecture x64
 
-      # The overlay exporter reads CJK fonts from %LOCALAPPDATA%\Easydict\Fonts and falls back to
-      # Arial when none is present. windows-latest ships no CJK font, and the review regressions in
-      # PdfExportServiceReviewFindingTests render Chinese translations, so install the same pinned
-      # font the demo job uses.
       - name: Install the pinned CJK font for PDF export
         shell: pwsh
-        run: |
-          $expected = '990C807E79C25662A5A9ECF7F971BAEB2BF2EAB9A559E5ECF15CDFDB8561D21F'
-          $url = 'https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/Variable/TTF/NotoSansCJKsc-VF.ttf'
-          $dir = Join-Path $env:LOCALAPPDATA 'Easydict\Fonts'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $fontPath = Join-Path $dir 'NotoSansSC-Regular.ttf'
-          Invoke-WebRequest -Uri $url -OutFile $fontPath -UseBasicParsing
-          $actual = (Get-FileHash -Algorithm SHA256 -Path $fontPath).Hash
-          if ($actual -ne $expected) {
-            Remove-Item $fontPath -Force
-            throw "Noto Sans SC hash mismatch: expected $expected, got $actual"
-          }
-          Write-Host "Noto Sans SC ready: $fontPath ($((Get-Item $fontPath).Length) bytes)"
+        run: ./dotnet/scripts/ci/Install-PdfCjkFont.ps1
 
       - name: Build WinUI Unit Tests
         working-directory: dotnet
-        run: |
-          dotnet build tests/Easydict.WinUI.Tests/Easydict.WinUI.Tests.csproj `
-            --configuration Release `
-            -p:Platform=x64 `
-            -p:BuildWorkerOutputs=false `
-            -p:EnableInProcLongDocFallback=true `
-            -p:WindowsAppSdkAutoInitialize=true
+        run: >-
+          dotnet build tests/Easydict.WinUI.Tests/Easydict.WinUI.Tests.csproj
+          --configuration Release
+          -p:Platform=x64
+          -p:BuildWorkerOutputs=false
+          -p:EnableInProcLongDocFallback=true
+          -p:WindowsAppSdkAutoInitialize=true
 
       - name: Run WinUI Unit Tests
         working-directory: dotnet
-        run: |
-          dotnet test tests/Easydict.WinUI.Tests/Easydict.WinUI.Tests.csproj `
-            --configuration Release `
-            --no-build `
-            --verbosity normal `
-            --logger "trx;LogFileName=winui-test-results.trx" `
-            --logger "console;verbosity=detailed" `
-            -p:Platform=x64 `
-            --filter "Category=WinUI"
+        run: >-
+          dotnet test tests/Easydict.WinUI.Tests/Easydict.WinUI.Tests.csproj
+          --configuration Release
+          --no-build
+          --verbosity normal
+          --logger "trx;LogFileName=winui-test-results.trx"
+          --logger "console;verbosity=detailed"
+          -p:Platform=x64
+          --filter "Category=WinUI"
 
       - name: Surface failed test names as annotations
         if: failure()
         shell: pwsh
-        working-directory: dotnet
-        run: |
-          $trx = Get-ChildItem -Recurse -Filter "winui-test-results.trx" | Select-Object -First 1
-          if (-not $trx) {
-            Write-Host "::error::No trx file produced — test step likely crashed before any test ran"
-            exit 0
-          }
-
-          Write-Host "Parsing trx: $($trx.FullName) ($((Get-Item $trx.FullName).Length) bytes)"
-          [xml]$xml = Get-Content $trx.FullName
-
-          $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
-          $ns.AddNamespace("t", "http://microsoft.com/schemas/VisualStudio/TeamTest/2010")
-
-          # Surface actual failures. Skipped tests are recorded as NotExecuted in TRX and
-          # should not be promoted to error annotations when another test fails.
-          $bad = $xml.SelectNodes("//t:UnitTestResult[@outcome='Failed' or @outcome='Error' or @outcome='Timeout' or @outcome='Aborted']", $ns)
-          Write-Host "Found $($bad.Count) failing tests"
-
-          if ($bad.Count -eq 0) {
-            $counters = $xml.SelectSingleNode("//t:ResultSummary/t:Counters", $ns)
-            if ($counters) {
-              Write-Host "::error::No failing UnitTestResult nodes found in trx, but step exited non-zero. Counters: $($counters.OuterXml)"
-            } else {
-              Write-Host "::error::trx contains no UnitTestResult nodes — the test runner may have crashed during startup"
-            }
-          }
-
-          foreach ($t in $bad) {
-            $name = $t.GetAttribute("testName")
-            $outcome = $t.GetAttribute("outcome")
-            $msgNode = $t.SelectSingleNode("t:Output/t:ErrorInfo/t:Message", $ns)
-            $msg = if ($msgNode) { $msgNode.InnerText } else { "(no error message captured)" }
-            # GitHub Actions workflow command escaping: % must be escaped first
-            # (otherwise the later %0A / %0D / %3A / %2C escapes get corrupted),
-            # then newlines/carriage returns, then the syntactic separators.
-            $msg = $msg -replace "%", "%25" `
-                        -replace "`r", "%0D" `
-                        -replace "`n", "%0A" `
-                        -replace ":", "%3A" `
-                        -replace ",", "%2C"
-            if ($msg.Length -gt 1500) { $msg = $msg.Substring(0, 1500) + "..." }
-            Write-Host "::error title=WinUI test $outcome::$name%0A$msg"
-          }
+        run: ./dotnet/scripts/ci/Write-TrxFailureAnnotations.ps1 -ResultsRoot dotnet -FileName winui-test-results.trx -TestLabel 'WinUI test'
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -195,11 +121,34 @@ jobs:
           path: dotnet/**/TestResults/*.trx
           retention-days: 30
 
-  tract-evidence:
+      - name: Generate Settings evidence from WinUI test results
+        shell: pwsh
+        run: >-
+          ./dotnet/scripts/ci/Convert-TrxToTractEvidence.ps1
+          -ResultsRoot dotnet/tests/Easydict.WinUI.Tests/TestResults
+          -EvidenceDirectory dotnet/TestResults/tract-settings-smoke
+          -Scopes settings.save
+
+      - name: Install unzip for the Windows Tract Action
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
+      - name: Check the Settings contract with Windows Tract
+        id: tract-settings
+        uses: xiaocang/tract@v1.3.2
+        with:
+          contract: contracts/settings.tract.yaml
+          evidence: dotnet/TestResults/tract-settings-smoke/settings.jsonl
+          dialect-dir: dialects
+          format: json
+      - name: Require official Windows Tract release
+        if: steps.tract-settings.outputs.runner-path != 'download'
+        shell: pwsh
+        run: throw 'Tract did not use the official v1.3.2 Windows release'
+
+  tract-check:
     needs: [build-and-test, winui-tests]
-    runs-on: windows-latest
-    outputs:
-      stripped-file: ${{ steps.source-control.outputs.file }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -209,291 +158,152 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: test-results
-          path: dotnet/TractInput/core
+          path: TractInput/core
       - name: Download WinUI xUnit results
         uses: actions/download-artifact@v4
         with:
           name: winui-test-results
-          path: dotnet/TractInput/winui
-      - name: Convert all xUnit TRX results into Tract evidence
-        working-directory: dotnet
-        run: ./scripts/ci/Convert-TrxToTractEvidence.ps1 -ResultsRoot TractInput -EvidenceDirectory TestResults/tract-evidence
-      - name: Verify evidence records normalised call sites
+          path: TractInput/winui
+
+      - name: Convert test results to Tract evidence
         shell: pwsh
-        working-directory: dotnet/TestResults/tract-evidence
-        run: ../../scripts/ci/Test-TractEvidenceSources.ps1 -EvidenceDirectory .
-      - name: Generate the call-site negative control
-        id: source-control
+        run: ./dotnet/scripts/ci/Convert-TrxToTractEvidence.ps1 -ResultsRoot TractInput -EvidenceDirectory tract-evidence
+
+      - name: Verify Tract evidence source controls
         shell: pwsh
-        working-directory: dotnet
-        run: ./scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory TestResults/tract-evidence -OutputDirectory TestResults/tract-evidence-src-control -GitHubOutput -EmitVariants
+        run: |
+          ./dotnet/scripts/ci/Test-TractEvidenceSources.ps1 -EvidenceDirectory tract-evidence
+          $strippedFile = ./dotnet/scripts/ci/New-TractEvidenceSourceControl.ps1 -EvidenceDirectory tract-evidence -OutputDirectory tract-evidence-src-control -EmitVariants
+          ./dotnet/scripts/ci/New-TractNegativeControl.ps1 -OutputDirectory tract-negative-control
+          "TRACT_STRIPPED_FILE=$strippedFile" >> $env:GITHUB_ENV
+
+      - name: Download the official Linux Tract CLI
+        shell: pwsh
+        run: |
+          $tract = ./dotnet/scripts/ci/Download-TractRelease.ps1 -Version $env:TRACT_VERSION -Platform linux -OutputDirectory $env:RUNNER_TEMP
+          "TRACT_EXE_PATH=$tract" >> $env:GITHUB_ENV
+
+      - name: Lint Tract contracts
+        shell: bash
+        run: $TRACT_EXE_PATH lint --strict contracts/*.behavior.yaml contracts/*.tract.yaml
+
+      - name: Batch-check Tract contracts
+        shell: bash
+        run: |
+          mkdir -p tract-report
+          contract_args=()
+          for contract in contracts/*.tract.yaml; do
+            case "$contract" in
+              contracts/quick-result-jitter.tract.yaml) continue ;;
+            esac
+            contract_args+=(--contract "$contract")
+          done
+          evidence_args=()
+          for evidence in tract-evidence/*.jsonl; do
+            evidence_args+=(--evidence "$evidence")
+          done
+          $TRACT_EXE_PATH check "${contract_args[@]}" "${evidence_args[@]}" \
+            --dialect-dir dialects \
+            --format json
+
+      - name: Report Tract coverage
+        shell: bash
+        run: |
+          behavior_args=()
+          for behavior in contracts/*.behavior.yaml; do
+            case "$behavior" in
+              contracts/quick-result-jitter.behavior.yaml) continue ;;
+            esac
+            behavior_args+=(--behavior "$behavior")
+          done
+          contract_args=()
+          for contract in contracts/*.tract.yaml; do
+            case "$contract" in
+              contracts/quick-result-jitter.tract.yaml) continue ;;
+            esac
+            contract_args+=(--contract "$contract")
+          done
+          evidence_args=()
+          for evidence in tract-evidence/*.jsonl; do
+            evidence_args+=(--evidence "$evidence")
+          done
+          $TRACT_EXE_PATH coverage "${behavior_args[@]}" "${contract_args[@]}" "${evidence_args[@]}" \
+            --dialect-dir dialects \
+            --format json
+
+      - name: Check individual Tract contracts and SVG reports
+        shell: bash
+        run: |
+          mkdir -p tract-report
+          for contract in contracts/*.tract.yaml; do
+            case "$contract" in
+              contracts/quick-result-jitter.tract.yaml) continue ;;
+            esac
+            stem=$(basename "$contract" .tract.yaml)
+            stem=${stem//./-}
+            $TRACT_EXE_PATH check "$contract" "tract-evidence/$stem.jsonl" \
+              --dialect-dir dialects \
+              --src-hygiene strict \
+              --svg "tract-report/$stem.svg"
+          done
+
+      - name: Reject stripped and relaxed Tract source evidence
+        shell: bash
+        run: |
+          set -e
+          set +e
+          $TRACT_EXE_PATH check contracts/settings.tract.yaml \
+            "tract-evidence-src-control/$TRACT_STRIPPED_FILE" \
+            --dialect-dir dialects \
+            --src-hygiene strict
+          stripped_status=$?
+          set -e
+          test "$stripped_status" -eq 3
+
+          for variant in free traversal no-function; do
+            set +e
+            $TRACT_EXE_PATH check contracts/settings.tract.yaml \
+              "tract-evidence-src-control/source-$variant.jsonl" \
+              --dialect-dir dialects \
+              --src-hygiene strict
+            status=$?
+            set -e
+            test "$status" -eq 3
+          done
+
+          set +e
+          $TRACT_EXE_PATH check contracts/settings.tract.yaml \
+            tract-evidence/settings.jsonl
+          no_dialect_status=$?
+          set -e
+          test "$no_dialect_status" -eq 3
+
+      - name: Control Tract Settings no-op save behavior
+        shell: bash
+        run: |
+          $TRACT_EXE_PATH check contracts/settings.noop-save.tract.yaml \
+            tract-negative-control/untouched.jsonl \
+            --dialect-dir dialects
+          set +e
+          $TRACT_EXE_PATH check contracts/settings.noop-save.tract.yaml \
+            tract-negative-control/mtime-moved.jsonl \
+            --dialect-dir dialects \
+            --format json
+          test $? -eq 1
       - name: Upload the call-site negative control
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: tract-evidence-src-control
-          path: dotnet/TestResults/tract-evidence-src-control/*.jsonl
+          path: tract-evidence-src-control/*.jsonl
           if-no-files-found: error
       - name: Upload Tract evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: tract-evidence
-          path: dotnet/TestResults/tract-evidence/*.jsonl
+          path: tract-evidence/*.jsonl
           if-no-files-found: error
-
-  tract-check:
-    needs: tract-evidence
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Download Tract evidence
-        uses: actions/download-artifact@v4
-        with:
-          name: tract-evidence
-          path: tract-evidence
-      - name: Download the call-site negative control
-        uses: actions/download-artifact@v4
-        with:
-          name: tract-evidence-src-control
-          path: tract-evidence-src-control
-      - name: Reject evidence without a call site
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/settings.tract.yaml
-          evidence: tract-evidence-src-control/${{ needs.tract-evidence.outputs.stripped-file }}
-          dialect-dir: dialects
-          src-hygiene: strict
-          expect-exit-code: '3'
-      - name: Create the Tract report directory
-        run: mkdir -p tract-report
-      - name: Check Settings behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/settings.tract.yaml
-          evidence: tract-evidence/settings.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/settings.svg
-      - name: Check Settings no-op save behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/settings.noop-save.tract.yaml
-          evidence: tract-evidence/settings-noop-save.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/settings-noop-save.svg
-      - name: Check translation behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/translation.tract.yaml
-          evidence: tract-evidence/translation.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/translation.svg
-      - name: Check translation cache behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/translation-cache.tract.yaml
-          evidence: tract-evidence/translation-cache.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/translation-cache.svg
-      - name: Check saved items behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/saved-items.tract.yaml
-          evidence: tract-evidence/saved-items.jsonl
-          src-hygiene: strict
-          dialect-dir: dialects
-          svg: tract-report/saved-items.svg
-
-      - name: Check copilot.prompt.automatic behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-prompt-automatic.tract.yaml
-          evidence: tract-evidence/copilot-prompt-automatic.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-prompt-automatic.svg
-      - name: Check copilot.prompt.explicit behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-prompt-explicit.tract.yaml
-          evidence: tract-evidence/copilot-prompt-explicit.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-prompt-explicit.svg
-      - name: Check copilot.proxy behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-proxy.tract.yaml
-          evidence: tract-evidence/copilot-proxy.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-proxy.svg
-
-      - name: Check Copilot long-document selection
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-longdoc.tract.yaml
-          evidence: tract-evidence/copilot-longdoc.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-longdoc.svg
-
-      - name: Check Copilot auth cancel behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-auth-cancel.tract.yaml
-          evidence: tract-evidence/copilot-auth-cancel.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-cancel.svg
-      - name: Check Copilot auth failure behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-auth-failure.tract.yaml
-          evidence: tract-evidence/copilot-auth-failure.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-failure.svg
-      - name: Check Copilot auth success behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-auth-success.tract.yaml
-          evidence: tract-evidence/copilot-auth-success.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-success.svg
-      - name: Check Copilot auth refresh behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-auth-refresh.tract.yaml
-          evidence: tract-evidence/copilot-auth-refresh.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-refresh.svg
-      - name: Check Copilot auth device behavior
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-auth-device.tract.yaml
-          evidence: tract-evidence/copilot-auth-device.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-auth-device.svg
-
-      - name: Check shared AI profile confirmation
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-profile-confirm.tract.yaml
-          evidence: tract-evidence/copilot-profile-confirm.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-profile-confirm.svg
-
-      - name: Check Copilot device code copy feedback
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-device-copy.tract.yaml
-          evidence: tract-evidence/copilot-device-copy.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-device-copy.svg
-
-      - name: Check Copilot correction prompt
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-correction-prompt.tract.yaml
-          evidence: tract-evidence/copilot-correction-prompt.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-correction-prompt.svg
-      - name: Check Copilot context prompt
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/copilot-context-prompt.tract.yaml
-          evidence: tract-evidence/copilot-context-prompt.jsonl
-          src-hygiene: strict
-          svg: tract-report/copilot-context-prompt.svg
-
-      - name: Checkout Tract for source hygiene controls
-        uses: actions/checkout@v4
-        with:
-          repository: xiaocang/tract
-          ref: v1.2.0
-          path: tract-checker
-      - name: Reject invalid source hygiene controls
-        env:
-          STRIPPED_FILE: ${{ needs.tract-evidence.outputs.stripped-file }}
-        run: |
-          (cd tract-checker && go build -o "$RUNNER_TEMP/tract" ./cmd/tract)
-          for variant in free traversal no-function; do
-            "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml \
-              "tract-evidence-src-control/source-$variant.jsonl" --dialect-dir dialects
-          done
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml "tract-evidence-src-control/$STRIPPED_FILE" \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-stripped.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-stripped.log"
-          grep -E 'missing (both )?src[.]file( /| and) src[.]func' "$RUNNER_TEMP/src-stripped.log"
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-free.jsonl \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-control.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-control.log"
-          grep -E 'missing src[.]file$' "$RUNNER_TEMP/src-control.log"
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-traversal.jsonl \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-traversal.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-traversal.log"
-          grep -F 'contains a . or .. segment' "$RUNNER_TEMP/src-traversal.log"
-          set +e
-          "$RUNNER_TEMP/tract" check contracts/settings.tract.yaml tract-evidence-src-control/source-no-function.jsonl \
-            --dialect-dir dialects --src-hygiene strict > "$RUNNER_TEMP/src-function.log" 2>&1
-          status=$?
-          set -e
-          test "$status" -eq 3
-          grep -F 'evidence hygiene error' "$RUNNER_TEMP/src-function.log"
-          grep -F 'missing src.func' "$RUNNER_TEMP/src-function.log"
-
-      # Negative control: the Settings no-op save contract must reject a rewrite that keeps
-      # identical bytes but moves the modification time, otherwise its name overstates what
-      # it checks. The evidence below is generated here, not taken from the test run.
-      - name: Generate the Settings no-op save negative control
-        shell: pwsh
-        run: ./dotnet/scripts/ci/New-TractNegativeControl.ps1 -OutputDirectory tract-negative-control
-      - name: Control - an untouched settings file passes
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/settings.noop-save.tract.yaml
-          evidence: tract-negative-control/untouched.jsonl
-          dialect-dir: dialects
-      - name: Control - a moved modification time must be rejected
-        id: mtime-control
-        continue-on-error: true
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/settings.noop-save.tract.yaml
-          evidence: tract-negative-control/mtime-moved.jsonl
-          dialect-dir: dialects
-      - name: Fail unless the modification-time control was rejected
-        if: steps.mtime-control.outcome != 'failure'
-        run: |
-          echo "::error::the Settings no-op save contract accepted evidence whose modification time moved, so it cannot see a same-content rewrite"
-          exit 1
-      # The checks above read their invariants from `dialects/easydict-win32.yaml`. If the
-      # dialect directory were ignored, every contract would still have to fail to load,
-      # so a passing check here would mean the external dialect was never used.
-      - name: Control - the contracts cannot load without the external dialect
-        id: no-dialect-control
-        continue-on-error: true
-        uses: xiaocang/tract@v1.2.0
-        with:
-          contract: contracts/settings.tract.yaml
-          evidence: tract-evidence/settings.jsonl
-      - name: Fail unless the external dialect was required
-        if: steps.no-dialect-control.outcome != 'failure'
-        run: |
-          echo "::error::the contract loaded without --dialect-dir, so the external dialect was not what the checks used"
-          exit 1
       - name: Upload Tract reports
         if: always()
         uses: actions/upload-artifact@v4

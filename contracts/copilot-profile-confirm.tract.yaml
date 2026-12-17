@@ -1,6 +1,8 @@
 spec: tract/0.1
 scope: copilot.profile.confirm
 description: The shared profile confirmation follows the configuration fields and aligns with its save hint.
+behavior_ref:
+  - copilot.behavior.yaml#confirm_profile_follows_configuration_fields
 invariants:
   - id: confirm_profile_follows_configuration_fields
     preserve: [fingerprint]

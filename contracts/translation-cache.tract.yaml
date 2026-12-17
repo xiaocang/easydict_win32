@@ -4,6 +4,8 @@ spec: tract/0.1
 scope: translation.cache
 description: The translation cache returns the text it stored, exercised by TranslationCacheServiceTests.Set_ThenGet_ReturnsTranslation in the WinUI Unit Tests job.
 dialect: easydict-win32
+behavior_ref:
+  - translation.behavior.yaml#return_cached_translation_text_unchanged
 invariants:
   - id: return_cached_translation_text_unchanged
     translated_text_preserved:

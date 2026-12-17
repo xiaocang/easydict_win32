@@ -8,6 +8,8 @@ spec: tract/0.1
 scope: settings.save
 description: A save that changes an unrelated preference keeps the legacy OpenAI API key, endpoint and model, exercised by SettingsServiceTests.AiProfiles_UndecryptableSecretAndUnchangedLegacyKeySurviveNonAiSave in the WinUI Unit Tests job.
 dialect: easydict-win32
+behavior_ref:
+  - settings.behavior.yaml#preserve_unedited_service_configuration
 invariants:
   - id: preserve_unedited_service_configuration
     legacy_openai_survives_save: {}

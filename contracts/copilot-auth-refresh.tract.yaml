@@ -1,6 +1,8 @@
 spec: tract/0.1
 scope: copilot.auth.refresh
 description: "When an authenticated account has no models, Settings MUST disable the picker and enable it after refresh returns models."
+behavior_ref:
+  - copilot.behavior.yaml#authenticated_model_picker_requires_models
 invariants:
   - id: authenticated_model_picker_requires_models
     assert: >-

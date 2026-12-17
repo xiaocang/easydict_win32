@@ -1,6 +1,9 @@
 spec: tract/0.1
 scope: copilot.prompt.explicit
 description: "An explicit Classical Chinese source remains distinct from Simplified Chinese. An explicit Classical Chinese target remains distinct from Simplified Chinese."
+behavior_ref:
+  - copilot.behavior.yaml#explicit_prompt_preserves_source_language
+  - copilot.behavior.yaml#explicit_prompt_preserves_target_language
 invariants:
   - id: explicit_prompt_preserves_source_language
     preserve: [fingerprint]

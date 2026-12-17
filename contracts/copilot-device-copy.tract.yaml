@@ -1,6 +1,8 @@
 spec: tract/0.1
 scope: copilot.device.copy
 description: Both settings entry points select clipboard feedback from the clipboard result and keep the code available on failure.
+behavior_ref:
+  - copilot.behavior.yaml#device_code_copy_feedback_matches_clipboard_result
 invariants:
   - id: device_code_copy_feedback_matches_clipboard_result
     preserve: [fingerprint]

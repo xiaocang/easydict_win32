@@ -9,6 +9,9 @@
 spec: tract/0.1
 scope: quick_result.jitter
 description: A quick result that streams with both AI refinement switches on keeps its title row and scroll top stable, keeps the favorite button in the layout, and visibly grows.
+behavior_ref:
+  - quick-result-jitter.behavior.yaml#keep_quick_result_loading_layout_stable
+  - quick-result-jitter.behavior.yaml#keep_quick_result_streaming_observable
 facts:
   title_height_min: {from: quick_result.jitter.summary, path: title_height_min}
   title_height_max: {from: quick_result.jitter.summary, path: title_height_max}

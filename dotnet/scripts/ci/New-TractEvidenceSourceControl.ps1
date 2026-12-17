@@ -93,3 +93,4 @@ if ($GitHubOutput) {
 }
 
 Write-Host "Wrote source-stripped evidence to '$OutputDirectory'."
+Write-Output $strippedFile

@@ -62,12 +62,10 @@ public class OpenAIServiceTests
         OpenAIService.AvailableModels.Should().Contain(OpenAIService.DefaultModel);
         OpenAIService.AvailableModels.Should().Contain("gpt-6-luna");
         OpenAIService.AvailableModels.Should().Contain("gpt-5.1");
-        OpenAIService.AvailableModels.Should().Contain("gpt-4.1-mini");
-        OpenAIService.AvailableModels.Should().Contain("gpt-4o-mini");
-        OpenAIService.AvailableModels.Should().Contain("gpt-4o");
         OpenAIService.AvailableModels.Should().NotContain(new[]
         {
-            "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1-nano"
+            "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1-nano",
+            "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"
         });
     }
 
@@ -76,6 +74,15 @@ public class OpenAIServiceTests
     [InlineData("gpt-5-mini")]
     [InlineData("gpt-5-nano")]
     [InlineData("gpt-4.1-nano")]
+    [InlineData("gpt-4.1")]
+    [InlineData("gpt-4.1-mini")]
+    [InlineData("gpt-4o")]
+    [InlineData("gpt-4o-mini")]
+    [InlineData("gpt-4.1-2025-04-14")]
+    [InlineData("gpt-4.1-mini-2025-04-14")]
+    [InlineData("gpt-4o-2024-08-06")]
+    [InlineData("gpt-4o-2024-11-20")]
+    [InlineData("gpt-4o-mini-2024-07-18")]
     public void Configure_KeepsSavedModelAvailable(string model)
     {
         _service.Configure("sk-test", model: model);
@@ -128,11 +135,17 @@ public class OpenAIServiceTests
         sentRequest!.RequestUri!.Host.Should().Be("api.openai.com");
     }
 
-    [Fact]
-    public async Task TranslateStreamAsync_UsesCustomEndpoint_WhenConfigured()
+    [Theory]
+    [InlineData(OpenAIService.DefaultModel)]
+    [InlineData("gpt-4.1")]
+    [InlineData("gpt-4.1-mini")]
+    [InlineData("gpt-4o")]
+    [InlineData("gpt-4o-mini")]
+    [InlineData("gpt-4o-mini-2024-07-18")]
+    public async Task TranslateStreamAsync_UsesCustomEndpointAndConfiguredModel(string model)
     {
         // Arrange
-        _service.Configure("sk-test", endpoint: "https://my-proxy.com/v1/chat/completions");
+        _service.Configure("sk-test", endpoint: "https://my-proxy.com/v1/chat/completions", model: model);
         _mockHandler.EnqueueStreamingResponse(new[] { """{"choices":[{"delta":{"content":"Hi"}}]}""" });
 
         var request = new TranslationRequest
@@ -146,7 +159,8 @@ public class OpenAIServiceTests
 
         // Assert
         var sentRequest = _mockHandler.LastRequest;
-        sentRequest!.RequestUri!.Host.Should().Be("my-proxy.com");
+        sentRequest!.RequestUri!.ToString().Should().Be("https://my-proxy.com/v1/chat/completions");
+        _mockHandler.LastRequestBody!.Should().Contain($"\"model\":\"{model}\"");
     }
 
     [Fact]

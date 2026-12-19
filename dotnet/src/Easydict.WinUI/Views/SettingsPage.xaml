@@ -291,7 +291,9 @@
                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
                 <Grid x:Name="TabContentHost">
                     <StackPanel x:Name="ServicesTabContent"
-                                Spacing="24">
+                                Spacing="24"
+                                x:Load="False"
+                                Visibility="Collapsed">
                     <!-- Service Overview -->
                     <StackPanel x:Name="EnabledServicesSection"
                             Spacing="12">

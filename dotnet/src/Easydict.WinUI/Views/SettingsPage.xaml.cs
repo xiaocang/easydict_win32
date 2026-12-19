@@ -2966,7 +2966,9 @@ public sealed partial class SettingsPage : Page
                     || (item.Tag as string)?.StartsWith("ai-profile:", StringComparison.Ordinal) == true
                     || string.Equals(item.Name, "AiProfileNoneChoice", StringComparison.Ordinal)))
             {
-                VisionLayoutServiceCombo.Items.RemoveAt(index);
+                // Remove by object: removing the selected item raises SelectionChanged,
+                // which can re-enter and mutate the collection before a stale index is used.
+                VisionLayoutServiceCombo.Items.Remove(item);
             }
         }
 
@@ -2997,7 +2999,7 @@ public sealed partial class SettingsPage : Page
             if (combo.Items[index] is ComboBoxItem item
                 && string.Equals(item.Tag as string, serviceId, StringComparison.Ordinal))
             {
-                combo.Items.RemoveAt(index);
+                combo.Items.Remove(item);
             }
         }
     }

@@ -122,7 +122,6 @@ namespace Easydict.WinUI.Views
         private const int InputFocusMaxAttempts = 10;
         private const int ModeSwitchRenderDelayMs = 50;
         private const int ModeSwitchMinimumDurationMs = 180;
-        private const int PageNavigationRenderDelayMs = 50;
         private static readonly TimeSpan MinimalLanguageDetectionTimeout = TimeSpan.FromMilliseconds(800);
 
         private Services.LongDocumentTranslationService LongDocumentService =>
@@ -4809,12 +4808,15 @@ namespace Easydict.WinUI.Views
             App.OpenSavedItems(SavedItemsSection.Favorites);
         }
 
-        private async void OnSettingsClicked(object sender, RoutedEventArgs e)
+        private void OnSettingsClicked(object sender, RoutedEventArgs e)
         {
-            await ShowPageNavigationLoadingAsync();
             try
             {
-                if (!Frame.Navigate(typeof(SettingsPage)))
+                var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
+                {
+                    Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromRight
+                };
+                if (!Frame.Navigate(typeof(SettingsPage), null, transition))
                 {
                     HidePageNavigationLoading();
                 }
@@ -4825,21 +4827,6 @@ namespace Easydict.WinUI.Views
                 CrashDiagnostics.LogException("MainPage.NavigateSettings", ex, isTerminating: false, isHandled: true);
                 HidePageNavigationLoading();
             }
-        }
-
-        private async Task ShowPageNavigationLoadingAsync()
-        {
-            if (PageNavigationLoadingOverlay is null || PageNavigationLoadingRing is null)
-            {
-                return;
-            }
-
-            PageNavigationLoadingOverlay.Visibility = Visibility.Visible;
-            PageNavigationLoadingRing.Visibility = Visibility.Visible;
-            PageNavigationLoadingRing.IsActive = true;
-            SettingsButton.IsEnabled = false;
-
-            await Task.Delay(PageNavigationRenderDelayMs);
         }
 
         private void HidePageNavigationLoading()

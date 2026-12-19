@@ -1089,28 +1089,26 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void SettingsPage_BackNavigationShowsLoadingOverlay()
+    public void SettingsPage_BackNavigationUsesReverseSlideWithoutSpinner()
     {
-        var xaml = File.ReadAllText(SettingsPageXamlPath);
         var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
         var onBackClick = GetMethodBody(codeBehind, "OnBackClick");
 
-        xaml.Should().Contain("x:Name=\"NavigationLoadingOverlay\"");
-        xaml.Should().Contain("x:Name=\"NavigationLoadingRing\"");
-        xaml.Should().Contain("Canvas.ZIndex=\"100\"");
-        onBackClick.Should().Contain("await ShowNavigationLoadingOverlayAsync()");
+        onBackClick.Should().NotContain("ShowNavigationLoadingOverlayAsync");
+        onBackClick.Should().Contain("SlideNavigationTransitionInfo");
+        onBackClick.Should().Contain("SlideNavigationTransitionEffect.FromLeft",
+            "returning to MainPage should reverse the slide direction");
         onBackClick.Should().Contain("HideNavigationLoadingOverlay()");
-        onBackClick.Should().Contain("frame.Navigate(typeof(MainPage))");
+        onBackClick.Should().Contain("frame.Navigate(typeof(MainPage), null, transition)");
         onBackClick.Should().Contain("var frame = Frame;");
         onBackClick.Should().Contain("frame.BackStack.Clear();");
         onBackClick.Should().Contain("frame.ForwardStack.Clear();");
-        onBackClick.Should().Contain("_releaseVisualTreeImmediatelyOnUnload = true;");
-        onBackClick.Should().Contain("navigated = frame.Navigate(typeof(MainPage));");
+        onBackClick.Should().NotContain("_releaseVisualTreeImmediatelyOnUnload");
+        onBackClick.Should().Contain("navigated = frame.Navigate(typeof(MainPage), null, transition);");
         onBackClick.Should().MatchRegex(
-            @"if \(navigated\)[\s\S]*QueueTeardownOnUnload\(deferVisualTreeRelease: false\);[\s\S]*frame\.BackStack\.Clear\(\);[\s\S]*frame\.ForwardStack\.Clear\(\);",
-            "SettingsPage itself must be removed from the navigation stack after returning to MainPage");
-        codeBehind.Should().Contain("NavigationLoadingRing.IsActive = true");
-        codeBehind.Should().Contain("await Task.Delay(50)");
+            @"if \(navigated\)[\s\S]*QueueTeardownOnUnload\(deferVisualTreeRelease: true\);[\s\S]*frame\.BackStack\.Clear\(\);[\s\S]*frame\.ForwardStack\.Clear\(\);",
+            "SettingsPage must stay visible through its slide-out and then leave the navigation stack");
+        codeBehind.Should().NotContain("ShowNavigationLoadingOverlayAsync");
     }
 
     [Fact]

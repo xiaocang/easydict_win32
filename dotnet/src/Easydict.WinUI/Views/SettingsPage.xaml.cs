@@ -8272,7 +8272,6 @@ public sealed partial class SettingsPage : Page
 
             if (result == ContentDialogResult.Primary)
             {
-                await ShowNavigationLoadingOverlayAsync();
                 // Save and then go back
                 var saved = await SaveSettingsAsync();
                 if (!saved)
@@ -8288,7 +8287,6 @@ public sealed partial class SettingsPage : Page
             }
             else if (result == ContentDialogResult.Secondary)
             {
-                await ShowNavigationLoadingOverlayAsync();
                 // Discard changes — restore SelectedLanguages to pre-edit snapshot
                 _settings.SelectedLanguages = _originalSelectedLanguages;
                 _hasUnsavedChanges = false;
@@ -8299,24 +8297,21 @@ public sealed partial class SettingsPage : Page
                 return;
             }
         }
-        else
-        {
-            await ShowNavigationLoadingOverlayAsync();
-        }
-
         if (Frame is not null)
         {
             var frame = Frame;
 
-            _releaseVisualTreeImmediatelyOnUnload = true;
             bool navigated;
             try
             {
-                navigated = frame.Navigate(typeof(MainPage));
+                var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
+                {
+                    Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromLeft
+                };
+                navigated = frame.Navigate(typeof(MainPage), null, transition);
             }
             catch (Exception ex)
             {
-                _releaseVisualTreeImmediatelyOnUnload = false;
                 Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
                 HideNavigationLoadingOverlay();
                 return;
@@ -8325,16 +8320,14 @@ public sealed partial class SettingsPage : Page
             if (navigated)
             {
                 // Settings owns a large, lazily-inflated tree for service/window controls.
-                // Release it only after MainPage navigation succeeds so a navigation failure
-                // cannot leave the frame on a blank Settings page.
-                QueueTeardownOnUnload(deferVisualTreeRelease: false);
-                _releaseVisualTreeImmediatelyOnUnload = false;
+                // Keep the outgoing visual tree alive through the slide-out; tearing
+                // it down on Unloaded makes the reverse transition visibly flicker.
+                QueueTeardownOnUnload(deferVisualTreeRelease: true);
                 frame.BackStack.Clear();
                 frame.ForwardStack.Clear();
             }
             else
             {
-                _releaseVisualTreeImmediatelyOnUnload = false;
                 HideNavigationLoadingOverlay();
             }
         }
@@ -8342,23 +8335,6 @@ public sealed partial class SettingsPage : Page
         {
             HideNavigationLoadingOverlay();
         }
-    }
-
-    private async Task ShowNavigationLoadingOverlayAsync()
-    {
-        if (NavigationLoadingOverlay is null || NavigationLoadingRing is null)
-        {
-            return;
-        }
-
-        NavigationLoadingOverlay.Visibility = Visibility.Visible;
-        NavigationLoadingRing.IsActive = true;
-        NavigationLoadingRing.Visibility = Visibility.Visible;
-        BackButton.IsEnabled = false;
-        SaveButton.IsEnabled = false;
-        MainScrollViewer.IsEnabled = false;
-
-        await Task.Delay(50);
     }
 
     private void HideNavigationLoadingOverlay()

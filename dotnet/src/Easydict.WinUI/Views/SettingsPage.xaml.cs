@@ -228,6 +228,8 @@ public sealed partial class SettingsPage : Page
     private bool _isMiniWindowReorderModeEnabled;
     private bool _isFixedWindowReorderModeEnabled;
     private bool _themeChromeRefreshQueued;
+    private (string Setting, ElementTheme Requested, ElementTheme Actual, bool Minimal, bool HighContrast)?
+        _appliedThemeChromeState;
     private bool _deferredSettingsIoStarted;
     private bool _teardownQueued;
     private bool _releaseVisualTreeImmediatelyOnUnload;
@@ -3334,8 +3336,24 @@ public sealed partial class SettingsPage : Page
 
     public void ApplyThemeChrome()
     {
-        RequestedTheme = MinimalThemeService.ToElementTheme(SettingsService.Instance.AppTheme);
+        var themeSetting = SettingsService.Instance.AppTheme;
+        var requestedTheme = MinimalThemeService.ToElementTheme(themeSetting);
         var minimal = MinimalThemeService.IsActive;
+        var highContrast = ThemeResourceService.IsHighContrastActive();
+        var state = (themeSetting, requestedTheme, ActualTheme, minimal, highContrast);
+        if (_appliedThemeChromeState == state)
+        {
+            return;
+        }
+
+        // Assigning RequestedTheme raises ActualThemeChanged even when the effective
+        // theme did not change. Only write it when needed, then record the applied state
+        // so the queued notification cannot repeat the full brush pass.
+        if (RequestedTheme != requestedTheme)
+        {
+            RequestedTheme = requestedTheme;
+        }
+
         var chrome = CreateSettingsThemeChrome();
         Background = chrome.PageBackground;
         SaveButton.Shadow = minimal ? null : new ThemeShadow();
@@ -3359,9 +3377,20 @@ public sealed partial class SettingsPage : Page
 
         RefreshSettingsControlChrome(chrome);
         UpdateAllPasswordTailHints();
+        _appliedThemeChromeState = (themeSetting, requestedTheme, ActualTheme, minimal, highContrast);
     }
 
-    private void RefreshSettingsControlChrome(SettingsThemeChrome chrome)
+    /// <summary>
+    /// Applies the current chrome to a lazily inflated tab. The rest of the page already
+    /// has its brushes; do not re-apply the theme setting or walk unrelated tabs.
+    /// </summary>
+    private void ApplyThemeChromeToSubtree(DependencyObject root)
+    {
+        RefreshSettingsControlChrome(CreateSettingsThemeChrome(), root);
+        UpdateAllPasswordTailHints();
+    }
+
+    private void RefreshSettingsControlChrome(SettingsThemeChrome chrome, DependencyObject? root = null)
     {
         var tabStyle = Resources["SettingsTabButtonStyle"] as Style;
         var accentButtonStyle = Resources["SettingsAccentButtonStyle"] as Style;
@@ -3370,7 +3399,7 @@ public sealed partial class SettingsPage : Page
         var placeholderForeground = ThemeResourceService.GetBrush("TextControlPlaceholderForeground", this);
 
         var pending = new Queue<DependencyObject>();
-        pending.Enqueue(this);
+        pending.Enqueue(root ?? this);
         while (pending.Count > 0)
         {
             var current = pending.Dequeue();
@@ -4272,8 +4301,11 @@ public sealed partial class SettingsPage : Page
                 UpdateBobPluginsSummary();
                 BuildInstalledBobPluginsConfigUI();
                 BuildTextActionsUI();
-                // Chrome last: it walks the subtree that was just created.
-                ApplyThemeChrome();
+                // Chrome last: style only the subtree that was just created.
+                if (PluginsTabContent is { } pluginsContent)
+                {
+                    ApplyThemeChromeToSubtree(pluginsContent);
+                }
 #if DEBUG
                 CrashDiagnostics.Log($"[SettingsLazy] plugins: INFLATED on demand (textActions={TextActionsPanel?.Children.Count ?? -1}, bobConfig={InstalledBobPluginsConfigPanel?.Children.Count ?? -1})");
 #endif
@@ -4282,12 +4314,12 @@ public sealed partial class SettingsPage : Page
                 FindName(nameof(ViewsTabContent));
                 BindWindowServicePanels();
                 ApplyWindowResultsLocalization(LocalizationService.Instance);
-                // Chrome the newly-inflated subtree — the rest of the page already has
-                // brushes assigned from the initial ctor pass. ApplyThemeChrome walks the
-                // entire visual tree (~thousands of elements on the Services tab), so
-                // confining it to this inflation site avoids paying the cost on every
-                // visibility-toggle switch in SelectSettingsTab below.
-                ApplyThemeChrome();
+                // Chrome only the newly-inflated subtree; unrelated tabs already have
+                // their brushes and must not be walked again here.
+                if (ViewsTabContent is { } viewsContent)
+                {
+                    ApplyThemeChromeToSubtree(viewsContent);
+                }
                 break;
         }
     }
@@ -4324,6 +4356,13 @@ public sealed partial class SettingsPage : Page
 
     private void EnsureSettingsTabDataInitialized(SettingsTabId tabId)
     {
+        // Views is both x:Load-deferred and data-deferred. Saving initializes every tab
+        // without selecting it, so make sure its controls exist before filling them.
+        if (tabId == SettingsTabId.Views && ViewsTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.Views);
+        }
+
         if (!_initializedSettingsTabData.Add(tabId))
         {
             return;
@@ -5210,10 +5249,11 @@ public sealed partial class SettingsPage : Page
         _initializedSettingsTabData.Clear();
         foreach (var tabId in Enum.GetValues<SettingsTabId>())
         {
-            // Services stays out of this set on purpose: its block in LoadSettings is the
-            // heaviest single group of control reads (≈20 services × key/endpoint/model plus
-            // the local-AI panels), and most visits to Settings never open that tab. Being
-            // absent here is what lets LoadSettings below skip it.
+            // Services and Views stay out of this set on purpose. Services reads the
+            // heaviest group of control values; Views is x:Load-deferred, so its controls
+            // and their values should both wait until the tab is first selected. Being
+            // absent here is what lets LoadSettings below skip them and tab selection
+            // initialize them.
             //
             // Two existing paths keep this safe and must stay in place:
             //  * EnsureSettingsTabDataInitialized() re-marks the tab when the user selects it
@@ -5228,11 +5268,13 @@ public sealed partial class SettingsPage : Page
             {
                 continue;
             }
+            if (tabId == SettingsTabId.Views)
+            {
+                continue;
+            }
 
             _initializedSettingsTabData.Add(tabId);
         }
-
-        EnsureTabContentLoaded(SettingsTabId.Views);
 
         // Snapshot original SelectedLanguages for discard/restore
         _originalSelectedLanguages = new List<string>(_settings.SelectedLanguages);
@@ -5256,10 +5298,10 @@ public sealed partial class SettingsPage : Page
 #if DEBUG
         PerfLog("LoadSettings: begin");
 #endif
-        // deferLazyTabData: true => fill only the tabs marked above. Combined with excluding
-        // Services from that set, this is what makes the tab's data load on demand instead of
-        // on every Settings visit. The tab's controls still exist (no x:Load here), so control
-        // instantiation counts are unchanged; only the value assignment is deferred.
+        // deferLazyTabData: true => fill only the tabs marked above. Excluding Services
+        // defers its value reads until first selection; excluding Views defers both its
+        // x:Load controls and their values. Services controls still exist (no x:Load), so
+        // its control instantiation count is unchanged; only value assignment is deferred.
         LoadSettings(deferLazyTabData: true);
 #if DEBUG
         PerfLog("LoadSettings: end");

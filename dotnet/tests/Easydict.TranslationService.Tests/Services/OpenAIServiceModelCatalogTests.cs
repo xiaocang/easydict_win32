@@ -147,12 +147,14 @@ public class OpenAIServiceModelCatalogTests
         // rules there would hide models that actually work.
         _service.Configure("test-key", "https://gateway.example/v1/chat/completions", OpenAIService.DefaultModel);
         _mockHandler.EnqueueJsonResponse(
-            """{"data":[{"id":"my-embedding-model"},{"id":"local-tts"},{"id":"house-model"}]}""");
+            """{"data":[{"id":"my-embedding-model"},{"id":"local-tts"},{"id":"house-model"},{"id":"gpt-4o"},{"id":"gpt-4o-mini"},{"id":"gpt-4.1"},{"id":"gpt-4.1-mini"},{"id":"gpt-4o-mini-2024-07-18"}]}""");
 
         var models = await _service.FetchModelsAsync();
 
         _mockHandler.LastRequest!.RequestUri!.ToString().Should().Be("https://gateway.example/v1/models");
-        models.Select(m => m.Id).Should().Equal("house-model", "local-tts", "my-embedding-model");
+        models.Select(m => m.Id).Should().Equal(
+            "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "gpt-4o-mini-2024-07-18",
+            "house-model", "local-tts", "my-embedding-model");
     }
 
     [Fact]

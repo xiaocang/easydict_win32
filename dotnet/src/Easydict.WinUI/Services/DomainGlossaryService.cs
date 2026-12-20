@@ -55,7 +55,7 @@ public static class DomainGlossaryService
     {
         var settings = SettingsService.Instance;
         if (!settings.DomainGlossaryEnabled ||
-            result.TargetLanguage is not (Language.SimplifiedChinese or Language.TraditionalChinese) ||
+            result.TargetLanguage != Language.SimplifiedChinese ||
             string.IsNullOrWhiteSpace(result.TranslatedText))
         {
             return result;

@@ -105,6 +105,9 @@ namespace Easydict.WinUI
         /// Gets the main window instance.
         /// </summary>
         public static Window? MainWindow => Instance._window;
+        private string? _pendingExternalQueryText;
+        private QuerySourceKind _pendingExternalQuerySource;
+        private string? _pendingExternalQueryServiceId;
 
         /// <summary>
         /// In-flight or completed read of whether Windows will launch the app.
@@ -1190,17 +1193,17 @@ namespace Easydict.WinUI
         /// <summary>
         /// Single-window mode: OCR, selection, hover and tray queries all reuse MainPage.
         /// </summary>
-        public static void ShowMainWindowWithText(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        public static void ShowMainWindowWithText(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             if (Current is not App app)
             {
                 return;
             }
 
-            app._window?.DispatcherQueue.TryEnqueue(() => app.ShowMainWindowWithTextCore(text, sourceKind));
+            app._window?.DispatcherQueue.TryEnqueue(() => app.ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId));
         }
 
-        private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind)
+        private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)
         {
             ShowAndActivateWindow();
             var frame = EnsureRootFrame();
@@ -1211,12 +1214,21 @@ namespace Easydict.WinUI
 
             if (frame.Content is not MainPage)
             {
+                if (frame.Content is SettingsPage)
+                {
+                    // Never discard unsaved Settings edits behind the user's back.
+                    // Queue the external query until Settings saves/discards and leaves.
+                    _pendingExternalQueryText = text;
+                    _pendingExternalQuerySource = sourceKind;
+                    _pendingExternalQueryServiceId = focusedServiceId;
+                    return;
+                }
                 frame.Navigate(typeof(MainPage));
             }
 
             if (frame.Content is MainPage mainPage)
             {
-                mainPage.SetTextAndTranslate(text, sourceKind);
+                mainPage.SetTextAndTranslate(text, sourceKind, focusedServiceId);
                 mainPage.QueueInputFocusAndSelectAll();
             }
         }
@@ -2358,6 +2370,19 @@ namespace Easydict.WinUI
                     SettingsService.Instance.AppTheme,
                     forceThemeResourceRefresh: false,
                     deferContentChrome);
+
+                if (frame.Content is MainPage mainPage && _pendingExternalQueryText is { Length: > 0 } queued)
+                {
+                    var kind = _pendingExternalQuerySource;
+                    var service = _pendingExternalQueryServiceId;
+                    _pendingExternalQueryText = null;
+                    _pendingExternalQueryServiceId = null;
+                    _window?.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        mainPage.SetTextAndTranslate(queued, kind, service);
+                        mainPage.QueueInputFocusAndSelectAll();
+                    });
+                }
             }
         }
     }

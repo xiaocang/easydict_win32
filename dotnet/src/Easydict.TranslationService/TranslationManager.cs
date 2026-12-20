@@ -333,10 +333,6 @@ public sealed class TranslationManager : IDisposable
         // Automatic-direction routing leaves ToLanguage as Auto; resolve the language the service
         // actually produced so language-dependent follow-ups (text-to-speech) never see the sentinel.
         result = result.ResolveTargetLanguage(request);
-        if (ResultPostProcessor is { } postProcessor)
-        {
-            result = postProcessor(request, result);
-        }
 
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
@@ -356,7 +352,8 @@ public sealed class TranslationManager : IDisposable
             _cache.Set(cacheKey, result, CreateTranslationCacheOptions(cacheKey, request, result));
         }
 
-        return result;
+        // Cache the raw provider result; glossary edits must also update cache hits.
+        return ResultPostProcessor?.Invoke(request, result) ?? result;
     }
 
     /// <summary>

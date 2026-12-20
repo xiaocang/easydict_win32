@@ -182,23 +182,31 @@ public sealed class LanguageDetectionService : IDisposable
         if (local is not null)
             return local;
 
-        // OCR/selection text such as "Open-vocabulary detection" is plain ASCII.
-        // Don't fail it just because the remote Latin-language detectors are rate-limited.
-        if (IsPlainAsciiEnglish(text) &&
-            (_settings.FirstLanguage.Equals("en", StringComparison.OrdinalIgnoreCase) ||
-             _settings.SecondLanguage.Equals("en", StringComparison.OrdinalIgnoreCase)))
-        {
-            return Language.English;
-        }
-
         try
         {
-            return _cache.TryGetValue(GetCacheKey(text), out Language cached) ? cached : null;
+            if (_cache.TryGetValue(GetCacheKey(text), out Language cached))
+            {
+                return cached;
+            }
         }
         catch (ObjectDisposedException)
         {
             return null;
         }
+
+        // Only use the offline fallback for the English/Chinese pair. Latin text
+        // under other pairs (e.g. French/English "bonjour") stays ambiguous and
+        // on the normal detector route.
+        var first = _settings.FirstLanguage.ToLowerInvariant();
+        var second = _settings.SecondLanguage.ToLowerInvariant();
+        static bool IsEnglish(string code) => code is "en" or "en-us" or "en-gb";
+        static bool IsChinese(string code) => code.StartsWith("zh", StringComparison.Ordinal);
+        if (IsPlainAsciiEnglish(text) &&
+            ((IsEnglish(first) && IsChinese(second)) || (IsChinese(first) && IsEnglish(second))))
+        {
+            return Language.English;
+        }
+        return null;
     }
 
     private static bool IsPlainAsciiEnglish(string text)

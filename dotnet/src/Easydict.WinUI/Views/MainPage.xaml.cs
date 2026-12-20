@@ -2606,7 +2606,7 @@ namespace Easydict.WinUI.Views
         /// Start a new translation query for all enabled services.
         /// Executes translations in parallel for multiple services.
         /// </summary>
-        private async Task StartQueryAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        private async Task StartQueryAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             if (_isClosing)
             {
@@ -2661,6 +2661,13 @@ namespace Easydict.WinUI.Views
 
                 SetLoading(true);
                 PrepareServiceResultsForQueryStart();
+                if (focusedServiceId is not null)
+                {
+                    foreach (var row in _serviceResults)
+                    {
+                        row.EnabledQuery = string.Equals(row.ServiceId, focusedServiceId, StringComparison.Ordinal);
+                    }
+                }
 
                 // Resolve the effective quick-query mode before prompting services so
                 // grammar mode only prepares/runs grammar-capable services.
@@ -3014,10 +3021,10 @@ namespace Easydict.WinUI.Views
         /// Wrapper that always tracks the query task before returning.
         /// Avoids "downgrading" from a running real task to a no-op completed task.
         /// </summary>
-        private Task StartQueryTrackedAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        private Task StartQueryTrackedAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             var oldTask = _currentQueryTask;
-            var newTask = StartQueryAsync(sourceKind);
+            var newTask = StartQueryAsync(sourceKind, focusedServiceId);
             Task trackedTask;
 
             // Only update _currentQueryTask if:
@@ -4890,12 +4897,12 @@ namespace Easydict.WinUI.Views
         /// <summary>
         /// Set text to translate (called from external sources like hotkey).
         /// </summary>
-        public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
-            _ = SetTextAndTranslateAsync(text, sourceKind);
+            _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId);
         }
 
-        private async Task SetTextAndTranslateAsync(string text, QuerySourceKind sourceKind)
+        private async Task SetTextAndTranslateAsync(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)
         {
             // Switch out of Long Document mode for quick translate
             if (_currentMode == QueryMode.LongDocument)
@@ -4910,7 +4917,7 @@ namespace Easydict.WinUI.Views
             _targetLanguageSelector.Reset();
             HideSuggestionPopup();
             InputTextBox.Text = text;
-            _ = StartQueryTrackedAsync(sourceKind);
+            _ = StartQueryTrackedAsync(sourceKind, focusedServiceId);
         }
 
         public void QueueInputFocusAndSelectAll()

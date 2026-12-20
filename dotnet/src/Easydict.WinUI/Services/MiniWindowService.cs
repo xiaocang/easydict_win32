@@ -141,7 +141,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowWithTextForService(string text, string serviceId, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        App.ShowMainWindowWithText(text, sourceKind);
+        App.ShowMainWindowWithText(text, sourceKind, serviceId);
     }
 
     /// <summary>

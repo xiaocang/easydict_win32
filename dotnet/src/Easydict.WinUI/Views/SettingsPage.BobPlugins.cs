@@ -81,7 +81,7 @@ public sealed partial class SettingsPage
                 source: BobTextActionSource));
 
             _settings.Save();
-            LoadSettings(MinimalThemeService.IsActive);
+            LoadSettings(deferLazyTabData: true);
 
             await ShowSimpleDialogAsync(
                 loc.GetStringOrDefault("BobPluginImportSuccessTitle", "Plugin installed"),
@@ -527,7 +527,7 @@ public sealed partial class SettingsPage
         _settings.Save();
 
         BobPluginInstaller.DeleteFiles(plugin);
-        LoadSettings(MinimalThemeService.IsActive);
+        LoadSettings(deferLazyTabData: true);
     }
 
     /// <summary>

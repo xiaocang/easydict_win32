@@ -4572,6 +4572,8 @@ public sealed partial class SettingsPage : Page
             EnsureTabContentLoaded(SettingsTabId.Views);
         }
 
+        // The old early `if (!_initializedSettingsTabData.Add(tabId))` marker is
+        // replaced by a success-only Add after the data transaction below.
             if (tabId == SettingsTabId.Language)
             {
                 PopulateLanguageCheckboxGrid();

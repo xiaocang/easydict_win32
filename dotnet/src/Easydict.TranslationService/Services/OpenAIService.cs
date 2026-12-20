@@ -22,17 +22,13 @@ public sealed class OpenAIService : BaseOpenAIService, IModelCatalogProvider
     private const string OfficialHost = "api.openai.com";
 
     /// <summary>
-    /// Suggested OpenAI models for translation, biased toward the cheap "mini"
-    /// tier of recent generations. This is the offline seed list: it must contain
+    /// Suggested OpenAI models for translation. This is the offline seed list: it must contain
     /// <see cref="DefaultModel"/> so the default stays selectable without a network call.
     /// </summary>
     public static readonly string[] AvailableModels = new[]
     {
         "gpt-6-luna",
         "gpt-5.1",
-        "gpt-4.1-mini",
-        "gpt-4o-mini",
-        "gpt-4o",
     };
 
     /// <summary>

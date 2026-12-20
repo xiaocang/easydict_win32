@@ -2664,13 +2664,6 @@ namespace Easydict.WinUI.Views
 
                 SetLoading(true);
                 PrepareServiceResultsForQueryStart();
-                if (focusedServiceId is not null)
-                {
-                    foreach (var row in _serviceResults)
-                    {
-                        row.EnabledQuery = string.Equals(row.ServiceId, focusedServiceId, StringComparison.Ordinal);
-                    }
-                }
 
                 // Resolve the effective quick-query mode before prompting services so
                 // grammar mode only prepares/runs grammar-capable services.
@@ -2710,6 +2703,8 @@ namespace Easydict.WinUI.Views
                             important: true);
                     }
                 }
+
+                ApplyFocusedServiceSelection(focusedServiceId);
 
                 var targetLanguage = resolution.EffectiveTargetLanguage;
 
@@ -2760,6 +2755,7 @@ namespace Easydict.WinUI.Views
                             resolution,
                             reinitializeServiceResults: true,
                             reason: "GrammarServiceDisabledFallback");
+                        ApplyFocusedServiceSelection(focusedServiceId);
                         targetLanguage = resolution.EffectiveTargetLanguage;
                         if (targetLanguage != TranslationLanguage.Auto)
                         {
@@ -3066,6 +3062,46 @@ namespace Easydict.WinUI.Views
 
             PlaceholderText.Visibility = Visibility.Collapsed;
             ReorderResultsPanel();
+        }
+
+        /// <summary>
+        /// Explicit RunService/Bob actions may target a provider absent from the
+        /// Main window's configured rows. Build that row transiently, then enforce
+        /// single-service selection after any mode-driven rebuild.
+        /// </summary>
+        private void ApplyFocusedServiceSelection(string? focusedServiceId)
+        {
+            if (string.IsNullOrWhiteSpace(focusedServiceId))
+            {
+                return;
+            }
+
+            if (!_serviceResults.Any(row => string.Equals(row.ServiceId, focusedServiceId, StringComparison.OrdinalIgnoreCase)) &&
+                TranslationManagerService.Instance.Manager.Services.ContainsKey(focusedServiceId))
+            {
+                var configured = _settings.MainWindowEnabledServices;
+                if (!configured.Contains(focusedServiceId, StringComparer.OrdinalIgnoreCase))
+                {
+                    configured.Add(focusedServiceId);
+                    try
+                    {
+                        InitializeServiceResults(reason: "FocusedTransientService");
+                    }
+                    finally
+                    {
+                        configured.Remove(focusedServiceId);
+                    }
+                }
+            }
+
+            foreach (var row in _serviceResults)
+            {
+                row.EnabledQuery = string.Equals(row.ServiceId, focusedServiceId, StringComparison.OrdinalIgnoreCase);
+                row.IsExpanded = row.EnabledQuery;
+            }
+
+            // Recompute loading/collapse state now that the final selection is known.
+            PrepareServiceResultsForQueryStart();
         }
 
         /// <summary>

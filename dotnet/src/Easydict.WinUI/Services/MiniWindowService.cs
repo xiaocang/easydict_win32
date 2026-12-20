@@ -85,7 +85,7 @@ public sealed class MiniWindowService : IDisposable
     /// </summary>
     public void Toggle()
     {
-        App.ShowMainWindow();
+        App.ToggleMainWindow();
     }
 
     /// <summary>Ensure a hidden window instance exists.</summary>
@@ -152,7 +152,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowBusy(string statusText)
     {
         ShowRequests.Invalidate();
-        // MainPage has no pre-query busy bar; OCR status is shown by its normal loading UI.
+        App.ShowMainWindowBusy(statusText);
     }
 
     /// <summary>
@@ -161,7 +161,7 @@ public sealed class MiniWindowService : IDisposable
     /// </summary>
     public void ClearBusy(string? message = null)
     {
-        // No separate mini window is created in single-window mode.
+        App.ClearMainWindowBusy(message);
     }
 
     /// <summary>

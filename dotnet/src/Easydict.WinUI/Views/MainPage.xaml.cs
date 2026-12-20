@@ -1572,7 +1572,8 @@ namespace Easydict.WinUI.Views
             // Skip clipboard auto-translate if specialized windows (Mini or Fixed) are currently active.
             // This prevents the Main Window from stealing focus or interfering when the user 
             // uses a hotkey that simulates Ctrl+C to trigger the specialized windows.
-            if (MiniWindowService.Instance.IsVisible || FixedWindowService.Instance.IsVisible)
+            if (TextSelectionService.IsCapturingSelection ||
+                MiniWindowService.Instance.IsVisible || FixedWindowService.Instance.IsVisible)
             {
                 Debug.WriteLine("[MainPage] Specialized window is visible, skipping clipboard auto-translate in Main Window");
                 return;
@@ -4902,6 +4903,18 @@ namespace Easydict.WinUI.Views
         public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId);
+        }
+
+        public void ShowExternalBusy(string statusText)
+        {
+            SetStatusSummary(statusText, important: false);
+            SetLoading(true);
+        }
+
+        public void ClearExternalBusy(string? statusText)
+        {
+            SetLoading(false);
+            SetStatusSummary(statusText ?? "", important: !string.IsNullOrWhiteSpace(statusText));
         }
 
         private async Task SetTextAndTranslateAsync(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)

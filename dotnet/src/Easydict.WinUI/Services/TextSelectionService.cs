@@ -128,6 +128,9 @@ public static class TextSelectionService
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly UIA3Automation _automation = new();
+    private static int _activeCaptureCount;
+    /// <summary>True while Ctrl+C/clipboard restoration belongs to selection capture.</summary>
+    internal static bool IsCapturingSelection => Volatile.Read(ref _activeCaptureCount) > 0;
     private static readonly SemaphoreSlim _automationSemaphore = new(1, 1);
 #if WINUI_TEST
     internal static int TestCaptureDelayMs { get; set; }
@@ -276,6 +279,9 @@ public static class TextSelectionService
         var session = new SelectionCaptureSession(sourceWindow, GetForegroundWindow, cancellationToken, sourceStillValid);
         return SelectionCaptureGate.Shared.RunAsync(async () =>
         {
+            Interlocked.Increment(ref _activeCaptureCount);
+            try
+            {
             session.ThrowIfInvalid();
 #if WINUI_TEST
             // Deterministic desktop coverage of a slow source; absent from production builds.
@@ -288,6 +294,11 @@ public static class TextSelectionService
             var text = await GetSelectedTextCoreAsync(session, automaticMouse);
             session.ThrowIfInvalid();
             return text;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeCaptureCount);
+            }
         }, cancellationToken);
     }
 

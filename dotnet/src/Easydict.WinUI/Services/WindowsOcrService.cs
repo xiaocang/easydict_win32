@@ -227,7 +227,8 @@ public sealed class WindowsOcrService : IOcrService
 
         var winResult = await engine.RecognizeAsync(bitmap).AsTask(cancellationToken);
 
-        var lines = winResult.Lines.Select(ConvertLine).ToList();
+        var isRotated = Math.Abs(winResult.TextAngle ?? 0) > 0.5;
+        var lines = winResult.Lines.Select(line => ConvertLine(line, isRotated)).ToList();
         var sortedLines = OcrTextMerger.GroupAndSortLines(lines);
         var text = OcrTextMerger.MergeLines(sortedLines);
 
@@ -260,7 +261,7 @@ public sealed class WindowsOcrService : IOcrService
         return WinOcr.OcrEngine.TryCreateFromUserProfileLanguages();
     }
 
-    private static OcrLine ConvertLine(WinOcr.OcrLine winLine)
+    private static OcrLine ConvertLine(WinOcr.OcrLine winLine, bool isRotated)
     {
         var wordTexts = new List<string>(winLine.Words.Count);
         var words = new List<OcrWord>(winLine.Words.Count);
@@ -286,7 +287,10 @@ public sealed class WindowsOcrService : IOcrService
             if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
         }
 
-        var text = OcrTextMerger.MergeWordsWithGeometry(words);
+        // Axis-aligned boxes overlap in X for rotated lines; use plain words there.
+        var text = isRotated
+            ? OcrTextMerger.MergeWords(wordTexts)
+            : OcrTextMerger.MergeWordsWithGeometry(words);
         var lineRect = words.Count == 0
             ? default
             : new OcrRect(minX, minY, maxX - minX, maxY - minY);

@@ -64,7 +64,7 @@ public sealed class FixedWindowService : IDisposable
     /// </summary>
     public void Toggle()
     {
-        App.ShowMainWindow();
+        App.ToggleMainWindow();
     }
 
     /// <summary>Ensure a hidden window instance exists.</summary>

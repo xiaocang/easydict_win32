@@ -108,8 +108,8 @@ public sealed class PopButtonService : IDisposable
         // mouse-up point is the start of the selection, so use the drag origin.
         var mouseScreenPoint = gesture.Point;
         if (gesture.DragStart is { } dragStart &&
-            (gesture.Point.x < dragStart.x ||
-             (gesture.Point.x == dragStart.x && gesture.Point.y < dragStart.y)))
+            (gesture.Point.y < dragStart.y ||
+             (gesture.Point.y == dragStart.y && gesture.Point.x < dragStart.x)))
         {
             mouseScreenPoint = dragStart;
         }

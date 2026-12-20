@@ -1194,6 +1194,49 @@ namespace Easydict.WinUI
             }
         }
 
+        /// <summary>Visibility-toggle shortcuts: visible shared window hides, hidden one shows.</summary>
+        public static void ToggleMainWindow()
+        {
+            if (Current is not App app || app._window is null)
+            {
+                return;
+            }
+
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (app._appWindow?.IsVisible == true)
+                {
+                    TextToSpeechService.StopIfInitialized();
+                    app._appWindow.Hide();
+                }
+                else
+                {
+                    app.ShowAndActivateWindow();
+                }
+            });
+        }
+
+        public static void ShowMainWindowBusy(string statusText)
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                app.ShowAndActivateWindow();
+                if (app._window.Content is Frame { Content: MainPage page })
+                    page.ShowExternalBusy(statusText);
+            });
+        }
+
+        public static void ClearMainWindowBusy(string? statusText)
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (app._window.Content is Frame { Content: MainPage page })
+                    page.ClearExternalBusy(statusText);
+            });
+        }
+
         public static void NotifyTranslationStarted()
         {
             if (Current is App app)

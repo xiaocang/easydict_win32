@@ -57,7 +57,8 @@ namespace Easydict.WinUI.Views
         private readonly SettingsService _settings = SettingsService.Instance;
         private readonly List<ServiceQueryResult> _serviceResults = new();
         private QuerySnapshotDraft? _currentSnapshotDraft;
-        private SavedQueryRerunRequest? _pendingSavedQueryRerun;
+    private SavedQueryRerunRequest? _pendingSavedQueryRerun;
+    private (string Text, QuerySourceKind Kind, string? ServiceId)? _pendingExternalTranslation;
         private readonly List<IServiceResultView> _resultControls = new();
         private string? _staticUiSettingsSignature;
         private readonly TargetLanguageSelector _targetLanguageSelector;
@@ -308,10 +309,15 @@ namespace Easydict.WinUI.Views
                 ApplyThemeChrome();
             }
             SyncLocalModelPreparationProgressFromCoordinator();
-            if (Interlocked.Exchange(ref _pendingSavedQueryRerun, null) is { } pendingRerun)
-            {
-                _ = RerunSavedQueryAsync(pendingRerun);
-            }
+        if (Interlocked.Exchange(ref _pendingSavedQueryRerun, null) is { } pendingRerun)
+        {
+            _ = RerunSavedQueryAsync(pendingRerun);
+        }
+        if (_pendingExternalTranslation is { } pendingExternal)
+        {
+            _pendingExternalTranslation = null;
+            _ = SetTextAndTranslateAsync(pendingExternal.Text, pendingExternal.Kind, pendingExternal.ServiceId);
+        }
 #if PORTABLE_UPDATE_CHECK
             StartPortableUpdateCheck();
 #endif
@@ -4939,6 +4945,17 @@ namespace Easydict.WinUI.Views
         public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId);
+        }
+
+        /// <summary>Queue an external OCR/selection query if this page is still loading.</summary>
+        public void SetTextAndTranslateWhenReady(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
+        {
+            if (!_isLoaded || _detectionService is null)
+            {
+                _pendingExternalTranslation = (text, sourceKind, focusedServiceId);
+                return;
+            }
+            SetTextAndTranslate(text, sourceKind, focusedServiceId);
         }
 
         public void ShowExternalBusy(string statusText)

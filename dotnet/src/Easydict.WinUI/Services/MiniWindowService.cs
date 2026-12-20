@@ -103,7 +103,7 @@ public sealed class MiniWindowService : IDisposable
     public void Show()
     {
         ShowRequests.Invalidate();
-        App.ShowMainWindow();
+        App.ShowMainWindowForInput();
     }
 
     /// <summary>

@@ -82,7 +82,7 @@ public sealed class FixedWindowService : IDisposable
     public void Show()
     {
         ShowRequests.Invalidate();
-        App.ShowMainWindow();
+        App.ShowMainWindowForInput();
     }
 
     /// <summary>

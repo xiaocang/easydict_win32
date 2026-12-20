@@ -1194,6 +1194,18 @@ namespace Easydict.WinUI
             }
         }
 
+        public static void ShowMainWindowForInput()
+        {
+            if (Current is App app)
+            {
+                app._window?.DispatcherQueue.TryEnqueue(() =>
+                {
+                    app.ShowAndActivateWindow();
+                    app.FocusMainWindowInputForTyping();
+                });
+            }
+        }
+
         /// <summary>Visibility-toggle shortcuts: visible shared window hides, hidden one shows.</summary>
         public static void ToggleMainWindow()
         {
@@ -1284,14 +1296,15 @@ namespace Easydict.WinUI
             if (frame.Content is MainPage mainPage)
             {
                 _hideMainWindowOnDeactivate = true;
-                mainPage.SetTextAndTranslate(text, sourceKind, focusedServiceId);
+                mainPage.SetTextAndTranslateWhenReady(text, sourceKind, focusedServiceId);
                 mainPage.QueueInputFocusAndSelectAll();
             }
         }
 
         private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
         {
-            if (args.WindowActivationState == WindowActivationState.Deactivated && _hideMainWindowOnDeactivate)
+            if (args.WindowActivationState == WindowActivationState.Deactivated && _hideMainWindowOnDeactivate &&
+                !SettingsService.Instance.AlwaysOnTop)
             {
                 // Result/OCR windows behave like a temporary translation panel:
                 // clicking outside hides it, but MainPage and the last result stay
@@ -2451,7 +2464,7 @@ namespace Easydict.WinUI
                     _window?.DispatcherQueue.TryEnqueue(() =>
                     {
                         _hideMainWindowOnDeactivate = true;
-                        mainPage.SetTextAndTranslate(queued, kind, service);
+                        mainPage.SetTextAndTranslateWhenReady(queued, kind, service);
                         mainPage.QueueInputFocusAndSelectAll();
                     });
                 }

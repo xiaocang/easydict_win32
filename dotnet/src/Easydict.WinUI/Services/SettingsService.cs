@@ -392,7 +392,7 @@ public sealed class SettingsService
     /// Lower bound for <see cref="MouseSelectionPopDelayMs"/>: as close to instant as is useful.
     /// Not zero — the source app needs a moment to publish the finished selection before it can be read.
     /// </summary>
-    public const int MinMouseSelectionPopDelayMs = 10;
+    public const int MinMouseSelectionPopDelayMs = 0;
 
     /// <summary>Upper bound for <see cref="MouseSelectionPopDelayMs"/>.</summary>
     public const int MaxMouseSelectionPopDelayMs = 600;

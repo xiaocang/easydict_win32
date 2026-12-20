@@ -82,7 +82,7 @@ public static class OcrTextMerger
     /// tightly-spaced word into two words (for example "ta b"). A gap much narrower
     /// than a character cell is not a real word space, so rejoin those fragments.
     /// </summary>
-    public static string MergeWords(IReadOnlyList<OcrWord> words)
+    public static string MergeWordsWithGeometry(IReadOnlyList<OcrWord> words)
     {
         if (words.Count == 0) return string.Empty;
         if (words.Count == 1) return words[0].Text;

@@ -764,7 +764,9 @@ public sealed class TranslationManager : IDisposable
         if (cacheKey is not null
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
-            yield return new TranslationStreamUpdate.Completed(cached with { FromCache = true });
+            var cachedResult = cached with { FromCache = true };
+            yield return new TranslationStreamUpdate.Completed(
+                ResultPostProcessor?.Invoke(request, cachedResult) ?? cachedResult);
             yield break;
         }
 
@@ -821,7 +823,8 @@ public sealed class TranslationManager : IDisposable
                             // Auto on the automatic-direction path. Resolve it before it reaches
                             // language-dependent consumers such as text-to-speech.
                             completed = done.Result.ResolveTargetLanguage(request);
-                            update = new TranslationStreamUpdate.Completed(completed);
+                            var completedForCaller = ResultPostProcessor?.Invoke(request, completed) ?? completed;
+                            update = new TranslationStreamUpdate.Completed(completedForCaller);
                         }
 
                         yield return update;

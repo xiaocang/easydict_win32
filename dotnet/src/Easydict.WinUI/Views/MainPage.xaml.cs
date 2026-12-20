@@ -2631,6 +2631,8 @@ namespace Easydict.WinUI.Views
                 return;
             }
 
+            App.NotifyTranslationStarted();
+
             using var currentCts = new CancellationTokenSource();
             var previousCts = Interlocked.Exchange(ref _currentQueryCts, currentCts);
 

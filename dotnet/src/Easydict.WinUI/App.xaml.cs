@@ -108,6 +108,7 @@ namespace Easydict.WinUI
         private string? _pendingExternalQueryText;
         private QuerySourceKind _pendingExternalQuerySource;
         private string? _pendingExternalQueryServiceId;
+        private bool _hideMainWindowOnDeactivate;
 
         /// <summary>
         /// In-flight or completed read of whether Windows will launch the app.
@@ -246,6 +247,7 @@ namespace Easydict.WinUI
             }
 
             _window = new Window();
+            _window.Activated += OnMainWindowActivated;
             CrashDiagnostics.Log("[OnLaunched] Window created");
 
             // Set window title
@@ -598,6 +600,7 @@ namespace Easydict.WinUI
                     if (!string.IsNullOrWhiteSpace(text)
                         && _window?.Content is Frame frame && frame.Content is MainPage mainPage)
                     {
+                        _hideMainWindowOnDeactivate = true;
                         mainPage.SetTextAndTranslate(text, QuerySourceKind.Selection);
                     }
                 });
@@ -761,6 +764,7 @@ namespace Easydict.WinUI
 
                     if (_window?.Content is Frame frame && frame.Content is MainPage mainPage)
                     {
+                        _hideMainWindowOnDeactivate = true;
                         mainPage.SetTextAndTranslate(text, QuerySourceKind.Clipboard);
                     }
                 });
@@ -1190,6 +1194,14 @@ namespace Easydict.WinUI
             }
         }
 
+        public static void NotifyTranslationStarted()
+        {
+            if (Current is App app)
+            {
+                app._hideMainWindowOnDeactivate = true;
+            }
+        }
+
         /// <summary>
         /// Single-window mode: OCR, selection, hover and tray queries all reuse MainPage.
         /// </summary>
@@ -1228,8 +1240,24 @@ namespace Easydict.WinUI
 
             if (frame.Content is MainPage mainPage)
             {
+                _hideMainWindowOnDeactivate = true;
                 mainPage.SetTextAndTranslate(text, sourceKind, focusedServiceId);
                 mainPage.QueueInputFocusAndSelectAll();
+            }
+        }
+
+        private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated && _hideMainWindowOnDeactivate)
+            {
+                // Result/OCR windows behave like a temporary translation panel:
+                // clicking outside hides it, but MainPage and the last result stay
+                // alive. A normal re-show restores them; a new query overwrites.
+                _window?.DispatcherQueue.TryEnqueue(() =>
+                {
+                    TextToSpeechService.StopIfInitialized();
+                    _appWindow?.Hide();
+                });
             }
         }
 
@@ -2379,6 +2407,7 @@ namespace Easydict.WinUI
                     _pendingExternalQueryServiceId = null;
                     _window?.DispatcherQueue.TryEnqueue(() =>
                     {
+                        _hideMainWindowOnDeactivate = true;
                         mainPage.SetTextAndTranslate(queued, kind, service);
                         mainPage.QueueInputFocusAndSelectAll();
                     });

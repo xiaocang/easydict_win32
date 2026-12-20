@@ -64,14 +64,7 @@ public sealed class FixedWindowService : IDisposable
     /// </summary>
     public void Toggle()
     {
-        if (IsVisible)
-        {
-            Hide();
-        }
-        else
-        {
-            Show();
-        }
+        App.ShowMainWindow();
     }
 
     /// <summary>Ensure a hidden window instance exists.</summary>
@@ -80,13 +73,7 @@ public sealed class FixedWindowService : IDisposable
     /// <summary>Show promptly while preserving focus in the selection source.</summary>
     internal void ShowWithoutActivation()
     {
-        var stopwatch = Stopwatch.StartNew();
-        var created = _fixedWindow == null;
-        EnsureWindowCreated();
-        CrashDiagnostics.Log($"[WindowShow] Fixed: creation={stopwatch.ElapsedMilliseconds}ms, new={created}");
-        _fixedWindow?.SetSelectionCapturePending(ShowRequests.IsPending);
-        _fixedWindow?.ShowWithoutActivation();
-        CrashDiagnostics.Log($"[WindowShow] Fixed: show requested={stopwatch.ElapsedMilliseconds}ms");
+        // Single-window mode: selection capture must not flash a separate fixed window.
     }
 
     /// <summary>
@@ -95,8 +82,7 @@ public sealed class FixedWindowService : IDisposable
     public void Show()
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _fixedWindow?.ShowAndActivate();
+        App.ShowMainWindow();
     }
 
     /// <summary>
@@ -114,9 +100,7 @@ public sealed class FixedWindowService : IDisposable
     public void ShowWithText(string text, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _fixedWindow?.SetTextAndTranslate(text, sourceKind);
-        _fixedWindow?.ShowAndActivate();
+        App.ShowMainWindowWithText(text, sourceKind);
     }
 
     /// <summary>

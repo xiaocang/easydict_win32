@@ -1,6 +1,11 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services.ScreenCapture;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using Windows.System;
 
 namespace Easydict.WinUI.Services;
 
@@ -71,6 +76,88 @@ public sealed class ScreenCaptureService
             Interlocked.Decrement(ref _activeCaptureCount);
             _captureSemaphore.Release();
         }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+
+    /// <summary>
+    /// Uses the Windows native snipping experience, then waits for its bitmap to
+    /// arrive on the clipboard and converts it to the OCR pipeline's BGRA buffer.
+    /// </summary>
+    public async Task<ScreenCaptureResult?> CaptureRegionWithWindowsSnippingAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var before = GetClipboardSequenceNumber();
+        var launched = await Launcher.LaunchUriAsync(new Uri("ms-screenclip:"));
+        if (!launched)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("ms-screenclip:") { UseShellExecute = true });
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        // The snipping overlay is asynchronous: the clipboard changes only after
+        // the user finishes selecting. Poll with a bounded lifetime.
+        for (var attempt = 0; attempt < 600; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Delay(100, cancellationToken);
+            if (GetClipboardSequenceNumber() == before)
+            {
+                continue;
+            }
+
+            try
+            {
+                var content = Clipboard.GetContent();
+                if (!content.Contains(StandardDataFormats.Bitmap))
+                {
+                    continue;
+                }
+
+                var bitmapRef = await content.GetBitmapAsync();
+                using var stream = await bitmapRef.OpenReadAsync();
+                var decoder = await BitmapDecoder.CreateAsync(stream);
+                using var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
+                    BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+                var width = softwareBitmap.PixelWidth;
+                var height = softwareBitmap.PixelHeight;
+                if (width <= 0 || height <= 0)
+                {
+                    return null;
+                }
+
+                var length = checked(width * height * 4);
+                var buffer = OwnedPixelBuffer.Rent(length);
+                var writer = new DataWriter();
+                writer.WriteBytes(new byte[length]);
+                var nativeBuffer = writer.DetachBuffer();
+                softwareBitmap.CopyToBuffer(nativeBuffer);
+                using var reader = DataReader.FromBuffer(nativeBuffer);
+                var bytes = new byte[length];
+                reader.ReadBytes(bytes);
+                bytes.AsSpan().CopyTo(buffer.Memory.Span);
+                return new ScreenCaptureResult
+                {
+                    PixelBuffer = buffer,
+                    PixelWidth = width,
+                    PixelHeight = height,
+                    ScreenRect = new OcrRect(0, 0, width, height)
+                };
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Debug.WriteLine($"[ScreenCapture] Native snipping clipboard read failed: {ex.Message}");
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

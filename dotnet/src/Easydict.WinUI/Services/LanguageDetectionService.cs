@@ -182,6 +182,15 @@ public sealed class LanguageDetectionService : IDisposable
         if (local is not null)
             return local;
 
+        // OCR/selection text such as "Open-vocabulary detection" is plain ASCII.
+        // Don't fail it just because the remote Latin-language detectors are rate-limited.
+        if (IsPlainAsciiEnglish(text) &&
+            (_settings.FirstLanguage.Equals("en", StringComparison.OrdinalIgnoreCase) ||
+             _settings.SecondLanguage.Equals("en", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Language.English;
+        }
+
         try
         {
             return _cache.TryGetValue(GetCacheKey(text), out Language cached) ? cached : null;
@@ -190,6 +199,26 @@ public sealed class LanguageDetectionService : IDisposable
         {
             return null;
         }
+    }
+
+    private static bool IsPlainAsciiEnglish(string text)
+    {
+        var letters = 0;
+        foreach (var c in text)
+        {
+            if (c is >= 'A' and <= 'Z' or >= 'a' and <= 'z')
+            {
+                letters++;
+                continue;
+            }
+            if (c is >= '0' and <= '9' or ' ' or '\t' or '\r' or '\n' or '-' or '_' or '\'' or
+                '.' or ',' or ';' or ':' or '!' or '?' or '(' or ')' or '[' or ']' or '/' or '"')
+            {
+                continue;
+            }
+            return false;
+        }
+        return letters > 0;
     }
 
     private static async Task<Language> DetectWithSharedServicesAsync(

@@ -286,7 +286,7 @@ public sealed class WindowsOcrService : IOcrService
             if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
         }
 
-        var text = OcrTextMerger.MergeWords(wordTexts);
+        var text = OcrTextMerger.MergeWords(words);
         var lineRect = words.Count == 0
             ? default
             : new OcrRect(minX, minY, maxX - minX, maxY - minY);

@@ -42,6 +42,9 @@ public class TranslationManagerOptions
 /// </summary>
 public sealed class TranslationManager : IDisposable
 {
+    /// <summary>Optional host post-processor, e.g. domain terminology replacement.</summary>
+    public static Func<TranslationRequest, TranslationResult, TranslationResult>? ResultPostProcessor { get; set; }
+
     private const long TranslationCacheLimitKb = 8 * 1024;
     private const long PhoneticCacheLimitKb = 512;
 
@@ -318,7 +321,8 @@ public sealed class TranslationManager : IDisposable
         if (cacheKey is not null
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
-            return cached with { FromCache = true };
+            return ResultPostProcessor?.Invoke(request, cached with { FromCache = true })
+                ?? (cached with { FromCache = true });
         }
 
         // Perform translation with retry (a conservative policy gets exactly one attempt)
@@ -329,6 +333,10 @@ public sealed class TranslationManager : IDisposable
         // Automatic-direction routing leaves ToLanguage as Auto; resolve the language the service
         // actually produced so language-dependent follow-ups (text-to-speech) never see the sentinel.
         result = result.ResolveTargetLanguage(request);
+        if (ResultPostProcessor is { } postProcessor)
+        {
+            result = postProcessor(request, result);
+        }
 
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
@@ -1011,4 +1019,3 @@ public sealed class TranslationManager : IDisposable
         _httpHandler.Dispose();
     }
 }
-

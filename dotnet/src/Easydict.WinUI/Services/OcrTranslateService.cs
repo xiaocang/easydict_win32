@@ -112,7 +112,7 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         try
         {
             CancelPreviousOperation(previousCts);
-            var capture = await _captureService.CaptureRegionAsync(cts.Token).ConfigureAwait(false);
+            var capture = await _captureService.CaptureRegionWithWindowsSnippingAsync(cts.Token).ConfigureAwait(false);
             if (capture is null) return null;
 
             cts.Token.ThrowIfCancellationRequested();

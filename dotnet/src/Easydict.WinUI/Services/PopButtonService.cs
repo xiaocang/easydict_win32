@@ -104,7 +104,15 @@ public sealed class PopButtonService : IDisposable
 
     private async void BeginSelectionCapture(MouseHookService.SelectionGesture gesture)
     {
+        // Anchor above the end of the selected text. For a right-to-left drag the
+        // mouse-up point is the start of the selection, so use the drag origin.
         var mouseScreenPoint = gesture.Point;
+        if (gesture.DragStart is { } dragStart &&
+            (gesture.Point.x < dragStart.x ||
+             (gesture.Point.x == dragStart.x && gesture.Point.y < dragStart.y)))
+        {
+            mouseScreenPoint = dragStart;
+        }
         var sourceWindow = gesture.SourceWindow;
         var settleWaitMs = gesture.SettleWaitMs;
         var isMultiClick = settleWaitMs > 0;

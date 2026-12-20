@@ -8981,7 +8981,8 @@ public sealed partial class SettingsPage : Page
         // Warn the user about any hotkeys that could not be registered
         // (e.g. reserved by Windows or in use by another app).
         if (EasydictConditions.ShouldShowHotkeyRegistrationWarnings &&
-            hotkeyFailures is { Count: > 0 })
+            hotkeyFailures is { Count: > 0 } &&
+            HotkeyWarningPolicy.ShouldShowOnce(hotkeyFailures))
         {
             var lines = hotkeyFailures
                 .Select(f => $"{loc.GetString(f.NameKey)}: {f.HotkeyString}")
@@ -9062,7 +9063,8 @@ public sealed partial class SettingsPage : Page
     /// </summary>
     private static void CollectInvalidHotkey(bool enabled, string? text, string nameKey, List<string> invalid)
     {
-        if (!enabled || HotkeyParser.IsValidCombination(text)) return;
+        // Empty means "don't bind this action". It is not an invalid shortcut.
+        if (!enabled || string.IsNullOrWhiteSpace(text) || HotkeyParser.IsValidCombination(text)) return;
 
         var label = LocalizationService.Instance.GetString(nameKey);
         invalid.Add(string.IsNullOrWhiteSpace(text) ? label : $"{label}: {text}");

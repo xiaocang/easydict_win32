@@ -224,6 +224,7 @@ namespace Easydict.WinUI
             }
 
             LaunchAtStartupRead = ReadLaunchAtStartupAsync();
+            DomainGlossaryService.Install();
             CrashDiagnostics.Log($"[OnLaunched] Starting - Args: {e.Arguments}");
             if (EasydictConditions.IsPackaged)
             {
@@ -638,8 +639,7 @@ namespace Easydict.WinUI
                             service.Show();
                         CrashDiagnostics.Log($"[WindowShow] Mini: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
-                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null
-                        && service.IsVisible && GetForegroundWindow() == sourceWindow);
+                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
             }
             catch (Exception ex)
             {
@@ -679,8 +679,7 @@ namespace Easydict.WinUI
                             service.Show();
                         CrashDiagnostics.Log($"[WindowShow] Fixed: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
-                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null
-                        && service.IsVisible && GetForegroundWindow() == sourceWindow);
+                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
             }
             catch (Exception ex)
             {
@@ -869,6 +868,11 @@ namespace Easydict.WinUI
                 await Task.Delay(700);
 
                 if (_window?.Content is not FrameworkElement root || root.XamlRoot is null)
+                {
+                    return;
+                }
+
+                if (!HotkeyWarningPolicy.ShouldShowOnce(failures))
                 {
                     return;
                 }
@@ -1173,6 +1177,48 @@ namespace Easydict.WinUI
             }
 
             _window.Activate();
+        }
+
+        public static void ShowMainWindow()
+        {
+            if (Current is App app)
+            {
+                app.ShowAndActivateWindow();
+            }
+        }
+
+        /// <summary>
+        /// Single-window mode: OCR, selection, hover and tray queries all reuse MainPage.
+        /// </summary>
+        public static void ShowMainWindowWithText(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        {
+            if (Current is not App app)
+            {
+                return;
+            }
+
+            app._window?.DispatcherQueue.TryEnqueue(() => app.ShowMainWindowWithTextCore(text, sourceKind));
+        }
+
+        private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind)
+        {
+            ShowAndActivateWindow();
+            var frame = EnsureRootFrame();
+            if (frame is null)
+            {
+                return;
+            }
+
+            if (frame.Content is not MainPage)
+            {
+                frame.Navigate(typeof(MainPage));
+            }
+
+            if (frame.Content is MainPage mainPage)
+            {
+                mainPage.SetTextAndTranslate(text, sourceKind);
+                mainPage.QueueInputFocusAndSelectAll();
+            }
         }
 
         private void EnsureMainPageContent()

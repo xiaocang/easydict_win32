@@ -1304,7 +1304,8 @@ namespace Easydict.WinUI
         private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
         {
             if (args.WindowActivationState == WindowActivationState.Deactivated && _hideMainWindowOnDeactivate &&
-                !SettingsService.Instance.AlwaysOnTop)
+                !SettingsService.Instance.AlwaysOnTop &&
+                string.IsNullOrEmpty(Environment.GetEnvironmentVariable("EASYDICT_UIA_INSTANCE_ID")))
             {
                 // Result/OCR windows behave like a temporary translation panel:
                 // clicking outside hides it, but MainPage and the last result stay

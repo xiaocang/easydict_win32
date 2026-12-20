@@ -410,6 +410,7 @@
                         MinWidth="0"
                         HorizontalAlignment="Stretch"
                         SelectionChanged="OnSourceLanguageChanged"
+                        DropDownOpened="OnLanguageComboDropDownOpened"
                         VerticalAlignment="Center"
                         MaxDropDownHeight="240"
                         ToolTipService.ToolTip="Source Language"/>
@@ -437,6 +438,7 @@
                         MinWidth="0"
                         HorizontalAlignment="Stretch"
                         SelectionChanged="OnTargetLanguageChanged"
+                        DropDownOpened="OnLanguageComboDropDownOpened"
                         VerticalAlignment="Center"
                         MaxDropDownHeight="240"
                         ToolTipService.ToolTip="Target Language"/>

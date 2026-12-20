@@ -323,6 +323,7 @@ public sealed partial class SettingsPage : Page
         new() { Id = SettingsTabId.About, IconGlyph = "\uE946" }
     ];
     private readonly HashSet<SettingsTabId> _initializedSettingsTabData = [];
+    private bool? _pendingEnableInternationalServices;
 
     private sealed record PasswordTailHint(Border Container, TextBlock Text);
 
@@ -4512,6 +4513,15 @@ public sealed partial class SettingsPage : Page
 
     private void EnsureSettingsTabDataInitialized(SettingsTabId tabId)
     {
+        if (_initializedSettingsTabData.Contains(tabId))
+        {
+            return;
+        }
+
+        var wasLoading = _isLoading;
+        _isLoading = true;
+        try
+        {
         // Services is both x:Load-deferred and data-deferred. Saving initializes every
         // tab without selecting it, so inflate the lazy subtree before filling it.
         if (tabId == SettingsTabId.Services && ServicesTabContent == null)
@@ -4562,15 +4572,6 @@ public sealed partial class SettingsPage : Page
             EnsureTabContentLoaded(SettingsTabId.Views);
         }
 
-        if (!_initializedSettingsTabData.Add(tabId))
-        {
-            return;
-        }
-
-        var wasLoading = _isLoading;
-        _isLoading = true;
-        try
-        {
             if (tabId == SettingsTabId.Language)
             {
                 PopulateLanguageCheckboxGrid();
@@ -4580,6 +4581,11 @@ public sealed partial class SettingsPage : Page
             }
 
             LoadSettingsForTab(tabId);
+            if (tabId == SettingsTabId.Services && ServicesTabContent is { } servicesTab)
+            {
+                // LoadSettingsForTab creates dynamic MDX credential rows; chrome them too.
+                ApplyThemeChromeToSubtree(servicesTab);
+            }
             ApplyLocalization();
 
             if (tabId == SettingsTabId.Views)
@@ -4592,6 +4598,9 @@ public sealed partial class SettingsPage : Page
             {
                 QueueDeferredSettingsIo(_lifetimeCts.Token);
             }
+
+            // Mark only after inflation, loading and subscriptions all succeeded.
+            _initializedSettingsTabData.Add(tabId);
         }
         finally
         {
@@ -6678,6 +6687,8 @@ public sealed partial class SettingsPage : Page
 
     private bool DoesChangedControlDifferFromSettings(object? sender, object? e)
     {
+        if (sender is null) return false;
+
         if (e is PropertyChangedEventArgs { PropertyName: nameof(ServiceCheckItem.IsReorderModeEnabled) or nameof(ServiceCheckItem.IsAvailable) })
         {
             return false;
@@ -7321,9 +7332,9 @@ public sealed partial class SettingsPage : Page
             using (var handle = TranslationManagerService.Instance.AcquireHandle())
             {
                 var manager = handle.Manager;
-                PopulateServiceCollection(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager);
-                PopulateServiceCollection(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager);
-                PopulateServiceCollection(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager);
+                PopulateServiceCollection(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager, _pendingEnableInternationalServices);
+                PopulateServiceCollection(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager, _pendingEnableInternationalServices);
+                PopulateServiceCollection(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager, _pendingEnableInternationalServices);
             }
             ResetServiceReorderModes();
             if (_changeHandlersRegistered)
@@ -7766,7 +7777,7 @@ public sealed partial class SettingsPage : Page
         TranslationManagerService.Instance.UnregisterMdxDictionary(serviceId);
 
         // Rebuild UI
-        LoadSettings(MinimalThemeService.IsActive);
+        LoadSettings(deferLazyTabData: true);
     }
 
     /// <summary>
@@ -7875,12 +7886,13 @@ public sealed partial class SettingsPage : Page
         ObservableCollection<ServiceCheckItem> collection,
         List<string> enabledServices,
         Dictionary<string, bool> enabledQuerySettings,
-        TranslationManager? sharedManager = null)
+        TranslationManager? sharedManager = null,
+        bool? internationalOverride = null)
     {
         collection.Clear();
 
         var settings = SettingsService.Instance;
-        var internationalEnabled = settings.EnableInternationalServices;
+        var internationalEnabled = internationalOverride ?? settings.EnableInternationalServices;
 
         var handle = sharedManager == null ? TranslationManagerService.Instance.AcquireHandle() : null;
         var manager = sharedManager ?? handle!.Manager;
@@ -8030,7 +8042,7 @@ public sealed partial class SettingsPage : Page
             if (!_settings.FixedWindowEnabledServices.Contains(serviceId)) _settings.FixedWindowEnabledServices.Add(serviceId);
 
             _settings.Save();
-            LoadSettings(MinimalThemeService.IsActive);
+        LoadSettings(deferLazyTabData: true);
 
             var loc = LocalizationService.Instance;
             if (imported.IsEncrypted)
@@ -9668,6 +9680,7 @@ public sealed partial class SettingsPage : Page
         if (_isLoading) return;
 
         var enabled = EnableInternationalServicesToggle.IsOn;
+        _pendingEnableInternationalServices = enabled;
 
         UpdateServiceAvailability(_mainWindowServices, enabled);
         UpdateServiceAvailability(_miniWindowServices, enabled);

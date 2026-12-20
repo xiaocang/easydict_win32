@@ -81,6 +81,13 @@ public sealed class ScreenCaptureService
     [DllImport("user32.dll")]
     private static extern uint GetClipboardSequenceNumber();
 
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
+
+    private const int VkEscape = 0x1B;
+    private const int VkRightButton = 0x02;
+    private static bool IsKeyDown(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
     /// <summary>
     /// Uses the Windows native snipping experience, then waits for its bitmap to
     /// arrive on the clipboard and converts it to the OCR pipeline's BGRA buffer.
@@ -102,12 +109,29 @@ public sealed class ScreenCaptureService
             }
         }
 
+        // Track Esc/right-click cancellation explicitly. Without this, a canceled
+        // snip left a 60s clipboard watcher that could consume an unrelated image.
+        var escapeWasDown = IsKeyDown(VkEscape);
+        var rightButtonWasDown = IsKeyDown(VkRightButton);
+
         // The snipping overlay is asynchronous: the clipboard changes only after
         // the user finishes selecting. Poll with a bounded lifetime.
-        for (var attempt = 0; attempt < 600; attempt++)
+        for (var attempt = 0; attempt < 1200; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await Task.Delay(100, cancellationToken);
+            await Task.Delay(50, cancellationToken);
+            var escapeIsDown = IsKeyDown(VkEscape);
+            var rightButtonIsDown = IsKeyDown(VkRightButton);
+            if ((escapeIsDown && !escapeWasDown) || (rightButtonIsDown && !rightButtonWasDown))
+            {
+                // User dismissed the native snipping overlay. Stop listening to
+                // the clipboard immediately rather than accepting a later image.
+                Debug.WriteLine("[ScreenCapture] Native snipping canceled by user");
+                return null;
+            }
+            escapeWasDown = escapeIsDown;
+            rightButtonWasDown = rightButtonIsDown;
+
             if (GetClipboardSequenceNumber() == before)
             {
                 continue;

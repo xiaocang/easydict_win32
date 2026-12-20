@@ -173,6 +173,7 @@ public class MainPageLifecycleLeakTests
     public void MainPage_ShowsLoadingOverlayWhenSwitchingBetweenTranslationAndLongDoc()
     {
         var content = File.ReadAllText(MainPagePath);
+        var xaml = File.ReadAllText(MainPageXamlPath);
 
         xaml.Should().Contain("x:Name=\"ModeSwitchLoadingOverlay\"",
             "translation and long-document switches replace the main workspace and should use a content-layer overlay");

@@ -411,6 +411,7 @@
                         HorizontalAlignment="Stretch"
                         SelectionChanged="OnSourceLanguageChanged"
                         VerticalAlignment="Center"
+                        MaxDropDownHeight="240"
                         ToolTipService.ToolTip="Source Language"/>
 
                     <!-- Swap Languages Button -->
@@ -437,6 +438,7 @@
                         HorizontalAlignment="Stretch"
                         SelectionChanged="OnTargetLanguageChanged"
                         VerticalAlignment="Center"
+                        MaxDropDownHeight="240"
                         ToolTipService.ToolTip="Target Language"/>
 
                     <!-- Language Help Icon -->

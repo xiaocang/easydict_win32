@@ -7999,6 +7999,7 @@ public sealed partial class SettingsPage : Page
         var originalProxyUri = _settings.ProxyUri;
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
+        var originalIconId = TrayIconCatalog.Normalize(_settings.TrayIconId);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
         // OS-override notice is shown only when the user newly selects it.
@@ -8532,6 +8533,13 @@ public sealed partial class SettingsPage : Page
                 XamlRoot = this.XamlRoot
             };
             await ShowDialogAsync(winSpaceDialog);
+        }
+
+        if (!string.Equals(originalIconId, TrayIconCatalog.Normalize(_settings.TrayIconId), StringComparison.Ordinal))
+        {
+            // Explorer keeps a cached image for the running app button/pinned shortcut.
+            // A fresh process adopts the new icon everywhere.
+            App.RestartForIconRefresh();
         }
 
         return true;

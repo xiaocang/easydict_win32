@@ -1631,6 +1631,41 @@ namespace Easydict.WinUI
         }
 
         /// <summary>
+        /// Launch a fresh process after an icon choice changed, then exit this
+        /// instance so the taskbar refreshes the running app's icon.
+        /// </summary>
+        public static void RestartForIconRefresh()
+        {
+            if (Current is not App app || app._window is null) return;
+            try
+            {
+                var exe = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+                app._isSystemShutdownRequested = true;
+                var quoted = "\"" + exe.Replace("\"", "\"\"") + "\"";
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/c ping 127.0.0.1 -n 3 >nul & start \"\" {quoted}",
+                    WorkingDirectory = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                });
+                app._window.DispatcherQueue.TryEnqueue(async () =>
+                {
+                    // Let SaveSettingsAsync return and save UI settle before closing.
+                    await Task.Delay(250);
+                    app._window?.Close();
+                });
+            }
+            catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+            {
+                CrashDiagnostics.Log($"[App] Restart after icon change failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
         /// Apply app theme setting to all windows.
         /// </summary>
         /// <param name="theme">Theme name: "System", "Light", "Dark", or "Minimal"</param>

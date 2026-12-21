@@ -8267,6 +8267,8 @@ public sealed partial class SettingsPage : Page
 
     private async void OnBackClick(object sender, RoutedEventArgs e)
     {
+        if (_isSaving || _isBackNavigationInProgress) return;
+
         // Deferred native TextChanged events can arrive after a tab has loaded.
         // Decide from the current editors, rather than a transient dirty flag.
         _hasUnsavedChanges = HasAnyTrackedSettingChanges();
@@ -8289,9 +8291,14 @@ public sealed partial class SettingsPage : Page
             if (result == ContentDialogResult.Primary)
             {
                 // Save and then go back
+                _isBackNavigationInProgress = true;
+                SaveButton.IsEnabled = false;
+                BackButton.IsEnabled = false;
+                MainScrollViewer.IsEnabled = false;
                 var saved = await SaveSettingsAsync();
                 if (!saved)
                 {
+                    _isBackNavigationInProgress = false;
                     HideNavigationLoadingOverlay();
                     return; // Validation failed, stay on page
                 }
@@ -8366,6 +8373,8 @@ public sealed partial class SettingsPage : Page
         SaveButton.IsEnabled = true;
         MainScrollViewer.IsEnabled = true;
     }
+
+    private bool _isBackNavigationInProgress;
 
     private async Task SyncLaunchAtStartupToggleFromSystemAsync()
     {
@@ -8981,7 +8990,8 @@ public sealed partial class SettingsPage : Page
         // Warn the user about any hotkeys that could not be registered
         // (e.g. reserved by Windows or in use by another app).
         if (EasydictConditions.ShouldShowHotkeyRegistrationWarnings &&
-            hotkeyFailures is { Count: > 0 })
+            hotkeyFailures is { Count: > 0 } &&
+            HotkeyWarningPolicy.ShouldShowOnce(hotkeyFailures))
         {
             var lines = hotkeyFailures
                 .Select(f => $"{loc.GetString(f.NameKey)}: {f.HotkeyString}")
@@ -9062,7 +9072,8 @@ public sealed partial class SettingsPage : Page
     /// </summary>
     private static void CollectInvalidHotkey(bool enabled, string? text, string nameKey, List<string> invalid)
     {
-        if (!enabled || HotkeyParser.IsValidCombination(text)) return;
+        // Empty means "don't bind this action". It is not an invalid shortcut.
+        if (!enabled || string.IsNullOrWhiteSpace(text) || HotkeyParser.IsValidCombination(text)) return;
 
         var label = LocalizationService.Instance.GetString(nameKey);
         invalid.Add(string.IsNullOrWhiteSpace(text) ? label : $"{label}: {text}");

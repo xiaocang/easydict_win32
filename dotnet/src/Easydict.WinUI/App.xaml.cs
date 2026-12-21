@@ -1642,12 +1642,16 @@ namespace Easydict.WinUI
                 var exe = Environment.ProcessPath;
                 if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
                 app._isSystemShutdownRequested = true;
-                var quoted = "\"" + exe.Replace("\"", "\"\"") + "\"";
+                var workDir = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
+                var script =
+                    $"Wait-Process -Id {Environment.ProcessId} -Timeout 30 -ErrorAction SilentlyContinue; " +
+                    $"Start-Process -FilePath '{exe.Replace("'", "''")}' -WorkingDirectory '{workDir.Replace("'", "''")}'";
+                var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
-                    FileName = "cmd.exe",
-                    Arguments = $"/c ping 127.0.0.1 -n 3 >nul & start \"\" {quoted}",
-                    WorkingDirectory = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory,
+                    FileName = "powershell.exe",
+                    Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}",
+                    WorkingDirectory = workDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
@@ -1655,7 +1659,8 @@ namespace Easydict.WinUI
                 app._window.DispatcherQueue.TryEnqueue(async () =>
                 {
                     // Let SaveSettingsAsync return and save UI settle before closing.
-                    await Task.Delay(250);
+                    // The detached waiter only launches the new copy after this PID exits.
+                    await Task.Delay(200);
                     app._window?.Close();
                 });
             }

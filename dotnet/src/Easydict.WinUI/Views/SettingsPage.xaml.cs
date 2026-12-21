@@ -4901,9 +4901,9 @@ public sealed partial class SettingsPage : Page
         AiRefinementDemoCloseButton.Content = loc.GetStringOrDefault("AiRefinementDemoClose", "Close preview");
         AiRefinementDemoResultCard.RefreshAiRefinementDemoLocalization();
         var trayIconLabel = loc.GetString("TrayIcon");
-        TrayIconLabelText.Text = "App & system tray icon";
+        TrayIconLabelText.Text = trayIconLabel;
         AutomationProperties.SetName(TrayIconOptions, trayIconLabel);
-        TrayIconDescriptionText.Text = "Choose one icon for both the system tray and the app window. Default keeps the current app icon.";
+        TrayIconDescriptionText.Text = loc.GetString("TrayIconDescription");
         SetTrayIconOptionLabel(TrayIconDefaultOption, TrayIconDefaultCaption, loc.GetString("TrayIconDefault"));
         SetTrayIconOptionLabel(TrayIconEOption, TrayIconECaption, loc.GetString("TrayIconE"));
         SetTrayIconOptionLabel(TrayIconAjpOption, TrayIconAjpCaption, loc.GetString("TrayIconAjp"));
@@ -6205,6 +6205,12 @@ public sealed partial class SettingsPage : Page
             return !SameSetting(SelectedTrayIconId, TrayIconCatalog.Normalize(_settings.TrayIconId));
         }
 
+        if (ReferenceEquals(sender, AppIconCombo))
+        {
+            return !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId,
+                TrayIconCatalog.Normalize(_settings.AppIconId));
+        }
+
         if (ReferenceEquals(sender, HoverWordLookupModifierCombo))
         {
             return !SameSetting(GetTagComboValue(HoverWordLookupModifierCombo, "Ctrl"), _settings.HoverWordLookupModifier);
@@ -6376,6 +6382,7 @@ public sealed partial class SettingsPage : Page
             || !SameSetting(GetSelectedTag(AnkiPreferredActionCombo) ?? SettingsService.AnkiPreferredFavorite, _settings.AnkiPreferredAction)
             || (GetSelectedTag(AnkiTargetPolicyCombo) == "Last") != _settings.AnkiRememberLast
             || !SameSetting(SelectedTrayIconId, TrayIconCatalog.Normalize(_settings.TrayIconId))
+            || !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId, TrayIconCatalog.Normalize(_settings.AppIconId))
             || HoverWordLookupToggle.IsOn != _settings.HoverWordLookupEnabled
             || !SameSetting(GetTagComboValue(HoverWordLookupModifierCombo, "Ctrl"), _settings.HoverWordLookupModifier)
             || HoverWordLookupOcrFallbackToggle.IsOn != _settings.HoverWordLookupUseOcrFallback
@@ -6739,6 +6746,7 @@ public sealed partial class SettingsPage : Page
             SelectComboByTag(AnkiTargetPolicyCombo, _settings.AnkiRememberLast ? "Last" : "Default");
             AnkiOptionsPanel.Visibility = _settings.AnkiEnabled ? Visibility.Visible : Visibility.Collapsed;
             SelectTrayIconOption(_settings.TrayIconId);
+            SelectComboByTag(AppIconCombo, TrayIconCatalog.Normalize(_settings.AppIconId));
             UpdateTrayIconOptions();
             HoverWordLookupToggle.IsOn = _settings.HoverWordLookupEnabled;
             SetTagComboValue(HoverWordLookupModifierCombo, _settings.HoverWordLookupModifier, "Ctrl");
@@ -8000,6 +8008,7 @@ public sealed partial class SettingsPage : Page
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
         var originalIconId = TrayIconCatalog.Normalize(_settings.TrayIconId);
+        var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
         // OS-override notice is shown only when the user newly selects it.
@@ -8336,6 +8345,9 @@ public sealed partial class SettingsPage : Page
         _settings.MouseSelectionGameExcludedApps = GetCommaSeparatedValues(MouseSelectionGameExcludedAppsBox.Text).ToList();
         _settings.MouseSelectionCopyAllowedApps = GetCommaSeparatedValues(MouseSelectionCopyAllowedAppsBox.Text).ToList();
         _settings.TrayIconId = SelectedTrayIconId;
+        _settings.AppIconId = GetSelectedTag(AppIconCombo) is { Length: > 0 } appIconId
+            ? TrayIconCatalog.Normalize(appIconId)
+            : TrayIconCatalog.DefaultId;
         _settings.AiContextLabEnabled = AiContextLabToggle.IsOn;
         _settings.AiWordRefinementLabEnabled = AiWordRefinementLabToggle.IsOn;
         _settings.AnkiEnabled = AnkiEnabledToggle.IsOn;
@@ -8535,7 +8547,8 @@ public sealed partial class SettingsPage : Page
             await ShowDialogAsync(winSpaceDialog);
         }
 
-        if (!string.Equals(originalIconId, TrayIconCatalog.Normalize(_settings.TrayIconId), StringComparison.Ordinal))
+        if (!string.Equals(originalIconId, TrayIconCatalog.Normalize(_settings.TrayIconId), StringComparison.Ordinal) ||
+            !string.Equals(originalAppIconId, TrayIconCatalog.Normalize(_settings.AppIconId), StringComparison.Ordinal))
         {
             // Explorer keeps a cached image for the running app button/pinned shortcut.
             // A fresh process adopts the new icon everywhere.
@@ -9275,6 +9288,11 @@ public sealed partial class SettingsPage : Page
     private void OnTrayIconOptionChecked(object sender, RoutedEventArgs e)
     {
         UpdateTrayIconOptions();
+        OnSettingChanged(sender, e);
+    }
+
+    private void OnAppIconSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
         OnSettingChanged(sender, e);
     }
 

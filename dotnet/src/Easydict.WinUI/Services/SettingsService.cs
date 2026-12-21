@@ -723,6 +723,8 @@ public sealed class SettingsService
     /// The other ids use artwork shipped under Assets/Branding/TrayIcons.
     /// </summary>
     public string TrayIconId { get; set; } = TrayIconCatalog.DefaultId;
+    /// <summary>Main window/taskbar icon style; independent from the tray icon.</summary>
+    public string AppIconId { get; set; } = TrayIconCatalog.DefaultId;
 
     // Mini window settings
     public string ShowMiniWindowHotkey { get; set; } = "Ctrl+Alt+M";
@@ -1075,6 +1077,7 @@ public sealed class SettingsService
         CloseToBackground = GetValue(nameof(CloseToBackground),
             GetValue(nameof(MinimizeToTray), true));
         TrayIconId = TrayIconCatalog.Normalize(GetValue(nameof(TrayIconId), TrayIconCatalog.DefaultId));
+        AppIconId = TrayIconCatalog.Normalize(GetValue(nameof(AppIconId), TrayIconCatalog.DefaultId));
         ClipboardMonitoring = GetValue(nameof(ClipboardMonitoring), false);
         AutoTranslate = GetValue(nameof(AutoTranslate), false);
         UseLongDocWorker = ResolveWorkerIsolationSetting(nameof(UseLongDocWorker), DisableLongDocWorkerEnvironmentVariable);
@@ -2055,6 +2058,7 @@ public sealed class SettingsService
         _settings[nameof(MinimizeToTray)] = MinimizeToTray;
         _settings[nameof(CloseToBackground)] = CloseToBackground;
         _settings[nameof(TrayIconId)] = TrayIconCatalog.Normalize(TrayIconId);
+        _settings[nameof(AppIconId)] = TrayIconCatalog.Normalize(AppIconId);
         _settings[nameof(ClipboardMonitoring)] = ClipboardMonitoring;
         _settings[nameof(AutoTranslate)] = AutoTranslate;
         HistoryRetentionDays = Math.Clamp(HistoryRetentionDays, 1, 3650);

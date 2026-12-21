@@ -330,6 +330,8 @@ public sealed class SettingsService
 
     // Behavior settings
     public bool MinimizeToTray { get; set; } = true;
+    /// <summary>When false, clicking the window close button exits instead of hiding to the tray.</summary>
+    public bool CloseToBackground { get; set; } = true;
     public bool ClipboardMonitoring { get; set; } = false;
     public bool AutoTranslate { get; set; } = false;
 
@@ -1070,6 +1072,8 @@ public sealed class SettingsService
         GitHubSupportWasOpened = GetValue(nameof(GitHubSupportWasOpened), false);
 
         MinimizeToTray = GetValue(nameof(MinimizeToTray), true);
+        CloseToBackground = GetValue(nameof(CloseToBackground),
+            GetValue(nameof(MinimizeToTray), true));
         TrayIconId = TrayIconCatalog.Normalize(GetValue(nameof(TrayIconId), TrayIconCatalog.DefaultId));
         ClipboardMonitoring = GetValue(nameof(ClipboardMonitoring), false);
         AutoTranslate = GetValue(nameof(AutoTranslate), false);
@@ -2049,6 +2053,7 @@ public sealed class SettingsService
         _settings[nameof(GitHubSupportWasOpened)] = GitHubSupportWasOpened;
 
         _settings[nameof(MinimizeToTray)] = MinimizeToTray;
+        _settings[nameof(CloseToBackground)] = CloseToBackground;
         _settings[nameof(TrayIconId)] = TrayIconCatalog.Normalize(TrayIconId);
         _settings[nameof(ClipboardMonitoring)] = ClipboardMonitoring;
         _settings[nameof(AutoTranslate)] = AutoTranslate;

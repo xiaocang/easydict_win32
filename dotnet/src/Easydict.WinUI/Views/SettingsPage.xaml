@@ -3376,6 +3376,17 @@
 </ToggleSwitch>
 </controls:FluentSettingRow>
                                 <controls:FluentSettingRow>
+<TextBlock Text="Keep running in background when closing the window" TextWrapping="Wrap" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+<ToggleSwitch x:Name="CloseToBackgroundToggle"
+                                        AutomationProperties.AutomationId="CloseToBackgroundToggle">
+<ToggleSwitch.HeaderTemplate>
+<DataTemplate>
+<Grid Height="0"/>
+</DataTemplate>
+</ToggleSwitch.HeaderTemplate>
+</ToggleSwitch>
+</controls:FluentSettingRow>
+                                <controls:FluentSettingRow>
 <TextBlock Text="{Binding Header, ElementName=ClipboardMonitorToggle}" TextWrapping="Wrap" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
 <ToggleSwitch x:Name="ClipboardMonitorToggle"
                                         Header="Monitor clipboard for text">

@@ -23,6 +23,18 @@ public static class WindowIconService
 
         try
         {
+            // The bundled tray-icon palette is also available for the app window
+            // and taskbar. Default keeps the existing themed unplated app icon.
+            var selectedIcon = TrayIconCatalog.Normalize(SettingsService.Instance.TrayIconId);
+            var selectedPath = selectedIcon == TrayIconCatalog.DefaultId
+                ? null
+                : TrayIconCatalog.ResolveExistingPath(selectedIcon, dark: false);
+            if (!string.IsNullOrEmpty(selectedPath) && File.Exists(selectedPath))
+            {
+                appWindow.SetIcon(selectedPath);
+                return;
+            }
+
             var windowIconPath = ThemedIconService.WindowIconPath;
             if (File.Exists(windowIconPath))
             {

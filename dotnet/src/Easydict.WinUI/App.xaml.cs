@@ -1289,7 +1289,7 @@ namespace Easydict.WinUI
             var minimizeToTray = false;
             try
             {
-                minimizeToTray = SettingsService.Instance.MinimizeToTray;
+                minimizeToTray = SettingsService.Instance.CloseToBackground;
             }
             catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
             {
@@ -1627,6 +1627,7 @@ namespace Easydict.WinUI
         {
             Instance._trayIconService?.RefreshThemeIcon();
             Instance._popButtonService?.RefreshTrayIcon();
+            WindowIconService.SetWindowIcon(Instance._appWindow);
         }
 
         /// <summary>

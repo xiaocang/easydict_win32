@@ -4901,9 +4901,9 @@ public sealed partial class SettingsPage : Page
         AiRefinementDemoCloseButton.Content = loc.GetStringOrDefault("AiRefinementDemoClose", "Close preview");
         AiRefinementDemoResultCard.RefreshAiRefinementDemoLocalization();
         var trayIconLabel = loc.GetString("TrayIcon");
-        TrayIconLabelText.Text = trayIconLabel;
+        TrayIconLabelText.Text = "App & system tray icon";
         AutomationProperties.SetName(TrayIconOptions, trayIconLabel);
-        TrayIconDescriptionText.Text = loc.GetString("TrayIconDescription");
+        TrayIconDescriptionText.Text = "Choose one icon for both the system tray and the app window. Default keeps the current app icon.";
         SetTrayIconOptionLabel(TrayIconDefaultOption, TrayIconDefaultCaption, loc.GetString("TrayIconDefault"));
         SetTrayIconOptionLabel(TrayIconEOption, TrayIconECaption, loc.GetString("TrayIconE"));
         SetTrayIconOptionLabel(TrayIconAjpOption, TrayIconAjpCaption, loc.GetString("TrayIconAjp"));
@@ -5562,6 +5562,7 @@ public sealed partial class SettingsPage : Page
         // ToggleSwitch changes
         AttachToggled(AutoSelectTargetToggle, OnSettingChanged);
         AttachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        AttachToggled(CloseToBackgroundToggle, OnSettingChanged);
         AttachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
         AttachToggled(ClipboardMonitorToggle, OnSettingChanged);
         AttachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
@@ -5708,6 +5709,7 @@ public sealed partial class SettingsPage : Page
 
         DetachToggled(AutoSelectTargetToggle, OnSettingChanged);
         DetachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        DetachToggled(CloseToBackgroundToggle, OnSettingChanged);
         DetachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
         DetachToggled(ClipboardMonitorToggle, OnSettingChanged);
         DetachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
@@ -6339,7 +6341,8 @@ public sealed partial class SettingsPage : Page
     private bool GeneralTabSettingsDifferFromSettings()
     {
         return !SameSetting(GetSelectedTag(AppThemeCombo) ?? "System", _settings.AppTheme)
-            || MinimizeToTrayToggle.IsOn != _settings.MinimizeToTray
+        || MinimizeToTrayToggle.IsOn != _settings.MinimizeToTray
+        || CloseToBackgroundToggle.IsOn != _settings.CloseToBackground
             || MinimizeToTrayOnStartupToggle.IsOn != _settings.MinimizeToTrayOnStartup
             || ClipboardMonitorToggle.IsOn != _settings.ClipboardMonitoring
             || MouseSelectionTranslateToggle.IsOn != _settings.MouseSelectionTranslate
@@ -6689,7 +6692,8 @@ public sealed partial class SettingsPage : Page
             // App Theme - select based on current setting
             SelectComboByTag(AppThemeCombo, _settings.AppTheme);
 
-            MinimizeToTrayToggle.IsOn = _settings.MinimizeToTray;
+        MinimizeToTrayToggle.IsOn = _settings.MinimizeToTray;
+        CloseToBackgroundToggle.IsOn = _settings.CloseToBackground;
             MinimizeToTrayOnStartupToggle.IsOn = _settings.MinimizeToTrayOnStartup;
             ClipboardMonitorToggle.IsOn = _settings.ClipboardMonitoring;
             MouseSelectionTranslateToggle.IsOn = _settings.MouseSelectionTranslate;
@@ -8320,6 +8324,7 @@ public sealed partial class SettingsPage : Page
 
         // Save behavior settings
         _settings.MinimizeToTray = MinimizeToTrayToggle.IsOn;
+        _settings.CloseToBackground = CloseToBackgroundToggle.IsOn;
         _settings.MinimizeToTrayOnStartup = MinimizeToTrayOnStartupToggle.IsOn;
         _settings.ClipboardMonitoring = ClipboardMonitorToggle.IsOn;
         _settings.MouseSelectionTranslate = MouseSelectionTranslateToggle.IsOn;

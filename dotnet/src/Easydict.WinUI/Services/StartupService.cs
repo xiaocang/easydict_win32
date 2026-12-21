@@ -35,6 +35,7 @@ public static class StartupService
     // Internal (not const) so Easydict.WinUI.Tests can write under its own value name.
     internal static string ValueName = "Easydict";
     internal const string RegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    internal const string StartupArgument = "--startup";
 
     /// <summary>
     /// Whether Windows will launch the app at logon. Does not enable, disable, or write settings.
@@ -189,7 +190,7 @@ public static class StartupService
         }
 
         // SettingsPage applies this on every save; rewrite only when the path changed.
-        var value = $"\"{exePath}\"";
+        var value = $"\"{exePath}\" {StartupArgument}";
         if (!string.Equals(key.GetValue(ValueName) as string, value, StringComparison.Ordinal))
         {
             key.SetValue(ValueName, value);

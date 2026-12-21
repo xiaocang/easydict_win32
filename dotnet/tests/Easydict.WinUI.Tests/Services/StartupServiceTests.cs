@@ -37,7 +37,7 @@ public sealed class StartupServiceTests : IDisposable
     [Fact]
     public async Task Enable_WritesQuotedPathOfTestHostExe()
     {
-        var expected = $"\"{Environment.ProcessPath}\"";
+        var expected = $"\"{Environment.ProcessPath}\" {StartupService.StartupArgument}";
 
         var result = await StartupService.SetEnabledAsync(true);
 

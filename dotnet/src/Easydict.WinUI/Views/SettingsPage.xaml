@@ -3359,6 +3359,7 @@
                                     <ComboBox x:Name="AppIconCombo"
                                               AutomationProperties.AutomationId="AppIconCombo"
                                               SelectionChanged="OnAppIconSelectionChanged"
+                                              SelectedIndex="0"
                                               MinWidth="220">
                                         <ComboBoxItem Content="Default" Tag="default"/>
                                         <ComboBoxItem Content="E" Tag="e"/>

@@ -6698,6 +6698,7 @@ public sealed partial class SettingsPage : Page
 
             // App Theme - select based on current setting
             SelectComboByTag(AppThemeCombo, _settings.AppTheme);
+            SelectComboByTag(AppIconCombo, TrayIconCatalog.Normalize(_settings.AppIconId));
 
         MinimizeToTrayToggle.IsOn = _settings.MinimizeToTray;
         CloseToBackgroundToggle.IsOn = _settings.CloseToBackground;
@@ -6746,7 +6747,6 @@ public sealed partial class SettingsPage : Page
             SelectComboByTag(AnkiTargetPolicyCombo, _settings.AnkiRememberLast ? "Last" : "Default");
             AnkiOptionsPanel.Visibility = _settings.AnkiEnabled ? Visibility.Visible : Visibility.Collapsed;
             SelectTrayIconOption(_settings.TrayIconId);
-            SelectComboByTag(AppIconCombo, TrayIconCatalog.Normalize(_settings.AppIconId));
             UpdateTrayIconOptions();
             HoverWordLookupToggle.IsOn = _settings.HoverWordLookupEnabled;
             SetTagComboValue(HoverWordLookupModifierCombo, _settings.HoverWordLookupModifier, "Ctrl");

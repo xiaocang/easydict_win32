@@ -8552,7 +8552,21 @@ public sealed partial class SettingsPage : Page
         {
             // Explorer keeps a cached image for the running app button/pinned shortcut.
             // A fresh process adopts the new icon everywhere.
-            App.RestartForIconRefresh();
+            var restart = true;
+            if (App.HasActiveLongDocumentWork)
+            {
+                var restartDialog = new ContentDialog
+                {
+                    Title = "Restart to update the app icon?",
+                    Content = "A long-document translation or export is still running. Restarting now will stop it. Choose Later to keep the current icon until you restart manually.",
+                    PrimaryButtonText = "Restart now",
+                    CloseButtonText = "Later",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.XamlRoot
+                };
+                restart = await ShowDialogAsync(restartDialog) == ContentDialogResult.Primary;
+            }
+            if (restart) App.RestartForIconRefresh();
         }
 
         return true;

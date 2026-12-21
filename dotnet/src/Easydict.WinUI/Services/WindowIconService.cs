@@ -28,7 +28,7 @@ public static class WindowIconService
             var selectedIcon = TrayIconCatalog.Normalize(SettingsService.Instance.AppIconId);
             var selectedPath = selectedIcon == TrayIconCatalog.DefaultId
                 ? null
-                : TrayIconCatalog.ResolveExistingPath(selectedIcon, dark: false);
+                : TrayIconCatalog.ResolveExistingPath(selectedIcon, dark: ThemedIconService.IsWindowDark);
             if (!string.IsNullOrEmpty(selectedPath) && File.Exists(selectedPath))
             {
                 appWindow.SetIcon(selectedPath);

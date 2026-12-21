@@ -3358,6 +3358,7 @@
                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                                     <ComboBox x:Name="AppIconCombo"
                                               AutomationProperties.AutomationId="AppIconCombo"
+                                              AutomationProperties.Name="App window and taskbar icon"
                                               SelectionChanged="OnAppIconSelectionChanged"
                                               SelectedIndex="0"
                                               MinWidth="220">
@@ -3397,7 +3398,8 @@
                                 <controls:FluentSettingRow>
 <TextBlock Text="Keep running in background when closing the window" TextWrapping="Wrap" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
 <ToggleSwitch x:Name="CloseToBackgroundToggle"
-                                        AutomationProperties.AutomationId="CloseToBackgroundToggle">
+                                        AutomationProperties.AutomationId="CloseToBackgroundToggle"
+                                        AutomationProperties.Name="Keep running in background when closing the window">
 <ToggleSwitch.HeaderTemplate>
 <DataTemplate>
 <Grid Height="0"/>

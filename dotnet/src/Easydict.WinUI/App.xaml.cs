@@ -1643,13 +1643,12 @@ namespace Easydict.WinUI
             {
                 var exe = Environment.ProcessPath;
                 if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
-                app._isSystemShutdownRequested = true;
                 var workDir = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
                 var script =
                     $"Wait-Process -Id {Environment.ProcessId} -Timeout 30 -ErrorAction SilentlyContinue; " +
                     $"Start-Process -FilePath '{exe.Replace("'", "''")}' -WorkingDirectory '{workDir.Replace("'", "''")}'";
                 var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                var helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = "powershell.exe",
                     Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}",
@@ -1658,6 +1657,8 @@ namespace Easydict.WinUI
                     CreateNoWindow = true,
                     WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
                 });
+                if (helper is null) return;
+                app._isSystemShutdownRequested = true;
                 app._window.DispatcherQueue.TryEnqueue(async () =>
                 {
                     // Let SaveSettingsAsync return and save UI settle before closing.
@@ -1671,6 +1672,10 @@ namespace Easydict.WinUI
                 CrashDiagnostics.Log($"[App] Restart after icon change failed: {ex.Message}");
             }
         }
+
+        public static bool HasActiveLongDocumentWork =>
+            Current is App app && app._window?.Content is Frame { Content: MainPage page } &&
+            page.HasActiveLongDocumentWork;
 
         /// <summary>
         /// Apply app theme setting to all windows.

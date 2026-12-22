@@ -320,6 +320,15 @@ namespace Easydict.WinUI
             var startupSettings = SettingsService.Instance;
             var launchedByStartup = e.Arguments?.Contains(
                 StartupService.StartupArgument, StringComparison.OrdinalIgnoreCase) == true;
+            if (!launchedByStartup && EasydictConditions.IsPackaged)
+            {
+                try
+                {
+                    launchedByStartup = e.UWPLaunchActivatedEventArgs?.Kind ==
+                        Windows.ApplicationModel.Activation.ActivationKind.StartupTask;
+                }
+                catch { /* Some host projections do not expose activation kind. */ }
+            }
             if (launchedByStartup && startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
             {
                 CrashDiagnostics.Log("[OnLaunched] MinimizeToTrayOnStartup enabled, hiding window");

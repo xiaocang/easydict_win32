@@ -4904,6 +4904,9 @@ public sealed partial class SettingsPage : Page
         TrayIconLabelText.Text = trayIconLabel;
         AutomationProperties.SetName(TrayIconOptions, trayIconLabel);
         TrayIconDescriptionText.Text = loc.GetString("TrayIconDescription");
+        AppIconLabelText.Text = loc.GetString("AppIconLabel");
+        AppIconDescriptionText.Text = loc.GetString("AppIconDescription");
+        CloseToBackgroundLabelText.Text = loc.GetString("CloseToBackground");
         SetTrayIconOptionLabel(TrayIconDefaultOption, TrayIconDefaultCaption, loc.GetString("TrayIconDefault"));
         SetTrayIconOptionLabel(TrayIconEOption, TrayIconECaption, loc.GetString("TrayIconE"));
         SetTrayIconOptionLabel(TrayIconAjpOption, TrayIconAjpCaption, loc.GetString("TrayIconAjp"));

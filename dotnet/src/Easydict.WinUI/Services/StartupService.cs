@@ -47,7 +47,14 @@ public static class StartupService
         {
             if (!EasydictConditions.IsPackaged)
             {
-                return ReadPendingRunValue();
+                var pending = ReadPendingRunValue();
+                if (pending)
+                {
+                    // Migrate pre-flag Run entries so logon still minimizes to tray.
+                    try { ApplyRunKey(true); }
+                    catch (Exception ex) { CrashDiagnostics.Log($"[StartupService] Run-key migration failed: {ex.Message}"); }
+                }
+                return pending;
             }
 
             var task = await StartupTask.GetAsync(TaskId);

@@ -7934,7 +7934,7 @@ public sealed partial class SettingsPage : Page
                 {
                     ServiceId = serviceId,
                     DisplayName = service.DisplayName,
-                    IsChecked = enabledServices.Contains(serviceId),
+                    IsChecked = isAvailable && enabledServices.Contains(serviceId),
                     EnabledQuery = enabledQuery,
                     IsAvailable = isAvailable,
                     IsUnconfigured = service.RequiresApiKey && !service.IsConfigured,
@@ -9693,7 +9693,7 @@ public sealed partial class SettingsPage : Page
 
     /// <summary>
     /// Handle Enable International Services toggle change.
-    /// Updates IsAvailable on all service items while preserving unavailable selections.
+    /// Updates availability and clears selections that become unavailable.
     /// </summary>
     private void OnEnableInternationalServicesToggled(object sender, RoutedEventArgs e)
     {
@@ -9701,6 +9701,7 @@ public sealed partial class SettingsPage : Page
 
         var enabled = EnableInternationalServicesToggle.IsOn;
         _pendingEnableInternationalServices = enabled;
+        LoadSettingsForTab(SettingsTabId.Views);
 
         UpdateServiceAvailability(_mainWindowServices, enabled);
         UpdateServiceAvailability(_miniWindowServices, enabled);
@@ -9718,7 +9719,7 @@ public sealed partial class SettingsPage : Page
     }
 
     /// <summary>
-    /// Update IsAvailable without discarding selections for temporarily unavailable services.
+    /// Update IsAvailable and uncheck unavailable services in a collection.
     /// </summary>
     private static void UpdateServiceAvailability(ObservableCollection<ServiceCheckItem> collection, bool internationalEnabled)
     {
@@ -9726,6 +9727,10 @@ public sealed partial class SettingsPage : Page
         {
             var isInternationalOnly = SettingsService.InternationalOnlyServices.Contains(item.ServiceId);
             item.IsAvailable = internationalEnabled || !isInternationalOnly;
+            if (!item.IsAvailable && item.IsChecked)
+            {
+                item.IsChecked = false;
+            }
         }
 
         // Sort: available items first, unavailable items last (preserve relative order within each group)

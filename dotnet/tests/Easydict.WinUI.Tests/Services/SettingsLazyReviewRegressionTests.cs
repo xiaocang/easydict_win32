@@ -32,20 +32,25 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
-    public void InternationalToggle_IsPreservedUntilDeferredViewsIsPopulated()
+    public void InternationalToggle_LoadsViewsBeforeApplyingAvailability()
     {
         var page = Page;
         page.Should().Contain("private bool? _pendingEnableInternationalServices;");
         var toggle = Extract(page, "private void OnEnableInternationalServicesToggled");
-        toggle.Should().Contain("_pendingEnableInternationalServices = enabled;");
+        var pending = toggle.IndexOf("_pendingEnableInternationalServices = enabled;", StringComparison.Ordinal);
+        var load = toggle.IndexOf("LoadSettingsForTab(SettingsTabId.Views);", StringComparison.Ordinal);
+        var availability = toggle.IndexOf("UpdateServiceAvailability(_mainWindowServices, enabled);", StringComparison.Ordinal);
+        pending.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(load);
+        load.Should().BeLessThan(availability);
+        toggle.Should().Contain("EnsureDefaultServiceEnabled(_mainWindowServices, mainServices);");
         Regex.Matches(page, @"PopulateServiceCollection\([^\n]+manager, _pendingEnableInternationalServices\)")
             .Count.Should().Be(3);
         page.Should().Contain("bool? internationalOverride = null)");
         page.Should().Contain("internationalOverride ?? settings.EnableInternationalServices");
-        page.Should().Contain("IsChecked = enabledServices.Contains(serviceId),",
-            "temporarily unavailable services must retain their saved selection in both eager and deferred initialization");
+        page.Should().Contain("IsChecked = isAvailable && enabledServices.Contains(serviceId),");
         var updateAvailability = Extract(page, "private static void UpdateServiceAvailability");
-        updateAvailability.Should().NotContain("item.IsChecked = false");
+        updateAvailability.Should().Contain("if (!item.IsAvailable && item.IsChecked)");
+        updateAvailability.Should().Contain("item.IsChecked = false;");
     }
 
     [Fact]

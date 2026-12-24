@@ -32,16 +32,18 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
-    public void InternationalToggle_LoadsViewsBeforeApplyingAvailability()
+    public void InternationalToggle_EnsuresViewsInitializedWithoutReloadingPendingEdits()
     {
         var page = Page;
         page.Should().Contain("private bool? _pendingEnableInternationalServices;");
         var toggle = Extract(page, "private void OnEnableInternationalServicesToggled");
         var pending = toggle.IndexOf("_pendingEnableInternationalServices = enabled;", StringComparison.Ordinal);
-        var load = toggle.IndexOf("LoadSettingsForTab(SettingsTabId.Views);", StringComparison.Ordinal);
+        var ensure = toggle.IndexOf("EnsureSettingsTabDataInitialized(SettingsTabId.Views);", StringComparison.Ordinal);
         var availability = toggle.IndexOf("UpdateServiceAvailability(_mainWindowServices, enabled);", StringComparison.Ordinal);
-        pending.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(load);
-        load.Should().BeLessThan(availability);
+        pending.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(ensure);
+        ensure.Should().BeLessThan(availability);
+        toggle.Should().NotContain("LoadSettingsForTab(SettingsTabId.Views);",
+            "reloading an initialized Views tab discards unsaved edits");
         toggle.Should().Contain("EnsureDefaultServiceEnabled(_mainWindowServices, mainServices);");
         Regex.Matches(page, @"PopulateServiceCollection\([^\n]+manager, _pendingEnableInternationalServices\)")
             .Count.Should().Be(3);

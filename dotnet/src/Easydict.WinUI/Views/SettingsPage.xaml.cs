@@ -9701,7 +9701,7 @@ public sealed partial class SettingsPage : Page
 
         var enabled = EnableInternationalServicesToggle.IsOn;
         _pendingEnableInternationalServices = enabled;
-        LoadSettingsForTab(SettingsTabId.Views);
+        EnsureSettingsTabDataInitialized(SettingsTabId.Views);
 
         UpdateServiceAvailability(_mainWindowServices, enabled);
         UpdateServiceAvailability(_miniWindowServices, enabled);

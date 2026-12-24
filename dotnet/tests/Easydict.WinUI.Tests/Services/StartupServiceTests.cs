@@ -92,6 +92,30 @@ public sealed class StartupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadEffectiveEnabled_WithRunEntryForAnotherInstall_PreservesPathAndArguments()
+    {
+        const string value = "\"C:\\Program Files\\Easydict\\Easydict.WinUI.exe\" --profile installed --startup";
+        WriteValue(value);
+
+        (await StartupService.ReadEffectiveEnabledAsync()).Should().BeTrue();
+
+        ReadValue().Should().Be(value);
+    }
+
+    [Fact]
+    public async Task ReadEffectiveEnabled_WithCurrentPathLegacyEntry_AppendsStartupAndPreservesArguments()
+    {
+        var executablePath = Environment.ProcessPath
+            ?? throw new InvalidOperationException("The test host process path is unavailable.");
+        var value = $"\"{executablePath}\" --profile portable";
+        WriteValue(value);
+
+        (await StartupService.ReadEffectiveEnabledAsync()).Should().BeTrue();
+
+        ReadValue().Should().Be($"{value} {StartupService.StartupArgument}");
+    }
+
+    [Fact]
     public async Task Enable_WithStalePathValue_RewritesToCurrentExe()
     {
         // Migration case: the Run value points at an old portable install.
@@ -142,6 +166,13 @@ public sealed class StartupServiceTests : IDisposable
     {
         using var key = Registry.CurrentUser.OpenSubKey(StartupService.RegistryPath, writable: false);
         return key?.GetValue(TestValueName) as string;
+    }
+
+    private static void WriteValue(string value)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(StartupService.RegistryPath, writable: true);
+        key.Should().NotBeNull();
+        key?.SetValue(TestValueName, value);
     }
 
     private static void DisposeValue()

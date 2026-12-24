@@ -7934,7 +7934,7 @@ public sealed partial class SettingsPage : Page
                 {
                     ServiceId = serviceId,
                     DisplayName = service.DisplayName,
-                    IsChecked = isAvailable && enabledServices.Contains(serviceId),
+                    IsChecked = enabledServices.Contains(serviceId),
                     EnabledQuery = enabledQuery,
                     IsAvailable = isAvailable,
                     IsUnconfigured = service.RequiresApiKey && !service.IsConfigured,
@@ -8336,6 +8336,7 @@ public sealed partial class SettingsPage : Page
             catch (Exception ex)
             {
                 Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
+                _isBackNavigationInProgress = false;
                 HideNavigationLoadingOverlay();
                 return;
             }
@@ -8351,11 +8352,13 @@ public sealed partial class SettingsPage : Page
             }
             else
             {
+                _isBackNavigationInProgress = false;
                 HideNavigationLoadingOverlay();
             }
         }
         else
         {
+            _isBackNavigationInProgress = false;
             HideNavigationLoadingOverlay();
         }
     }
@@ -8944,6 +8947,10 @@ public sealed partial class SettingsPage : Page
         // Reload hotkeys immediately
         CrashDiagnostics.Log("[SettingsPage] Triggering hotkey reload");
         var hotkeyFailures = App.HotkeyService?.ReloadHotkeys();
+        if (hotkeyFailures is { Count: 0 })
+        {
+            HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);
+        }
 
         // Refresh window service results to pick up new EnabledQuery settings
         MiniWindowService.Instance.RefreshServiceResults();
@@ -9686,7 +9693,7 @@ public sealed partial class SettingsPage : Page
 
     /// <summary>
     /// Handle Enable International Services toggle change.
-    /// Updates IsAvailable on all service items and unchecks unavailable services.
+    /// Updates IsAvailable on all service items while preserving unavailable selections.
     /// </summary>
     private void OnEnableInternationalServicesToggled(object sender, RoutedEventArgs e)
     {
@@ -9711,7 +9718,7 @@ public sealed partial class SettingsPage : Page
     }
 
     /// <summary>
-    /// Update IsAvailable and uncheck unavailable services in a collection.
+    /// Update IsAvailable without discarding selections for temporarily unavailable services.
     /// </summary>
     private static void UpdateServiceAvailability(ObservableCollection<ServiceCheckItem> collection, bool internationalEnabled)
     {
@@ -9719,12 +9726,6 @@ public sealed partial class SettingsPage : Page
         {
             var isInternationalOnly = SettingsService.InternationalOnlyServices.Contains(item.ServiceId);
             item.IsAvailable = internationalEnabled || !isInternationalOnly;
-
-            // Uncheck unavailable services
-            if (!item.IsAvailable && item.IsChecked)
-            {
-                item.IsChecked = false;
-            }
         }
 
         // Sort: available items first, unavailable items last (preserve relative order within each group)

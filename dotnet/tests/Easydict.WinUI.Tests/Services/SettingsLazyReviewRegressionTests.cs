@@ -42,6 +42,30 @@ public class SettingsLazyReviewRegressionTests
             .Count.Should().Be(3);
         page.Should().Contain("bool? internationalOverride = null)");
         page.Should().Contain("internationalOverride ?? settings.EnableInternationalServices");
+        page.Should().Contain("IsChecked = enabledServices.Contains(serviceId),",
+            "temporarily unavailable services must retain their saved selection in both eager and deferred initialization");
+        var updateAvailability = Extract(page, "private static void UpdateServiceAvailability");
+        updateAvailability.Should().NotContain("item.IsChecked = false");
+    }
+
+    [Fact]
+    public void BackNavigationFailure_ClearsTheInProgressGuard()
+    {
+        var method = Extract(Page, "private async void OnBackClick");
+        method.Should().MatchRegex(
+            @"catch \(Exception ex\)[\s\S]*?_isBackNavigationInProgress = false;[\s\S]*?HideNavigationLoadingOverlay\(\);");
+        method.Should().MatchRegex(
+            @"else\s*\{\s*_isBackNavigationInProgress = false;\s*HideNavigationLoadingOverlay\(\);\s*\}",
+            "a false Navigate result must leave Settings usable for another Back attempt");
+    }
+
+    [Fact]
+    public void SuccessfulHotkeyReload_ClearsAcknowledgedWarningsOnlyWhenServiceExists()
+    {
+        var method = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        method.Should().Contain("if (hotkeyFailures is { Count: 0 })");
+        method.Should().Contain("HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);");
+        method.Should().NotContain("ResetIfNoFailures(hotkeyFailures ??");
     }
 
     [Fact]

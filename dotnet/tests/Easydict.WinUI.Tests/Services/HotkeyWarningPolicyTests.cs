@@ -28,4 +28,30 @@ public class HotkeyWarningPolicyTests
         HotkeyWarningPolicy.BuildSignature(Array.Empty<HotkeyRegistrationFailure>())
             .Should().BeEmpty();
     }
+
+    [Fact]
+    public void SuccessfulReload_ClearsWarningSoSameFailureCanBeShownAgain()
+    {
+        var settings = SettingsService.Instance;
+        var originalAcknowledgement = settings.AcknowledgedHotkeyRegistrationWarnings;
+        var failure = new[]
+        {
+            new HotkeyRegistrationFailure("Translate", "Ctrl+Shift+T", 1409)
+        };
+
+        try
+        {
+            settings.AcknowledgedHotkeyRegistrationWarnings = "";
+            HotkeyWarningPolicy.ShouldShowOnce(failure).Should().BeTrue();
+
+            HotkeyWarningPolicy.ResetIfNoFailures(Array.Empty<HotkeyRegistrationFailure>());
+
+            HotkeyWarningPolicy.ShouldShowOnce(failure).Should().BeTrue();
+        }
+        finally
+        {
+            settings.AcknowledgedHotkeyRegistrationWarnings = originalAcknowledgement;
+            settings.Save();
+        }
+    }
 }

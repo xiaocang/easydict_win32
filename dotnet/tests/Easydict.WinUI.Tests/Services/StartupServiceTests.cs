@@ -101,7 +101,7 @@ public sealed class StartupServiceTests : IDisposable
 
         await StartupService.SetEnabledAsync(true);
 
-        ReadValue().Should().Be($"\"{Environment.ProcessPath}\"");
+        ReadValue().Should().Be($"\"{Environment.ProcessPath}\" {StartupService.StartupArgument}");
     }
 
     [Fact]

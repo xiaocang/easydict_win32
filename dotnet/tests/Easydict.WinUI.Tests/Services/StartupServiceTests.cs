@@ -1,6 +1,7 @@
 using Easydict.WinUI.Services;
 using FluentAssertions;
 using Microsoft.Win32;
+using Windows.ApplicationModel.Activation;
 using Xunit;
 
 namespace Easydict.WinUI.Tests.Services;
@@ -116,6 +117,24 @@ public sealed class StartupServiceTests : IDisposable
         }
 
         StartupService.ReadPendingRunValue().Should().BeTrue();
+    }
+
+    [Fact]
+    public void StartupLaunch_IsDetectedFromExplicitArgument()
+    {
+        Program.IsStartupLaunch("--startup", null).Should().BeTrue();
+    }
+
+    [Fact]
+    public void StartupLaunch_IsDetectedFromMsixStartupTask()
+    {
+        Program.IsStartupLaunch(null, ActivationKind.StartupTask).Should().BeTrue();
+    }
+
+    [Fact]
+    public void StartupLaunch_IsNotDetectedForNormalLaunch()
+    {
+        Program.IsStartupLaunch(null, ActivationKind.Launch).Should().BeFalse();
     }
 
     private static string? ReadValue()

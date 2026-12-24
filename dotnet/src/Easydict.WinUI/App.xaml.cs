@@ -62,6 +62,7 @@ namespace Easydict.WinUI
         private HoverWordLookupService? _hoverWordLookupService;
         private OcrTranslateService? _ocrTranslateService;
         private AppWindow? _appWindow;
+        private WeakReference<MainPage>? _mainPage;
 
         private bool? _lastSystemDark;
         private int _systemThemeRefreshQueued;
@@ -318,17 +319,13 @@ namespace Easydict.WinUI
             // If "minimize to tray on startup" is enabled, hide the window immediately
             // after activation (window must be activated first for services to initialize properly)
             var startupSettings = SettingsService.Instance;
-            var launchedByStartup = e.Arguments?.Contains(
-                StartupService.StartupArgument, StringComparison.OrdinalIgnoreCase) == true;
-            if (!launchedByStartup && EasydictConditions.IsPackaged)
+            Windows.ApplicationModel.Activation.ActivationKind? activationKind = null;
+            if (EasydictConditions.IsPackaged)
             {
-                try
-                {
-                    launchedByStartup = e.UWPLaunchActivatedEventArgs?.Kind ==
-                        Windows.ApplicationModel.Activation.ActivationKind.StartupTask;
-                }
+                try { activationKind = e.UWPLaunchActivatedEventArgs?.Kind; }
                 catch { /* Some host projections do not expose activation kind. */ }
             }
+            var launchedByStartup = Program.IsStartupLaunch(e.Arguments, activationKind);
             if (launchedByStartup && startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
             {
                 CrashDiagnostics.Log("[OnLaunched] MinimizeToTrayOnStartup enabled, hiding window");
@@ -1653,9 +1650,7 @@ namespace Easydict.WinUI
                 var exe = Environment.ProcessPath;
                 if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
                 var workDir = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
-                var script =
-                    $"Wait-Process -Id {Environment.ProcessId} -Timeout 30 -ErrorAction SilentlyContinue; " +
-                    $"Start-Process -FilePath '{exe.Replace("'", "''")}' -WorkingDirectory '{workDir.Replace("'", "''")}'";
+                var script = BuildIconRefreshRestartScript(exe, workDir, Environment.ProcessId);
                 var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
                 var helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
@@ -1682,8 +1677,19 @@ namespace Easydict.WinUI
             }
         }
 
+        internal static string BuildIconRefreshRestartScript(string exe, string workDir, int processId)
+        {
+            var quotedExe = exe.Replace("'", "''");
+            var quotedWorkDir = workDir.Replace("'", "''");
+            return
+                $"Wait-Process -Id {processId} -Timeout 30 -ErrorAction SilentlyContinue; " +
+                $"if (Get-Process -Id {processId} -ErrorAction SilentlyContinue) {{ exit 1 }}; " +
+                $"Start-Process -FilePath '{quotedExe}' -WorkingDirectory '{quotedWorkDir}'";
+        }
+
         public static bool HasActiveLongDocumentWork =>
-            Current is App app && app._window?.Content is Frame { Content: MainPage page } &&
+            Current is App app &&
+            app._mainPage?.TryGetTarget(out var page) == true &&
             page.HasActiveLongDocumentWork;
 
         /// <summary>
@@ -2363,6 +2369,11 @@ namespace Easydict.WinUI
         {
             if (sender is Frame frame)
             {
+                if (frame.Content is MainPage mainPage)
+                {
+                    _mainPage = new WeakReference<MainPage>(mainPage);
+                }
+
                 var deferContentChrome = e.NavigationMode == NavigationMode.Back && frame.Content is MainPage;
                 ApplyFrameTheme(
                     frame,

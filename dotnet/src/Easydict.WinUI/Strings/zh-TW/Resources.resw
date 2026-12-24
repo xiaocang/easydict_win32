@@ -2052,5 +2052,4 @@
   </data>
   <data name="AppIconLabel" xml:space="preserve"><value>應用程式視窗與工作列圖示</value></data>
   <data name="AppIconDescription" xml:space="preserve"><value>選擇主視窗與工作列圖示。系統匣圖示需另行設定。</value></data>
-  <data name="CloseToBackground" xml:space="preserve"><value>關閉視窗後仍在背景執行</value></data>
-</root>
+  <data name="CloseToBackground" xml:space="preserve"><value>關閉視窗後仍在背景執行</value></data></root>

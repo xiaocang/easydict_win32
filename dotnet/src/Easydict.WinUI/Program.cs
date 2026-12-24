@@ -433,6 +433,13 @@ public static class Program
             StringComparison.OrdinalIgnoreCase) == true ||
         activationKind == Windows.ApplicationModel.Activation.ActivationKind.StartupTask;
 
+    internal static bool IsStartupLaunch(string? launchArguments) =>
+        IsStartupLaunch(
+            launchArguments,
+            _initialActivationArguments?.Data is Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launchArgs
+                ? launchArgs.Kind
+                : null);
+
     internal static bool IsOcrTranslateActivation(AppActivationArguments activationArgs)
     {
         if (activationArgs.Kind == ExtendedActivationKind.Protocol &&

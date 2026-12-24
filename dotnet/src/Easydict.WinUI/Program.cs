@@ -427,18 +427,14 @@ public static class Program
 
     internal static bool IsStartupLaunch(
         string? launchArguments,
-        Windows.ApplicationModel.Activation.ActivationKind? activationKind) =>
+        ExtendedActivationKind? activationKind) =>
         launchArguments?.Contains(
             StartupService.StartupArgument,
             StringComparison.OrdinalIgnoreCase) == true ||
-        activationKind == Windows.ApplicationModel.Activation.ActivationKind.StartupTask;
+        activationKind == ExtendedActivationKind.StartupTask;
 
     internal static bool IsStartupLaunch(string? launchArguments) =>
-        IsStartupLaunch(
-            launchArguments,
-            _initialActivationArguments?.Data is Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launchArgs
-                ? launchArgs.Kind
-                : null);
+        IsStartupLaunch(launchArguments, _initialActivationArguments?.Kind);
 
     internal static bool IsOcrTranslateActivation(AppActivationArguments activationArgs)
     {

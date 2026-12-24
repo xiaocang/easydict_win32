@@ -1,5 +1,6 @@
 using Easydict.WinUI.Services;
 using FluentAssertions;
+using Microsoft.Windows.AppLifecycle;
 using Microsoft.Win32;
 using Windows.ApplicationModel.Activation;
 using Xunit;
@@ -128,13 +129,13 @@ public sealed class StartupServiceTests : IDisposable
     [Fact]
     public void StartupLaunch_IsDetectedFromMsixStartupTask()
     {
-        Program.IsStartupLaunch(null, ActivationKind.StartupTask).Should().BeTrue();
+        Program.IsStartupLaunch(null, ExtendedActivationKind.StartupTask).Should().BeTrue();
     }
 
     [Fact]
     public void StartupLaunch_IsNotDetectedForNormalLaunch()
     {
-        Program.IsStartupLaunch(null, ActivationKind.Launch).Should().BeFalse();
+        Program.IsStartupLaunch(null, ExtendedActivationKind.Launch).Should().BeFalse();
     }
 
     private static string? ReadValue()

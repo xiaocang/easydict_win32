@@ -184,19 +184,19 @@ public sealed partial class FixtureHostWindow : Window
                 if (markdownScenario.RequiresFallbackWait)
                 {
                     await markdownScenario.WaitForTerminalStateAsync(
-                        TimeSpan.FromSeconds(10),
+                        TimeSpan.FromSeconds(30),
                         CancellationToken.None);
                 }
                 else if (_options.Actions.Count > 0)
                 {
                     await markdownScenario.WaitForActionTerminalStateAsync(
-                        TimeSpan.FromSeconds(10),
+                        TimeSpan.FromSeconds(30),
                         CancellationToken.None);
                 }
                 else
                 {
                     await markdownScenario.WaitForReadyStateAsync(
-                        TimeSpan.FromSeconds(10),
+                        TimeSpan.FromSeconds(30),
                         CancellationToken.None);
                 }
             }

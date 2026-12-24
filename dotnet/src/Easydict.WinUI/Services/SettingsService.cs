@@ -324,6 +324,8 @@ public sealed class SettingsService
     public bool SupportInvitationWasShown { get; set; }
     public bool SupportInvitationWasDismissed { get; set; }
     public bool GitHubSupportWasOpened { get; set; }
+    /// <summary>Signature of the last hotkey-registration conflict already shown to the user.</summary>
+    public string AcknowledgedHotkeyRegistrationWarnings { get; set; } = "";
 
     internal bool SettingsFileExistedAtStartup => _settingsFileExistedAtStartup;
     internal bool HasPersistedSetting(string key) => _settings.ContainsKey(key);
@@ -1068,6 +1070,8 @@ public sealed class SettingsService
         SupportInvitationWasShown = GetValue(nameof(SupportInvitationWasShown), false);
         SupportInvitationWasDismissed = GetValue(nameof(SupportInvitationWasDismissed), false);
         GitHubSupportWasOpened = GetValue(nameof(GitHubSupportWasOpened), false);
+        AcknowledgedHotkeyRegistrationWarnings =
+            GetValue(nameof(AcknowledgedHotkeyRegistrationWarnings), "");
 
         MinimizeToTray = GetValue(nameof(MinimizeToTray), true);
         TrayIconId = TrayIconCatalog.Normalize(GetValue(nameof(TrayIconId), TrayIconCatalog.DefaultId));
@@ -2047,6 +2051,7 @@ public sealed class SettingsService
         _settings[nameof(SupportInvitationWasShown)] = SupportInvitationWasShown;
         _settings[nameof(SupportInvitationWasDismissed)] = SupportInvitationWasDismissed;
         _settings[nameof(GitHubSupportWasOpened)] = GitHubSupportWasOpened;
+        _settings[nameof(AcknowledgedHotkeyRegistrationWarnings)] = AcknowledgedHotkeyRegistrationWarnings;
 
         _settings[nameof(MinimizeToTray)] = MinimizeToTray;
         _settings[nameof(TrayIconId)] = TrayIconCatalog.Normalize(TrayIconId);

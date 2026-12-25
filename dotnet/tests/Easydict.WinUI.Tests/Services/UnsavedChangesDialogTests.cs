@@ -232,10 +232,10 @@ public class UnsavedChangesDialogTests
         // When save is chosen from the dialog, it should call SaveSettingsAsync and return to MainPage.
         content.Should().Contain("await SaveSettingsAsync()",
             "Save option should await SaveSettingsAsync");
-        content.Should().Contain("frame.Navigate(typeof(MainPage))",
+        content.Should().Contain("frame.Navigate(typeof(MainPage), null, transition)",
             "Should return to MainPage after save or discard");
         content.Should().MatchRegex(
-            @"if \(navigated\)[\s\S]*QueueTeardownOnUnload\(deferVisualTreeRelease: false\);[\s\S]*frame\.BackStack\.Clear\(\);[\s\S]*frame\.ForwardStack\.Clear\(\);",
+            @"if \(navigated\)[\s\S]*QueueTeardownOnUnload\(deferVisualTreeRelease: true\);[\s\S]*frame\.BackStack\.Clear\(\);[\s\S]*frame\.ForwardStack\.Clear\(\);",
             "SettingsPage must not stay retained in the navigation stack after returning to MainPage");
     }
 

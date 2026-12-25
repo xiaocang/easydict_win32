@@ -172,8 +172,8 @@ public class MainPageLifecycleLeakTests
     [Fact]
     public void MainPage_ShowsLoadingOverlayWhenSwitchingBetweenTranslationAndLongDoc()
     {
-        var xaml = File.ReadAllText(MainPageXamlPath);
         var content = File.ReadAllText(MainPagePath);
+        var xaml = File.ReadAllText(MainPageXamlPath);
 
         xaml.Should().Contain("x:Name=\"ModeSwitchLoadingOverlay\"",
             "translation and long-document switches replace the main workspace and should use a content-layer overlay");
@@ -192,20 +192,18 @@ public class MainPageLifecycleLeakTests
     }
 
     [Fact]
-    public void MainPage_SettingsNavigationUsesPageLevelLoadingOverlay()
+    public void MainPage_SettingsNavigationUsesSlideTransitionWithoutSpinner()
     {
         var xaml = File.ReadAllText(MainPageXamlPath);
         var content = File.ReadAllText(MainPagePath);
         var onSettingsClicked = GetMethodBody(content, "OnSettingsClicked");
         var onNavigatedTo = GetMethodBody(content, "OnNavigatedTo");
 
-        xaml.Should().Contain("x:Name=\"PageNavigationLoadingOverlay\"",
-            "cross-page navigation should show a page-level mask while the target page is being created");
-        xaml.Should().Contain("x:Name=\"PageNavigationLoadingRing\"");
-        xaml.Should().Contain("Grid.RowSpan=\"2\"");
-        xaml.Should().Contain("Canvas.ZIndex=\"100\"");
-        onSettingsClicked.Should().Contain("await ShowPageNavigationLoadingAsync();");
-        onSettingsClicked.Should().Contain("Frame.Navigate(typeof(SettingsPage))");
+        onSettingsClicked.Should().Contain("SlideNavigationTransitionInfo");
+        onSettingsClicked.Should().Contain("SlideNavigationTransitionEffect.FromRight",
+            "clicking Settings should slide the settings page in from the right");
+        onSettingsClicked.Should().Contain("Frame.Navigate(typeof(SettingsPage), null, transition)");
+        onSettingsClicked.Should().NotContain("ShowPageNavigationLoadingAsync");
         onSettingsClicked.Should().NotContain("await App.OpenSettingsWorkerAsync();");
         onSettingsClicked.Should().Contain("HidePageNavigationLoading();",
             "navigation failure should not leave the cached MainPage masked");
@@ -215,7 +213,7 @@ public class MainPageLifecycleLeakTests
             "returning from Settings should not keep the SettingsPage in the navigation forward stack");
         onNavigatedTo.Should().Contain("ApplySettings();",
             "Settings changes should be applied when the main page becomes active again");
-        content.Should().Contain("await Task.Delay(PageNavigationRenderDelayMs)");
+        content.Should().NotContain("PageNavigationRenderDelayMs");
     }
 
     [Fact]

@@ -9813,8 +9813,17 @@ public sealed partial class SettingsPage : Page
         string serviceId,
         bool isReorderModeEnabled)
     {
-        var existing = collection.FirstOrDefault(item =>
-            string.Equals(item.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase));
+        var existingIndex = -1;
+        ServiceCheckItem? existing = null;
+        for (var i = 0; i < collection.Count; i++)
+        {
+            if (string.Equals(collection[i].ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                existingIndex = i;
+                existing = collection[i];
+                break;
+            }
+        }
 
         // Present in _settings means the operation added it; absent means it removed it.
         var stillEnabled = enabledServices.Contains(serviceId, StringComparer.OrdinalIgnoreCase);
@@ -9831,38 +9840,28 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
+        var item = CreateServiceCheckItem(serviceId, enabledServices, enabledQuerySettings, manager, isReorderModeEnabled);
+        if (item is null)
+        {
+            return;
+        }
+
         if (existing is not null)
         {
+            // Re-installing a Bob plugin keeps its ServiceId but may change its name and resets
+            // the three window query modes to manual. The row is bound with {Binding}, so an
+            // init-only setter would leave the old name and the old auto-query on screen and a
+            // later Save would write that stale value back. Replace the row in place: the other
+            // rows keep their unsaved checkbox, query-mode and order edits.
+            existing.PropertyChanged -= OnServiceItemPropertyChanged;
+            if (_changeHandlersRegistered)
+            {
+                item.PropertyChanged += OnServiceItemPropertyChanged;
+            }
+
+            collection[existingIndex] = item;
             return;
         }
-
-        if (!ShouldIncludeServiceInViews(serviceId, _settings.AiServiceProfiles))
-        {
-            return;
-        }
-
-        if (!manager.Services.TryGetValue(serviceId, out var service))
-        {
-            return;
-        }
-
-        var internationalEnabled = _pendingEnableInternationalServices ?? _settings.EnableInternationalServices;
-        var isInternationalOnly = SettingsService.InternationalOnlyServices.Contains(serviceId);
-        var isAvailable = internationalEnabled || !isInternationalOnly;
-
-        var item = new ServiceCheckItem
-        {
-            ServiceId = serviceId,
-            DisplayName = service.DisplayName,
-            IsChecked = isAvailable && enabledServices.Contains(serviceId),
-            EnabledQuery = enabledQuerySettings.TryGetValue(serviceId, out var stored) ? stored : true,
-            IsAvailable = isAvailable,
-            IsUnconfigured = service.RequiresApiKey && !service.IsConfigured,
-            OriginBadgeText = ServiceOriginHelper.BadgeText(ServiceOriginHelper.Resolve(service, serviceId)),
-            // A list in reorder mode shows move buttons on every row; a row inserted while it
-            // is on must look like its neighbours instead of silently losing the controls.
-            IsReorderModeEnabled = isReorderModeEnabled
-        };
 
         // Insert where a full rebuild would put it, so the saved order survives without
         // re-creating the rows around it.
@@ -9885,6 +9884,46 @@ public sealed partial class SettingsPage : Page
         }
 
         collection.Insert(insertAt, item);
+    }
+
+    /// <summary>
+    /// Builds a Views row exactly the way <see cref="PopulateServiceCollection"/> does, or null
+    /// when the service is not offered in Views or is no longer registered.
+    /// </summary>
+    private ServiceCheckItem? CreateServiceCheckItem(
+        string serviceId,
+        List<string> enabledServices,
+        Dictionary<string, bool> enabledQuerySettings,
+        TranslationManager manager,
+        bool isReorderModeEnabled)
+    {
+        if (!ShouldIncludeServiceInViews(serviceId, _settings.AiServiceProfiles))
+        {
+            return null;
+        }
+
+        if (!manager.Services.TryGetValue(serviceId, out var service))
+        {
+            return null;
+        }
+
+        var internationalEnabled = _pendingEnableInternationalServices ?? _settings.EnableInternationalServices;
+        var isInternationalOnly = SettingsService.InternationalOnlyServices.Contains(serviceId);
+        var isAvailable = internationalEnabled || !isInternationalOnly;
+
+        return new ServiceCheckItem
+        {
+            ServiceId = serviceId,
+            DisplayName = service.DisplayName,
+            IsChecked = isAvailable && enabledServices.Contains(serviceId),
+            EnabledQuery = enabledQuerySettings.TryGetValue(serviceId, out var stored) ? stored : true,
+            IsAvailable = isAvailable,
+            IsUnconfigured = service.RequiresApiKey && !service.IsConfigured,
+            OriginBadgeText = ServiceOriginHelper.BadgeText(ServiceOriginHelper.Resolve(service, serviceId)),
+            // A list in reorder mode shows move buttons on every row; a row inserted or replaced
+            // while it is on must look like its neighbours instead of silently losing the controls.
+            IsReorderModeEnabled = isReorderModeEnabled
+        };
     }
 
     /// <summary>

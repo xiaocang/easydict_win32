@@ -117,6 +117,28 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
+    public void ViewsDelta_ReplacesAnExistingRowInPlace()
+    {
+        var delta = Extract(Page, "private void ApplyServiceListDelta(");
+        var existingBranch = delta.IndexOf("if (existing is not null)", StringComparison.Ordinal);
+        existingBranch.Should().BeGreaterThanOrEqualTo(0);
+
+        delta.Should().Contain("collection[existingIndex] = item;",
+            "a same-id reinstall changes the display name and resets query modes; the row is bound with {Binding} " +
+            "so it has to be rebuilt, and an init-only setter would leave the old name on screen");
+        delta.Should().Contain("existing.PropertyChanged -= OnServiceItemPropertyChanged;");
+        delta.Should().Contain("item.PropertyChanged += OnServiceItemPropertyChanged;",
+            "the replacement row must keep reporting unsaved changes");
+        delta.Should().Contain("CreateServiceCheckItem(",
+            "the replacement must be built by the same code as a fresh row, or the two drift apart");
+        delta.Should().NotContain("collection.Clear()");
+
+        var build = Extract(Page, "private ServiceCheckItem? CreateServiceCheckItem(");
+        build.Should().Contain("EnabledQuery = enabledQuerySettings.TryGetValue(serviceId, out var stored) ? stored : true,");
+        build.Should().Contain("IsChecked = isAvailable && enabledServices.Contains(serviceId),");
+    }
+
+    [Fact]
     public void ViewsDelta_InheritsReorderModeOfItsList()
     {
         var views = Extract(Page, "private void ApplyServiceListDeltaToViews");
@@ -124,8 +146,8 @@ public class SettingsLazyReviewRegressionTests
         views.Should().Contain("_isMiniWindowReorderModeEnabled");
         views.Should().Contain("_isFixedWindowReorderModeEnabled");
 
-        var delta = Extract(Page, "private void ApplyServiceListDelta(");
-        delta.Should().Contain("IsReorderModeEnabled = isReorderModeEnabled");
+        var build = Extract(Page, "private ServiceCheckItem? CreateServiceCheckItem(");
+        build.Should().Contain("IsReorderModeEnabled = isReorderModeEnabled");
     }
 
     [Fact]

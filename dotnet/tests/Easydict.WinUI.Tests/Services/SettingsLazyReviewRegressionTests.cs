@@ -77,6 +77,58 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
+    public void Refresh_CarriesOtherCardsDraftsAcrossTheRebuild()
+    {
+        var refresh = Extract(Page, "private void RefreshAfterServiceListChange");
+        var mdxCapture = refresh.IndexOf("CaptureMdxCredentialDrafts()", StringComparison.Ordinal);
+        var mdxBuild = refresh.IndexOf("BuildImportedMdxConfigUI();", StringComparison.Ordinal);
+        var mdxApply = refresh.IndexOf("ApplyMdxCredentialDrafts(mdxDrafts);", StringComparison.Ordinal);
+        mdxCapture.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(mdxBuild);
+        mdxApply.Should().BeGreaterThan(mdxBuild);
+
+        var bobCapture = refresh.IndexOf("CaptureBobOptionDrafts()", StringComparison.Ordinal);
+        var bobBuild = refresh.IndexOf("BuildInstalledBobPluginsConfigUI();", StringComparison.Ordinal);
+        var bobApply = refresh.IndexOf("ApplyBobOptionDrafts(bobDrafts);", StringComparison.Ordinal);
+        bobCapture.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(bobBuild);
+        bobApply.Should().BeGreaterThan(bobBuild);
+
+        var mdxApplyBody = Extract(Page, "private void ApplyMdxCredentialDrafts");
+        mdxApplyBody.Should().Contain("fields.EmailBox.Text = draft.Email;");
+        mdxApplyBody.Should().Contain("fields.RegcodeBox.Password = draft.Regcode;");
+        mdxApplyBody.Should().NotContain("_settings.Save()",
+            "a draft is editor state, not a setting; Save stays the only path to disk");
+
+        var bobApplyBody = Extract(Page, "private void ApplyBobOptionDrafts");
+        bobApplyBody.Should().Contain("password.Password = draft;");
+        bobApplyBody.Should().Contain("text.Text = draft;");
+    }
+
+    [Fact]
+    public void HoverLookupCombo_KeepsAStillValidPickAndFallsBackWhenItIsGone()
+    {
+        var refresh = Extract(Page, "private void RefreshAfterServiceListChange");
+        refresh.Should().Contain("RefreshHoverWordLookupServiceChoices();");
+
+        var method = Extract(Page, "private void RefreshHoverWordLookupServiceChoices");
+        method.Should().Contain("var current = GetTagComboValue(HoverWordLookupServiceCombo,");
+        method.Should().Contain("stillOffered ? current :");
+        method.Should().NotContain("HoverWordLookupToggle.IsOn",
+            "the refresh must not touch the rest of the unsaved Labs state");
+    }
+
+    [Fact]
+    public void ViewsDelta_InheritsReorderModeOfItsList()
+    {
+        var views = Extract(Page, "private void ApplyServiceListDeltaToViews");
+        views.Should().Contain("_isMainWindowReorderModeEnabled");
+        views.Should().Contain("_isMiniWindowReorderModeEnabled");
+        views.Should().Contain("_isFixedWindowReorderModeEnabled");
+
+        var delta = Extract(Page, "private void ApplyServiceListDelta(");
+        delta.Should().Contain("IsReorderModeEnabled = isReorderModeEnabled");
+    }
+
+    [Fact]
     public void LocalDictionarySuggestions_RefreshTouchesOnlyItsOwnAffordance()
     {
         var method = Extract(Page, "private void RefreshLocalDictionarySuggestionState");

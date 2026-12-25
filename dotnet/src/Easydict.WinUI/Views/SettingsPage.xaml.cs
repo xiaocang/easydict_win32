@@ -9744,8 +9744,13 @@ public sealed partial class SettingsPage : Page
         {
             if (dictionaries && IsSettingsTabInitialized(SettingsTabId.Services))
             {
+                // Rebuilding the cards re-creates every credential editor, including the ones
+                // belonging to dictionaries this call did not touch. Those editors hold text
+                // that only reaches settings on Save, so carry their drafts across the rebuild.
+                var mdxDrafts = CaptureMdxCredentialDrafts();
                 UpdateImportedMdxSummary();
                 BuildImportedMdxConfigUI();
+                ApplyMdxCredentialDrafts(mdxDrafts);
                 RefreshLocalDictionarySuggestionState();
                 if (ServicesTabContent is { } servicesContent)
                 {
@@ -9755,8 +9760,12 @@ public sealed partial class SettingsPage : Page
 
             if (plugins && IsSettingsTabInitialized(SettingsTabId.Plugins))
             {
+                // Same contract as the MDX cards: an unrelated plugin's option editors keep
+                // whatever the user has typed but not saved yet.
+                var bobDrafts = CaptureBobOptionDrafts();
                 UpdateBobPluginsSummary();
                 BuildInstalledBobPluginsConfigUI();
+                ApplyBobOptionDrafts(bobDrafts);
                 BuildTextActionsUI();
                 if (PluginsTabContent is { } pluginsContent)
                 {
@@ -9768,6 +9777,8 @@ public sealed partial class SettingsPage : Page
             {
                 ApplyServiceListDeltaToViews(changedServiceId);
             }
+
+            RefreshHoverWordLookupServiceChoices();
         }
         finally
         {
@@ -9789,9 +9800,9 @@ public sealed partial class SettingsPage : Page
 
         using var handle = TranslationManagerService.Instance.AcquireHandle();
         var manager = handle.Manager;
-        ApplyServiceListDelta(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager, serviceId);
-        ApplyServiceListDelta(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager, serviceId);
-        ApplyServiceListDelta(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager, serviceId);
+        ApplyServiceListDelta(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager, serviceId, _isMainWindowReorderModeEnabled);
+        ApplyServiceListDelta(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager, serviceId, _isMiniWindowReorderModeEnabled);
+        ApplyServiceListDelta(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager, serviceId, _isFixedWindowReorderModeEnabled);
     }
 
     private void ApplyServiceListDelta(
@@ -9799,7 +9810,8 @@ public sealed partial class SettingsPage : Page
         List<string> enabledServices,
         Dictionary<string, bool> enabledQuerySettings,
         TranslationManager manager,
-        string serviceId)
+        string serviceId,
+        bool isReorderModeEnabled)
     {
         var existing = collection.FirstOrDefault(item =>
             string.Equals(item.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase));
@@ -9846,7 +9858,10 @@ public sealed partial class SettingsPage : Page
             EnabledQuery = enabledQuerySettings.TryGetValue(serviceId, out var stored) ? stored : true,
             IsAvailable = isAvailable,
             IsUnconfigured = service.RequiresApiKey && !service.IsConfigured,
-            OriginBadgeText = ServiceOriginHelper.BadgeText(ServiceOriginHelper.Resolve(service, serviceId))
+            OriginBadgeText = ServiceOriginHelper.BadgeText(ServiceOriginHelper.Resolve(service, serviceId)),
+            // A list in reorder mode shows move buttons on every row; a row inserted while it
+            // is on must look like its neighbours instead of silently losing the controls.
+            IsReorderModeEnabled = isReorderModeEnabled
         };
 
         // Insert where a full rebuild would put it, so the saved order survives without
@@ -9920,6 +9935,121 @@ public sealed partial class SettingsPage : Page
         EnableLocalDictionarySuggestionsHintText.Visibility = string.IsNullOrEmpty(state.HintText)
             ? Visibility.Collapsed
             : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Snapshots the MDX credential editors as they are on screen. Only the fields that are
+    /// actually live are captured; a dictionary whose card has never been built has nothing
+    /// to carry over and is read from settings as usual.
+    /// </summary>
+    private Dictionary<string, (string Email, string Regcode)> CaptureMdxCredentialDrafts()
+    {
+        var drafts = new Dictionary<string, (string Email, string Regcode)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (serviceId, fields) in _mdxCredentialFields)
+        {
+            drafts[serviceId] = (fields.EmailBox.Text, fields.RegcodeBox.Password);
+        }
+        return drafts;
+    }
+
+    /// <summary>
+    /// Puts the captured credential drafts back into the editors the rebuild just created.
+    /// Settings are deliberately untouched: Save remains the only path to disk.
+    /// </summary>
+    private void ApplyMdxCredentialDrafts(Dictionary<string, (string Email, string Regcode)> drafts)
+    {
+        foreach (var (serviceId, draft) in drafts)
+        {
+            if (!_mdxCredentialFields.TryGetValue(serviceId, out var fields))
+            {
+                continue;
+            }
+
+            fields.EmailBox.Text = draft.Email;
+            fields.RegcodeBox.Password = draft.Regcode;
+        }
+    }
+
+    /// <summary>
+    /// Snapshots the Bob option editors, keyed by plugin and option identifier. Same contract
+    /// as the MDX drafts: what the user typed survives a rebuild of the plugin cards.
+    /// </summary>
+    private Dictionary<(string ServiceId, string OptionId), string> CaptureBobOptionDrafts()
+    {
+        var drafts = new Dictionary<(string ServiceId, string OptionId), string>();
+        foreach (var (serviceId, fields) in _bobOptionFields)
+        {
+            foreach (var (option, field) in fields)
+            {
+                var value = field switch
+                {
+                    PasswordBox password => password.Password,
+                    TextBox text => text.Text,
+                    ComboBox combo => (combo.SelectedItem as ComboBoxItem)?.Tag as string,
+                    _ => null
+                };
+                if (value is not null)
+                {
+                    drafts[(serviceId, option.Identifier)] = value;
+                }
+            }
+        }
+        return drafts;
+    }
+
+    private void ApplyBobOptionDrafts(Dictionary<(string ServiceId, string OptionId), string> drafts)
+    {
+        foreach (var (serviceId, fields) in _bobOptionFields)
+        {
+            foreach (var (option, field) in fields)
+            {
+                if (!drafts.TryGetValue((serviceId, option.Identifier), out var draft))
+                {
+                    continue;
+                }
+
+                switch (field)
+                {
+                    case PasswordBox password:
+                        password.Password = draft;
+                        break;
+                    case TextBox text:
+                        text.Text = draft;
+                        break;
+                    case ComboBox combo:
+                        var item = combo.Items.OfType<ComboBoxItem>()
+                            .FirstOrDefault(candidate => string.Equals(candidate.Tag as string, draft, StringComparison.Ordinal));
+                        if (item is not null)
+                        {
+                            combo.SelectedItem = item;
+                        }
+                        break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The hover-word lookup combo in Labs lists the services enabled in the Mini and Main
+    /// windows, so an MDX/Bob import or removal changes its options. Rebuild only the options
+    /// and keep the user's current pick when it is still offered: the pick is often an
+    /// unsaved edit, and blanking it would look like the user changed it.
+    /// </summary>
+    private void RefreshHoverWordLookupServiceChoices()
+    {
+        if (HoverWordLookupServiceCombo is null)
+        {
+            return;
+        }
+
+        var current = GetTagComboValue(HoverWordLookupServiceCombo, "");
+
+        PopulateHoverWordLookupServiceCombo();
+        AppendAiProfileChoices(HoverWordLookupServiceCombo);
+
+        var stillOffered = HoverWordLookupServiceCombo.Items.OfType<ComboBoxItem>().Any(item =>
+            string.Equals(item.Tag as string, current, StringComparison.OrdinalIgnoreCase));
+        SetTagComboValue(HoverWordLookupServiceCombo, stillOffered ? current : "", "");
     }
 
     /// <summary>

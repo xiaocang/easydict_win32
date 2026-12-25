@@ -81,7 +81,9 @@ public sealed partial class SettingsPage
                 source: BobTextActionSource));
 
             _settings.Save();
-            LoadSettings(deferLazyTabData: true);
+            // Only the Plugins tab (cards, Text Actions) and the Views lists changed. A
+            // full LoadSettings would also re-read unrelated tabs and drop unsaved edits.
+            RefreshAfterServiceListChange(plugin.ServiceId, dictionaries: false, plugins: true);
 
             await ShowSimpleDialogAsync(
                 loc.GetStringOrDefault("BobPluginImportSuccessTitle", "Plugin installed"),
@@ -527,7 +529,7 @@ public sealed partial class SettingsPage
         _settings.Save();
 
         BobPluginInstaller.DeleteFiles(plugin);
-        LoadSettings(deferLazyTabData: true);
+        RefreshAfterServiceListChange(plugin.ServiceId, dictionaries: false, plugins: true);
     }
 
     /// <summary>

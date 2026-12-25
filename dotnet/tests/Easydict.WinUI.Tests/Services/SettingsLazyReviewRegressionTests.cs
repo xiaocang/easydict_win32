@@ -28,7 +28,61 @@ public class SettingsLazyReviewRegressionTests
     {
         Page.Should().NotContain("LoadSettings(MinimalThemeService.IsActive);");
         BobPage.Should().NotContain("LoadSettings(MinimalThemeService.IsActive);");
-        Regex.Matches(Page + BobPage, @"LoadSettings\(deferLazyTabData: true\)").Count.Should().BeGreaterThanOrEqualTo(4);
+        Regex.Matches(Page + BobPage, @"LoadSettings\(deferLazyTabData: true\)").Count.Should().BeGreaterThanOrEqualTo(2);
+    }
+
+    /// <summary>
+    /// The Owner's P1 on this review: an MDX or Bob import/removal must refresh only the
+    /// regions it changed and leave every other tab's unsaved edits alone. LoadSettings
+    /// re-reads each initialized tab from disk, so it must not appear on those four paths.
+    /// </summary>
+    [Fact]
+    public void DictionaryAndPluginImportRemoval_DoNotReloadAllTabs()
+    {
+        var importMdx = Extract(Page, "private async void OnImportMdxDictionaryClicked");
+        var deleteMdx = Extract(Page, "private async Task DeleteMdxDictionaryAsync");
+        var importBob = Extract(BobPage, "private async void OnImportBobPluginClicked");
+        var removeBob = Extract(BobPage, "private async Task RemoveBobPluginAsync");
+
+        foreach (var method in new[] { importMdx, deleteMdx, importBob, removeBob })
+        {
+            method.Should().NotContain("LoadSettings(",
+                "these paths must refresh only what they changed; a full LoadSettings reverts unsaved edits in other tabs");
+            method.Should().Contain("RefreshAfterServiceListChange(");
+        }
+
+        importMdx.Should().Contain("dictionaries: true");
+        deleteMdx.Should().Contain("dictionaries: true");
+        importBob.Should().Contain("plugins: true");
+        removeBob.Should().Contain("plugins: true");
+    }
+
+    [Fact]
+    public void TargetedRefresh_LeavesUnopenedTabsAndSurroundingRowsAlone()
+    {
+        var refresh = Extract(Page, "private void RefreshAfterServiceListChange");
+        refresh.Should().Contain("IsSettingsTabInitialized(SettingsTabId.Services)");
+        refresh.Should().Contain("IsSettingsTabInitialized(SettingsTabId.Plugins)");
+        refresh.Should().Contain("_isLoading = true;");
+        refresh.Should().Contain("_isLoading = wasLoading;");
+
+        var delta = Extract(Page, "private void ApplyServiceListDelta(");
+        delta.Should().Contain("collection.Remove(existing);");
+        delta.Should().Contain("collection.Insert(insertAt, item);");
+        delta.Should().NotContain("collection.Clear()",
+            "clearing the Views lists would drop unsaved checkbox edits on the other rows");
+
+        var views = Extract(Page, "private void ApplyServiceListDeltaToViews");
+        views.Should().Contain("IsSettingsTabInitialized(SettingsTabId.Views)");
+    }
+
+    [Fact]
+    public void LocalDictionarySuggestions_RefreshTouchesOnlyItsOwnAffordance()
+    {
+        var method = Extract(Page, "private void RefreshLocalDictionarySuggestionState");
+        method.Should().Contain("GetLocalDictionarySuggestionsToggleState(_settings.ImportedMdxDictionaries.Count)");
+        method.Should().Contain("EnableLocalDictionarySuggestionsToggle.IsEnabled = state.IsEnabled;");
+        method.Should().NotContain("CompactModeToggle");
     }
 
     [Fact]

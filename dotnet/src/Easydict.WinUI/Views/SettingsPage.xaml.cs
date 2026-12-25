@@ -7778,8 +7778,9 @@ public sealed partial class SettingsPage : Page
         // Unregister from TranslationManager
         TranslationManagerService.Instance.UnregisterMdxDictionary(serviceId);
 
-        // Rebuild UI
-        LoadSettings(deferLazyTabData: true);
+        // Rebuild only the regions this removal changed. LoadSettings would also re-read
+        // every other initialized tab and revert unsaved edits there.
+        RefreshAfterServiceListChange(serviceId, dictionaries: true, plugins: false);
     }
 
     /// <summary>
@@ -8044,7 +8045,9 @@ public sealed partial class SettingsPage : Page
             if (!_settings.FixedWindowEnabledServices.Contains(serviceId)) _settings.FixedWindowEnabledServices.Add(serviceId);
 
             _settings.Save();
-        LoadSettings(deferLazyTabData: true);
+            // Rebuild only the regions this import changed; a full LoadSettings would
+            // re-read unrelated initialized tabs and revert their unsaved edits.
+            RefreshAfterServiceListChange(serviceId, dictionaries: true, plugins: false);
 
             var loc = LocalizationService.Instance;
             if (imported.IsEncrypted)
@@ -9716,6 +9719,207 @@ public sealed partial class SettingsPage : Page
         EnsureDefaultServiceEnabled(_fixedWindowServices, fixedServices);
 
         OnSettingChanged(sender, e);
+    }
+
+    /// <summary>
+    /// Rebuilds only the regions that an MDX/Bob import or removal actually changed.
+    ///
+    /// Those paths used to call LoadSettings(deferLazyTabData: true), which re-reads every
+    /// already-initialized tab from disk and silently reverted unsaved edits in unrelated
+    /// tabs (the review's P1). Keep the refresh scoped:
+    ///  * Services: the imported-dictionary cards and their credential rows.
+    ///  * Plugins: the Bob plugin cards and the Text Actions rows.
+    ///  * Views: the one list entry that was added or removed, inserted or deleted in place
+    ///    so the other rows keep their unsaved checkbox and query-mode edits.
+    /// Everything else (General, Language, Hotkeys, ...) keeps whatever the user has typed.
+    ///
+    /// The caller has already mutated _settings and saved it, so a tab that was never
+    /// opened has nothing to refresh; it reads the new state on first selection.
+    /// </summary>
+    private void RefreshAfterServiceListChange(string? changedServiceId, bool dictionaries, bool plugins)
+    {
+        var wasLoading = _isLoading;
+        _isLoading = true;
+        try
+        {
+            if (dictionaries && IsSettingsTabInitialized(SettingsTabId.Services))
+            {
+                UpdateImportedMdxSummary();
+                BuildImportedMdxConfigUI();
+                RefreshLocalDictionarySuggestionState();
+                if (ServicesTabContent is { } servicesContent)
+                {
+                    ApplyThemeChromeToSubtree(servicesContent);
+                }
+            }
+
+            if (plugins && IsSettingsTabInitialized(SettingsTabId.Plugins))
+            {
+                UpdateBobPluginsSummary();
+                BuildInstalledBobPluginsConfigUI();
+                BuildTextActionsUI();
+                if (PluginsTabContent is { } pluginsContent)
+                {
+                    ApplyThemeChromeToSubtree(pluginsContent);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(changedServiceId))
+            {
+                ApplyServiceListDeltaToViews(changedServiceId);
+            }
+        }
+        finally
+        {
+            _isLoading = wasLoading;
+        }
+    }
+
+    /// <summary>
+    /// Adds or removes the changed service in the Views lists when that tab is live. The
+    /// surrounding rows are left exactly as they are: rebuilding the collections from
+    /// _settings here would revert unsaved checkboxes the user has not saved yet.
+    /// </summary>
+    private void ApplyServiceListDeltaToViews(string serviceId)
+    {
+        if (!IsSettingsTabInitialized(SettingsTabId.Views))
+        {
+            return;
+        }
+
+        using var handle = TranslationManagerService.Instance.AcquireHandle();
+        var manager = handle.Manager;
+        ApplyServiceListDelta(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager, serviceId);
+        ApplyServiceListDelta(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager, serviceId);
+        ApplyServiceListDelta(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager, serviceId);
+    }
+
+    private void ApplyServiceListDelta(
+        ObservableCollection<ServiceCheckItem> collection,
+        List<string> enabledServices,
+        Dictionary<string, bool> enabledQuerySettings,
+        TranslationManager manager,
+        string serviceId)
+    {
+        var existing = collection.FirstOrDefault(item =>
+            string.Equals(item.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase));
+
+        // Present in _settings means the operation added it; absent means it removed it.
+        var stillEnabled = enabledServices.Contains(serviceId, StringComparer.OrdinalIgnoreCase);
+
+        if (!stillEnabled)
+        {
+            if (existing is null)
+            {
+                return;
+            }
+
+            existing.PropertyChanged -= OnServiceItemPropertyChanged;
+            collection.Remove(existing);
+            return;
+        }
+
+        if (existing is not null)
+        {
+            return;
+        }
+
+        if (!ShouldIncludeServiceInViews(serviceId, _settings.AiServiceProfiles))
+        {
+            return;
+        }
+
+        if (!manager.Services.TryGetValue(serviceId, out var service))
+        {
+            return;
+        }
+
+        var internationalEnabled = _pendingEnableInternationalServices ?? _settings.EnableInternationalServices;
+        var isInternationalOnly = SettingsService.InternationalOnlyServices.Contains(serviceId);
+        var isAvailable = internationalEnabled || !isInternationalOnly;
+
+        var item = new ServiceCheckItem
+        {
+            ServiceId = serviceId,
+            DisplayName = service.DisplayName,
+            IsChecked = isAvailable && enabledServices.Contains(serviceId),
+            EnabledQuery = enabledQuerySettings.TryGetValue(serviceId, out var stored) ? stored : true,
+            IsAvailable = isAvailable,
+            IsUnconfigured = service.RequiresApiKey && !service.IsConfigured,
+            OriginBadgeText = ServiceOriginHelper.BadgeText(ServiceOriginHelper.Resolve(service, serviceId))
+        };
+
+        // Insert where a full rebuild would put it, so the saved order survives without
+        // re-creating the rows around it.
+        var managerOrder = manager.Services.Keys.ToList();
+        var insertAt = collection.Count;
+        var candidateKey = ServiceSortKey(serviceId, enabledServices, managerOrder);
+        for (var i = 0; i < collection.Count; i++)
+        {
+            var otherKey = ServiceSortKey(collection[i].ServiceId, enabledServices, managerOrder);
+            if (otherKey.CompareTo(candidateKey) > 0)
+            {
+                insertAt = i;
+                break;
+            }
+        }
+
+        if (_changeHandlersRegistered)
+        {
+            item.PropertyChanged += OnServiceItemPropertyChanged;
+        }
+
+        collection.Insert(insertAt, item);
+    }
+
+    /// <summary>
+    /// The sort key PopulateServiceCollection orders by: saved position first, then the
+    /// built-in display order, then registration order.
+    /// </summary>
+    private static (int EnabledIndex, int DisplayOrder, int RegistrationIndex) ServiceSortKey(
+        string serviceId,
+        List<string> enabledServices,
+        List<string> managerOrder)
+    {
+        var enabledIndex = enabledServices.FindIndex(id =>
+            string.Equals(id, serviceId, StringComparison.OrdinalIgnoreCase));
+        if (enabledIndex < 0)
+        {
+            enabledIndex = int.MaxValue;
+        }
+
+        var registrationIndex = managerOrder.FindIndex(id =>
+            string.Equals(id, serviceId, StringComparison.OrdinalIgnoreCase));
+        if (registrationIndex < 0)
+        {
+            registrationIndex = int.MaxValue;
+        }
+
+        // GetSettingsServiceDisplayOrder adds its offset to the index, so cap it to keep
+        // an unregistered id from overflowing.
+        var orderIndex = registrationIndex == int.MaxValue ? 0 : registrationIndex;
+        var displayOrder = GetSettingsServiceDisplayOrder(serviceId, orderIndex);
+        return (enabledIndex, displayOrder, registrationIndex);
+    }
+
+    /// <summary>
+    /// Re-reads the one General affordance that depends on the imported-dictionary count,
+    /// without touching the rest of General. Importing an MDX dictionary enables input
+    /// suggestions; deleting the last one disables it and shows the hint again.
+    /// </summary>
+    private void RefreshLocalDictionarySuggestionState()
+    {
+        if (!IsSettingsTabInitialized(SettingsTabId.General) || EnableLocalDictionarySuggestionsToggle is null)
+        {
+            return;
+        }
+
+        var state = GetLocalDictionarySuggestionsToggleState(_settings.ImportedMdxDictionaries.Count);
+        EnableLocalDictionarySuggestionsToggle.IsEnabled = state.IsEnabled;
+        EnableLocalDictionarySuggestionsHintText.Text = state.HintText;
+        EnableLocalDictionarySuggestionsHintText.Visibility = string.IsNullOrEmpty(state.HintText)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ namespace Easydict.WinUI.Services;
 
 internal sealed class QueryCallbackOwnership
 {
+    private readonly object _sync = new();
     private CancellationTokenSource? _activeQuery;
     private CancellationTokenSource? _callbackOwner;
 
@@ -9,13 +10,25 @@ internal sealed class QueryCallbackOwnership
 
     public CancellationTokenSource? Begin(CancellationTokenSource query)
     {
-        Interlocked.Exchange(ref _callbackOwner, query);
-        return Interlocked.Exchange(ref _activeQuery, query);
+        lock (_sync)
+        {
+            var previous = _activeQuery;
+            Volatile.Write(ref _callbackOwner, query);
+            _activeQuery = query;
+            return previous;
+        }
     }
 
     public bool IsCurrent(CancellationTokenSource query) =>
         ReferenceEquals(Volatile.Read(ref _callbackOwner), query);
 
-    public bool TryComplete(CancellationTokenSource query) =>
-        Interlocked.CompareExchange(ref _activeQuery, null, query) == query;
+    public bool TryComplete(CancellationTokenSource query)
+    {
+        lock (_sync)
+        {
+            if (!ReferenceEquals(_activeQuery, query)) return false;
+            _activeQuery = null;
+            return true;
+        }
+    }
 }

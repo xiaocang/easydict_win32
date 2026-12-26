@@ -43,4 +43,20 @@ public sealed class DomainGlossaryServiceTests
         raw.TranslatedText.Should().Contain("and large language model 0");
         raw.WordResult!.Definitions![0].Meanings![0].Should().StartWith("large language model");
     }
+
+    [Fact]
+    public void ApplyTerms_PreservesRelativeMarkdownReferenceDestinations()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["large language model"] = "大语言模型",
+            ["0"] = "零"
+        };
+
+        var rewritten = DomainGlossaryService.ReplaceTerms(
+            "[model]: /large-language-model/0\nlarge language model 0",
+            terms);
+
+        rewritten.Should().Be("[model]: /large-language-model/0\n大语言模型 零");
+    }
 }

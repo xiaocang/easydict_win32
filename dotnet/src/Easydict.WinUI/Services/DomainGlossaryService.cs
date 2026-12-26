@@ -13,7 +13,7 @@ namespace Easydict.WinUI.Services;
 public static class DomainGlossaryService
 {
     private static readonly Regex ProtectedTextRegex = new(
-        @"https?://[^\s<>()]+|www\.[^\s<>()]+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)",
+        @"https?://[^\s<>()]+|www\.[^\s<>()]+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|(?m)^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 

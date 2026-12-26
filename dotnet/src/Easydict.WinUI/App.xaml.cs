@@ -1257,6 +1257,14 @@ namespace Easydict.WinUI
             }
         }
 
+        public static void CancelHideMainWindowOnDeactivate()
+        {
+            if (Current is App app)
+            {
+                app._hideMainWindowOnDeactivate = false;
+            }
+        }
+
         /// <summary>
         /// Single-window mode: OCR, selection, hover and tray queries all reuse MainPage.
         /// </summary>
@@ -1303,19 +1311,33 @@ namespace Easydict.WinUI
 
         private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
         {
-            if (args.WindowActivationState == WindowActivationState.Deactivated && _hideMainWindowOnDeactivate &&
-                !SettingsService.Instance.AlwaysOnTop &&
-                string.IsNullOrEmpty(Environment.GetEnvironmentVariable("EASYDICT_UIA_INSTANCE_ID")))
+            if (args.WindowActivationState != WindowActivationState.Deactivated || !ShouldHideMainWindowOnDeactivate())
             {
-                // Result/OCR windows behave like a temporary translation panel:
-                // clicking outside hides it, but MainPage and the last result stay
-                // alive. A normal re-show restores them; a new query overwrites.
-                _window?.DispatcherQueue.TryEnqueue(() =>
-                {
-                    TextToSpeechService.StopIfInitialized();
-                    _appWindow?.Hide();
-                });
+                return;
             }
+
+            // Result/OCR windows behave like a temporary translation panel:
+            // clicking outside hides it, but MainPage and the last result stay
+            // alive. A normal re-show restores them; a new query overwrites.
+            _window?.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!ShouldHideMainWindowOnDeactivate())
+                {
+                    return;
+                }
+
+                _hideMainWindowOnDeactivate = false;
+                TextToSpeechService.StopIfInitialized();
+                _appWindow?.Hide();
+            });
+        }
+
+        private bool ShouldHideMainWindowOnDeactivate()
+        {
+            return _hideMainWindowOnDeactivate &&
+                _window?.Content is Frame { Content: MainPage } &&
+                !SettingsService.Instance.AlwaysOnTop &&
+                string.IsNullOrEmpty(Environment.GetEnvironmentVariable("EASYDICT_UIA_INSTANCE_ID"));
         }
 
         private void EnsureMainPageContent()

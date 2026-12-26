@@ -370,6 +370,12 @@ namespace Easydict.WinUI.Views
             });
         }
 
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            App.CancelHideMainWindowOnDeactivate();
+            base.OnNavigatedFrom(e);
+        }
+
         private void QueueApplyThemeChrome(
             Microsoft.UI.Dispatching.DispatcherQueuePriority priority =
                 Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal)

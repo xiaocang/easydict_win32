@@ -523,6 +523,7 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
             FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
             FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
             FlaUI.Core.WindowsAPI.VirtualKeyShort.KEY_F);
+        Thread.Sleep(500);
         var currentDiscardButton = Retry.WhileNull(() => Find(window, "SecondaryButton"), TimeSpan.FromSeconds(5)).Result;
         currentDiscardButton.Should().NotBeNull("the first hotkey's prompt remains open");
         currentDiscardButton!.Properties.RuntimeId.Value.Should().Equal(promptButtonRuntimeId,

@@ -189,67 +189,48 @@ public class PhoneticTranscriptionTests : IDisposable
     }
 
     [Fact]
-    public void MiniWindow_ChineseToEnglish_PhoneticBadgesIfAvailable()
+    public void SharedMainWindow_ChineseToEnglish_PhoneticBadgesIfAvailable()
     {
-        // When translating Chinese → English in mini window, target is English
-        // US/UK phonetic badges may be displayed (depends on Youdao API availability)
-        _ = _launcher.GetMainWindow();
+        // Quick-query hotkeys share Main, so phonetic panels are inspected there.
+        var window = _launcher.GetMainWindow();
         Thread.Sleep(2000);
-
-        // Open mini window via hotkey: Ctrl+Alt+M
-        _output.WriteLine("Opening mini window with Ctrl+Alt+M");
-        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
-
-        // Wait for mini window to appear
-        Thread.Sleep(3000);
-
-        var miniWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application, _launcher.Automation, "Mini", _output);
-        miniWindow.Should().NotBeNull("Mini window must open after Ctrl+Alt+M hotkey");
-
-        miniWindow!.SetForeground();
+        window.SetForeground();
         Thread.Sleep(500);
 
-        // Find input text box in mini window (helper expands the collapsed source text first)
-        var inputBox = UITestHelper.FindInputTextBox(miniWindow);
-
-        inputBox.Should().NotBeNull("InputTextBox must exist in mini window");
+        var inputBox = UITestHelper.FindInputTextBox(window);
+        inputBox.Should().NotBeNull("InputTextBox must exist on the shared main window");
 
         inputBox!.Click();
         Thread.Sleep(300);
         inputBox.Text = ChineseInputText;
         Thread.Sleep(500);
 
-        // Press Enter to trigger translation
         Keyboard.Type(VirtualKeyShort.ENTER);
 
         _output.WriteLine($"Waiting {TranslationWaitMs}ms for translation results...");
         Thread.Sleep(TranslationWaitMs);
 
-        var pathResult = ScreenshotHelper.CaptureWindow(miniWindow, "33_phonetic_mini_zh_to_en");
+        var pathResult = ScreenshotHelper.CaptureWindow(window, "33_phonetic_main_zh_to_en");
         _output.WriteLine($"Screenshot saved: {pathResult}");
 
-        // Check phonetic panels (may or may not have badges depending on API availability)
-        var phoneticPanels = miniWindow.FindAllDescendants(cf => cf.ByAutomationId("PhoneticPanel"));
-        var visiblePanelsWithChildren = phoneticPanels?
+        var phoneticPanels = window.FindAllDescendants(cf => cf.ByAutomationId("PhoneticPanel"));
+        var visiblePanelsWithChildren = phoneticPanels
             .Where(p => !p.IsOffscreen && p.FindAllChildren().Length > 0)
             .ToArray();
 
-        _output.WriteLine($"Found {visiblePanelsWithChildren?.Length ?? 0} PhoneticPanel(s) with visible badges in mini window");
+        _output.WriteLine($"Found {visiblePanelsWithChildren.Length} PhoneticPanel(s) with visible badges in Main");
 
-        // Log whether phonetics were found (informational, not a hard assertion)
-        if (visiblePanelsWithChildren?.Length > 0)
+        if (visiblePanelsWithChildren.Length > 0)
         {
-            _output.WriteLine("SUCCESS: Phonetic badges are displayed in mini window for Chinese→English translation");
+            _output.WriteLine("SUCCESS: Phonetic badges are displayed in Main for Chinese→English translation");
         }
         else
         {
-            _output.WriteLine("INFO: No phonetic badges found in mini window - Youdao enrichment may not have returned data");
+            _output.WriteLine("INFO: No phonetic badges found in Main - Youdao enrichment may not have returned data");
         }
 
-        // Visual regression comparison
         var comparison = VisualRegressionHelper.CompareWithBaseline(
-            pathResult, "phonetic_mini_chinese_to_english");
+            pathResult, "phonetic_main_chinese_to_english");
 
         if (comparison == null)
         {

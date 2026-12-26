@@ -70,6 +70,12 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>Cancel the capture or recognition for the active OCR operation.</summary>
+    public void CancelCurrentOperation()
+    {
+        CancelPreviousOperation(Volatile.Read(ref _currentCts));
+    }
+
     /// <summary>
     /// Capture screenshot → OCR → copy result to clipboard (silent mode).
     /// Safe to call from any thread. Cancels any in-flight OCR operation.

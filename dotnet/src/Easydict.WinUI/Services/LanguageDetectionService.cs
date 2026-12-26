@@ -194,39 +194,10 @@ public sealed class LanguageDetectionService : IDisposable
             return null;
         }
 
-        // Only use the offline fallback for the English/Chinese pair. Latin text
-        // under other pairs (e.g. French/English "bonjour") stays ambiguous and
-        // on the normal detector route.
-        var first = _settings.FirstLanguage.ToLowerInvariant();
-        var second = _settings.SecondLanguage.ToLowerInvariant();
-        static bool IsEnglish(string code) => code is "en" or "en-us" or "en-gb";
-        static bool IsChinese(string code) => code.StartsWith("zh", StringComparison.Ordinal);
-        if (IsPlainAsciiEnglish(text) &&
-            ((IsEnglish(first) && IsChinese(second)) || (IsChinese(first) && IsEnglish(second))))
-        {
-            return Language.English;
-        }
+        // Latin text is shared by English and many other languages. Even when English is
+        // one of the configured languages, leave it to the detector unless a cached result
+        // or script-specific signal already identifies the language.
         return null;
-    }
-
-    private static bool IsPlainAsciiEnglish(string text)
-    {
-        var letters = 0;
-        foreach (var c in text)
-        {
-            if (c is >= 'A' and <= 'Z' or >= 'a' and <= 'z')
-            {
-                letters++;
-                continue;
-            }
-            if (c is >= '0' and <= '9' or ' ' or '\t' or '\r' or '\n' or '-' or '_' or '\'' or
-                '.' or ',' or ';' or ':' or '!' or '?' or '(' or ')' or '[' or ']' or '/' or '"')
-            {
-                continue;
-            }
-            return false;
-        }
-        return letters > 0;
     }
 
     private static async Task<Language> DetectWithSharedServicesAsync(

@@ -1035,6 +1035,12 @@ namespace Easydict.WinUI
             return Task.CompletedTask;
         }
 
+        internal static void CancelOcrTranslate()
+        {
+            if (Current is App app)
+                app._ocrTranslateService?.CancelCurrentOperation();
+        }
+
         private async void OnBrowserSupportAction(string browser, bool isInstall)
         {
             try

@@ -47,6 +47,36 @@ public class LanguageDetectionServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task TryDetectLocally_LeavesAmbiguousAsciiForConfiguredEnglishChinesePairToDetector()
+    {
+        var settings = SettingsService.Instance;
+        var originalFirst = settings.FirstLanguage;
+        var originalSecond = settings.SecondLanguage;
+        try
+        {
+            settings.FirstLanguage = "en";
+            settings.SecondLanguage = "zh";
+            var calls = 0;
+            using var service = new LanguageDetectionService(settings, (_, _) =>
+            {
+                calls++;
+                return Task.FromResult(Language.French);
+            });
+
+            const string frenchSentence = "Le chat dort sur le tapis.";
+            service.TryDetectLocally(frenchSentence).Should().BeNull();
+            calls.Should().Be(0);
+            (await service.DetectAsync(frenchSentence)).Should().Be(Language.French);
+            calls.Should().Be(1);
+        }
+        finally
+        {
+            settings.FirstLanguage = originalFirst;
+            settings.SecondLanguage = originalSecond;
+        }
+    }
+
     private readonly SettingsService _settings;
     private readonly LanguageDetectionService _service;
 

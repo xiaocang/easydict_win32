@@ -2499,6 +2499,7 @@ namespace Easydict.WinUI.Views
             if (_isQuerying)
             {
                 CancelCurrentQuery();
+                App.CancelOcrTranslate();
                 return;
             }
 

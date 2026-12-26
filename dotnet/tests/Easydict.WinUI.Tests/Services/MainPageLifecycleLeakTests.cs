@@ -12,6 +12,8 @@ public class MainPageLifecycleLeakTests
     private static readonly string ProjectRoot = FindProjectRoot();
     private static readonly string MainPageXamlPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml");
     private static readonly string MainPagePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs");
+    private static readonly string AppPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "App.xaml.cs");
+    private static readonly string OcrTranslateServicePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "OcrTranslateService.cs");
     private static readonly string PhiSilicaPromptServicePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "PhiSilicaModelPreparationPromptService.cs");
     private static readonly string PhiSilicaPreparationCoordinatorPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "PhiSilicaModelPreparationCoordinator.cs");
     private static readonly string ServiceResultViewHostPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "Controls", "ServiceResultViewHost.cs");
@@ -133,6 +135,20 @@ public class MainPageLifecycleLeakTests
         longDocIndex.Should().BeGreaterOrEqualTo(0);
         cancelAutoHideIndex.Should().BeGreaterThan(longDocIndex,
             "the deactivation auto-hide flag from a quick query must be cleared when Long Document becomes active");
+    }
+
+    [Fact]
+    public void MainPage_CancelButtonCancelsExternalOcrRecognition()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var app = File.ReadAllText(AppPath);
+        var ocrService = File.ReadAllText(OcrTranslateServicePath);
+        var translateHandler = GetMethodBody(content, "OnTranslateClicked");
+
+        translateHandler.Should().Contain("CancelCurrentQuery();")
+            .And.Contain("App.CancelOcrTranslate();");
+        app.Should().Contain("app._ocrTranslateService?.CancelCurrentOperation();");
+        ocrService.Should().Contain("CancelPreviousOperation(Volatile.Read(ref _currentCts));");
     }
 
     [Fact]

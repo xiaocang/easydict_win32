@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace Easydict.UIAutomation.Tests.Tests;
 
 /// <summary>
-/// UI regression and screenshot tests for MiniWindow with long text input (>30 words).
+/// UI regression and screenshot tests for long text in the shared Main window (>30 words).
 ///
 /// Verifies that:
 /// - Long text is accepted and displayed correctly in the input area
@@ -57,15 +57,15 @@ public class MiniWindowLongTextTests : IDisposable
     }
 
     [Fact]
-    public void MiniWindow_LongText_InputDisplaysCorrectly()
+    public void MainWindow_LongText_InputDisplaysCorrectly()
     {
-        var miniWindow = OpenMiniWindow();
-        var inputBox = FindInputTextBox(miniWindow);
+        var window = OpenMainWindow();
+        var inputBox = FindInputTextBox(window);
 
         // Capture initial empty state
-        var pathEmpty = ScreenshotHelper.CaptureWindow(miniWindow, "30_mini_longtext_empty");
+        var pathEmpty = ScreenshotHelper.CaptureWindow(window, "30_main_longtext_empty");
         _output.WriteLine($"Screenshot (empty): {pathEmpty}");
-        var initialHeight = miniWindow.BoundingRectangle.Height;
+        var initialHeight = window.BoundingRectangle.Height;
         _output.WriteLine($"Initial window height: {initialHeight}px");
 
         // Input long text
@@ -74,9 +74,9 @@ public class MiniWindowLongTextTests : IDisposable
         inputBox.Text = LongInputText;
         Thread.Sleep(1000); // Allow auto-resize to settle
 
-        var pathAfterInput = ScreenshotHelper.CaptureWindow(miniWindow, "31_mini_longtext_after_input");
+        var pathAfterInput = ScreenshotHelper.CaptureWindow(window, "31_main_longtext_after_input");
         _output.WriteLine($"Screenshot (after input): {pathAfterInput}");
-        var heightAfterInput = miniWindow.BoundingRectangle.Height;
+        var heightAfterInput = window.BoundingRectangle.Height;
         _output.WriteLine($"Window height after input: {heightAfterInput}px");
 
         // Verify input text was accepted
@@ -85,19 +85,19 @@ public class MiniWindowLongTextTests : IDisposable
 
         // Visual regression for the input state
         var vrResult = VisualRegressionHelper.CompareWithBaseline(
-            pathAfterInput, "mini_longtext_after_input",
+            pathAfterInput, "main_longtext_after_input",
             thresholdPercent: VisualRegressionHelper.ThresholdText);
         LogVisualRegressionResult(vrResult);
     }
 
     [Fact]
-    public void MiniWindow_LongText_TranslationResizesWindow()
+    public void MainWindow_LongText_TranslationResizesWindow()
     {
-        var miniWindow = OpenMiniWindow();
-        var inputBox = FindInputTextBox(miniWindow);
+        var window = OpenMainWindow();
+        var inputBox = FindInputTextBox(window);
 
         // Record initial height
-        var initialHeight = miniWindow.BoundingRectangle.Height;
+        var initialHeight = window.BoundingRectangle.Height;
         _output.WriteLine($"Initial window height: {initialHeight}px");
 
         // Input long text and translate
@@ -107,7 +107,7 @@ public class MiniWindowLongTextTests : IDisposable
         Thread.Sleep(500);
 
         var pathBeforeTranslate = ScreenshotHelper.CaptureWindow(
-            miniWindow, "32_mini_longtext_before_translate");
+            window, "32_main_longtext_before_translate");
         _output.WriteLine($"Screenshot (before translate): {pathBeforeTranslate}");
 
         // Press Enter to trigger translation
@@ -118,9 +118,9 @@ public class MiniWindowLongTextTests : IDisposable
         Thread.Sleep(LongTextTranslationWaitMs);
 
         var pathAfterTranslate = ScreenshotHelper.CaptureWindow(
-            miniWindow, "33_mini_longtext_after_translate");
+            window, "33_main_longtext_after_translate");
         _output.WriteLine($"Screenshot (after translate): {pathAfterTranslate}");
-        var finalHeight = miniWindow.BoundingRectangle.Height;
+        var finalHeight = window.BoundingRectangle.Height;
         _output.WriteLine($"Final window height: {finalHeight}px");
 
         // Window should have grown to accommodate results
@@ -129,16 +129,16 @@ public class MiniWindowLongTextTests : IDisposable
 
         // Visual regression for the translated state
         var vrResult = VisualRegressionHelper.CompareWithBaseline(
-            pathAfterTranslate, "mini_longtext_after_translate",
+            pathAfterTranslate, "main_longtext_after_translate",
             thresholdPercent: VisualRegressionHelper.ThresholdText);
         LogVisualRegressionResult(vrResult);
     }
 
     [Fact]
-    public void MiniWindow_LongText_StreamingProgressScreenshots()
+    public void MainWindow_LongText_StreamingProgressScreenshots()
     {
-        var miniWindow = OpenMiniWindow();
-        var inputBox = FindInputTextBox(miniWindow);
+        var window = OpenMainWindow();
+        var inputBox = FindInputTextBox(window);
 
         // Input long text
         inputBox.Click();
@@ -156,11 +156,11 @@ public class MiniWindowLongTextTests : IDisposable
         {
             Thread.Sleep(StreamingStartWaitMs);
 
-            var height = miniWindow.BoundingRectangle.Height;
+            var height = window.BoundingRectangle.Height;
             heights.Add(height);
 
             var path = ScreenshotHelper.CaptureWindow(
-                miniWindow, $"34_mini_longtext_streaming_{i:D2}");
+                window, $"34_main_longtext_streaming_{i:D2}");
             _output.WriteLine($"Streaming screenshot {i}: height={height}px, path={path}");
         }
 
@@ -176,18 +176,18 @@ public class MiniWindowLongTextTests : IDisposable
 
         // Capture final state
         var pathFinal = ScreenshotHelper.CaptureWindow(
-            miniWindow, "35_mini_longtext_streaming_final");
+            window, "35_main_longtext_streaming_final");
         _output.WriteLine($"Screenshot (streaming final): {pathFinal}");
 
         // Full screen context for CI review
-        ScreenshotHelper.CaptureScreen("36_mini_longtext_fullscreen");
+        ScreenshotHelper.CaptureScreen("36_main_longtext_fullscreen");
     }
 
     [Fact]
-    public void MiniWindow_LongText_WindowHeightWithinBounds()
+    public void MainWindow_LongText_WindowHeightWithinBounds()
     {
-        var miniWindow = OpenMiniWindow();
-        var inputBox = FindInputTextBox(miniWindow);
+        var window = OpenMainWindow();
+        var inputBox = FindInputTextBox(window);
 
         // Input long text and translate
         inputBox.Click();
@@ -201,51 +201,36 @@ public class MiniWindowLongTextTests : IDisposable
         _output.WriteLine($"Waiting {LongTextTranslationWaitMs}ms for all results...");
         Thread.Sleep(LongTextTranslationWaitMs);
 
-        var windowRect = miniWindow.BoundingRectangle;
+        var windowRect = window.BoundingRectangle;
         _output.WriteLine($"Window bounds: {windowRect.Width}x{windowRect.Height} at ({windowRect.X},{windowRect.Y})");
 
-        // MiniWindow has height constraints: 200-800 DIPs (ResizeWindowToContent)
-        // At 100% DPI: 200-800px, at 150% DPI: 300-1200px, at 200% DPI: 400-1600px
+        // Main content should remain within practical desktop window bounds.
         windowRect.Height.Should().BeGreaterThanOrEqualTo(200,
             "Window height should be at least the minimum (200 DIPs at 100% DPI)");
         windowRect.Height.Should().BeLessThanOrEqualTo(1700,
             "Window height should not exceed the maximum (~800 DIPs at 200% DPI)");
 
-        var pathBounds = ScreenshotHelper.CaptureWindow(miniWindow, "37_mini_longtext_bounds_check");
+        var pathBounds = ScreenshotHelper.CaptureWindow(window, "37_main_longtext_bounds_check");
         _output.WriteLine($"Screenshot (bounds check): {pathBounds}");
 
         // Visual regression for the final bounded state
         var vrResult = VisualRegressionHelper.CompareWithBaseline(
-            pathBounds, "mini_longtext_bounds_check",
+            pathBounds, "main_longtext_bounds_check",
             thresholdPercent: VisualRegressionHelper.ThresholdText);
         LogVisualRegressionResult(vrResult);
     }
 
-    /// <summary>
-    /// Open MiniWindow via Ctrl+Alt+M hotkey and return the window reference.
-    /// </summary>
-    private Window OpenMiniWindow()
+    /// <summary>Return the shared Main window used by quick-query hotkeys.</summary>
+    private Window OpenMainWindow()
     {
-        // Ensure app is ready
-        _ = _launcher.GetMainWindow();
+        var window = _launcher.GetMainWindow();
         Thread.Sleep(2000);
-
-        _output.WriteLine("Opening mini window with Ctrl+Alt+M");
-        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
-
-        Thread.Sleep(3000);
-
-        var miniWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application, _launcher.Automation, "Mini", _output);
-
-        miniWindow.Should().NotBeNull("Mini window must open after Ctrl+Alt+M hotkey");
-
-        miniWindow!.SetForeground();
+        window.SetForeground();
         Thread.Sleep(500);
 
-        _output.WriteLine($"Mini window found: \"{miniWindow.Title}\" " +
-                          $"size={miniWindow.BoundingRectangle.Width}x{miniWindow.BoundingRectangle.Height}");
-        return miniWindow;
+        _output.WriteLine($"Main window found: \"{window.Title}\" " +
+                          $"size={window.BoundingRectangle.Width}x{window.BoundingRectangle.Height}");
+        return window;
     }
 
     /// <summary>
@@ -256,7 +241,7 @@ public class MiniWindowLongTextTests : IDisposable
     private TextBox FindInputTextBox(Window window)
     {
         var inputBox = UITestHelper.FindInputTextBox(window);
-        inputBox.Should().NotBeNull("InputTextBox must exist in mini window");
+        inputBox.Should().NotBeNull("InputTextBox must exist in main window");
         return inputBox!;
     }
 

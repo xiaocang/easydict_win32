@@ -22,10 +22,22 @@ public class MiniFixedHotkeyToggleRegressionTests
         endIndex.Should().BeGreaterThan(startIndex);
         var handler = app[startIndex..endIndex];
 
-        handler.Should().Contain("service.ShowRequests.IsPending || (IsMainWindowVisible && IsMainWindowForeground)")
-            .And.Contain("service.Hide();");
-        handler.Should().NotContain("service.IsVisible")
+        var settingsGuardIndex = handler.IndexOf("if (IsSettingsReturnInProgress)", StringComparison.Ordinal);
+        var repeatedShowIndex = handler.IndexOf("if (ShouldHideMainWindowForHotkey(", StringComparison.Ordinal);
+        settingsGuardIndex.Should().BeGreaterOrEqualTo(0);
+        repeatedShowIndex.Should().BeGreaterThan(settingsGuardIndex,
+            "the Settings dialog guard must run before the shared-window hide branch");
+        var hideIndex = handler.IndexOf("HideSharedMainWindowForHotkey();", StringComparison.Ordinal);
+        hideIndex.Should().BeGreaterThan(repeatedShowIndex,
+            "the ordinary shared-window visibility toggle must keep its hide action");
+        handler.Should().NotContain("service.Hide();")
+            .And.NotContain("service.IsVisible")
             .And.NotContain("service.IsForeground");
+        app.Should().Contain("MiniWindowService.Instance.ShowRequests.Invalidate();")
+            .And.Contain("FixedWindowService.Instance.ShowRequests.Invalidate();")
+            .And.Contain("HideMainWindow();")
+            .And.Contain("win32Visible={IsWindowVisible(mainHwnd)}")
+            .And.Contain("iconic={IsIconic(mainHwnd)}");
     }
 
     private static string FindProjectRoot()

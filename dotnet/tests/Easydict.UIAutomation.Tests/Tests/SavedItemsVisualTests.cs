@@ -488,12 +488,13 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void RepeatedMiniAndFixedHotkeysKeepUnsavedSettingsPromptOpen()
+    public void SettingsReturnPrompt_RemainsVisibleAndActionableDuringFixedHotkey()
     {
         using var fixture = new Fixture("Light", 0, enableMini: true, enableFixed: true);
         using var launcher = new AppLauncher();
         launcher.LaunchAuto(TimeSpan.FromSeconds(45));
         var window = launcher.GetMainWindow();
+        var mainHandle = window.Properties.NativeWindowHandle.Value;
         Invoke(Wait(window, "SettingsButton"));
         var scrollViewer = Wait(window, "SettingsDetailsScrollViewer");
         var speedSlider = ScrollHelper.ScrollToFind(
@@ -511,13 +512,14 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
         Retry.WhileNull(() => Find(window, "SaveButton"), TimeSpan.FromSeconds(5))
             .Result.Should().NotBeNull("changing TTS must reveal Save Settings");
 
-        UITestHelper.SendHotkey(
-            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
-            FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
-            FlaUI.Core.WindowsAPI.VirtualKeyShort.F10);
+        Invoke(Wait(window, "BackButton"));
         var discardButton = Retry.WhileNull(() => Find(window, "SecondaryButton"), TimeSpan.FromSeconds(10)).Result;
-        discardButton.Should().NotBeNull("the Mini hotkey should open the unsaved-settings prompt");
-        var promptButtonRuntimeId = discardButton!.Properties.RuntimeId.Value;
+        discardButton.Should().NotBeNull("returning from unsaved Settings should open the confirmation prompt");
+        IsWindowVisible(mainHandle).Should().BeTrue("the unsaved-settings prompt must remain hosted by a visible Main window");
+        discardButton!.IsOffscreen.Should().BeFalse("the prompt's discard action must be visible");
+        discardButton.IsEnabled.Should().BeTrue("the prompt's discard action must remain actionable");
+        discardButton.Patterns.Invoke.IsSupported.Should().BeTrue("the prompt's discard action must expose UI Automation invocation");
+        var promptButtonRuntimeId = discardButton.Properties.RuntimeId.Value;
 
         UITestHelper.SendHotkey(
             FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
@@ -526,8 +528,111 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
         Thread.Sleep(500);
         var currentDiscardButton = Retry.WhileNull(() => Find(window, "SecondaryButton"), TimeSpan.FromSeconds(5)).Result;
         currentDiscardButton.Should().NotBeNull("the first hotkey's prompt remains open");
-        currentDiscardButton!.Properties.RuntimeId.Value.Should().Equal(promptButtonRuntimeId,
+        IsWindowVisible(mainHandle).Should().BeTrue("a repeated hotkey must not hide Main while Settings awaits a choice");
+        currentDiscardButton!.IsOffscreen.Should().BeFalse("the prompt must remain visible after the repeated hotkey");
+        currentDiscardButton.IsEnabled.Should().BeTrue("the prompt must remain actionable after the repeated hotkey");
+        currentDiscardButton.Patterns.Invoke.IsSupported.Should().BeTrue();
+        currentDiscardButton.Properties.RuntimeId.Value.Should().Equal(promptButtonRuntimeId,
             "a repeated hotkey must not replace the dialog awaiting the user's choice");
+
+        Invoke(currentDiscardButton);
+        TestRetry.Until(() => Find(window, "SecondaryButton") is null, TimeSpan.FromSeconds(10), pollIntervalMs: 20)
+            .Should().BeTrue("the visible prompt must accept its discard action");
+        Retry.WhileNull(() => Find(window, "InputTextBox"), TimeSpan.FromSeconds(10)).Result
+            .Should().NotBeNull("the prompt's discard action should complete the Settings return");
+        IsWindowVisible(mainHandle).Should().BeTrue("the accepted return should leave the Main window visible");
+    }
+
+    [Fact]
+    public void MiniFromBackground_OpensSettingsPromptAndFixedKeepsItActionable()
+    {
+        using var fixture = new Fixture("Light", 0, enableMini: true, enableFixed: true);
+        using var launcher = new AppLauncher();
+        launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+        var window = launcher.GetMainWindow();
+        var mainHandle = window.Properties.NativeWindowHandle.Value;
+        Invoke(Wait(window, "SettingsButton"));
+        var scrollViewer = Wait(window, "SettingsDetailsScrollViewer");
+        var speedSlider = ScrollHelper.ScrollToFind(
+            scrollViewer,
+            70,
+            () => Find(window, "TtsSpeedSlider"),
+            output.WriteLine);
+        speedSlider.Should().NotBeNull("the TTS speed slider should be rendered");
+        var rangeValue = speedSlider!.Patterns.RangeValue.PatternOrDefault;
+        rangeValue.Should().NotBeNull("the TTS speed slider should expose RangeValue");
+        var targetValue = Math.Abs(rangeValue!.Value.Value - rangeValue.Minimum.Value) < 0.01
+            ? rangeValue.Maximum.Value
+            : rangeValue.Minimum.Value;
+        rangeValue.SetValue(targetValue);
+        Retry.WhileNull(() => Find(window, "SaveButton"), TimeSpan.FromSeconds(5))
+            .Result.Should().NotBeNull("changing TTS must reveal Save Settings");
+
+        ShowWindowAsync(mainHandle, 6);
+        TestRetry.Until(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5), pollIntervalMs: 20)
+            .Should().BeTrue("Settings must be in the background before Mini is pressed");
+        UITestHelper.SendHotkey(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.F10);
+        var discardButton = Retry.WhileNull(() => Find(window, "SecondaryButton"), TimeSpan.FromSeconds(10)).Result;
+        discardButton.Should().NotBeNull("Mini should restore Settings and open its unsaved prompt");
+        IsWindowVisible(mainHandle).Should().BeTrue();
+        IsIconic(mainHandle).Should().BeFalse("Mini must restore the shared Main window");
+        discardButton!.IsOffscreen.Should().BeFalse();
+        discardButton.IsEnabled.Should().BeTrue();
+        discardButton.Patterns.Invoke.IsSupported.Should().BeTrue();
+        var promptButtonRuntimeId = discardButton.Properties.RuntimeId.Value;
+
+        UITestHelper.SendHotkey(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.KEY_F);
+        Thread.Sleep(500);
+        var currentDiscardButton = Retry.WhileNull(() => Find(window, "SecondaryButton"), TimeSpan.FromSeconds(5)).Result;
+        currentDiscardButton.Should().NotBeNull("Fixed must leave Mini's Settings prompt open");
+        IsWindowVisible(mainHandle).Should().BeTrue("Fixed must not hide Main while the Settings prompt is open");
+        currentDiscardButton!.IsOffscreen.Should().BeFalse();
+        currentDiscardButton.IsEnabled.Should().BeTrue();
+        currentDiscardButton.Patterns.Invoke.IsSupported.Should().BeTrue();
+        currentDiscardButton.Properties.RuntimeId.Value.Should().Equal(promptButtonRuntimeId);
+        Invoke(currentDiscardButton);
+        TestRetry.Until(() => Find(window, "SecondaryButton") is null, TimeSpan.FromSeconds(10), pollIntervalMs: 20)
+            .Should().BeTrue("the recovered dialog must still accept the discard action");
+    }
+
+    [Fact]
+    public void RepeatedMiniHotkey_OnTranslationPage_ShowsThenHidesSharedWindow()
+    {
+        using var fixture = new Fixture("Light", 0, enableMini: true);
+        using var launcher = new AppLauncher();
+        launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+        var window = launcher.GetMainWindow();
+        var mainHandle = window.Properties.NativeWindowHandle.Value;
+        Wait(window, "InputTextBox");
+
+        ShowWindowAsync(mainHandle, 6);
+        TestRetry.Until(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5), pollIntervalMs: 20)
+            .Should().BeTrue("the first Mini hotkey must start from a hidden shared window");
+        UITestHelper.SendHotkey(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.F10);
+        TestRetry.Until(
+                () => IsWindowVisible(mainHandle) && !IsIconic(mainHandle) && GetForegroundWindow() == mainHandle,
+                TimeSpan.FromSeconds(10), pollIntervalMs: 20)
+            .Should().BeTrue("the first Mini hotkey must show and activate the shared Main window");
+        Thread.Sleep(500);
+        window.SetForeground();
+        TestRetry.Until(() => GetForegroundWindow() == mainHandle, TimeSpan.FromSeconds(5), pollIntervalMs: 20)
+            .Should().BeTrue("the repeated hotkey must originate while the shared window is foreground");
+
+        UITestHelper.SendHotkey(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.F10);
+        TestRetry.Until(() => !IsWindowVisible(mainHandle), TimeSpan.FromSeconds(5), pollIntervalMs: 20)
+            .Should().BeTrue("the second Mini hotkey must hide the visible shared Main window");
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -537,6 +642,10 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool IsIconic(IntPtr hWnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();

@@ -8279,6 +8279,7 @@ public sealed partial class SettingsPage : Page
             return false;
 
         _isReturningToMainPage = true;
+        App.SetSettingsReturnInProgress(true);
         try
         {
             return await ReturnToMainPageCoreAsync();
@@ -8286,6 +8287,7 @@ public sealed partial class SettingsPage : Page
         finally
         {
             _isReturningToMainPage = false;
+            App.SetSettingsReturnInProgress(false);
         }
     }
 

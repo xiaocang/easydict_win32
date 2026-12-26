@@ -19,6 +19,14 @@ namespace Easydict.WinUI
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsIconic(IntPtr hWnd);
+
         private const uint WM_QUERYENDSESSION = 0x0011;
         private const uint WM_ENDSESSION = 0x0016;
         private const uint WM_SETTINGCHANGE = 0x001A;
@@ -65,6 +73,7 @@ namespace Easydict.WinUI
 
         private bool? _lastSystemDark;
         private int _systemThemeRefreshQueued;
+        private volatile bool _settingsReturnInProgress;
         private int _sessionEndQueryLogged;
         private nint _appWindowSubclassHwnd;
         private SubclassProc? _appWindowSubclassProc;
@@ -80,6 +89,14 @@ namespace Easydict.WinUI
         private Thread? _ocrSignalThread;
 
         private static App Instance => (App)Current;
+
+        internal static bool IsSettingsReturnInProgress => Current is App app && app._settingsReturnInProgress;
+
+        internal static void SetSettingsReturnInProgress(bool isInProgress)
+        {
+            if (Current is App app)
+                app._settingsReturnInProgress = isInProgress;
+        }
 
         private static bool IsDebugEnvFlagEnabled(string variableName)
         {
@@ -617,9 +634,11 @@ namespace Easydict.WinUI
             try
             {
                 var service = MiniWindowService.Instance;
-                if (service.ShowRequests.IsPending || (IsMainWindowVisible && IsMainWindowForeground))
+                if (IsSettingsReturnInProgress)
+                    return;
+                if (ShouldHideMainWindowForHotkey("Mini", service.ShowRequests.IsPending))
                 {
-                    service.Hide();
+                    HideSharedMainWindowForHotkey();
                     return;
                 }
 
@@ -659,9 +678,11 @@ namespace Easydict.WinUI
             try
             {
                 var service = FixedWindowService.Instance;
-                if (service.ShowRequests.IsPending || (IsMainWindowVisible && IsMainWindowForeground))
+                if (IsSettingsReturnInProgress)
+                    return;
+                if (ShouldHideMainWindowForHotkey("Fixed", service.ShowRequests.IsPending))
                 {
-                    service.Hide();
+                    HideSharedMainWindowForHotkey();
                     return;
                 }
 
@@ -1209,6 +1230,29 @@ namespace Easydict.WinUI
         {
             if (Current is not App app || app._window is null) return;
             app._window.DispatcherQueue.TryEnqueue(app.HideWindow);
+        }
+
+        private static void HideSharedMainWindowForHotkey()
+        {
+            MiniWindowService.Instance.ShowRequests.Invalidate();
+            FixedWindowService.Instance.ShowRequests.Invalidate();
+            HideMainWindow();
+        }
+
+        private bool ShouldHideMainWindowForHotkey(string hotkeyName, bool requestPending)
+        {
+            var mainHwnd = _window is null ? IntPtr.Zero : WindowNative.GetWindowHandle(_window);
+            var foregroundHwnd = GetForegroundWindow();
+            var appWindowVisible = IsMainWindowVisible;
+            var mainWindowIsForeground = mainHwnd != IntPtr.Zero && foregroundHwnd == mainHwnd;
+            var shouldHide = requestPending || (appWindowVisible && mainWindowIsForeground);
+            CrashDiagnostics.Log(
+                $"[Hotkey] {hotkeyName} shared-window decision: pending={requestPending}, " +
+                $"appWindowVisible={appWindowVisible}, win32Visible={IsWindowVisible(mainHwnd)}, " +
+                $"iconic={IsIconic(mainHwnd)}, mainHwnd=0x{mainHwnd.ToInt64():X}, " +
+                $"foregroundHwnd=0x{foregroundHwnd.ToInt64():X}, mainForeground={mainWindowIsForeground}, " +
+                $"action={(shouldHide ? "hide" : "show")}");
+            return shouldHide;
         }
 
         public static void ShowMainWindowForInput()

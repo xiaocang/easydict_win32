@@ -1980,9 +1980,17 @@ namespace Easydict.WinUI.Views
                 MinimalThemeService.IsActive && allowMinimalTimeout ? MinimalLanguageDetectionTimeout : null);
         }
 
-        private bool HasEnabledGrammarCorrectionService(TranslationLanguage sourceLanguage)
+        private bool HasEnabledGrammarCorrectionService(
+            TranslationLanguage sourceLanguage,
+            string? focusedServiceId = null)
         {
             var manager = TranslationManagerService.Instance.Manager;
+            if (!string.IsNullOrWhiteSpace(focusedServiceId))
+            {
+                return manager.Services.TryGetValue(focusedServiceId, out var focusedService)
+                    && GrammarCorrectionServiceAvailability.IsAvailable(focusedService, sourceLanguage);
+            }
+
             return _settings.MainWindowEnabledServices.Any(serviceId =>
                 manager.Services.TryGetValue(serviceId, out var service)
                 && GrammarCorrectionServiceAvailability.IsAvailable(service, sourceLanguage));
@@ -2218,7 +2226,7 @@ namespace Easydict.WinUI.Views
                 {
                     resolution = ResolveQuickQueryLanguage(
                         detectedLanguage,
-                        HasEnabledGrammarCorrectionService(detectedLanguage));
+                        HasEnabledGrammarCorrectionService(detectedLanguage, serviceResult.ServiceId));
                     serviceResult.CurrentMode = resolution.EffectiveMode;
                 }
 
@@ -2693,7 +2701,7 @@ namespace Easydict.WinUI.Views
 
                 var resolution = ResolveQuickQueryLanguage(
                     detectedLanguage,
-                    HasEnabledGrammarCorrectionService(detectedLanguage));
+                    HasEnabledGrammarCorrectionService(detectedLanguage, focusedServiceId));
                 using (queryDiagnostics.Measure(TranslationDiagnosticStage.UiPreparation))
                 {
                     // Coarse on purpose: mode resolution rebuilds every service row, and the gap
@@ -2702,6 +2710,12 @@ namespace Easydict.WinUI.Views
                         resolution,
                         reinitializeServiceResults: true,
                         reason: "StartQueryModeResolved");
+
+                    // A prior explicit RunService/Bob request may have narrowed the live
+                    // rows. Restore the configured Main-window selection before this
+                    // ordinary query, even when its mode did not change.
+                    InitializeServiceResults(reason: "StartQueryRestoreConfiguredServices");
+                    PrepareServiceResultsForQueryStart();
 
                     var preparedTarget = resolution.EffectiveTargetLanguage;
                     _currentSnapshotDraft = null;
@@ -2758,7 +2772,7 @@ namespace Easydict.WinUI.Views
                 {
                     InitializeServiceResults(reason: "PhiSilicaDisabled");
                     if (resolution.EffectiveMode == QueryMode.GrammarCorrection &&
-                        !HasEnabledGrammarCorrectionService(detectedLanguage))
+                        !HasEnabledGrammarCorrectionService(detectedLanguage, focusedServiceId))
                     {
                         resolution = ResolveQuickQueryLanguage(
                             detectedLanguage,
@@ -3518,7 +3532,8 @@ namespace Easydict.WinUI.Views
             {
                 if (completed is not null)
                 {
-                    // Rich-streaming services deliver the final result themselves. An empty text is
+                    // Rich-streaming services deliver the final result themselves. The manager
+                    // already applies ResultPostProcessor to Completed updates. An empty text is
                     // legitimate here (e.g. a NoResult outcome), so the empty-response check must not run.
                     result = completed with
                     {
@@ -3551,6 +3566,7 @@ namespace Easydict.WinUI.Views
                         ServiceName = serviceResult.ServiceDisplayName,
                         TimingMs = stopwatch.ElapsedMilliseconds
                     };
+                    result = TranslationManager.ResultPostProcessor?.Invoke(request, result) ?? result;
                 }
 
                 // Automatic-direction routing leaves ToLanguage as Auto; resolve the language actually

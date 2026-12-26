@@ -92,8 +92,29 @@ public sealed class ScreenCaptureService
     /// Uses the Windows native snipping experience, then waits for its bitmap to
     /// arrive on the clipboard and converts it to the OCR pipeline's BGRA buffer.
     /// </summary>
-    public async Task<ScreenCaptureResult?> CaptureRegionWithWindowsSnippingAsync(
+    public Task<ScreenCaptureResult?> CaptureRegionWithWindowsSnippingAsync(
         CancellationToken cancellationToken = default)
+    {
+        return TrackCaptureLifecycleAsync(() => CaptureRegionWithWindowsSnippingCoreAsync(cancellationToken));
+    }
+
+    internal static async Task<T> TrackCaptureLifecycleAsync<T>(Func<Task<T>> capture)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+
+        Interlocked.Increment(ref _activeCaptureCount);
+        try
+        {
+            return await capture();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeCaptureCount);
+        }
+    }
+
+    private async Task<ScreenCaptureResult?> CaptureRegionWithWindowsSnippingCoreAsync(
+        CancellationToken cancellationToken)
     {
         var before = GetClipboardSequenceNumber();
         var launched = await Launcher.LaunchUriAsync(new Uri("ms-screenclip:"));

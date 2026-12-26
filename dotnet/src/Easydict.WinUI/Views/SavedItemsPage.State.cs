@@ -225,7 +225,12 @@ public sealed partial class SavedItemsPage
         var mode = e.NavigationMode;
         var pageType = e.SourcePageType;
         var parameter = e.Parameter;
-        if (!await ConfirmLeaveFavoriteAsync()) return;
+        if (IsLeaveDialogOpen) return;
+        if (!await ConfirmLeaveFavoriteAsync())
+        {
+            App.CancelPendingExternalQuery();
+            return;
+        }
         _allowNavigation = true;
         try
         {

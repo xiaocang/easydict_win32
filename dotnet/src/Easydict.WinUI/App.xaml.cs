@@ -108,6 +108,7 @@ namespace Easydict.WinUI
         private string? _pendingExternalQueryText;
         private QuerySourceKind _pendingExternalQuerySource;
         private string? _pendingExternalQueryServiceId;
+        private bool _pendingExternalQueryFromSavedItems;
         private bool _hideMainWindowOnDeactivate;
 
         /// <summary>
@@ -616,7 +617,7 @@ namespace Easydict.WinUI
             try
             {
                 var service = MiniWindowService.Instance;
-                if (service.ShowRequests.IsPending || (service.IsVisible && service.IsForeground))
+                if (service.ShowRequests.IsPending || (IsMainWindowVisible && IsMainWindowForeground))
                 {
                     service.Hide();
                     return;
@@ -658,7 +659,7 @@ namespace Easydict.WinUI
             try
             {
                 var service = FixedWindowService.Instance;
-                if (service.ShowRequests.IsPending || (service.IsVisible && service.IsForeground))
+                if (service.ShowRequests.IsPending || (IsMainWindowVisible && IsMainWindowForeground))
                 {
                     service.Hide();
                     return;
@@ -1302,6 +1303,26 @@ namespace Easydict.WinUI
             app._window?.DispatcherQueue.TryEnqueue(() => app.ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId));
         }
 
+        internal static void CancelPendingExternalQuery()
+        {
+            if (Current is not App app) return;
+            app._pendingExternalQueryText = null;
+            app._pendingExternalQueryServiceId = null;
+            app._pendingExternalQueryFromSavedItems = false;
+        }
+
+        internal static bool HasPendingExternalQueryFromSavedItems =>
+            Current is App app && app._pendingExternalQueryFromSavedItems &&
+            app._pendingExternalQueryText is { Length: > 0 };
+
+        private void QueueExternalQuery(string text, QuerySourceKind sourceKind, string? focusedServiceId, bool fromSavedItems = false)
+        {
+            _pendingExternalQueryText = text;
+            _pendingExternalQuerySource = sourceKind;
+            _pendingExternalQueryServiceId = focusedServiceId;
+            _pendingExternalQueryFromSavedItems = fromSavedItems;
+        }
+
         private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)
         {
             ShowAndActivateWindow();
@@ -1317,9 +1338,20 @@ namespace Easydict.WinUI
                 {
                     // Never discard unsaved Settings edits behind the user's back.
                     // Queue the external query until Settings saves/discards and leaves.
-                    _pendingExternalQueryText = text;
-                    _pendingExternalQuerySource = sourceKind;
-                    _pendingExternalQueryServiceId = focusedServiceId;
+                    QueueExternalQuery(text, sourceKind, focusedServiceId);
+                    return;
+                }
+                if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)
+                {
+                    // Keep the newest external input while the one leave prompt is open.
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, fromSavedItems: true);
+                    _ = savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();
+                    return;
+                }
+                if (frame.Content is Views.SavedItemsPage)
+                {
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, fromSavedItems: true);
+                    frame.Navigate(typeof(MainPage));
                     return;
                 }
                 frame.Navigate(typeof(MainPage));
@@ -2502,12 +2534,21 @@ namespace Easydict.WinUI
                     forceThemeResourceRefresh: false,
                     deferContentChrome);
 
+                if (_pendingExternalQueryFromSavedItems && _pendingExternalQueryText is { Length: > 0 } && frame.Content is not MainPage)
+                {
+                    // A Saved Items leave prompt may have delayed navigation to any destination.
+                    // Honor the external query by routing through MainPage after that navigation completes.
+                    frame.Navigate(typeof(MainPage));
+                    return;
+                }
+
                 if (frame.Content is MainPage mainPage && _pendingExternalQueryText is { Length: > 0 } queued)
                 {
                     var kind = _pendingExternalQuerySource;
                     var service = _pendingExternalQueryServiceId;
                     _pendingExternalQueryText = null;
                     _pendingExternalQueryServiceId = null;
+                    _pendingExternalQueryFromSavedItems = false;
                     _window?.DispatcherQueue.TryEnqueue(() =>
                     {
                         _hideMainWindowOnDeactivate = true;

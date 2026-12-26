@@ -183,6 +183,18 @@ public sealed partial class SavedItemsPage
 
     private bool _leaveDialogOpen;
     private bool _savingFavoriteMetadata;
+    private TaskCompletionSource<bool>? _leavePromptCompletion;
+    internal bool IsLeaveDialogOpen => _leaveDialogOpen;
+
+    internal async Task RoutePendingExternalQueryAfterLeavePromptAsync()
+    {
+        var leavePrompt = _leavePromptCompletion?.Task;
+        if (leavePrompt is not null && !await leavePrompt)
+            return;
+
+        if (App.HasPendingExternalQueryFromSavedItems && ReferenceEquals(Frame?.Content, this))
+            NavigateToMainPage();
+    }
 
     private async Task<bool> ConfirmLeaveFavoriteAsync()
     {
@@ -191,6 +203,9 @@ public sealed partial class SavedItemsPage
         if (_leaveDialogOpen)
             return false;
         _leaveDialogOpen = true;
+        var leavePromptCompletion = _leavePromptCompletion = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var canLeave = false;
         try
         {
             var dialog = new ContentDialog
@@ -206,15 +221,26 @@ public sealed partial class SavedItemsPage
             };
             var result = await dialog.ShowAsync();
             if (result == ContentDialogResult.Primary)
-                return await SaveFavoriteChangesAsync();
+            {
+                canLeave = await SaveFavoriteChangesAsync();
+                return canLeave;
+            }
             if (result == ContentDialogResult.Secondary)
             {
                 OnCancelFavoriteMetadataClicked(this, new RoutedEventArgs());
+                canLeave = true;
                 return true;
             }
+            App.CancelPendingExternalQuery();
             return false;
         }
-        finally { _leaveDialogOpen = false; }
+        finally
+        {
+            _leaveDialogOpen = false;
+            leavePromptCompletion.TrySetResult(canLeave);
+            if (ReferenceEquals(_leavePromptCompletion, leavePromptCompletion))
+                _leavePromptCompletion = null;
+        }
     }
 
     private async Task<bool> SaveFavoriteChangesAsync()

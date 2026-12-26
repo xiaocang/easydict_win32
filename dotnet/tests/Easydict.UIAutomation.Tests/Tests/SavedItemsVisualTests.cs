@@ -472,10 +472,7 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
         var draftInput = UITestHelper.FindInputTextBox(mini, TimeSpan.FromSeconds(15));
         draftInput.Should().NotBeNull("InputTextBox must be available once the Mini window has settled");
         draftInput!.Text = draft;
-        OpenMiniSavedItemsMenu(mini, compact);
-        output.WriteLine(ScreenshotHelper.CaptureWindowWithPopup(mini, $"fluent2_mini_{(compact ? "compact" : "standard")}{(multiline ? "_multiline" : "")}_menu",
-            WaitForMiniMenuItem(launcher, mini, "MiniHistoryMenuItem"), WaitForMiniMenuItem(launcher, mini, "MiniFavoritesMenuItem")));
-        Invoke(WaitForMiniMenuItem(launcher, mini, "MiniHistoryMenuItem"));
+        OpenSavedItemsDestination(launcher, mini, compact, "History");
         Wait(main, "SavedItemsSearchBox");
         IsIconic(mainHandle).Should().BeFalse("Mini navigation must restore the minimized main HWND");
         main.Patterns.Window.Pattern.WindowVisualState.Value.Should().Be(WindowVisualState.Normal);
@@ -484,8 +481,7 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
         var input = Find(mini, "InputTextBox") ?? Find(mini, "SourceTextCollapsed");
         input.Should().NotBeNull();
         (input!.Patterns.Value.PatternOrDefault?.Value.Value ?? input.Name).ReplaceLineEndings("\n").Should().Be(draft);
-        OpenMiniSavedItemsMenu(mini, compact);
-        Invoke(WaitForMiniMenuItem(launcher, mini, "MiniFavoritesMenuItem"));
+        OpenSavedItemsDestination(launcher, mini, compact, "Favorites");
         Wait(main, "SavedItemsPageTitle").Properties.HelpText.Value.Should().Be("SavedItemsSection:Favorites");
         Invoke(Wait(main, "SavedItemsReturnToTranslationButton"));
         Wait(main, "SettingsButton");
@@ -542,11 +538,22 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
     /// </summary>
     private Window WaitForMiniWindow(AppLauncher launcher, Window main)
     {
-        // A popup or a window whose XAML root is still loading is not a ready Mini.
-        var mini = Retry.WhileNull(() => launcher.Application.GetAllTopLevelWindows(launcher.Automation)
-            .FirstOrDefault(candidate => candidate.Properties.NativeWindowHandle.Value != main.Properties.NativeWindowHandle.Value && !candidate.IsOffscreen &&
-                Find(candidate, "InputTextBox") is { IsOffscreen: false }),
-            TimeSpan.FromSeconds(12)).Result;
+        // In shared-window mode Mini hotkeys return the main HWND; dedicated Mini
+        // windows remain supported when the app exposes more than one top-level window.
+        var mainHandle = main.Properties.NativeWindowHandle.Value;
+        var mini = Retry.WhileNull(() =>
+        {
+            var windows = launcher.Application.GetAllTopLevelWindows(launcher.Automation);
+            var sharedMain = windows.Length == 1 &&
+                windows[0].Properties.NativeWindowHandle.Value == mainHandle &&
+                !windows[0].IsOffscreen &&
+                Find(windows[0], "InputTextBox") is { IsOffscreen: false }
+                    ? windows[0]
+                    : null;
+            return sharedMain ?? windows.FirstOrDefault(candidate =>
+                candidate.Properties.NativeWindowHandle.Value != mainHandle && !candidate.IsOffscreen &&
+                Find(candidate, "InputTextBox") is { IsOffscreen: false });
+        }, TimeSpan.FromSeconds(12)).Result;
         if (mini is null)
         {
             output.WriteLine($"Mini readiness timeout; foreground HWND={GetForegroundWindow()}");
@@ -563,36 +570,39 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
         return mini;
     }
 
-    private static void OpenMiniSavedItemsMenu(Window mini, bool compact)
+    private void OpenSavedItemsDestination(AppLauncher launcher, Window window, bool compact, string destination)
     {
-        mini.SetForeground();
-        var button = Wait(mini, compact ? "MiniCompactMoreButton" : "SavedItemsMoreButton");
-        // Finish the input's LostFocus collapse before invoking the flyout.
-        // Setting Value through UIA does not move focus as typing/clicking does.
-        button.Focus();
-        Retry.WhileFalse(() => button.Properties.HasKeyboardFocus.ValueOrDefault,
-            TimeSpan.FromSeconds(5)).Result.Should().BeTrue("menu button must have focus before opening");
-        // Focus is observable before the text-change resize queue and LostFocus
-        // layout have drained. Keep the window and anchor stable across the
-        // Mini's 150 ms resize throttle before opening a light-dismiss flyout.
-        var stable = System.Diagnostics.Stopwatch.StartNew();
-        var windowBounds = mini.BoundingRectangle;
-        var buttonBounds = button.BoundingRectangle;
-        Retry.WhileFalse(() =>
+        window.SetForeground();
+        var directButton = Find(window, $"{destination}Button");
+        if (directButton is not null)
         {
-            var currentWindowBounds = mini.BoundingRectangle;
-            var currentButtonBounds = button.BoundingRectangle;
-            var collapsed = Find(mini, "SourceTextCollapsed") is { IsOffscreen: false };
-            if (!collapsed || !button.Properties.HasKeyboardFocus.ValueOrDefault ||
-                currentWindowBounds != windowBounds || currentButtonBounds != buttonBounds)
+            Invoke(directButton);
+            return;
+        }
+
+        var moreButton = Find(window, compact ? "MiniCompactMoreButton" : "SavedItemsMoreButton") ??
+                         Find(window, "MiniCompactMoreButton") ?? Find(window, "SavedItemsMoreButton");
+        moreButton.Should().NotBeNull("the shared Main window exposes direct Saved Items buttons or a compact More menu");
+        moreButton!.Focus();
+        Retry.WhileFalse(() => moreButton.Properties.HasKeyboardFocus.ValueOrDefault,
+            TimeSpan.FromSeconds(5)).Result.Should().BeTrue("menu button must have focus before opening");
+        Invoke(moreButton);
+
+        var compactItemId = destination == "History" ? "CompactHistoryMenuItem" : "CompactFavoritesMenuItem";
+        var miniItemId = destination == "History" ? "MiniHistoryMenuItem" : "MiniFavoritesMenuItem";
+        var item = Retry.WhileNull(() => Find(window, compactItemId) ?? Find(window, miniItemId),
+            TimeSpan.FromSeconds(12)).Result;
+        if (item is null)
+        {
+            foreach (var root in launcher.Automation.GetDesktop().FindAllChildren(
+                         cf => cf.ByProcessId(launcher.Application.ProcessId)))
             {
-                windowBounds = currentWindowBounds;
-                buttonBounds = currentButtonBounds;
-                stable.Restart();
+                item = Find(root, compactItemId) ?? Find(root, miniItemId);
+                if (item is not null) break;
             }
-            return stable.ElapsedMilliseconds >= 300;
-        }, TimeSpan.FromSeconds(8)).Result.Should().BeTrue("the collapsed input and menu anchor must settle before opening");
-        Invoke(button);
+        }
+        item.Should().NotBeNull($"the Saved Items menu exposes {destination}");
+        Invoke(item!);
     }
 
     [Fact]

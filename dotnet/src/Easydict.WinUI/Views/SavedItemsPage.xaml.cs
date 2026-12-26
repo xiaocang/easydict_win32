@@ -1344,7 +1344,16 @@ public sealed partial class SavedItemsPage : Page
             return;
         }
 
-        if (await ConfirmLeaveFavoriteAsync()) NavigateToMainPage();
+        await ReturnToMainPageForHotkeyAsync();
+    }
+
+    internal async Task<bool> ReturnToMainPageForHotkeyAsync()
+    {
+        if (!await ConfirmLeaveFavoriteAsync())
+            return false;
+
+        NavigateToMainPage();
+        return Frame?.Content is MainPage;
     }
 
     private void OnDetailBackClicked(object sender, RoutedEventArgs e) => ShowListPane();

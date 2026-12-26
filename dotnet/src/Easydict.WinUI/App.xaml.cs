@@ -1212,14 +1212,22 @@ namespace Easydict.WinUI
 
         public static void ShowMainWindowForInput()
         {
-            if (Current is App app)
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(async () =>
             {
-                app._window?.DispatcherQueue.TryEnqueue(() =>
+                app.ShowAndActivateWindow();
+                if (app._window.Content is Frame { Content: SettingsPage settingsPage } &&
+                    !await settingsPage.ReturnToMainPageForHotkeyAsync())
                 {
-                    app.ShowAndActivateWindow();
-                    app.FocusMainWindowInputForTyping();
-                });
-            }
+                    return;
+                }
+                if (app._window.Content is Frame { Content: Views.SavedItemsPage savedItemsPage } &&
+                    !await savedItemsPage.ReturnToMainPageForHotkeyAsync())
+                {
+                    return;
+                }
+                app.FocusMainWindowInputForTyping();
+            });
         }
 
         /// <summary>Visibility-toggle shortcuts: visible shared window hides, hidden one shows.</summary>

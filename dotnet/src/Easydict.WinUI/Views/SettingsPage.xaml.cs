@@ -8267,6 +8267,11 @@ public sealed partial class SettingsPage : Page
 
     private async void OnBackClick(object sender, RoutedEventArgs e)
     {
+        await ReturnToMainPageForHotkeyAsync();
+    }
+
+    internal async Task<bool> ReturnToMainPageForHotkeyAsync()
+    {
         // Deferred native TextChanged events can arrive after a tab has loaded.
         // Decide from the current editors, rather than a transient dirty flag.
         _hasUnsavedChanges = HasAnyTrackedSettingChanges();
@@ -8288,12 +8293,11 @@ public sealed partial class SettingsPage : Page
 
             if (result == ContentDialogResult.Primary)
             {
-                // Save and then go back
                 var saved = await SaveSettingsAsync();
                 if (!saved)
                 {
                     HideNavigationLoadingOverlay();
-                    return; // Validation failed, stay on page
+                    return false;
                 }
 
                 if (_startupRefusal != StartupRefusal.None)
@@ -8303,54 +8307,51 @@ public sealed partial class SettingsPage : Page
             }
             else if (result == ContentDialogResult.Secondary)
             {
-                // Discard changes — restore SelectedLanguages to pre-edit snapshot
                 _settings.SelectedLanguages = _originalSelectedLanguages;
                 _hasUnsavedChanges = false;
             }
             else
             {
-                // Cancel - stay on settings page
-                return;
+                return false;
             }
         }
-        if (Frame is not null)
-        {
-            var frame = Frame;
 
-            bool navigated;
-            try
-            {
-                var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
-                {
-                    Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromLeft
-                };
-                navigated = frame.Navigate(typeof(MainPage), null, transition);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
-                HideNavigationLoadingOverlay();
-                return;
-            }
-
-            if (navigated)
-            {
-                // Settings owns a large, lazily-inflated tree for service/window controls.
-                // Keep the outgoing visual tree alive through the slide-out; tearing
-                // it down on Unloaded makes the reverse transition visibly flicker.
-                QueueTeardownOnUnload(deferVisualTreeRelease: true);
-                frame.BackStack.Clear();
-                frame.ForwardStack.Clear();
-            }
-            else
-            {
-                HideNavigationLoadingOverlay();
-            }
-        }
-        else
+        if (Frame is null)
         {
             HideNavigationLoadingOverlay();
+            return false;
         }
+
+        var frame = Frame;
+        bool navigated;
+        try
+        {
+            var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
+            {
+                Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromLeft
+            };
+            navigated = frame.Navigate(typeof(MainPage), null, transition);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
+            HideNavigationLoadingOverlay();
+            return false;
+        }
+
+        if (navigated)
+        {
+            // Settings owns a large, lazily-inflated tree for service/window controls.
+            // Keep the outgoing visual tree alive through the slide-out; tearing
+            // it down on Unloaded makes the reverse transition visibly flicker.
+            QueueTeardownOnUnload(deferVisualTreeRelease: true);
+            frame.BackStack.Clear();
+            frame.ForwardStack.Clear();
+            return true;
+        }
+
+        HideNavigationLoadingOverlay();
+        return false;
     }
 
     private void HideNavigationLoadingOverlay()

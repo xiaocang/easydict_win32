@@ -165,9 +165,13 @@ public sealed class SavedItemsTests : IDisposable
     }
 
     [Fact]
-    public void MiniOpensSavedItemsInMainWindowAndFixedHasNoSavedItemsNavigation()
+    public void MiniAndFixedHotkeysUseSharedMainWindowForSavedItemsNavigation()
     {
         var mainWindow = _launcher.GetMainWindow();
+        var mainHandle = mainWindow.Properties.NativeWindowHandle.Value;
+        var transform = mainWindow.Patterns.Transform.PatternOrDefault;
+        transform.Should().NotBeNull("the shared Main window must support wide-layout verification");
+        transform!.Resize(1000, 700);
         mainWindow.SetForeground();
 
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
@@ -178,26 +182,23 @@ public sealed class SavedItemsTests : IDisposable
             "Mini",
             _output);
         miniWindow.Should().NotBeNull();
-        UITestHelper.FindByAutomationIdOrName(miniWindow!, "HistoryButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(miniWindow!, "FavoritesButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(miniWindow!, "SavedItemsList").Should().BeNull();
-        var miniMore = Retry.WhileNull(
-            () => UITestHelper.FindByAutomationIdOrName(miniWindow!, "SavedItemsMoreButton"),
-            TimeSpan.FromSeconds(10)).Result;
-        miniMore.Should().NotBeNull("Mini exposes saved-items navigation through its More menu");
-        if (miniMore!.Patterns.Invoke.PatternOrDefault is { } miniMoreInvoke)
-            miniMoreInvoke.Invoke();
-        else
-            miniMore.Click();
+        miniWindow!.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
+            "Mini hotkeys use the shared Main HWND in single-window mode");
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(miniWindow, "HistoryButton"),
+            TimeSpan.FromSeconds(10)).Result.Should().NotBeNull(
+                "shared Main exposes its direct History entry at wide width");
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(miniWindow, "FavoritesButton"),
+            TimeSpan.FromSeconds(10)).Result.Should().NotBeNull(
+                "shared Main exposes its direct Favorites entry at wide width");
+        UITestHelper.FindByAutomationIdOrName(miniWindow, "SavedItemsList").Should().BeNull();
 
-        var miniHistory = Retry.WhileNull(
-            () => UITestHelper.FindByAutomationIdOrName(miniWindow!, "MiniHistoryMenuItem"),
-            TimeSpan.FromSeconds(5)).Result;
-        miniHistory.Should().NotBeNull("Mini's More menu contains History");
-        if (miniHistory!.Patterns.Invoke.PatternOrDefault is { } miniHistoryInvoke)
-            miniHistoryInvoke.Invoke();
+        var historyButton = UITestHelper.FindByAutomationIdOrName(miniWindow, "HistoryButton");
+        if (historyButton!.Patterns.Invoke.PatternOrDefault is { } historyInvoke)
+            historyInvoke.Invoke();
         else
-            miniHistory.Click();
+            historyButton.Click();
         Retry.WhileNull(
             () =>
             {
@@ -205,7 +206,7 @@ public sealed class SavedItemsTests : IDisposable
                 return title?.Properties.HelpText.ValueOrDefault == "SavedItemsSection:History" ? title : null;
             },
             TimeSpan.FromSeconds(15)).Result.Should().NotBeNull(
-                "Mini history restores and activates the main window's History section");
+                "the shared Main history entry opens the History section");
 
         mainWindow.SetForeground();
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
@@ -216,9 +217,11 @@ public sealed class SavedItemsTests : IDisposable
             "Fixed",
             _output);
         fixedWindow.Should().NotBeNull();
-        UITestHelper.FindByAutomationIdOrName(fixedWindow!, "HistoryButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(fixedWindow!, "FavoritesButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(fixedWindow!, "SavedItemsList").Should().BeNull();
+        fixedWindow!.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
+            "Fixed hotkeys use the same Main HWND in single-window mode");
+        UITestHelper.FindByAutomationIdOrName(fixedWindow, "HistoryButton").Should().NotBeNull();
+        UITestHelper.FindByAutomationIdOrName(fixedWindow, "FavoritesButton").Should().NotBeNull();
+        UITestHelper.FindByAutomationIdOrName(fixedWindow, "SavedItemsList").Should().BeNull();
     }
 
     [Theory]

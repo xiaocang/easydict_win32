@@ -95,6 +95,43 @@ public class MainPageLifecycleLeakTests
     }
 
     [Fact]
+    public void MainPage_SupersededQueryCannotClearCurrentUiState()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var startQuery = GetMethodBody(content, "StartQueryAsync");
+        var finallyIndex = startQuery.LastIndexOf("finally", StringComparison.Ordinal);
+        var ownershipCheck = startQuery.IndexOf(
+            "var ownsCurrentQuery = _queryCallbackOwnership.TryComplete(currentCts)",
+            finallyIndex,
+            StringComparison.Ordinal);
+
+        content.Should().Contain("private bool IsCurrentQuery(CancellationTokenSource queryCts)");
+        content.Should().Contain("_queryCallbackOwnership.IsCurrent(queryCts)");
+        startQuery.Should().Contain("_queryCallbackOwnership.Begin(currentCts)",
+            "a replacement must invalidate queued callbacks from its predecessor before it starts work");
+        startQuery.Should().Contain("!IsCurrentQuery(currentCts)",
+            "queued result, error, and terminal callbacks from an older request must not mutate active UI state");
+        finallyIndex.Should().BeGreaterOrEqualTo(0);
+        ownershipCheck.Should().BeGreaterThan(finallyIndex);
+        startQuery.IndexOf("if (ownsCurrentQuery && !_isClosing) SetLoading(false);", ownershipCheck, StringComparison.Ordinal)
+            .Should().BeGreaterThan(ownershipCheck);
+    }
+
+    [Fact]
+    public void MainQuickQueryHotkeyReturnsFromLongDocumentBeforeFocusingInput()
+    {
+        var app = File.ReadAllText(AppPath);
+        var mainPage = File.ReadAllText(MainPagePath);
+        var returnToQuickTranslation = app.IndexOf("ReturnToQuickTranslationForHotkeyAsync()", StringComparison.Ordinal);
+        var focusInput = app.IndexOf("FocusMainWindowInputForTyping();", returnToQuickTranslation, StringComparison.Ordinal);
+
+        returnToQuickTranslation.Should().BeGreaterOrEqualTo(0);
+        focusInput.Should().BeGreaterThan(returnToQuickTranslation,
+            "empty-selection hotkeys must leave Long Document mode before focusing the quick input");
+        mainPage.Should().Contain("internal Task<bool> ReturnToQuickTranslationForHotkeyAsync() => SwitchModeAsync(QueryMode.Translation);");
+    }
+
+    [Fact]
     public void MainPage_DisablingFocusedProviderStopsTheExplicitQuery()
     {
         var content = File.ReadAllText(MainPagePath);

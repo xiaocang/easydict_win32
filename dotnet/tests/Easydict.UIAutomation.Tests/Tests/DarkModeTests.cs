@@ -1,6 +1,7 @@
 using Easydict.UIAutomation.Tests.Infrastructure;
 using FluentAssertions;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
@@ -15,7 +16,7 @@ namespace Easydict.UIAutomation.Tests.Tests;
 
 /// <summary>
 /// Tests that switch to dark mode via Settings and capture screenshots
-/// of the main window, mini window, and fixed window in dark theme.
+/// of Main after quick-query shortcuts in dark theme.
 /// </summary>
 [Trait("Category", "UIAutomation")]
 [Collection("UIAutomation")]
@@ -95,69 +96,37 @@ public class DarkModeTests : IDisposable
     }
 
     [Fact]
-    public void DarkMode_MiniWindow_ShouldRenderCorrectly()
+    public void DarkMode_SharedMainAfterMiniHotkey_ShouldRenderCorrectly()
     {
         var window = LaunchWithPersistedAppTheme("Dark");
         Thread.Sleep(1000);
+        var mainHandle = window.Properties.NativeWindowHandle.Value;
+        ShowWindowAsync(mainHandle, 6).Should().BeTrue("the Mini shortcut must start from a minimized Main window");
+        Retry.WhileFalse(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5)).Result.Should().BeTrue();
 
-        // Open mini window via hotkey: Ctrl+Alt+M
-        _output.WriteLine("Opening mini window with Ctrl+Alt+M");
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
-        Thread.Sleep(3000);
-
-        var miniWindow = UITestHelper.FindSecondaryWindow(
-            _launcher!.Application, _launcher.Automation, "Mini", _output);
-        miniWindow.Should().NotBeNull("Mini window must open after Ctrl+Alt+M hotkey in dark mode");
-
-        miniWindow!.SetForeground();
-        Thread.Sleep(500);
-
-        var path = ScreenshotHelper.CaptureWindow(miniWindow, "35_mini_dark_mode");
-        _output.WriteLine($"Screenshot saved: {path}");
-
-        var result = VisualRegressionHelper.CompareWithBaseline(path, "35_mini_dark_mode");
-        if (result != null)
-        {
-            _output.WriteLine(result.ToString());
-            result.Passed.Should().BeTrue(result.ToString());
-        }
-        else
-        {
-            _output.WriteLine("No baseline found - screenshot saved as candidate");
-        }
+        Retry.WhileFalse(() => !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the Mini shortcut restores the shared Main window");
+        window.Properties.NativeWindowHandle.Value.Should().Be(mainHandle);
+        window.SetForeground();
+        CaptureAndAssertMainWindowPalette(window, ThemePalette.Dark, "35_shared_main_mini_hotkey_dark_mode");
     }
 
     [Fact]
-    public void DarkMode_FixedWindow_ShouldRenderCorrectly()
+    public void DarkMode_SharedMainAfterFixedHotkey_ShouldRenderCorrectly()
     {
         var window = LaunchWithPersistedAppTheme("Dark");
         Thread.Sleep(1000);
+        var mainHandle = window.Properties.NativeWindowHandle.Value;
+        ShowWindowAsync(mainHandle, 6).Should().BeTrue("the Fixed shortcut must start from a minimized Main window");
+        Retry.WhileFalse(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5)).Result.Should().BeTrue();
 
-        // Open fixed window via hotkey: Ctrl+Alt+F
-        _output.WriteLine("Opening fixed window with Ctrl+Alt+F");
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
-        Thread.Sleep(3000);
-
-        var fixedWindow = UITestHelper.FindSecondaryWindow(
-            _launcher!.Application, _launcher.Automation, "Fixed", _output);
-        fixedWindow.Should().NotBeNull("Fixed window must open after Ctrl+Alt+F hotkey in dark mode");
-
-        fixedWindow!.SetForeground();
-        Thread.Sleep(500);
-
-        var path = ScreenshotHelper.CaptureWindow(fixedWindow, "36_fixed_dark_mode");
-        _output.WriteLine($"Screenshot saved: {path}");
-
-        var result = VisualRegressionHelper.CompareWithBaseline(path, "36_fixed_dark_mode");
-        if (result != null)
-        {
-            _output.WriteLine(result.ToString());
-            result.Passed.Should().BeTrue(result.ToString());
-        }
-        else
-        {
-            _output.WriteLine("No baseline found - screenshot saved as candidate");
-        }
+        Retry.WhileFalse(() => !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the Fixed shortcut restores the shared Main window");
+        window.Properties.NativeWindowHandle.Value.Should().Be(mainHandle);
+        window.SetForeground();
+        CaptureAndAssertMainWindowPalette(window, ThemePalette.Dark, "36_shared_main_fixed_hotkey_dark_mode");
     }
 
     private Window LaunchWithPersistedAppTheme(string themeName)
@@ -1015,6 +984,14 @@ public class DarkModeTests : IDisposable
         double G,
         double B,
         double Brightness);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     public void Dispose()
     {

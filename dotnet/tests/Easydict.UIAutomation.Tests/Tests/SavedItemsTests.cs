@@ -2,6 +2,7 @@ using Easydict.UIAutomation.Tests.Infrastructure;
 using FlaUI.Core.AutomationElements;
 using FluentAssertions;
 using FlaUI.Core.Tools;
+using System.Runtime.InteropServices;
 using FlaUI.Core.WindowsAPI;
 using Xunit;
 using Xunit.Abstractions;
@@ -172,18 +173,16 @@ public sealed class SavedItemsTests : IDisposable
         var transform = mainWindow.Patterns.Transform.PatternOrDefault;
         transform.Should().NotBeNull("the shared Main window must support wide-layout verification");
         transform!.Resize(1000, 700);
-        mainWindow.SetForeground();
+        ShowWindowAsync(mainHandle, 6).Should().BeTrue("the Mini shortcut must start from a minimized Main window");
+        Retry.WhileFalse(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5)).Result.Should().BeTrue();
 
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
-        Thread.Sleep(2000);
-        var miniWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application,
-            _launcher.Automation,
-            "Mini",
-            _output);
-        miniWindow.Should().NotBeNull();
-        miniWindow!.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
+        Retry.WhileFalse(() => !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("Mini restores the shared Main window when it is minimized");
+        var miniWindow = _launcher.GetMainWindow();
+        miniWindow.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
             "Mini hotkeys use the shared Main HWND in single-window mode");
+        miniWindow.SetForeground();
         Retry.WhileNull(
             () => UITestHelper.FindByAutomationIdOrName(miniWindow, "HistoryButton"),
             TimeSpan.FromSeconds(10)).Result.Should().NotBeNull(
@@ -210,14 +209,13 @@ public sealed class SavedItemsTests : IDisposable
 
         mainWindow.SetForeground();
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
-        Thread.Sleep(2000);
-        var fixedWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application,
-            _launcher.Automation,
-            "Fixed",
-            _output);
-        fixedWindow.Should().NotBeNull();
-        fixedWindow!.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
+        Retry.WhileTrue(() => IsWindowVisible(mainHandle), TimeSpan.FromSeconds(5)).Result
+            .Should().BeTrue("Fixed toggles the visible shared Main window off");
+        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
+        Retry.WhileFalse(() => IsWindowVisible(mainHandle) && !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the next Fixed shortcut restores the shared Main window");
+        var fixedWindow = _launcher.GetMainWindow();
+        fixedWindow.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
             "Fixed hotkeys use the same Main HWND in single-window mode");
         UITestHelper.FindByAutomationIdOrName(fixedWindow, "HistoryButton").Should().NotBeNull();
         UITestHelper.FindByAutomationIdOrName(fixedWindow, "FavoritesButton").Should().NotBeNull();
@@ -347,5 +345,17 @@ public sealed class SavedItemsTests : IDisposable
         AutomationElement Retention,
         AutomationElement Clear,
         AutomationElement ScrollViewer);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
     public void Dispose() => _launcher.Dispose();
 }

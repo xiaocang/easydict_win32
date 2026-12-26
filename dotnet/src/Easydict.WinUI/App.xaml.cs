@@ -1282,6 +1282,11 @@ namespace Easydict.WinUI
                 {
                     return;
                 }
+                if (app._window.Content is Frame { Content: MainPage mainPage } &&
+                    !await mainPage.ReturnToQuickTranslationForHotkeyAsync())
+                {
+                    return;
+                }
                 app.FocusMainWindowInputForTyping();
             });
         }

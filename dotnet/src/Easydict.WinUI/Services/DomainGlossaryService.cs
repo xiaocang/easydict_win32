@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
@@ -11,6 +12,11 @@ namespace Easydict.WinUI.Services;
 /// </summary>
 public static class DomainGlossaryService
 {
+    private static readonly Regex ProtectedTextRegex = new(
+        @"https?://[^\s<>()]+|www\.[^\s<>()]+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
+
     private static readonly (string Source, string Chinese)[] BuiltInTerms =
     [
         ("retrieval-augmented generation", "检索增强生成"),
@@ -55,8 +61,7 @@ public static class DomainGlossaryService
     {
         var settings = SettingsService.Instance;
         if (!settings.DomainGlossaryEnabled ||
-            result.TargetLanguage != Language.SimplifiedChinese ||
-            string.IsNullOrWhiteSpace(result.TranslatedText))
+            result.TargetLanguage != Language.SimplifiedChinese)
         {
             return result;
         }
@@ -85,7 +90,65 @@ public static class DomainGlossaryService
             if (source.Length > 0 && target.Length > 0) terms[source] = target;
         }
 
-        var text = result.TranslatedText;
+        return ApplyTerms(result, terms);
+    }
+
+    internal static TranslationResult ApplyTerms(
+        TranslationResult result,
+        IReadOnlyDictionary<string, string> terms)
+    {
+        var text = ReplaceTerms(result.TranslatedText, terms);
+        var definitions = result.WordResult?.Definitions;
+        var rewrittenDefinitions = definitions?.Select(definition =>
+        {
+            var meanings = definition.Meanings;
+            if (meanings is null) return definition;
+            var rewrittenMeanings = meanings.Select(meaning => ReplaceTerms(meaning, terms)).ToArray();
+            return rewrittenMeanings.SequenceEqual(meanings)
+                ? definition
+                : new Definition { PartOfSpeech = definition.PartOfSpeech, Meanings = rewrittenMeanings };
+        }).ToArray();
+
+        var textChanged = !string.Equals(text, result.TranslatedText, StringComparison.Ordinal);
+        var definitionsChanged = definitions is not null && rewrittenDefinitions is not null &&
+            definitions.Where((definition, index) => !ReferenceEquals(definition, rewrittenDefinitions[index])).Any();
+        if (!textChanged && !definitionsChanged) return result;
+
+        var wordResult = definitionsChanged && result.WordResult is { } wordResultSource
+            ? new WordResult
+            {
+                Phonetics = wordResultSource.Phonetics,
+                Definitions = rewrittenDefinitions,
+                Examples = wordResultSource.Examples,
+                WordForms = wordResultSource.WordForms,
+                Synonyms = wordResultSource.Synonyms
+            }
+            : result.WordResult;
+        return result with { TranslatedText = text, WordResult = wordResult };
+    }
+
+    internal static string ReplaceTerms(string text, IReadOnlyDictionary<string, string> terms)
+    {
+        var protectedMatches = ProtectedTextRegex.Matches(text);
+        if (protectedMatches.Count == 0)
+        {
+            return ReplaceUnprotectedTerms(text, terms);
+        }
+
+        var rewritten = new StringBuilder(text.Length);
+        var cursor = 0;
+        foreach (Match match in protectedMatches)
+        {
+            rewritten.Append(ReplaceUnprotectedTerms(text[cursor..match.Index], terms));
+            rewritten.Append(match.Value);
+            cursor = match.Index + match.Length;
+        }
+        rewritten.Append(ReplaceUnprotectedTerms(text[cursor..], terms));
+        return rewritten.ToString();
+    }
+
+    private static string ReplaceUnprotectedTerms(string text, IReadOnlyDictionary<string, string> terms)
+    {
         foreach (var pair in terms.OrderByDescending(pair => pair.Key.Length))
         {
             if (pair.Key.All(c => c < 128))
@@ -99,6 +162,7 @@ public static class DomainGlossaryService
                 text = text.Replace(pair.Key, pair.Value, StringComparison.OrdinalIgnoreCase);
             }
         }
-        return ReferenceEquals(text, result.TranslatedText) ? result : result with { TranslatedText = text };
+
+        return text;
     }
 }

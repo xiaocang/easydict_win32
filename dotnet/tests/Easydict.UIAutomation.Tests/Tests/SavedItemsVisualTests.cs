@@ -477,6 +477,9 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
         IsIconic(mainHandle).Should().BeFalse("Mini navigation must restore the minimized main HWND");
         main.Patterns.Window.Pattern.WindowVisualState.Value.Should().Be(WindowVisualState.Normal);
         UITestHelper.SendHotkey(FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL, FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT, FlaUI.Core.WindowsAPI.VirtualKeyShort.F10);
+        TestRetry.Until(() => !IsWindowVisible(mainHandle), TimeSpan.FromSeconds(5), pollIntervalMs: 20)
+            .Should().BeTrue("the shortcut hides Main while History is foreground");
+        UITestHelper.SendHotkey(FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL, FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT, FlaUI.Core.WindowsAPI.VirtualKeyShort.F10);
         mini = WaitForMiniWindow(launcher, main);
         var input = Find(mini, "InputTextBox") ?? Find(mini, "SourceTextCollapsed");
         input.Should().NotBeNull();

@@ -47,9 +47,7 @@ namespace Easydict.WinUI.Views
         private LanguageDetectionWarningPresenter? _detectionWarning;
         private LanguageDetectionWarningPresenter DetectionWarning =>
             _detectionWarning ??= new(LanguageDetectionWarningBar);
-        // Owned by StartQueryAsync() - only that method creates and disposes via its finally block.
-        // Other code may Cancel() but must NOT Dispose().
-        private CancellationTokenSource? _currentQueryCts;
+        private readonly QueryCallbackOwnership _queryCallbackOwnership = new();
         // Owned by OnServiceQueryRequested() - only that method creates and disposes via its finally block.
         // Other code may Cancel() but must NOT Dispose().
         private CancellationTokenSource? _manualQueryCts;
@@ -1429,6 +1427,8 @@ namespace Easydict.WinUI.Views
             ApplyThemeChrome(refreshServiceResults: refreshServiceResultChrome);
         }
 
+        internal Task<bool> ReturnToQuickTranslationForHotkeyAsync() => SwitchModeAsync(QueryMode.Translation);
+
         private async Task<bool> SwitchModeAsync(QueryMode newMode)
         {
             if (!_isLoaded || _isClosing)
@@ -2661,7 +2661,7 @@ namespace Easydict.WinUI.Views
             App.NotifyTranslationStarted();
 
             using var currentCts = new CancellationTokenSource();
-            var previousCts = Interlocked.Exchange(ref _currentQueryCts, currentCts);
+            var previousCts = _queryCallbackOwnership.Begin(currentCts);
 
             if (previousCts != null)
             {
@@ -2688,6 +2688,7 @@ namespace Easydict.WinUI.Views
             {
                 if (_isClosing) return;
 
+                if (!IsCurrentQuery(currentCts)) return;
                 SetLoading(true);
                 PrepareServiceResultsForQueryStart();
 
@@ -2703,6 +2704,7 @@ namespace Easydict.WinUI.Views
                 {
                     detectedLanguage = await DetectSourceLanguageForQueryAsync(inputText, detectionService, ct);
                 }
+                ct.ThrowIfCancellationRequested();
                 _lastDetectedLanguage = detectedLanguage;
 
                 var resolution = ResolveQuickQueryLanguage(
@@ -2774,6 +2776,7 @@ namespace Easydict.WinUI.Views
                         SyncLocalModelPreparationProgressFromCoordinator();
                     }
                 }
+                ct.ThrowIfCancellationRequested();
                 if (phiSilicaPromptResult == PhiSilicaModelPreparationPromptResult.Disabled)
                 {
                     InitializeServiceResults(reason: "PhiSilicaDisabled");
@@ -2858,7 +2861,8 @@ namespace Easydict.WinUI.Views
                     foreach (var row in _serviceResults.Where(row => row.EnabledQuery && row.IsGrammarCapable))
                         row.Diagnostics = queryDiagnostics.Fork();
                     await StartGrammarCorrectionInternalAsync(
-                        inputText, detectedLanguage, targetLanguage, snapshotDraft, ct);
+                        inputText, detectedLanguage, targetLanguage, snapshotDraft, ct,
+                        () => IsCurrentQuery(currentCts));
                     return;
                 }
 
@@ -2903,7 +2907,8 @@ namespace Easydict.WinUI.Views
                         {
                             // Streaming path for LLM services
                             var streamedResult = await ExecuteStreamingTranslationForServiceAsync(
-                                manager, serviceResult, request, request.FromLanguage, request.ToLanguage, ct, snapshotDraft, _serviceResults.IndexOf(serviceResult));
+                                manager, serviceResult, request, request.FromLanguage, request.ToLanguage, ct, snapshotDraft,
+                                _serviceResults.IndexOf(serviceResult), () => IsCurrentQuery(currentCts));
                             outcome = streamedResult.ResultKind == TranslationResultKind.Success
                                 ? QueryExecutionOutcome.Success
                                 : QueryExecutionOutcome.Neutral;
@@ -2923,7 +2928,7 @@ namespace Easydict.WinUI.Views
 
                             DispatcherQueue.TryEnqueue(() =>
                             {
-                                if (_isClosing) return;
+                                if (_isClosing || !IsCurrentQuery(currentCts)) return;
                                 serviceResult.Result = result;
                                 serviceResult.IsLoading = false;
                                 serviceResult.ApplyAutoCollapseLogic();
@@ -2956,7 +2961,7 @@ namespace Easydict.WinUI.Views
                         // Ensure UI state is reset when the operation is cancelled
                         DispatcherQueue.TryEnqueue(() =>
                         {
-                            if (_isClosing) return;
+                            if (_isClosing || !IsCurrentQuery(currentCts)) return;
                             serviceResult.IsLoading = false;
                             serviceResult.IsStreaming = false;
                             serviceResult.ClearQueried();
@@ -2968,7 +2973,7 @@ namespace Easydict.WinUI.Views
                     {
                         DispatcherQueue.TryEnqueue(() =>
                         {
-                            if (_isClosing) return;
+                            if (_isClosing || !IsCurrentQuery(currentCts)) return;
                             serviceResult.Error = ex;
                             serviceResult.IsLoading = false;
                             serviceResult.IsStreaming = false;
@@ -2982,7 +2987,7 @@ namespace Easydict.WinUI.Views
                     {
                         DispatcherQueue.TryEnqueue(() =>
                         {
-                            if (_isClosing) return;
+                            if (_isClosing || !IsCurrentQuery(currentCts)) return;
                             serviceResult.Error = new TranslationException(ex.Message)
                             {
                                 ErrorCode = TranslationErrorCode.Unknown,
@@ -3004,7 +3009,7 @@ namespace Easydict.WinUI.Views
                 // Update status on UI thread
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || !IsCurrentQuery(currentCts)) return;
 
                     var loc = LocalizationService.Instance;
                     // Set status based on aggregated outcomes
@@ -3027,12 +3032,15 @@ namespace Easydict.WinUI.Views
             }
             catch (OperationCanceledException)
             {
-                // Query was cancelled - reset all service results that may be stuck in loading state
-                ResetAllServiceResultsLoadingState();
+                if (IsCurrentQuery(currentCts))
+                {
+                    // Query was cancelled - reset all service results that may be stuck in loading state
+                    ResetAllServiceResultsLoadingState();
+                }
             }
             catch (Exception ex)
             {
-                if (!_isClosing)
+                if (!_isClosing && IsCurrentQuery(currentCts))
                 {
                     SetStatusSummary($"Error: {ex.Message}", important: true);
                     UpdateStatus(false, LocalizationService.Instance.GetString("StatusError"));
@@ -3043,13 +3051,14 @@ namespace Easydict.WinUI.Views
             }
             finally
             {
-                if (!_isClosing) SetLoading(false);
-                Interlocked.CompareExchange(ref _currentQueryCts, null, currentCts);
-                if (snapshotDraft is not null)
+                var ownsCurrentQuery = _queryCallbackOwnership.TryComplete(currentCts);
+                if (ownsCurrentQuery && !_isClosing) SetLoading(false);
+                if (ownsCurrentQuery && snapshotDraft is not null)
                 {
                     using var recordCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                     await SavedItemsService.Instance.RecordSnapshotAsync(snapshotDraft, recordCts.Token);
-                    await RefreshCurrentQueryFavoriteAsync(snapshotDraft);
+                    if (!_isClosing && IsCurrentQuery(currentCts))
+                        await RefreshCurrentQueryFavoriteAsync(snapshotDraft);
                 }
             }
         }
@@ -3089,6 +3098,7 @@ namespace Easydict.WinUI.Views
 
             foreach (var serviceResult in _serviceResults)
             {
+                _streamingCoalescer?.Forget(serviceResult);
                 serviceResult.Reset();
                 if (serviceResult.EnabledQuery)
                 {
@@ -3142,6 +3152,9 @@ namespace Easydict.WinUI.Views
             PrepareServiceResultsForQueryStart();
         }
 
+        private bool IsCurrentQuery(CancellationTokenSource queryCts) =>
+            _queryCallbackOwnership.IsCurrent(queryCts);
+
         /// <summary>
         /// Reset all service results to clear loading/streaming state.
         /// Called when an exception occurs before per-service tasks can handle cleanup.
@@ -3167,7 +3180,8 @@ namespace Easydict.WinUI.Views
             TranslationLanguage detectedLang,
             TranslationLanguage targetLanguage,
             QuerySnapshotDraft snapshotDraft,
-            CancellationToken ct)
+            CancellationToken ct,
+            Func<bool> isCurrentQuery)
         {
             var grammarRequest = new GrammarCorrectionRequest
             {
@@ -3186,8 +3200,8 @@ namespace Easydict.WinUI.Views
             var tasks = _serviceResults
                 .Where(sr => sr.EnabledQuery)
                 .Select(sr => sr.IsGrammarCapable
-                    ? ExecuteGrammarCorrectionForServiceAsync(sr, grammarRequest, snapshotDraft, _serviceResults.IndexOf(sr), ct)
-                    : ExecuteTranslationForServiceAsync(sr, translationRequest, detectedLang, targetLanguage, snapshotDraft, _serviceResults.IndexOf(sr), ct))
+                    ? ExecuteGrammarCorrectionForServiceAsync(sr, grammarRequest, snapshotDraft, _serviceResults.IndexOf(sr), ct, isCurrentQuery)
+                    : ExecuteTranslationForServiceAsync(sr, translationRequest, detectedLang, targetLanguage, snapshotDraft, _serviceResults.IndexOf(sr), ct, isCurrentQuery))
                 .ToArray();
 
             var taskResults = await Task.WhenAll(tasks);
@@ -3198,7 +3212,7 @@ namespace Easydict.WinUI.Views
 
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_isClosing) return;
+                if (_isClosing || isCurrentQuery?.Invoke() == false) return;
 
                 var loc = LocalizationService.Instance;
                 if (successCount > 0)
@@ -3233,7 +3247,8 @@ namespace Easydict.WinUI.Views
             TranslationLanguage targetLanguage,
             QuerySnapshotDraft? snapshotDraft,
             int displayOrder,
-            CancellationToken ct)
+            CancellationToken ct,
+            Func<bool>? isCurrentQuery = null)
         {
             serviceResult.MarkQueried();
 
@@ -3245,7 +3260,8 @@ namespace Easydict.WinUI.Views
                 if (manager.IsStreamingService(serviceResult.ServiceId))
                 {
                     await ExecuteStreamingTranslationForServiceAsync(
-                        manager, serviceResult, request, detectedLanguage, targetLanguage, ct, snapshotDraft, displayOrder);
+                        manager, serviceResult, request, detectedLanguage, targetLanguage, ct, snapshotDraft,
+                        displayOrder, isCurrentQuery);
                     return true;
                 }
 
@@ -3259,7 +3275,7 @@ namespace Easydict.WinUI.Views
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     serviceResult.Result = result;
                     serviceResult.IsLoading = false;
                     serviceResult.ApplyAutoCollapseLogic();
@@ -3286,7 +3302,7 @@ namespace Easydict.WinUI.Views
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     serviceResult.IsLoading = false;
                     serviceResult.IsStreaming = false;
                     serviceResult.ClearQueried();
@@ -3298,7 +3314,7 @@ namespace Easydict.WinUI.Views
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     serviceResult.Error = ex;
                     serviceResult.IsLoading = false;
                     serviceResult.IsStreaming = false;
@@ -3312,7 +3328,7 @@ namespace Easydict.WinUI.Views
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     serviceResult.Error = new TranslationException(ex.Message, ex)
                     {
                         ErrorCode = TranslationErrorCode.Unknown,
@@ -3337,7 +3353,8 @@ namespace Easydict.WinUI.Views
             GrammarCorrectionRequest request,
             QuerySnapshotDraft? snapshotDraft,
             int displayOrder,
-            CancellationToken ct)
+            CancellationToken ct,
+            Func<bool>? isCurrentQuery = null)
         {
             serviceResult.MarkQueried();
 
@@ -3359,7 +3376,7 @@ namespace Easydict.WinUI.Views
                 // Mark as streaming
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     serviceResult.IsLoading = false;
                     serviceResult.IsStreaming = true;
                     serviceResult.StreamingText = "";
@@ -3382,7 +3399,8 @@ namespace Easydict.WinUI.Views
                     var now = DateTime.UtcNow;
                     if ((now - lastUpdateTime).TotalMilliseconds >= throttleMs)
                     {
-                        _streamingCoalescer?.Update(serviceResult, sb.ToString());
+                        if (isCurrentQuery?.Invoke() != false)
+                            _streamingCoalescer?.Update(serviceResult, sb.ToString());
                         lastUpdateTime = now;
                     }
                 }
@@ -3401,7 +3419,7 @@ namespace Easydict.WinUI.Views
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     _streamingCoalescer?.Forget(serviceResult);
                     serviceResult.IsStreaming = false;
                     serviceResult.StreamingText = "";
@@ -3415,7 +3433,7 @@ namespace Easydict.WinUI.Views
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     serviceResult.IsLoading = false;
                     serviceResult.IsStreaming = false;
                     serviceResult.StreamingText = "";
@@ -3430,7 +3448,7 @@ namespace Easydict.WinUI.Views
                 // failure - bad key, rate limit, dead proxy - arrived as Unknown.
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosing) return;
+                    if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                     serviceResult.Error = ex;
                     serviceResult.IsLoading = false;
                     serviceResult.IsStreaming = false;
@@ -3475,7 +3493,8 @@ namespace Easydict.WinUI.Views
             TranslationLanguage targetLanguage,
             CancellationToken ct,
             QuerySnapshotDraft? snapshotDraft = null,
-            int displayOrder = 0)
+            int displayOrder = 0,
+            Func<bool>? isCurrentQuery = null)
         {
             var diagnostics = request.Diagnostics ?? new TranslationDiagnostics();
             using var diagnosticCancellation = ct.Register(() => diagnostics.Complete(TranslationDiagnosticStatus.Cancelled));
@@ -3488,7 +3507,7 @@ namespace Easydict.WinUI.Views
             // Mark as streaming
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_isClosing) return;
+                if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                 serviceResult.IsLoading = false;
                 serviceResult.IsStreaming = true;
                 serviceResult.StreamingText = "";
@@ -3532,7 +3551,8 @@ namespace Easydict.WinUI.Views
                 var now = DateTime.UtcNow;
                 if ((now - lastUpdateTime).TotalMilliseconds >= throttleMs)
                 {
-                    _streamingCoalescer?.Update(serviceResult, sb.ToString());
+                    if (isCurrentQuery?.Invoke() != false)
+                        _streamingCoalescer?.Update(serviceResult, sb.ToString());
                     lastUpdateTime = now;
                 }
             }
@@ -3605,7 +3625,7 @@ namespace Easydict.WinUI.Views
 
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_isClosing) return;
+                if (_isClosing || isCurrentQuery?.Invoke() == false) return;
                 _streamingCoalescer?.Forget(serviceResult);
                 serviceResult.IsLoading = false;
                 serviceResult.IsStreaming = false;
@@ -5082,7 +5102,7 @@ namespace Easydict.WinUI.Views
         /// </summary>
         private void CancelCurrentQuery()
         {
-            var cts = Interlocked.Exchange(ref _currentQueryCts, null);
+            var cts = _queryCallbackOwnership.CurrentForCancellation;
             if (cts == null)
             {
                 return;

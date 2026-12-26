@@ -1,0 +1,46 @@
+using Easydict.TranslationService.Models;
+using Easydict.WinUI.Services;
+using FluentAssertions;
+using Xunit;
+
+namespace Easydict.WinUI.Tests.Services;
+
+public sealed class DomainGlossaryServiceTests
+{
+    [Fact]
+    public void ApplyTerms_RewritesTextAndMeaningsButPreservesUrlsAndRawResult()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["large language model"] = "大语言模型",
+            ["0"] = "零"
+        };
+        var raw = new TranslationResult
+        {
+            TranslatedText = "[large language model](https://example.com/large-language-model/0) and large language model 0",
+            OriginalText = "source",
+            ServiceName = "dictionary",
+            TargetLanguage = Language.SimplifiedChinese,
+            WordResult = new WordResult
+            {
+                Definitions =
+                [
+                    new Definition
+                    {
+                        PartOfSpeech = "noun",
+                        Meanings = ["large language model at https://example.com/large-language-model/0"]
+                    }
+                ]
+            }
+        };
+
+        var rewritten = DomainGlossaryService.ApplyTerms(raw, terms);
+
+        rewritten.TranslatedText.Should().Be(
+            "[大语言模型](https://example.com/large-language-model/0) and 大语言模型 零");
+        rewritten.WordResult!.Definitions![0].Meanings![0].Should().Be(
+            "大语言模型 at https://example.com/large-language-model/0");
+        raw.TranslatedText.Should().Contain("and large language model 0");
+        raw.WordResult!.Definitions![0].Meanings![0].Should().StartWith("large language model");
+    }
+}

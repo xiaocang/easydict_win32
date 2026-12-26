@@ -4,6 +4,7 @@ using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
+using System.Runtime.InteropServices;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -11,7 +12,7 @@ namespace Easydict.UIAutomation.Tests.Tests;
 
 /// <summary>
 /// Tests that input text, trigger translation (Enter key), and capture
-/// translation results in main window, mini window, and fixed window.
+/// translation results in Main after the Mini and Fixed quick-query shortcuts.
 /// </summary>
 [Trait("Category", "UIAutomation")]
 [Collection("UIAutomation")]
@@ -65,92 +66,63 @@ public class TranslationTests : IDisposable
     }
 
     [Fact]
-    public void MiniWindow_TranslateWithEnter()
+    public void SharedMain_MiniHotkey_TranslateWithEnter()
     {
-        // Ensure app is ready before sending hotkey
-        _ = _launcher.GetMainWindow();
-        Thread.Sleep(2000);
-
-        // Open mini window via hotkey: Ctrl+Alt+M
-        _output.WriteLine("Opening mini window with Ctrl+Alt+M");
-        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
-
-        // Wait for mini window to appear
-        Thread.Sleep(3000);
-
-        var miniWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application, _launcher.Automation, "Mini", _output);
-        miniWindow.Should().NotBeNull("Mini window must open after Ctrl+Alt+M hotkey");
-
-        miniWindow!.SetForeground();
-        Thread.Sleep(500);
-
-        var pathInitial = ScreenshotHelper.CaptureWindow(miniWindow, "23_mini_window_initial");
-        _output.WriteLine($"Screenshot saved: {pathInitial}");
-
-        // Find input text box in mini window (helper expands the collapsed source text first)
-        var inputBox = UITestHelper.FindInputTextBox(miniWindow);
-
-        inputBox.Should().NotBeNull("InputTextBox must exist in mini window");
-
+        var mainWindow = ShowSharedMainFromMinimized(VirtualKeyShort.KEY_M);
+        var inputBox = UITestHelper.FindInputTextBox(mainWindow);
+        inputBox.Should().NotBeNull("InputTextBox must exist on shared Main after the Mini hotkey");
         inputBox!.Click();
-        Thread.Sleep(300);
         inputBox.Text = TestInputText;
-        Thread.Sleep(500);
-
-        // Press Enter to trigger translation
         Keyboard.Type(VirtualKeyShort.ENTER);
 
         _output.WriteLine($"Waiting {TranslationWaitMs}ms for translation results...");
         Thread.Sleep(TranslationWaitMs);
-
-        var pathResult = ScreenshotHelper.CaptureWindow(miniWindow, "24_mini_after_translate");
+        var pathResult = ScreenshotHelper.CaptureWindow(mainWindow, "24_shared_main_mini_hotkey_after_translate");
         _output.WriteLine($"Screenshot saved: {pathResult}");
+        UITestHelper.FindByAutomationIdOrName(mainWindow, "ServiceResultItem_deepl")
+            .Should().NotBeNull("Enter translation results must appear on the shared Main window");
     }
 
     [Fact]
-    public void FixedWindow_TranslateWithEnter()
+    public void SharedMain_FixedHotkey_TranslateWithEnter()
     {
-        // Ensure app is ready before sending hotkey
-        _ = _launcher.GetMainWindow();
-        Thread.Sleep(2000);
-
-        // Open fixed window via hotkey: Ctrl+Alt+F
-        _output.WriteLine("Opening fixed window with Ctrl+Alt+F");
-        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
-
-        // Wait for fixed window to appear
-        Thread.Sleep(3000);
-
-        var fixedWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application, _launcher.Automation, "Fixed", _output);
-        fixedWindow.Should().NotBeNull("Fixed window must open after Ctrl+Alt+F hotkey");
-
-        fixedWindow!.SetForeground();
-        Thread.Sleep(500);
-
-        var pathInitial = ScreenshotHelper.CaptureWindow(fixedWindow, "25_fixed_window_initial");
-        _output.WriteLine($"Screenshot saved: {pathInitial}");
-
-        // Find input text box in fixed window
-        var inputBox = UITestHelper.FindInputTextBox(fixedWindow);
-
-        inputBox.Should().NotBeNull("InputTextBox must exist in fixed window");
-
+        var mainWindow = ShowSharedMainFromMinimized(VirtualKeyShort.KEY_F);
+        var inputBox = UITestHelper.FindInputTextBox(mainWindow);
+        inputBox.Should().NotBeNull("InputTextBox must exist on shared Main after the Fixed hotkey");
         inputBox!.Click();
-        Thread.Sleep(300);
         inputBox.Text = TestInputText;
-        Thread.Sleep(500);
-
-        // Press Enter to trigger translation
         Keyboard.Type(VirtualKeyShort.ENTER);
 
         _output.WriteLine($"Waiting {TranslationWaitMs}ms for translation results...");
         Thread.Sleep(TranslationWaitMs);
-
-        var pathResult = ScreenshotHelper.CaptureWindow(fixedWindow, "26_fixed_after_translate");
+        var pathResult = ScreenshotHelper.CaptureWindow(mainWindow, "26_shared_main_fixed_hotkey_after_translate");
         _output.WriteLine($"Screenshot saved: {pathResult}");
+        UITestHelper.FindByAutomationIdOrName(mainWindow, "ServiceResultItem_deepl")
+            .Should().NotBeNull("Enter translation results must appear on the shared Main window");
     }
+
+    private Window ShowSharedMainFromMinimized(VirtualKeyShort hotkey)
+    {
+        var mainWindow = _launcher.GetMainWindow();
+        var mainHandle = mainWindow.Properties.NativeWindowHandle.Value;
+        ShowWindowAsync(mainHandle, 6).Should().BeTrue("the shortcut must start from a minimized Main window");
+        Retry.WhileFalse(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5)).Result.Should().BeTrue();
+        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, hotkey);
+        Retry.WhileFalse(() => !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the shortcut must restore the shared Main window");
+        mainWindow.Properties.NativeWindowHandle.Value.Should().Be(mainHandle);
+        mainWindow.SetForeground();
+        Thread.Sleep(500);
+        return mainWindow;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     public void Dispose()
     {

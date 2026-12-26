@@ -487,6 +487,48 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
         Wait(main, "SettingsButton");
     }
 
+    [Fact]
+    public void RepeatedMiniAndFixedHotkeysKeepUnsavedSettingsPromptOpen()
+    {
+        using var fixture = new Fixture("Light", 0, enableMini: true, enableFixed: true);
+        using var launcher = new AppLauncher();
+        launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+        var window = launcher.GetMainWindow();
+        Invoke(Wait(window, "SettingsButton"));
+        var scrollViewer = Wait(window, "SettingsDetailsScrollViewer");
+        var speedSlider = ScrollHelper.ScrollToFind(
+            scrollViewer,
+            70,
+            () => Find(window, "TtsSpeedSlider"),
+            output.WriteLine);
+        speedSlider.Should().NotBeNull("the TTS speed slider should be rendered");
+        var rangeValue = speedSlider!.Patterns.RangeValue.PatternOrDefault;
+        rangeValue.Should().NotBeNull("the TTS speed slider should expose RangeValue");
+        var targetValue = Math.Abs(rangeValue!.Value.Value - rangeValue.Minimum.Value) < 0.01
+            ? rangeValue.Maximum.Value
+            : rangeValue.Minimum.Value;
+        rangeValue.SetValue(targetValue);
+        Retry.WhileNull(() => Find(window, "SaveButton"), TimeSpan.FromSeconds(5))
+            .Result.Should().NotBeNull("changing TTS must reveal Save Settings");
+
+        UITestHelper.SendHotkey(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.F10);
+        var discardButton = Retry.WhileNull(() => Find(window, "SecondaryButton"), TimeSpan.FromSeconds(10)).Result;
+        discardButton.Should().NotBeNull("the Mini hotkey should open the unsaved-settings prompt");
+        var promptButtonRuntimeId = discardButton!.Properties.RuntimeId.Value;
+
+        UITestHelper.SendHotkey(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.ALT,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.KEY_F);
+        var currentDiscardButton = Retry.WhileNull(() => Find(window, "SecondaryButton"), TimeSpan.FromSeconds(5)).Result;
+        currentDiscardButton.Should().NotBeNull("the first hotkey's prompt remains open");
+        currentDiscardButton!.Properties.RuntimeId.Value.Should().Equal(promptButtonRuntimeId,
+            "a repeated hotkey must not replace the dialog awaiting the user's choice");
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);

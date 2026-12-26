@@ -207,6 +207,7 @@ public sealed partial class SettingsPage : Page
     private readonly PpOcrV6ModelStore _ppOcrV6ModelStore = new();
     private bool _isLoading = true; // Prevent change detection during initial load
     private bool _isSaving; // Serializes SaveSettingsAsync: an in-flight save owns every dialog/OS effect
+    private bool _isReturningToMainPage;
     private bool _launchAtStartupUserEdited;
     private StartupRefusal _startupRefusal;
     private bool _isInitialized;
@@ -8271,6 +8272,24 @@ public sealed partial class SettingsPage : Page
     }
 
     internal async Task<bool> ReturnToMainPageForHotkeyAsync()
+    {
+        // Ignore re-entrant hotkeys while a dialog or save is already in flight.
+        // ShowDialogAsync replaces the active dialog, so a second request must not reach it.
+        if (_isReturningToMainPage || _isSaving)
+            return false;
+
+        _isReturningToMainPage = true;
+        try
+        {
+            return await ReturnToMainPageCoreAsync();
+        }
+        finally
+        {
+            _isReturningToMainPage = false;
+        }
+    }
+
+    private async Task<bool> ReturnToMainPageCoreAsync()
     {
         // Deferred native TextChanged events can arrive after a tab has loaded.
         // Decide from the current editors, rather than a transient dirty flag.

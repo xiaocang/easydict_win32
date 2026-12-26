@@ -510,13 +510,9 @@ public class KanbanTodoUxRegressionTests
             "private static void HideSharedMainWindowForHotkey()",
             "private bool ShouldHideMainWindowForHotkey(");
         AssertContainsInOrder(sharedHideHelper,
-            "MiniWindowService.Instance.ShowRequests.Invalidate();",
-            "FixedWindowService.Instance.ShowRequests.Invalidate();",
-            "the shared hide should cancel Mini and Fixed show requests in order");
-        AssertContainsInOrder(sharedHideHelper,
-            "FixedWindowService.Instance.ShowRequests.Invalidate();",
+            "InvalidateSharedMainWindowShowRequests();",
             "HideMainWindow();",
-            "the shared hide should cancel both requests before hiding Main");
+            "the shared hide should cancel pending requests before hiding Main");
 
         miniWindowCode.Should().Contain("if (_isSelectionCapturePending) return;");
         miniWindowCode.Should().Contain("if (generation != _autoCloseGeneration) return;");

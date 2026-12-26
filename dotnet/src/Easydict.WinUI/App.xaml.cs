@@ -1232,10 +1232,15 @@ namespace Easydict.WinUI
             app._window.DispatcherQueue.TryEnqueue(app.HideWindow);
         }
 
-        private static void HideSharedMainWindowForHotkey()
+        private static void InvalidateSharedMainWindowShowRequests()
         {
             MiniWindowService.Instance.ShowRequests.Invalidate();
             FixedWindowService.Instance.ShowRequests.Invalidate();
+        }
+
+        private static void HideSharedMainWindowForHotkey()
+        {
+            InvalidateSharedMainWindowShowRequests();
             HideMainWindow();
         }
 
@@ -1287,6 +1292,7 @@ namespace Easydict.WinUI
             {
                 if (app._appWindow?.IsVisible == true)
                 {
+                    InvalidateSharedMainWindowShowRequests();
                     TextToSpeechService.StopIfInitialized();
                     app._appWindow.Hide();
                 }

@@ -93,6 +93,49 @@ public class MainPageLifecycleLeakTests
     }
 
     [Fact]
+    public void MainPage_DisablingFocusedProviderStopsTheExplicitQuery()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var startQuery = GetMethodBody(content, "StartQueryAsync");
+        var disabledIndex = startQuery.IndexOf(
+            "if (phiSilicaPromptResult == PhiSilicaModelPreparationPromptResult.Disabled)",
+            StringComparison.Ordinal);
+        var focusedProviderGuardIndex = startQuery.IndexOf(
+            "if (!string.IsNullOrWhiteSpace(focusedServiceId))",
+            disabledIndex,
+            StringComparison.Ordinal);
+        var grammarFallbackIndex = startQuery.IndexOf(
+            "if (resolution.EffectiveMode == QueryMode.GrammarCorrection &&",
+            focusedProviderGuardIndex,
+            StringComparison.Ordinal);
+
+        disabledIndex.Should().BeGreaterOrEqualTo(0);
+        focusedProviderGuardIndex.Should().BeGreaterThan(disabledIndex,
+            "disabling the provider selected by RunService must stop that focused request after rows are rebuilt");
+        startQuery.IndexOf("ResetAllServiceResultsLoadingState();", focusedProviderGuardIndex, StringComparison.Ordinal)
+            .Should().BeGreaterThan(focusedProviderGuardIndex);
+        startQuery.IndexOf("return;", focusedProviderGuardIndex, StringComparison.Ordinal)
+            .Should().BeGreaterThan(focusedProviderGuardIndex);
+        grammarFallbackIndex.Should().BeGreaterThan(focusedProviderGuardIndex,
+            "the focused-provider stop must happen before any configured-provider fallback");
+    }
+
+    [Fact]
+    public void MainPage_EnteringLongDocumentClearsQuickQueryAutoHide()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var applyModeState = GetMethodBody(content, "ApplyModeState");
+        var longDocIndex = applyModeState.IndexOf(
+            "var isLongDoc = _currentMode == QueryMode.LongDocument;",
+            StringComparison.Ordinal);
+        var cancelAutoHideIndex = applyModeState.IndexOf("App.CancelHideMainWindowOnDeactivate();", StringComparison.Ordinal);
+
+        longDocIndex.Should().BeGreaterOrEqualTo(0);
+        cancelAutoHideIndex.Should().BeGreaterThan(longDocIndex,
+            "the deactivation auto-hide flag from a quick query must be cleared when Long Document becomes active");
+    }
+
+    [Fact]
     public void ServiceRowsUseLocalizedStatusTextProvider()
     {
         var richControl = File.ReadAllText(ServiceResultItemPath);

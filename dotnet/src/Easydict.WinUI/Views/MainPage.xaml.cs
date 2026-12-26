@@ -1375,6 +1375,11 @@ namespace Easydict.WinUI.Views
 
             // Toggle main content areas
             var isLongDoc = _currentMode == QueryMode.LongDocument;
+            if (isLongDoc)
+            {
+                App.CancelHideMainWindowOnDeactivate();
+            }
+
             if (isLongDoc && initializeLongDocFeatures)
             {
                 EnsureLongDocFeaturesInitialized();
@@ -2771,6 +2776,12 @@ namespace Easydict.WinUI.Views
                 if (phiSilicaPromptResult == PhiSilicaModelPreparationPromptResult.Disabled)
                 {
                     InitializeServiceResults(reason: "PhiSilicaDisabled");
+                    if (!string.IsNullOrWhiteSpace(focusedServiceId))
+                    {
+                        ResetAllServiceResultsLoadingState();
+                        return;
+                    }
+
                     if (resolution.EffectiveMode == QueryMode.GrammarCorrection &&
                         !HasEnabledGrammarCorrectionService(detectedLanguage, focusedServiceId))
                     {

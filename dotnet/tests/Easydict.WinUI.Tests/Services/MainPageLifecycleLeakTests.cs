@@ -147,8 +147,11 @@ public class MainPageLifecycleLeakTests
 
         translateHandler.Should().Contain("CancelCurrentQuery();")
             .And.Contain("App.CancelOcrTranslate();");
-        app.Should().Contain("app._ocrTranslateService?.CancelCurrentOperation();");
-        ocrService.Should().Contain("CancelPreviousOperation(Volatile.Read(ref _currentCts));");
+        app.Should().Contain("app._ocrTranslateService?.CancelCurrentOcrTranslate();");
+        ocrService.Should().Contain("\"OcrTranslate\", showBusyStatus: true, cancelFromMainButton: true")
+            .And.Contain("RunOcrPipelineAsync(\"SilentOcr\")")
+            .And.Contain("_translateCancellationTarget.Set(cts);")
+            .And.Contain("_translateCancellationTarget.Clear(cts);");
     }
 
     [Fact]

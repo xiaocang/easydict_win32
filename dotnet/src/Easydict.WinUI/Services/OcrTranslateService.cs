@@ -16,6 +16,20 @@ internal enum OcrFailureReason
     Failed
 }
 
+/// <summary>Tracks only the OCR translation that the Main Cancel button can stop.</summary>
+internal sealed class OcrTranslateCancellationTarget
+{
+    private CancellationTokenSource? _currentCts;
+
+    internal void Set(CancellationTokenSource cts) => Volatile.Write(ref _currentCts, cts);
+
+    internal void Clear(CancellationTokenSource cts) =>
+        Interlocked.CompareExchange(ref _currentCts, null, cts);
+
+    internal void Cancel() =>
+        OcrTranslateService.CancelPreviousOperation(Volatile.Read(ref _currentCts));
+}
+
 /// <summary>
 /// Orchestrates the OCR translation flow: Screenshot → OCR → Translate.
 /// All operations are asynchronous and non-blocking to the UI thread.
@@ -33,6 +47,7 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
     // Owned by RunOcrPipelineAsync — only that method creates and disposes.
     // Other code may Cancel() but must NOT Dispose().
     private CancellationTokenSource? _currentCts;
+    private readonly OcrTranslateCancellationTarget _translateCancellationTarget = new();
 
     public OcrTranslateService(DispatcherQueue dispatcherQueue)
         : this(dispatcherQueue, failureReporter: null)
@@ -57,7 +72,8 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
 
         // Recognition can take seconds (a cloud engine, a cold local model). Put the window
         // on screen as soon as the region is captured so the flow is never silent (issue #216).
-        var text = await RunOcrPipelineAsync("OcrTranslate", showBusyStatus: true)
+        var text = await RunOcrPipelineAsync(
+            "OcrTranslate", showBusyStatus: true, cancelFromMainButton: true)
             .ConfigureAwait(false);
         if (text is null) return;
 
@@ -70,10 +86,10 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         }
     }
 
-    /// <summary>Cancel the capture or recognition for the active OCR operation.</summary>
-    public void CancelCurrentOperation()
+    /// <summary>Cancel the OCR translate operation shown by the Main Cancel button.</summary>
+    public void CancelCurrentOcrTranslate()
     {
-        CancelPreviousOperation(Volatile.Read(ref _currentCts));
+        _translateCancellationTarget.Cancel();
     }
 
     /// <summary>
@@ -106,10 +122,17 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         }
     }
 
-    private async Task<string?> RunOcrPipelineAsync(string label, bool showBusyStatus = false)
+    private async Task<string?> RunOcrPipelineAsync(
+        string label,
+        bool showBusyStatus = false,
+        bool cancelFromMainButton = false)
     {
         using var cts = new CancellationTokenSource();
         var previousCts = Interlocked.Exchange(ref _currentCts, cts);
+        if (cancelFromMainButton)
+        {
+            _translateCancellationTarget.Set(cts);
+        }
         var pipelineLockAcquired = false;
         string? recognizedText = null;
         // Identifies this invocation's ownership of the busy status, so a cancelled pipeline
@@ -218,6 +241,10 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
                 _ocrPipelineLock.Release();
             }
             Interlocked.CompareExchange(ref _currentCts, null, cts);
+            if (cancelFromMainButton)
+            {
+                _translateCancellationTarget.Clear(cts);
+            }
         }
     }
 

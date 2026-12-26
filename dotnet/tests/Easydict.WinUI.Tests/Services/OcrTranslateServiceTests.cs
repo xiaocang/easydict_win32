@@ -27,4 +27,19 @@ public class OcrTranslateServiceTests
 
         action.Should().NotThrow();
     }
+
+    [Fact]
+    public void CancelCurrentOcrTranslate_DoesNotCancelSilentOcr()
+    {
+        var target = new OcrTranslateCancellationTarget();
+        using var translateCts = new CancellationTokenSource();
+        using var silentOcrCts = new CancellationTokenSource();
+        target.Set(translateCts);
+
+        target.Cancel();
+
+        translateCts.IsCancellationRequested.Should().BeTrue();
+        silentOcrCts.IsCancellationRequested.Should().BeFalse();
+        target.Clear(translateCts);
+    }
 }

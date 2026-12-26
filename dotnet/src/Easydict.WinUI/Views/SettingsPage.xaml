@@ -291,7 +291,9 @@
                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
                 <Grid x:Name="TabContentHost">
                     <StackPanel x:Name="ServicesTabContent"
-                                Spacing="24">
+                                Spacing="24"
+                                x:Load="False"
+                                Visibility="Collapsed">
                     <!-- Service Overview -->
                     <StackPanel x:Name="EnabledServicesSection"
                             Spacing="12">
@@ -950,10 +952,12 @@
                                         Header="Model"
                                         Width="280"
                                         IsEditable="True">
-                                    <ComboBoxItem Content="gpt-6-luna"
-                                            Tag="gpt-6-luna"/>
-                                    <ComboBoxItem Content="gpt-5.1"
-                                            Tag="gpt-5.1"/>
+                                    <ComboBoxItem Content="gpt-4.1-mini"
+                                            Tag="gpt-4.1-mini"/>
+                                    <ComboBoxItem Content="gpt-4o-mini"
+                                            Tag="gpt-4o-mini"/>
+                                    <ComboBoxItem Content="gpt-4o"
+                                            Tag="gpt-4o"/>
                                 </ComboBox>
                                 <TextBlock Text="Auto-detect picks /responses when the endpoint URL ends with that suffix; otherwise it uses /chat/completions. You can type a custom model name directly."
                                            FontSize="12"
@@ -2645,6 +2649,7 @@
 
                     <StackPanel x:Name="LanguageTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- Language Preferences -->
                     <StackPanel x:Name="LanguagePreferencesSection"
@@ -2779,6 +2784,7 @@
 
                     <StackPanel x:Name="HotkeysTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- Hotkeys -->
                     <StackPanel x:Name="HotkeysSection"
@@ -2937,7 +2943,8 @@
 
                     <StackPanel x:Name="LabsTabContent"
                                 AutomationProperties.AutomationId="LabsTabContent"
-                                Spacing="12" Visibility="Collapsed">
+                                Spacing="12" Visibility="Collapsed"
+                                x:Load="False">
                         <TextBlock x:Name="LabsHeaderText" Text="Labs"
                                    FontSize="18" FontWeight="SemiBold"
                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
@@ -3419,7 +3426,7 @@
                                             <Slider
                                                 x:Name="MouseSelectionPopDelaySlider"
                                                 AutomationProperties.AutomationId="MouseSelectionPopDelaySlider"
-                                                Minimum="10"
+                                                Minimum="0"
                                                 Maximum="600"
                                                 StepFrequency="10"
                                                 TickFrequency="50"
@@ -3761,6 +3768,7 @@
 
                     <StackPanel x:Name="AboutTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- About -->
                     <StackPanel x:Name="AboutSection"
@@ -3824,6 +3832,7 @@
 
                     <StackPanel x:Name="AdvancedTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- OCR (Text Recognition) Settings -->
                     <StackPanel x:Name="OcrSettingsSection"

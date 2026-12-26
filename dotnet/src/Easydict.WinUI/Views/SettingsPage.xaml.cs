@@ -207,12 +207,18 @@ public sealed partial class SettingsPage : Page
     private readonly PpOcrV6ModelStore _ppOcrV6ModelStore = new();
     private bool _isLoading = true; // Prevent change detection during initial load
     private bool _isSaving; // Serializes SaveSettingsAsync: an in-flight save owns every dialog/OS effect
+    private bool _isReturningToMainPage;
     private bool _launchAtStartupUserEdited;
     private StartupRefusal _startupRefusal;
     private bool _isInitialized;
     private bool _isUnloaded;
     private bool _isTornDown;
     private bool _changeHandlersRegistered;
+    private bool _servicesChangeHandlersRegistered;
+    private bool _advancedChangeHandlersRegistered;
+    private bool _labsChangeHandlersRegistered;
+    private bool _hotkeysChangeHandlersRegistered;
+    private bool _languageChangeHandlersRegistered;
     private bool _suppressTtsVoiceSelectionChanged;
     private string _pendingTtsVoiceId = string.Empty;
     private bool _hasUnsavedChanges; // Track whether any settings have been modified since last save
@@ -228,6 +234,8 @@ public sealed partial class SettingsPage : Page
     private bool _isMiniWindowReorderModeEnabled;
     private bool _isFixedWindowReorderModeEnabled;
     private bool _themeChromeRefreshQueued;
+    private (string Setting, ElementTheme Requested, ElementTheme Actual, bool Minimal, bool HighContrast)?
+        _appliedThemeChromeState;
     private bool _deferredSettingsIoStarted;
     private bool _teardownQueued;
     private bool _releaseVisualTreeImmediatelyOnUnload;
@@ -316,6 +324,7 @@ public sealed partial class SettingsPage : Page
         new() { Id = SettingsTabId.About, IconGlyph = "\uE946" }
     ];
     private readonly HashSet<SettingsTabId> _initializedSettingsTabData = [];
+    private bool? _pendingEnableInternationalServices;
 
     private sealed record PasswordTailHint(Border Container, TextBlock Text);
 
@@ -541,6 +550,9 @@ public sealed partial class SettingsPage : Page
         if (fixture)
         {
             InitializeComponent();
+            // The Services subtree is x:Load-deferred; fixture scenarios still need
+            // the AI profile editor controls to exist.
+            FindName(nameof(ServicesTabContent));
             InitializeAiProfilesEditor();
             return;
         }
@@ -554,13 +566,14 @@ public sealed partial class SettingsPage : Page
         // Resolve page-local theme resources using the app preference even before
         // the page is attached to its Frame (whose theme otherwise arrives later).
         RequestedTheme = MinimalThemeService.ToElementTheme(SettingsService.Instance.AppTheme);
-            this.InitializeComponent();
+        this.InitializeComponent();
             InitializeFluentSettingsLayout();
-        InitializeAiRefinementDemoPreview();
         ApplyThemeChrome();
         ApplyLingueeAvailability();
-        InitializeServiceConfigurationHeaderIcons();
-        InitializeAiProfilesEditor();
+        // Services is x:Load="False". Its icons, AI profile editor and password hints
+        // are initialized by EnsureTabContentLoaded(SettingsTabId.Services) on first use.
+        // Labs is also x:Load="False"; its AI-refinement preview is initialized by
+        // EnsureTabContentLoaded(SettingsTabId.Labs) on first use.
         InitializePasswordTailHints();
 #if DEBUG
         PerfLog("ctor: end InitializeComponent");
@@ -592,7 +605,11 @@ public sealed partial class SettingsPage : Page
     private void ApplyLingueeAvailability()
     {
 #if ENABLE_LINGUEE_SERVICE
-        LingueeFreeServicePanel.Visibility = Visibility.Visible;
+        // LingueeFreeServicePanel lives inside the lazily inflated Services subtree.
+        if (LingueeFreeServicePanel is { } lingueePanel)
+        {
+            lingueePanel.Visibility = Visibility.Visible;
+        }
 #endif
     }
 
@@ -2895,13 +2912,20 @@ public sealed partial class SettingsPage : Page
 
     private void RefreshAiProfileDependentServiceCombos()
     {
-        foreach (var serviceId in _aiProfileServiceIdsToRemoveFromUi)
+        // Hover-word lookup lives in the x:Load-deferred Labs subtree; the vision layout
+        // combo lives in x:Load-deferred Advanced. A save from another tab can reach this
+        // method before either subtree exists, so update only combos that are present.
+        // LoadSettingsForTab rebuilds them from the current profiles once they inflate.
+        if (HoverWordLookupServiceCombo is { } hoverWordLookupCombo)
         {
-            RemoveComboItemsByTag(HoverWordLookupServiceCombo, serviceId);
+            foreach (var serviceId in _aiProfileServiceIdsToRemoveFromUi)
+            {
+                RemoveComboItemsByTag(hoverWordLookupCombo, serviceId);
+            }
+            AppendAiProfileChoices(hoverWordLookupCombo);
+            SetTagComboValue(hoverWordLookupCombo, _settings.HoverWordLookupServiceId, "");
         }
         _aiProfileServiceIdsToRemoveFromUi.Clear();
-        AppendAiProfileChoices(HoverWordLookupServiceCombo);
-        SetTagComboValue(HoverWordLookupServiceCombo, _settings.HoverWordLookupServiceId, "");
         RefreshVisionLayoutProfileChoices();
     }
 
@@ -2927,6 +2951,13 @@ public sealed partial class SettingsPage : Page
 
     private void RefreshVisionLayoutProfileChoices()
     {
+        if (VisionLayoutServiceCombo is null)
+        {
+            // Advanced is x:Load-deferred. LoadSettingsForTab(Advanced) rebuilds these
+            // choices from the current AI profiles once the subtree exists.
+            return;
+        }
+
         var legacyAiIds = AiProviderCatalog.All.Select(provider => provider.LegacyServiceId)
             .Append("custom_openai")
             .ToHashSet(StringComparer.Ordinal);
@@ -2937,7 +2968,9 @@ public sealed partial class SettingsPage : Page
                     || (item.Tag as string)?.StartsWith("ai-profile:", StringComparison.Ordinal) == true
                     || string.Equals(item.Name, "AiProfileNoneChoice", StringComparison.Ordinal)))
             {
-                VisionLayoutServiceCombo.Items.RemoveAt(index);
+                // Remove by object: removing the selected item raises SelectionChanged,
+                // which can re-enter and mutate the collection before a stale index is used.
+                VisionLayoutServiceCombo.Items.Remove(item);
             }
         }
 
@@ -2968,7 +3001,7 @@ public sealed partial class SettingsPage : Page
             if (combo.Items[index] is ComboBoxItem item
                 && string.Equals(item.Tag as string, serviceId, StringComparison.Ordinal))
             {
-                combo.Items.RemoveAt(index);
+                combo.Items.Remove(item);
             }
         }
     }
@@ -3334,8 +3367,24 @@ public sealed partial class SettingsPage : Page
 
     public void ApplyThemeChrome()
     {
-        RequestedTheme = MinimalThemeService.ToElementTheme(SettingsService.Instance.AppTheme);
+        var themeSetting = SettingsService.Instance.AppTheme;
+        var requestedTheme = MinimalThemeService.ToElementTheme(themeSetting);
         var minimal = MinimalThemeService.IsActive;
+        var highContrast = ThemeResourceService.IsHighContrastActive();
+        var state = (themeSetting, requestedTheme, ActualTheme, minimal, highContrast);
+        if (_appliedThemeChromeState == state)
+        {
+            return;
+        }
+
+        // Assigning RequestedTheme raises ActualThemeChanged even when the effective
+        // theme did not change. Only write it when needed, then record the applied state
+        // so the queued notification cannot repeat the full brush pass.
+        if (RequestedTheme != requestedTheme)
+        {
+            RequestedTheme = requestedTheme;
+        }
+
         var chrome = CreateSettingsThemeChrome();
         Background = chrome.PageBackground;
         SaveButton.Shadow = minimal ? null : new ThemeShadow();
@@ -3359,9 +3408,20 @@ public sealed partial class SettingsPage : Page
 
         RefreshSettingsControlChrome(chrome);
         UpdateAllPasswordTailHints();
+        _appliedThemeChromeState = (themeSetting, requestedTheme, ActualTheme, minimal, highContrast);
     }
 
-    private void RefreshSettingsControlChrome(SettingsThemeChrome chrome)
+    /// <summary>
+    /// Applies the current chrome to a lazily inflated tab. The rest of the page already
+    /// has its brushes; do not re-apply the theme setting or walk unrelated tabs.
+    /// </summary>
+    private void ApplyThemeChromeToSubtree(DependencyObject root)
+    {
+        RefreshSettingsControlChrome(CreateSettingsThemeChrome(), root);
+        UpdateAllPasswordTailHints();
+    }
+
+    private void RefreshSettingsControlChrome(SettingsThemeChrome chrome, DependencyObject? root = null)
     {
         var tabStyle = Resources["SettingsTabButtonStyle"] as Style;
         var accentButtonStyle = Resources["SettingsAccentButtonStyle"] as Style;
@@ -3370,7 +3430,7 @@ public sealed partial class SettingsPage : Page
         var placeholderForeground = ThemeResourceService.GetBrush("TextControlPlaceholderForeground", this);
 
         var pending = new Queue<DependencyObject>();
-        pending.Enqueue(this);
+        pending.Enqueue(root ?? this);
         while (pending.Count > 0)
         {
             var current = pending.Dequeue();
@@ -3689,7 +3749,9 @@ public sealed partial class SettingsPage : Page
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
         UpdateServiceConfigurationHeaderIconSources();
-        if (!_isUnloaded && !_isTornDown)
+        // The tray icon picker lives in the x:Load-deferred Labs subtree. LoadSettings
+        // calls UpdateTrayIconOptions when Labs is inflated, so skip it while it is null.
+        if (!_isUnloaded && !_isTornDown && LabsTabContent is not null)
             UpdateTrayIconOptions();
         QueueApplyThemeChrome();
     }
@@ -4207,20 +4269,38 @@ public sealed partial class SettingsPage : Page
         }
 
         GeneralTabContent.Visibility = tabId == SettingsTabId.General ? Visibility.Visible : Visibility.Collapsed;
-        ServicesTabContent.Visibility = tabId == SettingsTabId.Services ? Visibility.Visible : Visibility.Collapsed;
+        if (ServicesTabContent != null)
+        {
+            ServicesTabContent.Visibility = tabId == SettingsTabId.Services ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (ViewsTabContent != null)
         {
             ViewsTabContent.Visibility = tabId == SettingsTabId.Views ? Visibility.Visible : Visibility.Collapsed;
         }
-        HotkeysTabContent.Visibility = tabId == SettingsTabId.Hotkeys ? Visibility.Visible : Visibility.Collapsed;
+        if (HotkeysTabContent != null)
+        {
+            HotkeysTabContent.Visibility = tabId == SettingsTabId.Hotkeys ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (PluginsTabContent != null)
         {
             PluginsTabContent.Visibility = tabId == SettingsTabId.Plugins ? Visibility.Visible : Visibility.Collapsed;
         }
-        AdvancedTabContent.Visibility = tabId == SettingsTabId.Advanced ? Visibility.Visible : Visibility.Collapsed;
-        LabsTabContent.Visibility = tabId == SettingsTabId.Labs ? Visibility.Visible : Visibility.Collapsed;
-        LanguageTabContent.Visibility = tabId == SettingsTabId.Language ? Visibility.Visible : Visibility.Collapsed;
-        AboutTabContent.Visibility = tabId == SettingsTabId.About ? Visibility.Visible : Visibility.Collapsed;
+        if (AdvancedTabContent != null)
+        {
+            AdvancedTabContent.Visibility = tabId == SettingsTabId.Advanced ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (LabsTabContent != null)
+        {
+            LabsTabContent.Visibility = tabId == SettingsTabId.Labs ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (LanguageTabContent != null)
+        {
+            LanguageTabContent.Visibility = tabId == SettingsTabId.Language ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (AboutTabContent != null)
+        {
+            AboutTabContent.Visibility = tabId == SettingsTabId.About ? Visibility.Visible : Visibility.Collapsed;
+        }
         AutomationProperties.SetHelpText(MainScrollViewer, $"SelectedSettingsTab:{tabId}");
 
         if (resetScroll)
@@ -4262,6 +4342,113 @@ public sealed partial class SettingsPage : Page
     {
         switch (tabId)
         {
+            case SettingsTabId.Services when ServicesTabContent == null:
+                // Services is x:Load="False": the generated field stays null and none of
+                // its ~240 named controls exist until this first FindName call.
+                FindName(nameof(ServicesTabContent));
+                // These three initializers used to run from the constructor. They read
+                // the Services visual tree, so they move here with the deferred subtree.
+                InitializeServiceConfigurationHeaderIcons();
+                InitializeAiProfilesEditor();
+                InitializePasswordTailHints();
+                ApplyLingueeAvailability();
+                // Chrome only the newly inflated subtree. The rest of the page already
+                // has its brushes; this is the same contract as Views/Plugins.
+                if (ServicesTabContent is { } servicesContent)
+                {
+                    ApplyThemeChromeToSubtree(servicesContent);
+                }
+                // RegisterChangeHandlers()/ApplyLocalization() ran while these controls
+                // were still null and skipped the Services-only subscriptions/strings.
+                // When the page is already initialized (first click on Services, or a
+                // save that inflates the tab), complete those now that controls exist.
+                if (_changeHandlersRegistered)
+                {
+                    RegisterServicesChangeHandlers();
+                }
+                break;
+            case SettingsTabId.Advanced when AdvancedTabContent == null:
+                // Advanced is x:Load="False": OCR, layout detection, proxy, cache and
+                // custom prompt controls do not exist until this FindName call.
+                FindName(nameof(AdvancedTabContent));
+                // Advanced owns the OCR password reveal button. The startup pass of
+                // InitializePasswordTailHints ran while that button was still null.
+                InitializePasswordTailHints();
+                // Chrome only the newly inflated subtree, same contract as the other tabs.
+                if (AdvancedTabContent is { } advancedContent)
+                {
+                    ApplyThemeChromeToSubtree(advancedContent);
+                }
+                // Handler registration ran while these controls were still null; attach
+                // the Advanced-only subscriptions now that the tab exists.
+                if (_changeHandlersRegistered)
+                {
+                    RegisterAdvancedChangeHandlers();
+                }
+                break;
+            case SettingsTabId.Labs when LabsTabContent == null:
+                // Labs is x:Load="False": Anki, hover lookup, tray icon and AI-refinement
+                // preview controls do not exist until this FindName call.
+                FindName(nameof(LabsTabContent));
+                // The preview selector used to be initialized from the constructor while
+                // all Labs controls were eagerly created. It reads those controls, so it
+                // moves here with the deferred subtree.
+                InitializeAiRefinementDemoPreview();
+                // Chrome only the newly inflated subtree, same contract as the other tabs.
+                if (LabsTabContent is { } labsContent)
+                {
+                    ApplyThemeChromeToSubtree(labsContent);
+                }
+                // Handler registration ran while these controls were still null; attach
+                // the Labs-only subscriptions now that the tab exists.
+                if (_changeHandlersRegistered)
+                {
+                    RegisterLabsChangeHandlers();
+                }
+                break;
+            case SettingsTabId.Hotkeys when HotkeysTabContent == null:
+                // Hotkeys is x:Load="False": its six AutoSuggestBoxes and toggles do not
+                // exist until this FindName call.
+                FindName(nameof(HotkeysTabContent));
+                if (HotkeysTabContent is { } hotkeysContent)
+                {
+                    ApplyThemeChromeToSubtree(hotkeysContent);
+                }
+                // Handler registration ran while these controls were still null; attach
+                // the Hotkeys-only subscriptions now that the tab exists.
+                if (_changeHandlersRegistered)
+                {
+                    RegisterHotkeysChangeHandlers();
+                }
+                break;
+            case SettingsTabId.About when AboutTabContent == null:
+                // About is x:Load="False"; its links and version label are not created
+                // during the initial SettingsPage XAML load. It needs no custom init or
+                // change handlers: LoadSettings fills VersionText and ApplyLocalization
+                // runs right after inflation.
+                FindName(nameof(AboutTabContent));
+                if (AboutTabContent is { } aboutContent)
+                {
+                    ApplyThemeChromeToSubtree(aboutContent);
+                }
+                break;
+            case SettingsTabId.Language when LanguageTabContent == null:
+                // Language is x:Load="False": the language preference combo boxes, the
+                // available-languages grid and the UI language combo do not exist until
+                // this FindName call. The grid/combos are filled by
+                // EnsureSettingsTabDataInitialized(Language) right after inflation.
+                FindName(nameof(LanguageTabContent));
+                if (LanguageTabContent is { } languageContent)
+                {
+                    ApplyThemeChromeToSubtree(languageContent);
+                }
+                // Handler registration ran while these controls were still null; attach
+                // the Language-only subscriptions now that the tab exists.
+                if (_changeHandlersRegistered)
+                {
+                    RegisterLanguageChangeHandlers();
+                }
+                break;
             case SettingsTabId.Plugins when PluginsTabContent == null:
                 FindName(nameof(PluginsTabContent));
                 // These three populate methods have null guards and are otherwise only
@@ -4272,8 +4459,11 @@ public sealed partial class SettingsPage : Page
                 UpdateBobPluginsSummary();
                 BuildInstalledBobPluginsConfigUI();
                 BuildTextActionsUI();
-                // Chrome last: it walks the subtree that was just created.
-                ApplyThemeChrome();
+                // Chrome last: style only the subtree that was just created.
+                if (PluginsTabContent is { } pluginsContent)
+                {
+                    ApplyThemeChromeToSubtree(pluginsContent);
+                }
 #if DEBUG
                 CrashDiagnostics.Log($"[SettingsLazy] plugins: INFLATED on demand (textActions={TextActionsPanel?.Children.Count ?? -1}, bobConfig={InstalledBobPluginsConfigPanel?.Children.Count ?? -1})");
 #endif
@@ -4282,12 +4472,12 @@ public sealed partial class SettingsPage : Page
                 FindName(nameof(ViewsTabContent));
                 BindWindowServicePanels();
                 ApplyWindowResultsLocalization(LocalizationService.Instance);
-                // Chrome the newly-inflated subtree — the rest of the page already has
-                // brushes assigned from the initial ctor pass. ApplyThemeChrome walks the
-                // entire visual tree (~thousands of elements on the Services tab), so
-                // confining it to this inflation site avoids paying the cost on every
-                // visibility-toggle switch in SelectSettingsTab below.
-                ApplyThemeChrome();
+                // Chrome only the newly-inflated subtree; unrelated tabs already have
+                // their brushes and must not be walked again here.
+                if (ViewsTabContent is { } viewsContent)
+                {
+                    ApplyThemeChromeToSubtree(viewsContent);
+                }
                 break;
         }
     }
@@ -4324,7 +4514,7 @@ public sealed partial class SettingsPage : Page
 
     private void EnsureSettingsTabDataInitialized(SettingsTabId tabId)
     {
-        if (!_initializedSettingsTabData.Add(tabId))
+        if (_initializedSettingsTabData.Contains(tabId))
         {
             return;
         }
@@ -4333,6 +4523,58 @@ public sealed partial class SettingsPage : Page
         _isLoading = true;
         try
         {
+        // Services is both x:Load-deferred and data-deferred. Saving initializes every
+        // tab without selecting it, so inflate the lazy subtree before filling it.
+        if (tabId == SettingsTabId.Services && ServicesTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.Services);
+        }
+
+        // Advanced is both x:Load-deferred and data-deferred. The Save path inflates it
+        // without selecting it, so make sure its controls exist before filling them.
+        if (tabId == SettingsTabId.Advanced && AdvancedTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.Advanced);
+        }
+
+        // Labs is both x:Load-deferred and data-deferred. The Save path inflates it
+        // without selecting it, so make sure its controls exist before filling them.
+        if (tabId == SettingsTabId.Labs && LabsTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.Labs);
+        }
+
+        // Hotkeys is both x:Load-deferred and data-deferred. The Save path inflates it
+        // without selecting it, so make sure its controls exist before filling them.
+        if (tabId == SettingsTabId.Hotkeys && HotkeysTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.Hotkeys);
+        }
+
+        // About is both x:Load-deferred and data-deferred. The Save path inflates it
+        // without selecting it, so make sure its controls exist before filling them.
+        if (tabId == SettingsTabId.About && AboutTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.About);
+        }
+
+        // Language is both x:Load-deferred and data-deferred. Its special block below
+        // populates the language grid and combos, so inflate the subtree first (the
+        // Save path can reach this without the user ever selecting the tab).
+        if (tabId == SettingsTabId.Language && LanguageTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.Language);
+        }
+
+        // Views is both x:Load-deferred and data-deferred. Saving initializes every tab
+        // without selecting it, so make sure its controls exist before filling them.
+        if (tabId == SettingsTabId.Views && ViewsTabContent == null)
+        {
+            EnsureTabContentLoaded(SettingsTabId.Views);
+        }
+
+        // The old early `if (!_initializedSettingsTabData.Add(tabId))` marker is
+        // replaced by a success-only Add after the data transaction below.
             if (tabId == SettingsTabId.Language)
             {
                 PopulateLanguageCheckboxGrid();
@@ -4342,6 +4584,11 @@ public sealed partial class SettingsPage : Page
             }
 
             LoadSettingsForTab(tabId);
+            if (tabId == SettingsTabId.Services && ServicesTabContent is { } servicesTab)
+            {
+                // LoadSettingsForTab creates dynamic MDX credential rows; chrome them too.
+                ApplyThemeChromeToSubtree(servicesTab);
+            }
             ApplyLocalization();
 
             if (tabId == SettingsTabId.Views)
@@ -4354,6 +4601,9 @@ public sealed partial class SettingsPage : Page
             {
                 QueueDeferredSettingsIo(_lifetimeCts.Token);
             }
+
+            // Mark only after inflation, loading and subscriptions all succeeded.
+            _initializedSettingsTabData.Add(tabId);
         }
         finally
         {
@@ -4428,38 +4678,56 @@ public sealed partial class SettingsPage : Page
         if (SettingsHeaderText != null)
             SettingsHeaderText.Text = loc.GetString("Settings");
 
-        // Enabled Services section
-        if (EnabledServicesHeaderText != null)
-            EnabledServicesHeaderText.Text = loc.GetString("EnabledServices");
-        if (EnabledServicesDescriptionText != null)
-            EnabledServicesDescriptionText.Text = loc.GetString("EnabledServicesDescription");
+        // The Enabled Services / International Services strings live inside the
+        // x:Load-deferred Services subtree. Skip them until that subtree exists;
+        // EnsureSettingsTabDataInitialized calls ApplyLocalization again after inflating it.
+        if (ServicesTabContent is not null)
+        {
+            // Enabled Services section
+            if (EnabledServicesHeaderText != null)
+                EnabledServicesHeaderText.Text = loc.GetString("EnabledServices");
+            if (EnabledServicesDescriptionText != null)
+                EnabledServicesDescriptionText.Text = loc.GetString("EnabledServicesDescription");
 
-        // International Services toggle
-        EnableInternationalServicesHeaderText.Text = loc.GetString("EnableInternationalServices");
-        if (EnableInternationalServicesDescriptionText != null)
-            EnableInternationalServicesDescriptionText.Text = loc.GetString("EnableInternationalServicesDescription");
+            // International Services toggle
+            EnableInternationalServicesHeaderText.Text = loc.GetString("EnableInternationalServices");
+            if (EnableInternationalServicesDescriptionText != null)
+                EnableInternationalServicesDescriptionText.Text = loc.GetString("EnableInternationalServicesDescription");
+        }
 
         ApplyWindowResultsLocalization(loc);
 
-        // Language Preferences section
-        if (LanguagePreferencesHeaderText != null)
-            LanguagePreferencesHeaderText.Text = loc.GetString("LanguagePreferences");
-        if (LanguagePreferencesDescriptionText != null)
-            LanguagePreferencesDescriptionText.Text = loc.GetString("LanguagePreferencesDescription");
+        // Language Preferences and Available Languages controls belong to the
+        // x:Load-deferred Language subtree. Skip these strings until it exists; the first
+        // selection/save calls ApplyLocalization again right after inflating it.
+        if (LanguageTabContent is not null)
+        {
+            // Language Preferences section
+            if (LanguagePreferencesHeaderText != null)
+                LanguagePreferencesHeaderText.Text = loc.GetString("LanguagePreferences");
+            if (LanguagePreferencesDescriptionText != null)
+                LanguagePreferencesDescriptionText.Text = loc.GetString("LanguagePreferencesDescription");
 
-        FirstLanguageCombo.Header = loc.GetString("FirstLanguage");
-        SecondLanguageCombo.Header = loc.GetString("SecondLanguage");
-        AutoSelectTargetToggle.Header = loc.GetString("AutoSelectTargetLanguage");
+            FirstLanguageCombo.Header = loc.GetString("FirstLanguage");
+            SecondLanguageCombo.Header = loc.GetString("SecondLanguage");
+            AutoSelectTargetToggle.Header = loc.GetString("AutoSelectTargetLanguage");
 
-        // First/Second Language combos are populated dynamically in OnPageLoaded
-        // via PopulateSettingsLanguageCombo() — no hardcoded localization needed
+            // First/Second Language combos are populated dynamically in
+            // EnsureSettingsTabDataInitialized(Language) via PopulateSettingsLanguageCombo()
 
-        // Available Languages section
-        if (AvailableLanguagesHeaderText != null)
-            AvailableLanguagesHeaderText.Text = loc.GetString("AvailableLanguages");
-        if (AvailableLanguagesDescText != null)
-            AvailableLanguagesDescText.Text = loc.GetString("AvailableLanguagesDesc");
+            // Available Languages section
+            if (AvailableLanguagesHeaderText != null)
+                AvailableLanguagesHeaderText.Text = loc.GetString("AvailableLanguages");
+            if (AvailableLanguagesDescText != null)
+                AvailableLanguagesDescText.Text = loc.GetString("AvailableLanguagesDesc");
+        }
 
+        // Service Configuration through Free Services (API keys, endpoints, provider
+        // editors, local AI panels and their test buttons) all belong to the
+        // x:Load-deferred Services subtree. The block is applied on first Services
+        // selection/save, when EnsureTabContentLoaded has materialized the controls.
+        if (ServicesTabContent is not null)
+        {
         // Service Configuration section
         if (ServiceConfigurationHeaderText != null)
             ServiceConfigurationHeaderText.Text = loc.GetString("ServiceConfiguration");
@@ -4638,7 +4906,13 @@ public sealed partial class SettingsPage : Page
             FreeServicesHeaderText.Text = loc.GetString("FreeServicesTitle");
         if (FreeServicesDescriptionText != null)
             FreeServicesDescriptionText.Text = loc.GetString("FreeServicesDescription");
+        }
 
+        // CJK Font through HTTP Proxy (and the OCR/layout-detection helpers below) live
+        // in the x:Load-deferred Advanced subtree. Skip these segments until it exists;
+        // EnsureSettingsTabDataInitialized calls ApplyLocalization again after inflating it.
+        if (AdvancedTabContent is not null)
+        {
         // CJK Font section
         if (CjkFontHeaderText != null)
             CjkFontHeaderText.Text = loc.GetString("CjkFont_Title");
@@ -4686,22 +4960,32 @@ public sealed partial class SettingsPage : Page
         ProxyUriBox.Header = loc.GetString("ProxyUrl");
         ProxyBypassLocalToggle.Header = loc.GetString("BypassProxyForLocalhost");
         ProxyBypassChinaToggle.Header = loc.GetString("BypassProxyForChinaMainland");
+        }
 
         // Toggle switch On/Off content (override system locale defaults)
         var toggleOn = loc.GetString("ToggleOn");
         var toggleOff = loc.GetString("ToggleOff");
-        AutoSelectTargetToggle.OnContent = toggleOn;
-        AutoSelectTargetToggle.OffContent = toggleOff;
-        EnableInternationalServicesToggle.OnContent = toggleOn;
-        EnableInternationalServicesToggle.OffContent = toggleOff;
-        ProxyEnabledToggle.OnContent = toggleOn;
-        ProxyEnabledToggle.OffContent = toggleOff;
-        ProxyBypassLocalToggle.OnContent = toggleOn;
-        ProxyBypassLocalToggle.OffContent = toggleOff;
-        ProxyBypassChinaToggle.OnContent = toggleOn;
-        ProxyBypassChinaToggle.OffContent = toggleOff;
-        TranslationCacheToggle.OnContent = toggleOn;
-        TranslationCacheToggle.OffContent = toggleOff;
+        if (LanguageTabContent is not null)
+        {
+            AutoSelectTargetToggle.OnContent = toggleOn;
+            AutoSelectTargetToggle.OffContent = toggleOff;
+        }
+        if (ServicesTabContent is not null)
+        {
+            EnableInternationalServicesToggle.OnContent = toggleOn;
+            EnableInternationalServicesToggle.OffContent = toggleOff;
+        }
+        if (AdvancedTabContent is not null)
+        {
+            ProxyEnabledToggle.OnContent = toggleOn;
+            ProxyEnabledToggle.OffContent = toggleOff;
+            ProxyBypassLocalToggle.OnContent = toggleOn;
+            ProxyBypassLocalToggle.OffContent = toggleOff;
+            ProxyBypassChinaToggle.OnContent = toggleOn;
+            ProxyBypassChinaToggle.OffContent = toggleOff;
+            TranslationCacheToggle.OnContent = toggleOn;
+            TranslationCacheToggle.OffContent = toggleOff;
+        }
         MinimizeToTrayToggle.OnContent = toggleOn;
         MinimizeToTrayToggle.OffContent = toggleOff;
         MinimizeToTrayOnStartupToggle.OnContent = toggleOn;
@@ -4710,47 +4994,59 @@ public sealed partial class SettingsPage : Page
         ClipboardMonitorToggle.OffContent = toggleOff;
         MouseSelectionTranslateToggle.OnContent = toggleOn;
         MouseSelectionTranslateToggle.OffContent = toggleOff;
-        AiContextLabToggle.OnContent = AiWordRefinementLabToggle.OnContent = toggleOn;
-        AiContextLabToggle.OffContent = AiWordRefinementLabToggle.OffContent = toggleOff;
-        AnkiEnabledToggle.OnContent = AnkiQuickAddToggle.OnContent = toggleOn;
-        AnkiEnabledToggle.OffContent = AnkiQuickAddToggle.OffContent = toggleOff;
-        HoverWordLookupToggle.OnContent = toggleOn;
-        HoverWordLookupToggle.OffContent = toggleOff;
-        HoverWordLookupOcrFallbackToggle.OnContent = toggleOn;
-        HoverWordLookupOcrFallbackToggle.OffContent = toggleOff;
+        if (LabsTabContent is not null)
+        {
+            AiContextLabToggle.OnContent = AiWordRefinementLabToggle.OnContent = toggleOn;
+            AiContextLabToggle.OffContent = AiWordRefinementLabToggle.OffContent = toggleOff;
+            AnkiEnabledToggle.OnContent = AnkiQuickAddToggle.OnContent = toggleOn;
+            AnkiEnabledToggle.OffContent = AnkiQuickAddToggle.OffContent = toggleOff;
+            HoverWordLookupToggle.OnContent = toggleOn;
+            HoverWordLookupToggle.OffContent = toggleOff;
+            HoverWordLookupOcrFallbackToggle.OnContent = toggleOn;
+            HoverWordLookupOcrFallbackToggle.OffContent = toggleOff;
+        }
         AlwaysOnTopToggle.OnContent = toggleOn;
         AlwaysOnTopToggle.OffContent = toggleOff;
         LaunchAtStartupToggle.OnContent = toggleOn;
         LaunchAtStartupToggle.OffContent = toggleOff;
-        OcrEnableThinkingToggle.OnContent = toggleOn;
-        OcrEnableThinkingToggle.OffContent = toggleOff;
-
-        // Hotkeys section
-        if (HotkeysHeaderText != null)
-            HotkeysHeaderText.Text = loc.GetString("Hotkeys");
-        if (HotkeysDescriptionText != null)
-            HotkeysDescriptionText.Text = loc.GetString("HotkeysDescription");
-
-        ShowHotkeyBox.Header = loc.GetString("ShowWindow");
-        TranslateHotkeyBox.Header = loc.GetString("TranslateSelection");
-        ShowMiniHotkeyBox.Header = loc.GetString("ShowMiniWindow");
-        ShowFixedHotkeyBox.Header = loc.GetString("ShowFixedWindow");
-        OcrTranslateHotkeyBox.Header = loc.GetString("OcrScreenshotTranslate");
-        SilentOcrHotkeyBox.Header = loc.GetString("SilentOcr");
-
-        // About section
-        if (AboutHeaderText != null)
-            AboutHeaderText.Text = loc.GetString("About");
-        if (IssueFeedbackLink != null)
-            IssueFeedbackLink.Content = loc.GetString("IssueFeedback");
-        if (GitHubRepositoryLink != null)
-            GitHubRepositoryLink.Content = loc.GetStringOrDefault("GitHubStarSupport", "GitHub Star - Support Easydict");
-        if (RateAppLink != null)
+        if (AdvancedTabContent is not null)
         {
-            RateAppLink.Content = loc.GetString("RateApp");
-            RateAppLink.Visibility = EasydictConditions.CanRateApp
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            OcrEnableThinkingToggle.OnContent = toggleOn;
+            OcrEnableThinkingToggle.OffContent = toggleOff;
+        }
+
+        // Hotkeys section controls are x:Load="False" and skipped until the tab is inflated.
+        if (HotkeysTabContent is not null)
+        {
+            if (HotkeysHeaderText != null)
+                HotkeysHeaderText.Text = loc.GetString("Hotkeys");
+            if (HotkeysDescriptionText != null)
+                HotkeysDescriptionText.Text = loc.GetString("HotkeysDescription");
+
+            ShowHotkeyBox.Header = loc.GetString("ShowWindow");
+            TranslateHotkeyBox.Header = loc.GetString("TranslateSelection");
+            ShowMiniHotkeyBox.Header = loc.GetString("ShowMiniWindow");
+            ShowFixedHotkeyBox.Header = loc.GetString("ShowFixedWindow");
+            OcrTranslateHotkeyBox.Header = loc.GetString("OcrScreenshotTranslate");
+            SilentOcrHotkeyBox.Header = loc.GetString("SilentOcr");
+        }
+
+        // About section controls are x:Load="False" and skipped until the tab is inflated.
+        if (AboutTabContent is not null)
+        {
+            if (AboutHeaderText != null)
+                AboutHeaderText.Text = loc.GetString("About");
+            if (IssueFeedbackLink != null)
+                IssueFeedbackLink.Content = loc.GetString("IssueFeedback");
+            if (GitHubRepositoryLink != null)
+                GitHubRepositoryLink.Content = loc.GetStringOrDefault("GitHubStarSupport", "GitHub Star - Support Easydict");
+            if (RateAppLink != null)
+            {
+                RateAppLink.Content = loc.GetString("RateApp");
+                RateAppLink.Visibility = EasydictConditions.CanRateApp
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
         }
 
 
@@ -4780,19 +5076,34 @@ public sealed partial class SettingsPage : Page
             }
         }
 
-        // Help icon tooltips
-        ToolTipService.SetToolTip(EnabledServicesHelpIcon, loc.GetString("EnabledServicesHelpTip"));
-        ToolTipService.SetToolTip(ServiceConfigHelpIcon, loc.GetString("ServiceConfigHelpTip"));
-        ToolTipService.SetToolTip(HotkeysHelpIcon, loc.GetString("HotkeysHelpTip"));
+        // Help icon tooltips (the first two icons live in the deferred Services subtree)
+        if (ServicesTabContent is not null)
+        {
+            ToolTipService.SetToolTip(EnabledServicesHelpIcon, loc.GetString("EnabledServicesHelpTip"));
+            ToolTipService.SetToolTip(ServiceConfigHelpIcon, loc.GetString("ServiceConfigHelpTip"));
+        }
+        if (HotkeysTabContent is not null)
+        {
+            ToolTipService.SetToolTip(HotkeysHelpIcon, loc.GetString("HotkeysHelpTip"));
+        }
 
         // Behavior, TTS, UI Language (General tab); OCR + Layout Detection (Advanced tab)
         ApplyBehaviorLocalization(loc);
         ApplyTtsLocalization(loc);
-        ApplyUILanguageLocalization(loc);
-        ApplyOcrLocalization(loc);
-        ApplyLayoutDetectionLocalization(loc);
+        if (LanguageTabContent is not null)
+        {
+            ApplyUILanguageLocalization(loc);
+        }
+        if (AdvancedTabContent is not null)
+        {
+            ApplyOcrLocalization(loc);
+            ApplyLayoutDetectionLocalization(loc);
+        }
         ApplyPasswordRevealLocalization(loc);
-        ApplyAiProfileEditorLocalization();
+        if (ServicesTabContent is not null)
+        {
+            ApplyAiProfileEditorLocalization();
+        }
     }
 
     private static void SetLocalAiRating(TextBlock? ratingText, string rating, string tooltip)
@@ -4834,6 +5145,11 @@ public sealed partial class SettingsPage : Page
         MouseSelectionGameExcludedAppsDescriptionText.Text = loc.GetString("GameExcludedAppsDescription");
         MouseSelectionCopyAllowedAppsBox.Header = loc.GetString("CopyAllowedApps");
         MouseSelectionCopyAllowedAppsDescriptionText.Text = loc.GetString("CopyAllowedAppsDescription");
+        // Hover word lookup, Anki, tray icon and AI-refinement controls live in the
+        // x:Load-deferred Labs subtree. Skip their strings until it exists; the first
+        // selection/save calls ApplyLocalization again right after inflating it.
+        if (LabsTabContent is not null)
+        {
         HoverWordLookupToggle.Header = loc.GetString("HoverWordLookup");
         HoverWordLookupModifierLabel.Text = loc.GetString("HoverWordLookupModifier");
         HoverWordLookupTriggerDescriptionRun.Text = " " + loc.GetString("HoverWordLookupTriggerDescription");
@@ -4851,6 +5167,7 @@ public sealed partial class SettingsPage : Page
         HoverWordLookupAdvancedExpander.Header = loc.GetString("HoverWordLookupAdvanced");
         AutomationProperties.SetName(HoverWordLookupDelaySlider, loc.GetString("HoverWordLookupDelay"));
         HoverWordLookupDelayDescriptionText.Text = loc.GetString("HoverWordLookupDelayDescription");
+        }
         AlwaysOnTopToggle.Header = loc.GetString("AlwaysOnTop");
         CompactModeToggle.Header = loc.GetString("CompactMode");
         CompactModeDescriptionText.Text = loc.GetString("CompactModeDescription");
@@ -4868,6 +5185,8 @@ public sealed partial class SettingsPage : Page
         MarkdownResultRenderingToggle.Header = loc.GetString("MarkdownResultRenderingEnabled");
         EnableLocalDictionarySuggestionsLabelText.Text = loc.GetString("EnableLocalDictionarySuggestions");
         AutomationProperties.SetName(EnableLocalDictionarySuggestionsToggle, loc.GetString("EnableLocalDictionarySuggestions"));
+        if (LabsTabContent is not null)
+        {
         AnkiEnabledToggle.Header = loc.GetStringOrDefault("AnkiEnabled", "AnkiConnect");
         AnkiQuickAddToggle.Header = loc.GetStringOrDefault("AnkiQuickAdd", "Quick add (skip preview)");
         AnkiConfigureButton.Content = loc.GetStringOrDefault("AnkiConfigure", "Configure Anki");
@@ -4909,6 +5228,7 @@ public sealed partial class SettingsPage : Page
         SetTrayIconOptionLabel(TrayIconAjpOption, TrayIconAjpCaption, loc.GetString("TrayIconAjp"));
         SetTrayIconOptionLabel(TrayIconWenOption, TrayIconWenCaption, loc.GetString("TrayIconWen"));
         UpdateTrayIconOptions();
+        }
         MouseSelectionPopDelayLabel.Text = loc.GetString("MouseSelectionPopDelay");
         MouseSelectionPopDelayDescriptionText.Text = loc.GetString("MouseSelectionPopDelayDescription");
     }
@@ -4953,31 +5273,48 @@ public sealed partial class SettingsPage : Page
 
     private IEnumerable<Button> GetPasswordRevealButtons()
     {
-        yield return DeepLKeyRevealButton;
-        yield return OpenAIKeyRevealButton;
-        yield return DeepSeekKeyRevealButton;
-        yield return GroqKeyRevealButton;
-        yield return ZhipuKeyRevealButton;
-        yield return KimiKeyRevealButton;
-        yield return GeminiKeyRevealButton;
-        yield return CustomOpenAIKeyRevealButton;
-        yield return OpenRouterKeyRevealButton;
-        yield return OrcaRouterKeyRevealButton;
-        yield return DoubaoKeyRevealButton;
-        yield return CaiyunKeyRevealButton;
-        yield return NiuTransKeyRevealButton;
-        yield return VolcanoAccessKeyIdRevealButton;
-        yield return VolcanoSecretAccessKeyRevealButton;
-        yield return YoudaoAppKeyRevealButton;
-        yield return YoudaoAppSecretRevealButton;
-        yield return OcrApiKeyRevealButton;
+        // Every button except OcrApiKeyRevealButton lives in the x:Load-deferred
+        // Services subtree. Its generated field (and the buttons' own fields) are null
+        // until that tab is inflated, so callers must only see buttons that exist.
+        Button?[] revealButtons =
+        [
+            DeepLKeyRevealButton,
+            OpenAIKeyRevealButton,
+            DeepSeekKeyRevealButton,
+            GroqKeyRevealButton,
+            ZhipuKeyRevealButton,
+            KimiKeyRevealButton,
+            GeminiKeyRevealButton,
+            CustomOpenAIKeyRevealButton,
+            OpenRouterKeyRevealButton,
+            OrcaRouterKeyRevealButton,
+            DoubaoKeyRevealButton,
+            CaiyunKeyRevealButton,
+            NiuTransKeyRevealButton,
+            VolcanoAccessKeyIdRevealButton,
+            VolcanoSecretAccessKeyRevealButton,
+            YoudaoAppKeyRevealButton,
+            YoudaoAppSecretRevealButton,
+            OcrApiKeyRevealButton
+        ];
+
+        foreach (var button in revealButtons)
+        {
+            if (button is null)
+            {
+                continue;
+            }
+
+            yield return button;
+        }
     }
 
     private void InitializePasswordTailHints()
     {
         foreach (var button in GetPasswordRevealButtons())
         {
-            if (button.Tag is not PasswordBox passwordBox
+            if (button is null
+                || button.Tag is not PasswordBox passwordBox
                 || _passwordTailHints.ContainsKey(passwordBox)
                 || passwordBox.Parent is not Grid grid)
             {
@@ -5017,7 +5354,7 @@ public sealed partial class SettingsPage : Page
 
     private void UpdatePasswordRevealButtonState(Button button, LocalizationService loc)
     {
-        if (button.Tag is not PasswordBox passwordBox)
+        if (button is null || button.Tag is not PasswordBox passwordBox)
         {
             return;
         }
@@ -5210,10 +5547,11 @@ public sealed partial class SettingsPage : Page
         _initializedSettingsTabData.Clear();
         foreach (var tabId in Enum.GetValues<SettingsTabId>())
         {
-            // Services stays out of this set on purpose: its block in LoadSettings is the
-            // heaviest single group of control reads (≈20 services × key/endpoint/model plus
-            // the local-AI panels), and most visits to Settings never open that tab. Being
-            // absent here is what lets LoadSettings below skip it.
+            // Every non-default tab stays out of this set on purpose. Their subtrees are
+            // x:Load="False" and read groups of control values, so their controls, value
+            // reads/localization and event subscriptions should all wait until the tab is
+            // first selected (or Save needs to fill them). Being absent here is what lets
+            // LoadSettings below skip them and tab selection initialize them.
             //
             // Two existing paths keep this safe and must stay in place:
             //  * EnsureSettingsTabDataInitialized() re-marks the tab when the user selects it
@@ -5228,38 +5566,48 @@ public sealed partial class SettingsPage : Page
             {
                 continue;
             }
+            if (tabId == SettingsTabId.Views)
+            {
+                continue;
+            }
+            if (tabId == SettingsTabId.Advanced)
+            {
+                continue;
+            }
+            if (tabId == SettingsTabId.Labs)
+            {
+                continue;
+            }
+            if (tabId == SettingsTabId.Hotkeys)
+            {
+                continue;
+            }
+            if (tabId == SettingsTabId.About)
+            {
+                continue;
+            }
+            if (tabId == SettingsTabId.Language)
+            {
+                continue;
+            }
 
             _initializedSettingsTabData.Add(tabId);
         }
 
-        EnsureTabContentLoaded(SettingsTabId.Views);
-
         // Snapshot original SelectedLanguages for discard/restore
         _originalSelectedLanguages = new List<string>(_settings.SelectedLanguages);
 
-#if DEBUG
-        PerfLog("PopulateLanguageCheckboxGrid: begin");
-#endif
-        // Populate available languages checkbox grid
-        PopulateLanguageCheckboxGrid();
-#if DEBUG
-        PerfLog("PopulateLanguageCheckboxGrid: end");
-        MemoryDiagnostics.LogSnapshot("SettingsPage.PopulateLanguageCheckboxGrid complete");
-        LogObjectState("PopulateLanguageCheckboxGrid complete");
-#endif
-
-        // Populate First/Second Language combos dynamically
-        var loc = LocalizationService.Instance;
-        PopulateSettingsLanguageCombo(FirstLanguageCombo, loc);
-        PopulateSettingsLanguageCombo(SecondLanguageCombo, loc);
+        // Language tab content (available-languages grid and the First/Second/UI language
+        // combos) is x:Load-deferred. EnsureSettingsTabDataInitialized(Language) inflates
+        // the subtree and populates those controls on first selection or Save.
 
 #if DEBUG
         PerfLog("LoadSettings: begin");
 #endif
-        // deferLazyTabData: true => fill only the tabs marked above. Combined with excluding
-        // Services from that set, this is what makes the tab's data load on demand instead of
-        // on every Settings visit. The tab's controls still exist (no x:Load here), so control
-        // instantiation counts are unchanged; only the value assignment is deferred.
+        // deferLazyTabData: true => fill only the tabs marked above. Every non-default
+        // tab is excluded, which defers both its x:Load control instantiation and its
+        // value reads until first selection (or until Save inflates them in
+        // EnsureSettingsTabDataInitialized).
         LoadSettings(deferLazyTabData: true);
 #if DEBUG
         PerfLog("LoadSettings: end");
@@ -5356,7 +5704,13 @@ public sealed partial class SettingsPage : Page
 
     private bool TryBeginDeferredSettingsIo(CancellationToken cancellationToken)
     {
-        if (_deferredSettingsIoStarted || _isUnloaded || cancellationToken.IsCancellationRequested)
+        // ONNX model status and the translation cache status both live in the
+        // x:Load-deferred Advanced tab. Running this work while its controls are null
+        // would only waste startup I/O; opening (or saving) Advanced queues it again.
+        if (AdvancedTabContent is null
+            || _deferredSettingsIoStarted
+            || _isUnloaded
+            || cancellationToken.IsCancellationRequested)
         {
             return false;
         }
@@ -5501,10 +5855,15 @@ public sealed partial class SettingsPage : Page
         _currentDialog = null;
 
         ReleaseViewsTabContent();
-        LanguageCheckboxGrid.ItemsSource = null;
+        if (LanguageCheckboxGrid != null)
+        {
+            LanguageCheckboxGrid.ItemsSource = null;
+        }
         SettingsTabsHost.ItemsSource = null;
 
-        ImportedMdxConfigPanel.Children.Clear();
+        // ImportedMdxConfigPanel is part of the x:Load-deferred Services subtree and is
+        // null when the page is torn down before Services was ever opened.
+        ImportedMdxConfigPanel?.Children.Clear();
         _mdxCredentialFields.Clear();
 
         InstalledBobPluginsConfigPanel?.Children.Clear();
@@ -5544,8 +5903,67 @@ public sealed partial class SettingsPage : Page
 #endif
 
         // ComboBox changes
-        AttachSelectionChanged(FirstLanguageCombo, OnSettingChanged);
-        AttachSelectionChanged(SecondLanguageCombo, OnSettingChanged);
+
+        // ToggleSwitch changes
+        AttachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        AttachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
+        AttachToggled(ClipboardMonitorToggle, OnSettingChanged);
+        AttachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
+        AttachToggled(MouseSelectionTranslateToggle, OnMouseSelectionTranslateToggled);
+        AttachTextChanged(MouseSelectionExcludedAppsBox, OnSettingChanged);
+        AttachTextChanged(MouseSelectionGameExcludedAppsBox, OnSettingChanged);
+        AttachTextChanged(MouseSelectionCopyAllowedAppsBox, OnSettingChanged);
+        AttachToggled(AlwaysOnTopToggle, OnSettingChanged);
+        AttachToggled(CompactModeToggle, OnSettingChanged);
+        AttachToggled(ShowOcrButtonToggle, OnSettingChanged);
+        AttachToggled(ShowPinButtonToggle, OnSettingChanged);
+        AttachToggled(ShowSourcePlayButtonToggle, OnSettingChanged);
+        AttachToggled(ShowSwapButtonToggle, OnSettingChanged);
+        AttachToggled(LaunchAtStartupToggle, OnSettingChanged);
+        AttachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
+        AttachToggled(MarkdownResultRenderingToggle, OnSettingChanged);
+        AttachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
+        TtsSpeedSlider.ValueChanged += OnSettingChanged;
+        ResultFontScaleSlider.ValueChanged += OnSettingChanged;
+        PhoneticFontScaleSlider.ValueChanged += OnSettingChanged;
+        MouseSelectionPopDelaySlider.ValueChanged += OnSettingChanged;
+        AttachToggled(AutoPlayTranslationToggle, OnSettingChanged);
+        AttachSelectionChanged(TtsVoiceCombo, OnTtsVoiceSelectionChanged);
+
+        // TextBox/PasswordBox changes (non-Services tabs)
+
+        // Layout detection changes
+
+        // Service selection changes (via PropertyChanged on ServiceCheckItem)
+        RegisterServiceCollectionHandlers(_mainWindowServices);
+        RegisterServiceCollectionHandlers(_miniWindowServices);
+        RegisterServiceCollectionHandlers(_fixedWindowServices);
+        RegisterServicesChangeHandlers();
+
+        RegisterAdvancedChangeHandlers();
+
+        RegisterLabsChangeHandlers();
+
+        RegisterHotkeysChangeHandlers();
+
+        RegisterLanguageChangeHandlers();
+
+        _changeHandlersRegistered = true;
+    }
+
+    /// <summary>
+    /// Subscribes to change notifications raised by controls inside the x:Load-deferred
+    /// Services subtree. RegisterChangeHandlers calls this once controls exist (its first
+    /// call usually runs while the subtree is still null); EnsureTabContentLoaded calls
+    /// it again when Services is inflated after page initialization.
+    /// </summary>
+    private void RegisterServicesChangeHandlers()
+    {
+        if (ServicesTabContent is null || _servicesChangeHandlersRegistered)
+        {
+            return;
+        }
+
         AttachSelectionChanged(OpenAIModelCombo, OnSettingChanged);
         AttachSelectionChanged(OpenAIApiFormatCombo, OnOpenAIApiFormatChanged);
         AttachSelectionChanged(OllamaModelCombo, OnSettingChanged);
@@ -5558,54 +5976,6 @@ public sealed partial class SettingsPage : Page
         AttachSelectionChanged(KimiModelCombo, OnSettingChanged);
         AttachSelectionChanged(CopilotModelCombo, OnSettingChanged);
         AttachSelectionChanged(GeminiModelCombo, OnSettingChanged);
-
-        // ToggleSwitch changes
-        AttachToggled(AutoSelectTargetToggle, OnSettingChanged);
-        AttachToggled(MinimizeToTrayToggle, OnSettingChanged);
-        AttachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
-        AttachToggled(ClipboardMonitorToggle, OnSettingChanged);
-        AttachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
-        AttachToggled(MouseSelectionTranslateToggle, OnMouseSelectionTranslateToggled);
-        AttachTextChanged(MouseSelectionExcludedAppsBox, OnSettingChanged);
-        AttachTextChanged(MouseSelectionGameExcludedAppsBox, OnSettingChanged);
-        AttachTextChanged(MouseSelectionCopyAllowedAppsBox, OnSettingChanged);
-        AttachToggled(AiContextLabToggle, OnSettingChanged);
-        AttachToggled(AiContextLabToggle, OnAiRefinementLabFeatureToggled);
-        AttachToggled(AiWordRefinementLabToggle, OnSettingChanged);
-        AttachToggled(AiWordRefinementLabToggle, OnAiRefinementLabFeatureToggled);
-        AttachToggled(AnkiEnabledToggle, OnSettingChanged);
-        AttachToggled(AnkiEnabledToggle, OnAnkiEnabledToggled);
-        AttachToggled(AnkiQuickAddToggle, OnSettingChanged);
-        AttachSelectionChanged(AnkiPreferredActionCombo, OnSettingChanged);
-        AttachSelectionChanged(AnkiTargetPolicyCombo, OnSettingChanged);
-        AttachToggled(HoverWordLookupToggle, OnSettingChanged);
-        _settings.HoverWordLookupEnabledChanged += OnHoverWordLookupEnabledChanged;
-        AttachToggled(HoverWordLookupToggle, OnHoverWordLookupToggled);
-        AttachSelectionChanged(HoverWordLookupModifierCombo, OnSettingChanged);
-        AttachSelectionChanged(HoverWordLookupServiceCombo, OnSettingChanged);
-        AttachToggled(HoverWordLookupOcrFallbackToggle, OnSettingChanged);
-        HoverWordLookupDelaySlider.ValueChanged += OnHoverWordLookupDelayChanged;
-        AttachToggled(AlwaysOnTopToggle, OnSettingChanged);
-        AttachToggled(CompactModeToggle, OnSettingChanged);
-        AttachToggled(ShowOcrButtonToggle, OnSettingChanged);
-        AttachToggled(ShowPinButtonToggle, OnSettingChanged);
-        AttachToggled(ShowSourcePlayButtonToggle, OnSettingChanged);
-        AttachToggled(ShowSwapButtonToggle, OnSettingChanged);
-        AttachToggled(LaunchAtStartupToggle, OnSettingChanged);
-        AttachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
-        AttachToggled(MarkdownResultRenderingToggle, OnSettingChanged);
-        AttachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
-        AttachToggled(ProxyEnabledToggle, OnSettingChanged);
-        AttachToggled(ProxyBypassLocalToggle, OnSettingChanged);
-        AttachToggled(ProxyBypassChinaToggle, OnSettingChanged);
-        TtsSpeedSlider.ValueChanged += OnSettingChanged;
-        ResultFontScaleSlider.ValueChanged += OnSettingChanged;
-        PhoneticFontScaleSlider.ValueChanged += OnSettingChanged;
-        MouseSelectionPopDelaySlider.ValueChanged += OnSettingChanged;
-        AttachToggled(AutoPlayTranslationToggle, OnSettingChanged);
-        AttachSelectionChanged(TtsVoiceCombo, OnTtsVoiceSelectionChanged);
-
-        // TextBox/PasswordBox changes - existing
         AttachPasswordChanged(DeepLKeyBox, OnSettingChanged);
         AttachPasswordChanged(OpenAIKeyBox, OnSettingChanged);
         AttachTextChanged(OpenAIEndpointBox, OnSettingChanged);
@@ -5613,27 +5983,6 @@ public sealed partial class SettingsPage : Page
         AttachTextChanged(OllamaCustomPromptBox, OnSettingChanged);
         AttachTextChanged(FoundryLocalEndpointBox, OnSettingChanged);
         AttachTextChanged(FoundryLocalModelBox, OnSettingChanged);
-        AttachTextChanged(ProxyUriBox, OnSettingChanged);
-        AttachTextChanged(ShowHotkeyBox, OnSettingChanged);
-        AttachTextChanged(TranslateHotkeyBox, OnSettingChanged);
-        AttachTextChanged(ShowMiniHotkeyBox, OnSettingChanged);
-        AttachTextChanged(ShowFixedHotkeyBox, OnSettingChanged);
-        AttachTextChanged(OcrTranslateHotkeyBox, OnSettingChanged);
-        AttachTextChanged(SilentOcrHotkeyBox, OnSettingChanged);
-        AttachToggled(ShowHotkeyEnabledToggle, OnSettingChanged);
-        AttachToggled(TranslateHotkeyEnabledToggle, OnSettingChanged);
-        AttachToggled(ShowMiniHotkeyEnabledToggle, OnSettingChanged);
-        AttachToggled(ShowFixedHotkeyEnabledToggle, OnSettingChanged);
-        AttachToggled(OcrTranslateHotkeyEnabledToggle, OnSettingChanged);
-        AttachToggled(SilentOcrHotkeyEnabledToggle, OnSettingChanged);
-        AttachSelectionChanged(OcrEngineCombo, OnOcrEngineChanged);
-        AttachPasswordChanged(OcrApiKeyBox, OnSettingChanged);
-        AttachTextChanged(OcrEndpointBox, OnSettingChanged);
-        AttachTextChanged(OcrModelBox, OnSettingChanged);
-        AttachTextChanged(OcrSystemPromptBox, OnSettingChanged);
-        AttachToggled(OcrEnableThinkingToggle, OnSettingChanged);
-
-        // TextBox/PasswordBox changes - new services
         AttachPasswordChanged(DeepSeekKeyBox, OnSettingChanged);
         AttachPasswordChanged(GroqKeyBox, OnSettingChanged);
         AttachPasswordChanged(ZhipuKeyBox, OnSettingChanged);
@@ -5654,8 +6003,6 @@ public sealed partial class SettingsPage : Page
         AttachPasswordChanged(YoudaoAppKeyBox, OnSettingChanged);
         AttachPasswordChanged(YoudaoAppSecretBox, OnSettingChanged);
         AttachToggled(YoudaoUseOfficialApiToggle, OnSettingChanged);
-
-        // Agent CLI services (Claude Code / Codex)
         AttachToggled(ClaudeCodeEnabledToggle, OnSettingChanged);
         AttachToggled(ClaudeCodeEnabledToggle, OnAgentCliEnabledToggled);
         AttachSelectionChanged(ClaudeCodeModelCombo, OnSettingChanged);
@@ -5666,33 +6013,73 @@ public sealed partial class SettingsPage : Page
         AttachSelectionChanged(CodexModelCombo, OnSettingChanged);
         CodexModelCombo.LostFocus += OnSettingChanged;
         AttachSelectionChanged(CodexReasoningEffortCombo, OnSettingChanged);
-
-        // Layout detection changes
-        AttachSelectionChanged(LayoutDetectionModeCombo, OnLayoutDetectionModeChanged);
-        AttachSelectionChanged(VisionLayoutServiceCombo, OnSettingChanged);
-
-        // CheckBox changes
         DeepLFreeCheck.Checked += OnDeepLModeChanged;
         DeepLFreeCheck.Unchecked += OnDeepLModeChanged;
         DeepLQualityCheck.Checked += OnDeepLModeChanged;
         DeepLQualityCheck.Unchecked += OnDeepLModeChanged;
 
-        // Service selection changes (via PropertyChanged on ServiceCheckItem)
-        RegisterServiceCollectionHandlers(_mainWindowServices);
-        RegisterServiceCollectionHandlers(_miniWindowServices);
-        RegisterServiceCollectionHandlers(_fixedWindowServices);
-        _changeHandlersRegistered = true;
+        _servicesChangeHandlersRegistered = true;
     }
 
     private void UnregisterChangeHandlers()
     {
+        UnregisterServicesChangeHandlers();
+
+        UnregisterAdvancedChangeHandlers();
+
+        UnregisterLabsChangeHandlers();
+
+        UnregisterHotkeysChangeHandlers();
+
+        UnregisterLanguageChangeHandlers();
+
         if (!_changeHandlersRegistered)
         {
             return;
         }
 
-        DetachSelectionChanged(FirstLanguageCombo, OnSettingChanged);
-        DetachSelectionChanged(SecondLanguageCombo, OnSettingChanged);
+
+        DetachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        DetachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
+        DetachToggled(ClipboardMonitorToggle, OnSettingChanged);
+        DetachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
+        DetachToggled(MouseSelectionTranslateToggle, OnMouseSelectionTranslateToggled);
+        DetachTextChanged(MouseSelectionExcludedAppsBox, OnSettingChanged);
+        DetachTextChanged(MouseSelectionGameExcludedAppsBox, OnSettingChanged);
+        DetachTextChanged(MouseSelectionCopyAllowedAppsBox, OnSettingChanged);
+        DetachToggled(AlwaysOnTopToggle, OnSettingChanged);
+        DetachToggled(LaunchAtStartupToggle, OnSettingChanged);
+        DetachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
+        DetachToggled(MarkdownResultRenderingToggle, OnSettingChanged);
+        DetachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
+        DetachToggled(ShowOcrButtonToggle, OnSettingChanged);
+        DetachToggled(CompactModeToggle, OnSettingChanged);
+        DetachToggled(ShowPinButtonToggle, OnSettingChanged);
+        DetachToggled(ShowSourcePlayButtonToggle, OnSettingChanged);
+        DetachToggled(ShowSwapButtonToggle, OnSettingChanged);
+        TtsSpeedSlider.ValueChanged -= OnSettingChanged;
+        ResultFontScaleSlider.ValueChanged -= OnSettingChanged;
+        PhoneticFontScaleSlider.ValueChanged -= OnSettingChanged;
+        MouseSelectionPopDelaySlider.ValueChanged -= OnSettingChanged;
+        DetachToggled(AutoPlayTranslationToggle, OnSettingChanged);
+        DetachSelectionChanged(TtsVoiceCombo, OnTtsVoiceSelectionChanged);
+
+
+        UnregisterServiceCollectionHandlers(_mainWindowServices);
+        UnregisterServiceCollectionHandlers(_miniWindowServices);
+        UnregisterServiceCollectionHandlers(_fixedWindowServices);
+
+        _changeHandlersRegistered = false;
+        DumpAttachPairs();
+    }
+
+    private void UnregisterServicesChangeHandlers()
+    {
+        if (!_servicesChangeHandlersRegistered)
+        {
+            return;
+        }
+
         DetachSelectionChanged(OpenAIModelCombo, OnSettingChanged);
         DetachSelectionChanged(OpenAIApiFormatCombo, OnOpenAIApiFormatChanged);
         DetachSelectionChanged(OllamaModelCombo, OnSettingChanged);
@@ -5705,52 +6092,6 @@ public sealed partial class SettingsPage : Page
         DetachSelectionChanged(KimiModelCombo, OnSettingChanged);
         DetachSelectionChanged(CopilotModelCombo, OnSettingChanged);
         DetachSelectionChanged(GeminiModelCombo, OnSettingChanged);
-
-        DetachToggled(AutoSelectTargetToggle, OnSettingChanged);
-        DetachToggled(MinimizeToTrayToggle, OnSettingChanged);
-        DetachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
-        DetachToggled(ClipboardMonitorToggle, OnSettingChanged);
-        DetachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
-        DetachToggled(MouseSelectionTranslateToggle, OnMouseSelectionTranslateToggled);
-        DetachTextChanged(MouseSelectionExcludedAppsBox, OnSettingChanged);
-        DetachTextChanged(MouseSelectionGameExcludedAppsBox, OnSettingChanged);
-        DetachTextChanged(MouseSelectionCopyAllowedAppsBox, OnSettingChanged);
-        DetachToggled(AiContextLabToggle, OnSettingChanged);
-        DetachToggled(AiContextLabToggle, OnAiRefinementLabFeatureToggled);
-        DetachToggled(AiWordRefinementLabToggle, OnSettingChanged);
-        DetachToggled(AiWordRefinementLabToggle, OnAiRefinementLabFeatureToggled);
-        DetachToggled(AnkiEnabledToggle, OnSettingChanged);
-        DetachToggled(AnkiEnabledToggle, OnAnkiEnabledToggled);
-        DetachToggled(AnkiQuickAddToggle, OnSettingChanged);
-        DetachSelectionChanged(AnkiPreferredActionCombo, OnSettingChanged);
-        DetachSelectionChanged(AnkiTargetPolicyCombo, OnSettingChanged);
-        DetachToggled(HoverWordLookupToggle, OnSettingChanged);
-        _settings.HoverWordLookupEnabledChanged -= OnHoverWordLookupEnabledChanged;
-        DetachToggled(HoverWordLookupToggle, OnHoverWordLookupToggled);
-        DetachSelectionChanged(HoverWordLookupModifierCombo, OnSettingChanged);
-        DetachSelectionChanged(HoverWordLookupServiceCombo, OnSettingChanged);
-        DetachToggled(HoverWordLookupOcrFallbackToggle, OnSettingChanged);
-        HoverWordLookupDelaySlider.ValueChanged -= OnHoverWordLookupDelayChanged;
-        DetachToggled(AlwaysOnTopToggle, OnSettingChanged);
-        DetachToggled(LaunchAtStartupToggle, OnSettingChanged);
-        DetachToggled(HideEmptyServiceResultsToggle, OnSettingChanged);
-        DetachToggled(MarkdownResultRenderingToggle, OnSettingChanged);
-        DetachToggled(EnableLocalDictionarySuggestionsToggle, OnSettingChanged);
-        DetachToggled(ShowOcrButtonToggle, OnSettingChanged);
-        DetachToggled(CompactModeToggle, OnSettingChanged);
-        DetachToggled(ShowPinButtonToggle, OnSettingChanged);
-        DetachToggled(ShowSourcePlayButtonToggle, OnSettingChanged);
-        DetachToggled(ShowSwapButtonToggle, OnSettingChanged);
-        DetachToggled(ProxyEnabledToggle, OnSettingChanged);
-        DetachToggled(ProxyBypassLocalToggle, OnSettingChanged);
-        DetachToggled(ProxyBypassChinaToggle, OnSettingChanged);
-        TtsSpeedSlider.ValueChanged -= OnSettingChanged;
-        ResultFontScaleSlider.ValueChanged -= OnSettingChanged;
-        PhoneticFontScaleSlider.ValueChanged -= OnSettingChanged;
-        MouseSelectionPopDelaySlider.ValueChanged -= OnSettingChanged;
-        DetachToggled(AutoPlayTranslationToggle, OnSettingChanged);
-        DetachSelectionChanged(TtsVoiceCombo, OnTtsVoiceSelectionChanged);
-
         DetachPasswordChanged(DeepLKeyBox, OnSettingChanged);
         DetachPasswordChanged(OpenAIKeyBox, OnSettingChanged);
         DetachTextChanged(OpenAIEndpointBox, OnSettingChanged);
@@ -5758,26 +6099,6 @@ public sealed partial class SettingsPage : Page
         DetachTextChanged(OllamaCustomPromptBox, OnSettingChanged);
         DetachTextChanged(FoundryLocalEndpointBox, OnSettingChanged);
         DetachTextChanged(FoundryLocalModelBox, OnSettingChanged);
-        DetachTextChanged(ProxyUriBox, OnSettingChanged);
-        DetachTextChanged(ShowHotkeyBox, OnSettingChanged);
-        DetachTextChanged(TranslateHotkeyBox, OnSettingChanged);
-        DetachTextChanged(ShowMiniHotkeyBox, OnSettingChanged);
-        DetachTextChanged(ShowFixedHotkeyBox, OnSettingChanged);
-        DetachTextChanged(OcrTranslateHotkeyBox, OnSettingChanged);
-        DetachTextChanged(SilentOcrHotkeyBox, OnSettingChanged);
-        DetachToggled(ShowHotkeyEnabledToggle, OnSettingChanged);
-        DetachToggled(TranslateHotkeyEnabledToggle, OnSettingChanged);
-        DetachToggled(ShowMiniHotkeyEnabledToggle, OnSettingChanged);
-        DetachToggled(ShowFixedHotkeyEnabledToggle, OnSettingChanged);
-        DetachToggled(OcrTranslateHotkeyEnabledToggle, OnSettingChanged);
-        DetachToggled(SilentOcrHotkeyEnabledToggle, OnSettingChanged);
-        DetachSelectionChanged(OcrEngineCombo, OnOcrEngineChanged);
-        DetachPasswordChanged(OcrApiKeyBox, OnSettingChanged);
-        DetachTextChanged(OcrEndpointBox, OnSettingChanged);
-        DetachTextChanged(OcrModelBox, OnSettingChanged);
-        DetachTextChanged(OcrSystemPromptBox, OnSettingChanged);
-        DetachToggled(OcrEnableThinkingToggle, OnSettingChanged);
-
         DetachPasswordChanged(DeepSeekKeyBox, OnSettingChanged);
         DetachPasswordChanged(GroqKeyBox, OnSettingChanged);
         DetachPasswordChanged(ZhipuKeyBox, OnSettingChanged);
@@ -5798,7 +6119,6 @@ public sealed partial class SettingsPage : Page
         DetachPasswordChanged(YoudaoAppKeyBox, OnSettingChanged);
         DetachPasswordChanged(YoudaoAppSecretBox, OnSettingChanged);
         DetachToggled(YoudaoUseOfficialApiToggle, OnSettingChanged);
-
         DetachToggled(ClaudeCodeEnabledToggle, OnSettingChanged);
         DetachToggled(ClaudeCodeEnabledToggle, OnAgentCliEnabledToggled);
         DetachSelectionChanged(ClaudeCodeModelCombo, OnSettingChanged);
@@ -5809,21 +6129,210 @@ public sealed partial class SettingsPage : Page
         DetachSelectionChanged(CodexModelCombo, OnSettingChanged);
         CodexModelCombo.LostFocus -= OnSettingChanged;
         DetachSelectionChanged(CodexReasoningEffortCombo, OnSettingChanged);
-
-        DetachSelectionChanged(LayoutDetectionModeCombo, OnLayoutDetectionModeChanged);
-        DetachSelectionChanged(VisionLayoutServiceCombo, OnSettingChanged);
-
         DeepLFreeCheck.Checked -= OnDeepLModeChanged;
         DeepLFreeCheck.Unchecked -= OnDeepLModeChanged;
         DeepLQualityCheck.Checked -= OnDeepLModeChanged;
         DeepLQualityCheck.Unchecked -= OnDeepLModeChanged;
 
-        UnregisterServiceCollectionHandlers(_mainWindowServices);
-        UnregisterServiceCollectionHandlers(_miniWindowServices);
-        UnregisterServiceCollectionHandlers(_fixedWindowServices);
+        _servicesChangeHandlersRegistered = false;
+    }
 
-        _changeHandlersRegistered = false;
-        DumpAttachPairs();
+    /// <summary>
+    /// Subscribes to change notifications raised by controls inside the x:Load-deferred
+    /// Advanced subtree. RegisterChangeHandlers calls this once controls exist (its first
+    /// call runs while the subtree is still null); EnsureTabContentLoaded calls it again
+    /// when Advanced is inflated after page initialization.
+    /// </summary>
+    private void RegisterAdvancedChangeHandlers()
+    {
+        if (AdvancedTabContent is null || _advancedChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        AttachToggled(ProxyEnabledToggle, OnSettingChanged);
+        AttachToggled(ProxyBypassLocalToggle, OnSettingChanged);
+        AttachToggled(ProxyBypassChinaToggle, OnSettingChanged);
+        AttachTextChanged(ProxyUriBox, OnSettingChanged);
+        AttachSelectionChanged(OcrEngineCombo, OnOcrEngineChanged);
+        AttachPasswordChanged(OcrApiKeyBox, OnSettingChanged);
+        AttachTextChanged(OcrEndpointBox, OnSettingChanged);
+        AttachTextChanged(OcrModelBox, OnSettingChanged);
+        AttachTextChanged(OcrSystemPromptBox, OnSettingChanged);
+        AttachToggled(OcrEnableThinkingToggle, OnSettingChanged);
+        AttachSelectionChanged(LayoutDetectionModeCombo, OnLayoutDetectionModeChanged);
+        AttachSelectionChanged(VisionLayoutServiceCombo, OnSettingChanged);
+
+        _advancedChangeHandlersRegistered = true;
+    }
+
+    private void UnregisterAdvancedChangeHandlers()
+    {
+        if (!_advancedChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        DetachToggled(ProxyEnabledToggle, OnSettingChanged);
+        DetachToggled(ProxyBypassLocalToggle, OnSettingChanged);
+        DetachToggled(ProxyBypassChinaToggle, OnSettingChanged);
+        DetachTextChanged(ProxyUriBox, OnSettingChanged);
+        DetachSelectionChanged(OcrEngineCombo, OnOcrEngineChanged);
+        DetachPasswordChanged(OcrApiKeyBox, OnSettingChanged);
+        DetachTextChanged(OcrEndpointBox, OnSettingChanged);
+        DetachTextChanged(OcrModelBox, OnSettingChanged);
+        DetachTextChanged(OcrSystemPromptBox, OnSettingChanged);
+        DetachToggled(OcrEnableThinkingToggle, OnSettingChanged);
+        DetachSelectionChanged(LayoutDetectionModeCombo, OnLayoutDetectionModeChanged);
+        DetachSelectionChanged(VisionLayoutServiceCombo, OnSettingChanged);
+
+        _advancedChangeHandlersRegistered = false;
+    }
+
+    /// <summary>
+    /// Subscribes to change notifications raised by controls inside the x:Load-deferred
+    /// Labs subtree. RegisterChangeHandlers calls this once controls exist (its first
+    /// call runs while the subtree is still null); EnsureTabContentLoaded calls it again
+    /// when Labs is inflated after page initialization.
+    /// </summary>
+    private void RegisterLabsChangeHandlers()
+    {
+        if (LabsTabContent is null || _labsChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        AttachToggled(AiContextLabToggle, OnSettingChanged);
+        AttachToggled(AiContextLabToggle, OnAiRefinementLabFeatureToggled);
+        AttachToggled(AiWordRefinementLabToggle, OnSettingChanged);
+        AttachToggled(AiWordRefinementLabToggle, OnAiRefinementLabFeatureToggled);
+        AttachToggled(AnkiEnabledToggle, OnSettingChanged);
+        AttachToggled(AnkiEnabledToggle, OnAnkiEnabledToggled);
+        AttachToggled(AnkiQuickAddToggle, OnSettingChanged);
+        AttachSelectionChanged(AnkiPreferredActionCombo, OnSettingChanged);
+        AttachSelectionChanged(AnkiTargetPolicyCombo, OnSettingChanged);
+        AttachToggled(HoverWordLookupToggle, OnSettingChanged);
+        _settings.HoverWordLookupEnabledChanged += OnHoverWordLookupEnabledChanged;
+        AttachToggled(HoverWordLookupToggle, OnHoverWordLookupToggled);
+        AttachSelectionChanged(HoverWordLookupModifierCombo, OnSettingChanged);
+        AttachSelectionChanged(HoverWordLookupServiceCombo, OnSettingChanged);
+        AttachToggled(HoverWordLookupOcrFallbackToggle, OnSettingChanged);
+        HoverWordLookupDelaySlider.ValueChanged += OnHoverWordLookupDelayChanged;
+
+        _labsChangeHandlersRegistered = true;
+    }
+
+    private void UnregisterLabsChangeHandlers()
+    {
+        if (!_labsChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        DetachToggled(AiContextLabToggle, OnSettingChanged);
+        DetachToggled(AiContextLabToggle, OnAiRefinementLabFeatureToggled);
+        DetachToggled(AiWordRefinementLabToggle, OnSettingChanged);
+        DetachToggled(AiWordRefinementLabToggle, OnAiRefinementLabFeatureToggled);
+        DetachToggled(AnkiEnabledToggle, OnSettingChanged);
+        DetachToggled(AnkiEnabledToggle, OnAnkiEnabledToggled);
+        DetachToggled(AnkiQuickAddToggle, OnSettingChanged);
+        DetachSelectionChanged(AnkiPreferredActionCombo, OnSettingChanged);
+        DetachSelectionChanged(AnkiTargetPolicyCombo, OnSettingChanged);
+        DetachToggled(HoverWordLookupToggle, OnSettingChanged);
+        _settings.HoverWordLookupEnabledChanged -= OnHoverWordLookupEnabledChanged;
+        DetachToggled(HoverWordLookupToggle, OnHoverWordLookupToggled);
+        DetachSelectionChanged(HoverWordLookupModifierCombo, OnSettingChanged);
+        DetachSelectionChanged(HoverWordLookupServiceCombo, OnSettingChanged);
+        DetachToggled(HoverWordLookupOcrFallbackToggle, OnSettingChanged);
+        HoverWordLookupDelaySlider.ValueChanged -= OnHoverWordLookupDelayChanged;
+
+        _labsChangeHandlersRegistered = false;
+    }
+
+    /// <summary>
+    /// Subscribes to change notifications raised by controls inside the x:Load-deferred
+    /// Hotkeys subtree. RegisterChangeHandlers calls this once controls exist (its first
+    /// call runs while the subtree is still null); EnsureTabContentLoaded calls it again
+    /// when Hotkeys is inflated after page initialization.
+    /// </summary>
+    private void RegisterHotkeysChangeHandlers()
+    {
+        if (HotkeysTabContent is null || _hotkeysChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        AttachTextChanged(ShowHotkeyBox, OnSettingChanged);
+        AttachTextChanged(TranslateHotkeyBox, OnSettingChanged);
+        AttachTextChanged(ShowMiniHotkeyBox, OnSettingChanged);
+        AttachTextChanged(ShowFixedHotkeyBox, OnSettingChanged);
+        AttachTextChanged(OcrTranslateHotkeyBox, OnSettingChanged);
+        AttachTextChanged(SilentOcrHotkeyBox, OnSettingChanged);
+        AttachToggled(ShowHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(TranslateHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(ShowMiniHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(ShowFixedHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(OcrTranslateHotkeyEnabledToggle, OnSettingChanged);
+        AttachToggled(SilentOcrHotkeyEnabledToggle, OnSettingChanged);
+
+        _hotkeysChangeHandlersRegistered = true;
+    }
+
+    private void UnregisterHotkeysChangeHandlers()
+    {
+        if (!_hotkeysChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        DetachTextChanged(ShowHotkeyBox, OnSettingChanged);
+        DetachTextChanged(TranslateHotkeyBox, OnSettingChanged);
+        DetachTextChanged(ShowMiniHotkeyBox, OnSettingChanged);
+        DetachTextChanged(ShowFixedHotkeyBox, OnSettingChanged);
+        DetachTextChanged(OcrTranslateHotkeyBox, OnSettingChanged);
+        DetachTextChanged(SilentOcrHotkeyBox, OnSettingChanged);
+        DetachToggled(ShowHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(TranslateHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(ShowMiniHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(ShowFixedHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(OcrTranslateHotkeyEnabledToggle, OnSettingChanged);
+        DetachToggled(SilentOcrHotkeyEnabledToggle, OnSettingChanged);
+
+        _hotkeysChangeHandlersRegistered = false;
+    }
+
+    /// <summary>
+    /// Subscribes to change notifications raised by controls inside the x:Load-deferred
+    /// Language subtree. RegisterChangeHandlers calls this once controls exist (its first
+    /// call runs while the subtree is still null); EnsureTabContentLoaded calls it again
+    /// when Language is inflated after page initialization.
+    /// </summary>
+    private void RegisterLanguageChangeHandlers()
+    {
+        if (LanguageTabContent is null || _languageChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        AttachSelectionChanged(FirstLanguageCombo, OnSettingChanged);
+        AttachSelectionChanged(SecondLanguageCombo, OnSettingChanged);
+        AttachToggled(AutoSelectTargetToggle, OnSettingChanged);
+
+        _languageChangeHandlersRegistered = true;
+    }
+
+    private void UnregisterLanguageChangeHandlers()
+    {
+        if (!_languageChangeHandlersRegistered)
+        {
+            return;
+        }
+
+        DetachSelectionChanged(FirstLanguageCombo, OnSettingChanged);
+        DetachSelectionChanged(SecondLanguageCombo, OnSettingChanged);
+        DetachToggled(AutoSelectTargetToggle, OnSettingChanged);
+
+        _languageChangeHandlersRegistered = false;
     }
 
     /// <summary>
@@ -5839,14 +6348,12 @@ public sealed partial class SettingsPage : Page
     // PR A: null-tolerant attach/detach helpers.
     //
     // These exist so RegisterChangeHandlers / UnregisterChangeHandlers / ApplyLocalization
-    // can tolerate a control that is not in the visual tree (only possible once PR B starts
-    // deferring tabs). Today every tab is inflated immediately, so the tolerant branch must
-    // never run.
+    // can tolerate controls that are not in the visual tree. Services, Views and Plugins are
+    // x:Load-deferred, so the tolerant branch is expected to run until those subtrees exist.
     //
-    // Three debug counters form the no-op proof:
-    //   tolerant == 0        -> no helper ever received null, i.e. nothing extra was skipped
-    //   attach == 108        -> every converted attach actually ran (catches a missed/mistyped pair)
-    //   detach == 108        -> the pairing is symmetric
+    // Three debug counters help verify pairing:
+    //   tolerant      -> null controls skipped because their lazy subtree does not exist yet
+    //   attach/detach -> every subscription actually made is later removed (symmetric pairs)
     // DumpAttachPairs() additionally logs the sorted (controlExpression|event) set so two builds
     // can be compared item by item instead of relying on counts.
     //
@@ -6183,6 +6690,8 @@ public sealed partial class SettingsPage : Page
 
     private bool DoesChangedControlDifferFromSettings(object? sender, object? e)
     {
+        if (sender is null) return false;
+
         if (e is PropertyChangedEventArgs { PropertyName: nameof(ServiceCheckItem.IsReorderModeEnabled) or nameof(ServiceCheckItem.IsAvailable) })
         {
             return false;
@@ -6826,9 +7335,9 @@ public sealed partial class SettingsPage : Page
             using (var handle = TranslationManagerService.Instance.AcquireHandle())
             {
                 var manager = handle.Manager;
-                PopulateServiceCollection(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager);
-                PopulateServiceCollection(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager);
-                PopulateServiceCollection(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager);
+                PopulateServiceCollection(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager, _pendingEnableInternationalServices);
+                PopulateServiceCollection(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager, _pendingEnableInternationalServices);
+                PopulateServiceCollection(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager, _pendingEnableInternationalServices);
             }
             ResetServiceReorderModes();
             if (_changeHandlersRegistered)
@@ -7271,7 +7780,7 @@ public sealed partial class SettingsPage : Page
         TranslationManagerService.Instance.UnregisterMdxDictionary(serviceId);
 
         // Rebuild UI
-        LoadSettings(MinimalThemeService.IsActive);
+        LoadSettings(deferLazyTabData: true);
     }
 
     /// <summary>
@@ -7380,12 +7889,13 @@ public sealed partial class SettingsPage : Page
         ObservableCollection<ServiceCheckItem> collection,
         List<string> enabledServices,
         Dictionary<string, bool> enabledQuerySettings,
-        TranslationManager? sharedManager = null)
+        TranslationManager? sharedManager = null,
+        bool? internationalOverride = null)
     {
         collection.Clear();
 
         var settings = SettingsService.Instance;
-        var internationalEnabled = settings.EnableInternationalServices;
+        var internationalEnabled = internationalOverride ?? settings.EnableInternationalServices;
 
         var handle = sharedManager == null ? TranslationManagerService.Instance.AcquireHandle() : null;
         var manager = sharedManager ?? handle!.Manager;
@@ -7535,7 +8045,7 @@ public sealed partial class SettingsPage : Page
             if (!_settings.FixedWindowEnabledServices.Contains(serviceId)) _settings.FixedWindowEnabledServices.Add(serviceId);
 
             _settings.Save();
-            LoadSettings(MinimalThemeService.IsActive);
+        LoadSettings(deferLazyTabData: true);
 
             var loc = LocalizationService.Instance;
             if (imported.IsEncrypted)
@@ -7758,6 +8268,31 @@ public sealed partial class SettingsPage : Page
 
     private async void OnBackClick(object sender, RoutedEventArgs e)
     {
+        await ReturnToMainPageForHotkeyAsync();
+    }
+
+    internal async Task<bool> ReturnToMainPageForHotkeyAsync()
+    {
+        // Ignore re-entrant hotkeys while a dialog or save is already in flight.
+        // ShowDialogAsync replaces the active dialog, so a second request must not reach it.
+        if (_isReturningToMainPage || _isSaving)
+            return false;
+
+        _isReturningToMainPage = true;
+        App.SetSettingsReturnInProgress(true);
+        try
+        {
+            return await ReturnToMainPageCoreAsync();
+        }
+        finally
+        {
+            _isReturningToMainPage = false;
+            App.SetSettingsReturnInProgress(false);
+        }
+    }
+
+    private async Task<bool> ReturnToMainPageCoreAsync()
+    {
         // Deferred native TextChanged events can arrive after a tab has loaded.
         // Decide from the current editors, rather than a transient dirty flag.
         _hasUnsavedChanges = HasAnyTrackedSettingChanges();
@@ -7779,13 +8314,11 @@ public sealed partial class SettingsPage : Page
 
             if (result == ContentDialogResult.Primary)
             {
-                await ShowNavigationLoadingOverlayAsync();
-                // Save and then go back
                 var saved = await SaveSettingsAsync();
                 if (!saved)
                 {
                     HideNavigationLoadingOverlay();
-                    return; // Validation failed, stay on page
+                    return false;
                 }
 
                 if (_startupRefusal != StartupRefusal.None)
@@ -7795,77 +8328,51 @@ public sealed partial class SettingsPage : Page
             }
             else if (result == ContentDialogResult.Secondary)
             {
-                await ShowNavigationLoadingOverlayAsync();
-                // Discard changes — restore SelectedLanguages to pre-edit snapshot
                 _settings.SelectedLanguages = _originalSelectedLanguages;
                 _hasUnsavedChanges = false;
             }
             else
             {
-                // Cancel - stay on settings page
-                return;
+                return false;
             }
         }
-        else
-        {
-            await ShowNavigationLoadingOverlayAsync();
-        }
 
-        if (Frame is not null)
-        {
-            var frame = Frame;
-
-            _releaseVisualTreeImmediatelyOnUnload = true;
-            bool navigated;
-            try
-            {
-                navigated = frame.Navigate(typeof(MainPage));
-            }
-            catch (Exception ex)
-            {
-                _releaseVisualTreeImmediatelyOnUnload = false;
-                Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
-                HideNavigationLoadingOverlay();
-                return;
-            }
-
-            if (navigated)
-            {
-                // Settings owns a large, lazily-inflated tree for service/window controls.
-                // Release it only after MainPage navigation succeeds so a navigation failure
-                // cannot leave the frame on a blank Settings page.
-                QueueTeardownOnUnload(deferVisualTreeRelease: false);
-                _releaseVisualTreeImmediatelyOnUnload = false;
-                frame.BackStack.Clear();
-                frame.ForwardStack.Clear();
-            }
-            else
-            {
-                _releaseVisualTreeImmediatelyOnUnload = false;
-                HideNavigationLoadingOverlay();
-            }
-        }
-        else
+        if (Frame is null)
         {
             HideNavigationLoadingOverlay();
+            return false;
         }
-    }
 
-    private async Task ShowNavigationLoadingOverlayAsync()
-    {
-        if (NavigationLoadingOverlay is null || NavigationLoadingRing is null)
+        var frame = Frame;
+        bool navigated;
+        try
         {
-            return;
+            var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
+            {
+                Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromLeft
+            };
+            navigated = frame.Navigate(typeof(MainPage), null, transition);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
+            HideNavigationLoadingOverlay();
+            return false;
         }
 
-        NavigationLoadingOverlay.Visibility = Visibility.Visible;
-        NavigationLoadingRing.IsActive = true;
-        NavigationLoadingRing.Visibility = Visibility.Visible;
-        BackButton.IsEnabled = false;
-        SaveButton.IsEnabled = false;
-        MainScrollViewer.IsEnabled = false;
+        if (navigated)
+        {
+            // Settings owns a large, lazily-inflated tree for service/window controls.
+            // Keep the outgoing visual tree alive through the slide-out; tearing
+            // it down on Unloaded makes the reverse transition visibly flicker.
+            QueueTeardownOnUnload(deferVisualTreeRelease: true);
+            frame.BackStack.Clear();
+            frame.ForwardStack.Clear();
+            return true;
+        }
 
-        await Task.Delay(50);
+        HideNavigationLoadingOverlay();
+        return false;
     }
 
     private void HideNavigationLoadingOverlay()
@@ -8496,7 +9003,8 @@ public sealed partial class SettingsPage : Page
         // Warn the user about any hotkeys that could not be registered
         // (e.g. reserved by Windows or in use by another app).
         if (EasydictConditions.ShouldShowHotkeyRegistrationWarnings &&
-            hotkeyFailures is { Count: > 0 })
+            hotkeyFailures is { Count: > 0 } &&
+            HotkeyWarningPolicy.ShouldShowOnce(hotkeyFailures))
         {
             var lines = hotkeyFailures
                 .Select(f => $"{loc.GetString(f.NameKey)}: {f.HotkeyString}")
@@ -8577,7 +9085,8 @@ public sealed partial class SettingsPage : Page
     /// </summary>
     private static void CollectInvalidHotkey(bool enabled, string? text, string nameKey, List<string> invalid)
     {
-        if (!enabled || HotkeyParser.IsValidCombination(text)) return;
+        // Empty means "don't bind this action". It is not an invalid shortcut.
+        if (!enabled || string.IsNullOrWhiteSpace(text) || HotkeyParser.IsValidCombination(text)) return;
 
         var label = LocalizationService.Instance.GetString(nameKey);
         invalid.Add(string.IsNullOrWhiteSpace(text) ? label : $"{label}: {text}");
@@ -8604,6 +9113,14 @@ public sealed partial class SettingsPage : Page
 
     private void OnHoverWordLookupEnabledChanged(object? sender, EventArgs e)
     {
+        // This SettingsService event can fire before the x:Load-deferred Labs subtree
+        // exists. Its controls are filled from _settings when Labs is inflated, so there
+        // is nothing to synchronize yet.
+        if (LabsTabContent is null)
+        {
+            return;
+        }
+
         if (!DispatcherQueue.HasThreadAccess)
         {
             DispatcherQueue.TryEnqueue(() => OnHoverWordLookupEnabledChanged(sender, e));
@@ -9189,6 +9706,7 @@ public sealed partial class SettingsPage : Page
         if (_isLoading) return;
 
         var enabled = EnableInternationalServicesToggle.IsOn;
+        _pendingEnableInternationalServices = enabled;
 
         UpdateServiceAvailability(_mainWindowServices, enabled);
         UpdateServiceAvailability(_miniWindowServices, enabled);

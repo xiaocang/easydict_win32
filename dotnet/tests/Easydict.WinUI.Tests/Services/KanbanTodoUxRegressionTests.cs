@@ -345,6 +345,46 @@ public class KanbanTodoUxRegressionTests
     }
 
     [Fact]
+    public void MainPage_OrdinaryQueryRestoresConfiguredServicesAfterFocusedRequest()
+    {
+        var mainPageCode = File.ReadAllText(MainPageCodePath);
+        var startQuery = ExtractSnippet(
+            mainPageCode,
+            "private async Task StartQueryAsync(",
+            "private Task StartQueryTrackedAsync(");
+
+        AssertContainsInOrder(startQuery,
+            "ApplyQuickQueryResolution(",
+            "InitializeServiceResults(reason: \"StartQueryRestoreConfiguredServices\")",
+            "configured rows must be restored after the effective mode is known");
+        AssertContainsInOrder(startQuery,
+            "InitializeServiceResults(reason: \"StartQueryRestoreConfiguredServices\")",
+            "ApplyFocusedServiceSelection(focusedServiceId)",
+            "an explicit provider request must be applied after restoring configured rows");
+        startQuery.Should().Contain("HasEnabledGrammarCorrectionService(detectedLanguage, focusedServiceId)",
+            "grammar mode must be resolved against the explicitly focused provider when one is supplied");
+    }
+
+    [Fact]
+    public void MainPage_TextDeltaStreamingAppliesResultPostProcessor()
+    {
+        var mainPageCode = File.ReadAllText(MainPageCodePath);
+        var streamingQuery = ExtractSnippet(
+            mainPageCode,
+            "private async Task<TranslationResult> ExecuteStreamingTranslationForServiceAsync(",
+            "private static string CleanupStreamingResult(");
+
+        AssertContainsInOrder(streamingQuery,
+            "TranslatedText = finalText,",
+            "TranslationManager.ResultPostProcessor?.Invoke(request, result) ?? result",
+            "the assembled text result must pass through the configured post-processor");
+        AssertContainsInOrder(streamingQuery,
+            "TranslationManager.ResultPostProcessor?.Invoke(request, result) ?? result",
+            "result = result.ResolveTargetLanguage(request)",
+            "post-processing must happen before automatic target-language resolution");
+    }
+
+    [Fact]
     public void AppAndWindowServices_ImplementForegroundToggleContract()
     {
         var appCode = File.ReadAllText(AppPath);
@@ -455,14 +495,25 @@ public class KanbanTodoUxRegressionTests
             AssertContainsInOrder(snippet,
                 "service.ShowWithoutActivation", "TextSelectionService.GetSelectedTextAsync(sourceWindow, cancellationToken)",
                 "selection capture must not gate window visibility");
-            AssertContainsInOrder(snippet, "service.Hide();", "await service.ShowRequests.RunAsync(",
-                "hiding a foreground or pending window must be immediate");
-            snippet.Should().Contain("service.ShowRequests.IsPending || (service.IsVisible && service.IsForeground)");
+            AssertContainsInOrder(snippet, "ShouldHideMainWindowForHotkey(", "HideSharedMainWindowForHotkey();",
+                "hiding a foreground or pending shared window must be immediate");
+            AssertContainsInOrder(snippet, "HideSharedMainWindowForHotkey();", "await service.ShowRequests.RunAsync(",
+                "the shared-window hide branch must run before starting a new show request");
+            snippet.Should().Contain("ShouldHideMainWindowForHotkey(");
             snippet.Should().Contain("service.ShowWithText(text, QuerySourceKind.Selection)");
             snippet.Should().Contain("GetForegroundWindow() == sourceWindow");
             serviceCode.Should().Contain("SelectionCaptureInterrupted += ShowRequests.Invalidate");
             windowCode.Should().Contain("_appWindow?.Show(false)");
         }
+        var sharedHideHelper = ExtractSnippet(
+            appCode,
+            "private static void HideSharedMainWindowForHotkey()",
+            "private bool ShouldHideMainWindowForHotkey(");
+        AssertContainsInOrder(sharedHideHelper,
+            "InvalidateSharedMainWindowShowRequests();",
+            "HideMainWindow();",
+            "the shared hide should cancel pending requests before hiding Main");
+
         miniWindowCode.Should().Contain("if (_isSelectionCapturePending) return;");
         miniWindowCode.Should().Contain("if (generation != _autoCloseGeneration) return;");
 

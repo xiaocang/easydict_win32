@@ -324,6 +324,8 @@ public sealed class SettingsService
     public bool SupportInvitationWasShown { get; set; }
     public bool SupportInvitationWasDismissed { get; set; }
     public bool GitHubSupportWasOpened { get; set; }
+    /// <summary>Signature of the last hotkey-registration conflict already shown to the user.</summary>
+    public string AcknowledgedHotkeyRegistrationWarnings { get; set; } = "";
 
     internal bool SettingsFileExistedAtStartup => _settingsFileExistedAtStartup;
     internal bool HasPersistedSetting(string key) => _settings.ContainsKey(key);
@@ -390,7 +392,7 @@ public sealed class SettingsService
     /// Lower bound for <see cref="MouseSelectionPopDelayMs"/>: as close to instant as is useful.
     /// Not zero — the source app needs a moment to publish the finished selection before it can be read.
     /// </summary>
-    public const int MinMouseSelectionPopDelayMs = 10;
+    public const int MinMouseSelectionPopDelayMs = 0;
 
     /// <summary>Upper bound for <see cref="MouseSelectionPopDelayMs"/>.</summary>
     public const int MaxMouseSelectionPopDelayMs = 600;
@@ -640,6 +642,9 @@ public sealed class SettingsService
     /// Caches translated segments in a local SQLite database for reuse.
     /// </summary>
     public bool EnableTranslationCache { get; set; } = true;
+    public bool DomainGlossaryEnabled { get; set; } = true;
+    /// <summary>Custom domain terms, one "source term = preferred translation" per line.</summary>
+    public string CustomGlossaryTerms { get; set; } = "";
 
     /// <summary>
     /// Page range for long document translation. Empty = all pages.
@@ -1068,6 +1073,8 @@ public sealed class SettingsService
         SupportInvitationWasShown = GetValue(nameof(SupportInvitationWasShown), false);
         SupportInvitationWasDismissed = GetValue(nameof(SupportInvitationWasDismissed), false);
         GitHubSupportWasOpened = GetValue(nameof(GitHubSupportWasOpened), false);
+        AcknowledgedHotkeyRegistrationWarnings =
+            GetValue(nameof(AcknowledgedHotkeyRegistrationWarnings), "");
 
         MinimizeToTray = GetValue(nameof(MinimizeToTray), true);
         TrayIconId = TrayIconCatalog.Normalize(GetValue(nameof(TrayIconId), TrayIconCatalog.DefaultId));
@@ -1234,6 +1241,8 @@ public sealed class SettingsService
 
         // Translation cache
         EnableTranslationCache = GetValue(nameof(EnableTranslationCache), true);
+        DomainGlossaryEnabled = GetValue(nameof(DomainGlossaryEnabled), true);
+        CustomGlossaryTerms = GetValue(nameof(CustomGlossaryTerms), "");
 
         // Custom prompt (page range is intentionally not persisted - starts empty each session)
         LongDocCustomPrompt = GetValue(nameof(LongDocCustomPrompt), "");
@@ -2047,6 +2056,7 @@ public sealed class SettingsService
         _settings[nameof(SupportInvitationWasShown)] = SupportInvitationWasShown;
         _settings[nameof(SupportInvitationWasDismissed)] = SupportInvitationWasDismissed;
         _settings[nameof(GitHubSupportWasOpened)] = GitHubSupportWasOpened;
+        _settings[nameof(AcknowledgedHotkeyRegistrationWarnings)] = AcknowledgedHotkeyRegistrationWarnings;
 
         _settings[nameof(MinimizeToTray)] = MinimizeToTray;
         _settings[nameof(TrayIconId)] = TrayIconCatalog.Normalize(TrayIconId);
@@ -2169,6 +2179,8 @@ public sealed class SettingsService
 
         // Translation cache
         _settings[nameof(EnableTranslationCache)] = EnableTranslationCache;
+        _settings[nameof(DomainGlossaryEnabled)] = DomainGlossaryEnabled;
+        _settings[nameof(CustomGlossaryTerms)] = CustomGlossaryTerms;
 
         // Custom prompt (page range is intentionally not persisted - starts empty each session)
         _settings[nameof(LongDocCustomPrompt)] = LongDocCustomPrompt;

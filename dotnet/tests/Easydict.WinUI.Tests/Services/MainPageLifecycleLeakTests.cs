@@ -12,6 +12,8 @@ public class MainPageLifecycleLeakTests
     private static readonly string ProjectRoot = FindProjectRoot();
     private static readonly string MainPageXamlPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml");
     private static readonly string MainPagePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs");
+    private static readonly string AppPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "App.xaml.cs");
+    private static readonly string OcrTranslateServicePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "OcrTranslateService.cs");
     private static readonly string PhiSilicaPromptServicePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "PhiSilicaModelPreparationPromptService.cs");
     private static readonly string PhiSilicaPreparationCoordinatorPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "PhiSilicaModelPreparationCoordinator.cs");
     private static readonly string ServiceResultViewHostPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "Controls", "ServiceResultViewHost.cs");
@@ -90,6 +92,66 @@ public class MainPageLifecycleLeakTests
             "clicking Translate or pressing Enter should enter the querying UI before language detection can block");
         rowLoadingIndex.Should().BeLessThan(detectionIndex,
             "service rows should show Translating before language detection can block");
+    }
+
+    [Fact]
+    public void MainPage_DisablingFocusedProviderStopsTheExplicitQuery()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var startQuery = GetMethodBody(content, "StartQueryAsync");
+        var disabledIndex = startQuery.IndexOf(
+            "if (phiSilicaPromptResult == PhiSilicaModelPreparationPromptResult.Disabled)",
+            StringComparison.Ordinal);
+        var focusedProviderGuardIndex = startQuery.IndexOf(
+            "if (!string.IsNullOrWhiteSpace(focusedServiceId))",
+            disabledIndex,
+            StringComparison.Ordinal);
+        var grammarFallbackIndex = startQuery.IndexOf(
+            "if (resolution.EffectiveMode == QueryMode.GrammarCorrection &&",
+            focusedProviderGuardIndex,
+            StringComparison.Ordinal);
+
+        disabledIndex.Should().BeGreaterOrEqualTo(0);
+        focusedProviderGuardIndex.Should().BeGreaterThan(disabledIndex,
+            "disabling the provider selected by RunService must stop that focused request after rows are rebuilt");
+        startQuery.IndexOf("ResetAllServiceResultsLoadingState();", focusedProviderGuardIndex, StringComparison.Ordinal)
+            .Should().BeGreaterThan(focusedProviderGuardIndex);
+        startQuery.IndexOf("return;", focusedProviderGuardIndex, StringComparison.Ordinal)
+            .Should().BeGreaterThan(focusedProviderGuardIndex);
+        grammarFallbackIndex.Should().BeGreaterThan(focusedProviderGuardIndex,
+            "the focused-provider stop must happen before any configured-provider fallback");
+    }
+
+    [Fact]
+    public void MainPage_EnteringLongDocumentClearsQuickQueryAutoHide()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var applyModeState = GetMethodBody(content, "ApplyModeState");
+        var longDocIndex = applyModeState.IndexOf(
+            "var isLongDoc = _currentMode == QueryMode.LongDocument;",
+            StringComparison.Ordinal);
+        var cancelAutoHideIndex = applyModeState.IndexOf("App.CancelHideMainWindowOnDeactivate();", StringComparison.Ordinal);
+
+        longDocIndex.Should().BeGreaterOrEqualTo(0);
+        cancelAutoHideIndex.Should().BeGreaterThan(longDocIndex,
+            "the deactivation auto-hide flag from a quick query must be cleared when Long Document becomes active");
+    }
+
+    [Fact]
+    public void MainPage_CancelButtonCancelsExternalOcrRecognition()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var app = File.ReadAllText(AppPath);
+        var ocrService = File.ReadAllText(OcrTranslateServicePath);
+        var translateHandler = GetMethodBody(content, "OnTranslateClicked");
+
+        translateHandler.Should().Contain("CancelCurrentQuery();")
+            .And.Contain("App.CancelOcrTranslate();");
+        app.Should().Contain("app._ocrTranslateService?.CancelCurrentOcrTranslate();");
+        ocrService.Should().Contain("\"OcrTranslate\", showBusyStatus: true, cancelFromMainButton: true")
+            .And.Contain("RunOcrPipelineAsync(\"SilentOcr\")")
+            .And.Contain("_translateCancellationTarget.Set(cts);")
+            .And.Contain("_translateCancellationTarget.Clear(cts);");
     }
 
     [Fact]
@@ -172,8 +234,8 @@ public class MainPageLifecycleLeakTests
     [Fact]
     public void MainPage_ShowsLoadingOverlayWhenSwitchingBetweenTranslationAndLongDoc()
     {
-        var xaml = File.ReadAllText(MainPageXamlPath);
         var content = File.ReadAllText(MainPagePath);
+        var xaml = File.ReadAllText(MainPageXamlPath);
 
         xaml.Should().Contain("x:Name=\"ModeSwitchLoadingOverlay\"",
             "translation and long-document switches replace the main workspace and should use a content-layer overlay");
@@ -192,20 +254,18 @@ public class MainPageLifecycleLeakTests
     }
 
     [Fact]
-    public void MainPage_SettingsNavigationUsesPageLevelLoadingOverlay()
+    public void MainPage_SettingsNavigationUsesSlideTransitionWithoutSpinner()
     {
         var xaml = File.ReadAllText(MainPageXamlPath);
         var content = File.ReadAllText(MainPagePath);
         var onSettingsClicked = GetMethodBody(content, "OnSettingsClicked");
         var onNavigatedTo = GetMethodBody(content, "OnNavigatedTo");
 
-        xaml.Should().Contain("x:Name=\"PageNavigationLoadingOverlay\"",
-            "cross-page navigation should show a page-level mask while the target page is being created");
-        xaml.Should().Contain("x:Name=\"PageNavigationLoadingRing\"");
-        xaml.Should().Contain("Grid.RowSpan=\"2\"");
-        xaml.Should().Contain("Canvas.ZIndex=\"100\"");
-        onSettingsClicked.Should().Contain("await ShowPageNavigationLoadingAsync();");
-        onSettingsClicked.Should().Contain("Frame.Navigate(typeof(SettingsPage))");
+        onSettingsClicked.Should().Contain("SlideNavigationTransitionInfo");
+        onSettingsClicked.Should().Contain("SlideNavigationTransitionEffect.FromRight",
+            "clicking Settings should slide the settings page in from the right");
+        onSettingsClicked.Should().Contain("Frame.Navigate(typeof(SettingsPage), null, transition)");
+        onSettingsClicked.Should().NotContain("ShowPageNavigationLoadingAsync");
         onSettingsClicked.Should().NotContain("await App.OpenSettingsWorkerAsync();");
         onSettingsClicked.Should().Contain("HidePageNavigationLoading();",
             "navigation failure should not leave the cached MainPage masked");
@@ -215,7 +275,7 @@ public class MainPageLifecycleLeakTests
             "returning from Settings should not keep the SettingsPage in the navigation forward stack");
         onNavigatedTo.Should().Contain("ApplySettings();",
             "Settings changes should be applied when the main page becomes active again");
-        content.Should().Contain("await Task.Delay(PageNavigationRenderDelayMs)");
+        content.Should().NotContain("PageNavigationRenderDelayMs");
     }
 
     [Fact]

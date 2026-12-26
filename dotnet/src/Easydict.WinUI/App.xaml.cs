@@ -19,6 +19,14 @@ namespace Easydict.WinUI
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsIconic(IntPtr hWnd);
+
         private const uint WM_QUERYENDSESSION = 0x0011;
         private const uint WM_ENDSESSION = 0x0016;
         private const uint WM_SETTINGCHANGE = 0x001A;
@@ -65,6 +73,7 @@ namespace Easydict.WinUI
 
         private bool? _lastSystemDark;
         private int _systemThemeRefreshQueued;
+        private volatile bool _settingsReturnInProgress;
         private int _sessionEndQueryLogged;
         private nint _appWindowSubclassHwnd;
         private SubclassProc? _appWindowSubclassProc;
@@ -80,6 +89,14 @@ namespace Easydict.WinUI
         private Thread? _ocrSignalThread;
 
         private static App Instance => (App)Current;
+
+        internal static bool IsSettingsReturnInProgress => Current is App app && app._settingsReturnInProgress;
+
+        internal static void SetSettingsReturnInProgress(bool isInProgress)
+        {
+            if (Current is App app)
+                app._settingsReturnInProgress = isInProgress;
+        }
 
         private static bool IsDebugEnvFlagEnabled(string variableName)
         {
@@ -105,6 +122,11 @@ namespace Easydict.WinUI
         /// Gets the main window instance.
         /// </summary>
         public static Window? MainWindow => Instance._window;
+        private string? _pendingExternalQueryText;
+        private QuerySourceKind _pendingExternalQuerySource;
+        private string? _pendingExternalQueryServiceId;
+        private bool _pendingExternalQueryFromSavedItems;
+        private bool _hideMainWindowOnDeactivate;
 
         /// <summary>
         /// In-flight or completed read of whether Windows will launch the app.
@@ -224,6 +246,7 @@ namespace Easydict.WinUI
             }
 
             LaunchAtStartupRead = ReadLaunchAtStartupAsync();
+            DomainGlossaryService.Install();
             CrashDiagnostics.Log($"[OnLaunched] Starting - Args: {e.Arguments}");
             if (EasydictConditions.IsPackaged)
             {
@@ -242,6 +265,7 @@ namespace Easydict.WinUI
             }
 
             _window = new Window();
+            _window.Activated += OnMainWindowActivated;
             CrashDiagnostics.Log("[OnLaunched] Window created");
 
             // Set window title
@@ -594,6 +618,7 @@ namespace Easydict.WinUI
                     if (!string.IsNullOrWhiteSpace(text)
                         && _window?.Content is Frame frame && frame.Content is MainPage mainPage)
                     {
+                        _hideMainWindowOnDeactivate = true;
                         mainPage.SetTextAndTranslate(text, QuerySourceKind.Selection);
                     }
                 });
@@ -609,9 +634,11 @@ namespace Easydict.WinUI
             try
             {
                 var service = MiniWindowService.Instance;
-                if (service.ShowRequests.IsPending || (service.IsVisible && service.IsForeground))
+                if (IsSettingsReturnInProgress)
+                    return;
+                if (ShouldHideMainWindowForHotkey("Mini", service.ShowRequests.IsPending))
                 {
-                    service.Hide();
+                    HideSharedMainWindowForHotkey();
                     return;
                 }
 
@@ -638,8 +665,7 @@ namespace Easydict.WinUI
                             service.Show();
                         CrashDiagnostics.Log($"[WindowShow] Mini: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
-                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null
-                        && service.IsVisible && GetForegroundWindow() == sourceWindow);
+                    () => GetForegroundWindow() == sourceWindow && !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
             }
             catch (Exception ex)
             {
@@ -652,9 +678,11 @@ namespace Easydict.WinUI
             try
             {
                 var service = FixedWindowService.Instance;
-                if (service.ShowRequests.IsPending || (service.IsVisible && service.IsForeground))
+                if (IsSettingsReturnInProgress)
+                    return;
+                if (ShouldHideMainWindowForHotkey("Fixed", service.ShowRequests.IsPending))
                 {
-                    service.Hide();
+                    HideSharedMainWindowForHotkey();
                     return;
                 }
 
@@ -679,8 +707,7 @@ namespace Easydict.WinUI
                             service.Show();
                         CrashDiagnostics.Log($"[WindowShow] Fixed: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
-                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null
-                        && service.IsVisible && GetForegroundWindow() == sourceWindow);
+                    () => GetForegroundWindow() == sourceWindow && !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
             }
             catch (Exception ex)
             {
@@ -759,6 +786,7 @@ namespace Easydict.WinUI
 
                     if (_window?.Content is Frame frame && frame.Content is MainPage mainPage)
                     {
+                        _hideMainWindowOnDeactivate = true;
                         mainPage.SetTextAndTranslate(text, QuerySourceKind.Clipboard);
                     }
                 });
@@ -869,6 +897,11 @@ namespace Easydict.WinUI
                 await Task.Delay(700);
 
                 if (_window?.Content is not FrameworkElement root || root.XamlRoot is null)
+                {
+                    return;
+                }
+
+                if (!HotkeyWarningPolicy.ShouldShowOnce(failures))
                 {
                     return;
                 }
@@ -1000,6 +1033,12 @@ namespace Easydict.WinUI
             }
 
             return Task.CompletedTask;
+        }
+
+        internal static void CancelOcrTranslate()
+        {
+            if (Current is App app)
+                app._ocrTranslateService?.CancelCurrentOcrTranslate();
         }
 
         private async void OnBrowserSupportAction(string browser, bool isInstall)
@@ -1173,6 +1212,244 @@ namespace Easydict.WinUI
             }
 
             _window.Activate();
+        }
+
+        public static void ShowMainWindow()
+        {
+            if (Current is App app)
+            {
+                app.ShowAndActivateWindow();
+            }
+        }
+
+        internal static void ShowMainWindowWithoutActivation()
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                app.EnsureMainPageContent();
+                app._appWindow?.Show(false);
+            });
+        }
+
+        internal static void HideMainWindow()
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(app.HideWindow);
+        }
+
+        private static void InvalidateSharedMainWindowShowRequests()
+        {
+            MiniWindowService.Instance.ShowRequests.Invalidate();
+            FixedWindowService.Instance.ShowRequests.Invalidate();
+        }
+
+        private static void HideSharedMainWindowForHotkey()
+        {
+            InvalidateSharedMainWindowShowRequests();
+            HideMainWindow();
+        }
+
+        private bool ShouldHideMainWindowForHotkey(string hotkeyName, bool requestPending)
+        {
+            var mainHwnd = _window is null ? IntPtr.Zero : WindowNative.GetWindowHandle(_window);
+            var foregroundHwnd = GetForegroundWindow();
+            var appWindowVisible = IsMainWindowVisible;
+            var mainWindowIsForeground = mainHwnd != IntPtr.Zero && foregroundHwnd == mainHwnd;
+            var shouldHide = requestPending || (appWindowVisible && mainWindowIsForeground);
+            CrashDiagnostics.Log(
+                $"[Hotkey] {hotkeyName} shared-window decision: pending={requestPending}, " +
+                $"appWindowVisible={appWindowVisible}, win32Visible={IsWindowVisible(mainHwnd)}, " +
+                $"iconic={IsIconic(mainHwnd)}, mainHwnd=0x{mainHwnd.ToInt64():X}, " +
+                $"foregroundHwnd=0x{foregroundHwnd.ToInt64():X}, mainForeground={mainWindowIsForeground}, " +
+                $"action={(shouldHide ? "hide" : "show")}");
+            return shouldHide;
+        }
+
+        public static void ShowMainWindowForInput()
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(async () =>
+            {
+                app.ShowAndActivateWindow();
+                if (app._window.Content is Frame { Content: SettingsPage settingsPage } &&
+                    !await settingsPage.ReturnToMainPageForHotkeyAsync())
+                {
+                    return;
+                }
+                if (app._window.Content is Frame { Content: Views.SavedItemsPage savedItemsPage } &&
+                    !await savedItemsPage.ReturnToMainPageForHotkeyAsync())
+                {
+                    return;
+                }
+                app.FocusMainWindowInputForTyping();
+            });
+        }
+
+        /// <summary>Visibility-toggle shortcuts: visible shared window hides, hidden one shows.</summary>
+        public static void ToggleMainWindow()
+        {
+            if (Current is not App app || app._window is null)
+            {
+                return;
+            }
+
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (app._appWindow?.IsVisible == true)
+                {
+                    InvalidateSharedMainWindowShowRequests();
+                    TextToSpeechService.StopIfInitialized();
+                    app._appWindow.Hide();
+                }
+                else
+                {
+                    app.ShowAndActivateWindow();
+                }
+            });
+        }
+
+        public static void ShowMainWindowBusy(string statusText)
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                app.ShowAndActivateWindow();
+                if (app._window.Content is Frame { Content: MainPage page })
+                    page.ShowExternalBusy(statusText);
+            });
+        }
+
+        public static void ClearMainWindowBusy(string? statusText)
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (app._window.Content is Frame { Content: MainPage page })
+                    page.ClearExternalBusy(statusText);
+            });
+        }
+
+        public static void NotifyTranslationStarted()
+        {
+            if (Current is App app)
+            {
+                app._hideMainWindowOnDeactivate = true;
+            }
+        }
+
+        public static void CancelHideMainWindowOnDeactivate()
+        {
+            if (Current is App app)
+            {
+                app._hideMainWindowOnDeactivate = false;
+            }
+        }
+
+        /// <summary>
+        /// Single-window mode: OCR, selection, hover and tray queries all reuse MainPage.
+        /// </summary>
+        public static void ShowMainWindowWithText(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
+        {
+            if (Current is not App app)
+            {
+                return;
+            }
+
+            app._window?.DispatcherQueue.TryEnqueue(() => app.ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId));
+        }
+
+        internal static void CancelPendingExternalQuery()
+        {
+            if (Current is not App app) return;
+            app._pendingExternalQueryText = null;
+            app._pendingExternalQueryServiceId = null;
+            app._pendingExternalQueryFromSavedItems = false;
+        }
+
+        internal static bool HasPendingExternalQueryFromSavedItems =>
+            Current is App app && app._pendingExternalQueryFromSavedItems &&
+            app._pendingExternalQueryText is { Length: > 0 };
+
+        private void QueueExternalQuery(string text, QuerySourceKind sourceKind, string? focusedServiceId, bool fromSavedItems = false)
+        {
+            _pendingExternalQueryText = text;
+            _pendingExternalQuerySource = sourceKind;
+            _pendingExternalQueryServiceId = focusedServiceId;
+            _pendingExternalQueryFromSavedItems = fromSavedItems;
+        }
+
+        private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)
+        {
+            ShowAndActivateWindow();
+            var frame = EnsureRootFrame();
+            if (frame is null)
+            {
+                return;
+            }
+
+            if (frame.Content is not MainPage)
+            {
+                if (frame.Content is SettingsPage)
+                {
+                    // Never discard unsaved Settings edits behind the user's back.
+                    // Queue the external query until Settings saves/discards and leaves.
+                    QueueExternalQuery(text, sourceKind, focusedServiceId);
+                    return;
+                }
+                if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)
+                {
+                    // Keep the newest external input while the one leave prompt is open.
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, fromSavedItems: true);
+                    _ = savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();
+                    return;
+                }
+                if (frame.Content is Views.SavedItemsPage)
+                {
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, fromSavedItems: true);
+                    frame.Navigate(typeof(MainPage));
+                    return;
+                }
+                frame.Navigate(typeof(MainPage));
+            }
+
+            if (frame.Content is MainPage mainPage)
+            {
+                _hideMainWindowOnDeactivate = true;
+                mainPage.SetTextAndTranslateWhenReady(text, sourceKind, focusedServiceId);
+                mainPage.QueueInputFocusAndSelectAll();
+            }
+        }
+
+        private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated || !ShouldHideMainWindowOnDeactivate())
+            {
+                return;
+            }
+
+            // Result/OCR windows behave like a temporary translation panel:
+            // clicking outside hides it, but MainPage and the last result stay
+            // alive. A normal re-show restores them; a new query overwrites.
+            _window?.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!ShouldHideMainWindowOnDeactivate())
+                {
+                    return;
+                }
+
+                _hideMainWindowOnDeactivate = false;
+                TextToSpeechService.StopIfInitialized();
+                _appWindow?.Hide();
+            });
+        }
+
+        private bool ShouldHideMainWindowOnDeactivate()
+        {
+            return _hideMainWindowOnDeactivate &&
+                _window?.Content is Frame { Content: MainPage } &&
+                !SettingsService.Instance.AlwaysOnTop &&
+                string.IsNullOrEmpty(Environment.GetEnvironmentVariable("EASYDICT_UIA_INSTANCE_ID"));
         }
 
         private void EnsureMainPageContent()
@@ -2312,6 +2589,29 @@ namespace Easydict.WinUI
                     SettingsService.Instance.AppTheme,
                     forceThemeResourceRefresh: false,
                     deferContentChrome);
+
+                if (_pendingExternalQueryFromSavedItems && _pendingExternalQueryText is { Length: > 0 } && frame.Content is not MainPage)
+                {
+                    // A Saved Items leave prompt may have delayed navigation to any destination.
+                    // Honor the external query by routing through MainPage after that navigation completes.
+                    frame.Navigate(typeof(MainPage));
+                    return;
+                }
+
+                if (frame.Content is MainPage mainPage && _pendingExternalQueryText is { Length: > 0 } queued)
+                {
+                    var kind = _pendingExternalQuerySource;
+                    var service = _pendingExternalQueryServiceId;
+                    _pendingExternalQueryText = null;
+                    _pendingExternalQueryServiceId = null;
+                    _pendingExternalQueryFromSavedItems = false;
+                    _window?.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        _hideMainWindowOnDeactivate = true;
+                        mainPage.SetTextAndTranslateWhenReady(queued, kind, service);
+                        mainPage.QueueInputFocusAndSelectAll();
+                    });
+                }
             }
         }
     }

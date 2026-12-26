@@ -12,6 +12,38 @@ public class ScreenCaptureServiceTests
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public async Task TrackCaptureLifecycleAsync_TracksCompletionAndExceptions()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var captureTask = ScreenCaptureService.TrackCaptureLifecycleAsync(async () =>
+        {
+            await Task.Run(() => gate.Wait(TestTimeout));
+            return 42;
+        });
+
+        try
+        {
+            ScreenCaptureService.IsCaptureInProgress.Should().BeTrue();
+            gate.Set();
+            (await captureTask.WaitAsync(TestTimeout)).Should().Be(42);
+            ScreenCaptureService.IsCaptureInProgress.Should().BeFalse();
+
+            var failure = new InvalidOperationException("Injected native snipping failure");
+            var exception = await Record.ExceptionAsync(
+                () => ScreenCaptureService.TrackCaptureLifecycleAsync<int>(
+                    () => Task.FromException<int>(failure)));
+
+            exception.Should().BeSameAs(failure);
+            ScreenCaptureService.IsCaptureInProgress.Should().BeFalse();
+        }
+        finally
+        {
+            gate.Set();
+            await captureTask.WaitAsync(TestTimeout);
+        }
+    }
+
+    [Fact]
     public void CancelCurrentCapture_DoesNotThrow_WhenIdle()
     {
         var service = new ScreenCaptureService();

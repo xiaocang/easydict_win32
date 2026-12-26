@@ -119,6 +119,7 @@ public sealed class HotkeyService : IDisposable
         CrashDiagnostics.Log($"[Hotkey] SetWindowSubclass: {subclassResult}");
 
         var failures = RegisterAllHotkeys();
+        HotkeyWarningPolicy.ResetIfNoFailures(failures);
         _registeredHotkeySignature = failures.Count == 0
             ? BuildHotkeySignature(SettingsService.Instance)
             : null;
@@ -168,6 +169,7 @@ public sealed class HotkeyService : IDisposable
 
         // Re-register with current settings
         var failures = RegisterAllHotkeys();
+        HotkeyWarningPolicy.ResetIfNoFailures(failures);
         _registeredHotkeySignature = failures.Count == 0 ? signature : null;
 
         CrashDiagnostics.Log($"[Hotkey] Hotkey reload complete. {failures.Count} failure(s).");
@@ -317,6 +319,12 @@ public sealed class HotkeyService : IDisposable
     /// </summary>
     private void RegisterHotkeyFromSetting(int hotkeyId, string hotkeyString, string debugName, string nameKey, List<HotkeyRegistrationFailure> failures)
     {
+        // An empty binding is an intentional "disabled" slot, not a parse failure.
+        if (string.IsNullOrWhiteSpace(hotkeyString))
+        {
+            return;
+        }
+
         var parseResult = HotkeyParser.Parse(hotkeyString);
         if (parseResult.IsValid)
         {
@@ -473,4 +481,3 @@ public sealed class HotkeyService : IDisposable
         System.Diagnostics.Debug.WriteLine("[Hotkey] Hotkey service disposed.");
     }
 }
-

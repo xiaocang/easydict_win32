@@ -82,10 +82,10 @@ public class PopButtonServiceTests
     }
 
     [Fact]
-    public void GetSelectionDelayMs_ForADrag_AtMinimum_StillLeavesTheSourceAppAMoment()
+    public void GetSelectionDelayMs_ForADrag_AtMinimum_IsImmediate()
     {
-        SettingsService.MinMouseSelectionPopDelayMs.Should().Be(10,
-            "reading the selection with no wait at all races the source app");
+        SettingsService.MinMouseSelectionPopDelayMs.Should().Be(0,
+            "zero is the requested immediate-on-release floor");
 
         PopButtonService.GetSelectionDelayMs(
             SettingsService.MinMouseSelectionPopDelayMs, isMultiClick: false)

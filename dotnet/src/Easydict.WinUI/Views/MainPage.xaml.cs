@@ -57,7 +57,8 @@ namespace Easydict.WinUI.Views
         private readonly SettingsService _settings = SettingsService.Instance;
         private readonly List<ServiceQueryResult> _serviceResults = new();
         private QuerySnapshotDraft? _currentSnapshotDraft;
-        private SavedQueryRerunRequest? _pendingSavedQueryRerun;
+    private SavedQueryRerunRequest? _pendingSavedQueryRerun;
+    private (string Text, QuerySourceKind Kind, string? ServiceId)? _pendingExternalTranslation;
         private readonly List<IServiceResultView> _resultControls = new();
         private string? _staticUiSettingsSignature;
         private readonly TargetLanguageSelector _targetLanguageSelector;
@@ -122,7 +123,6 @@ namespace Easydict.WinUI.Views
         private const int InputFocusMaxAttempts = 10;
         private const int ModeSwitchRenderDelayMs = 50;
         private const int ModeSwitchMinimumDurationMs = 180;
-        private const int PageNavigationRenderDelayMs = 50;
         private static readonly TimeSpan MinimalLanguageDetectionTimeout = TimeSpan.FromMilliseconds(800);
 
         private Services.LongDocumentTranslationService LongDocumentService =>
@@ -309,10 +309,15 @@ namespace Easydict.WinUI.Views
                 ApplyThemeChrome();
             }
             SyncLocalModelPreparationProgressFromCoordinator();
-            if (Interlocked.Exchange(ref _pendingSavedQueryRerun, null) is { } pendingRerun)
-            {
-                _ = RerunSavedQueryAsync(pendingRerun);
-            }
+        if (Interlocked.Exchange(ref _pendingSavedQueryRerun, null) is { } pendingRerun)
+        {
+            _ = RerunSavedQueryAsync(pendingRerun);
+        }
+        if (_pendingExternalTranslation is { } pendingExternal)
+        {
+            _pendingExternalTranslation = null;
+            _ = SetTextAndTranslateAsync(pendingExternal.Text, pendingExternal.Kind, pendingExternal.ServiceId);
+        }
 #if PORTABLE_UPDATE_CHECK
             StartPortableUpdateCheck();
 #endif
@@ -363,6 +368,12 @@ namespace Easydict.WinUI.Views
                 ApplyThemeChrome();
                 ServiceResultViewHost.RefreshThemeChrome(_resultControls, this);
             });
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            App.CancelHideMainWindowOnDeactivate();
+            base.OnNavigatedFrom(e);
         }
 
         private void QueueApplyThemeChrome(
@@ -1364,6 +1375,11 @@ namespace Easydict.WinUI.Views
 
             // Toggle main content areas
             var isLongDoc = _currentMode == QueryMode.LongDocument;
+            if (isLongDoc)
+            {
+                App.CancelHideMainWindowOnDeactivate();
+            }
+
             if (isLongDoc && initializeLongDocFeatures)
             {
                 EnsureLongDocFeaturesInitialized();
@@ -1573,7 +1589,8 @@ namespace Easydict.WinUI.Views
             // Skip clipboard auto-translate if specialized windows (Mini or Fixed) are currently active.
             // This prevents the Main Window from stealing focus or interfering when the user 
             // uses a hotkey that simulates Ctrl+C to trigger the specialized windows.
-            if (MiniWindowService.Instance.IsVisible || FixedWindowService.Instance.IsVisible)
+            if (TextSelectionService.IsCapturingSelection ||
+                MiniWindowService.Instance.IsVisible || FixedWindowService.Instance.IsVisible)
             {
                 Debug.WriteLine("[MainPage] Specialized window is visible, skipping clipboard auto-translate in Main Window");
                 return;
@@ -1968,9 +1985,17 @@ namespace Easydict.WinUI.Views
                 MinimalThemeService.IsActive && allowMinimalTimeout ? MinimalLanguageDetectionTimeout : null);
         }
 
-        private bool HasEnabledGrammarCorrectionService(TranslationLanguage sourceLanguage)
+        private bool HasEnabledGrammarCorrectionService(
+            TranslationLanguage sourceLanguage,
+            string? focusedServiceId = null)
         {
             var manager = TranslationManagerService.Instance.Manager;
+            if (!string.IsNullOrWhiteSpace(focusedServiceId))
+            {
+                return manager.Services.TryGetValue(focusedServiceId, out var focusedService)
+                    && GrammarCorrectionServiceAvailability.IsAvailable(focusedService, sourceLanguage);
+            }
+
             return _settings.MainWindowEnabledServices.Any(serviceId =>
                 manager.Services.TryGetValue(serviceId, out var service)
                 && GrammarCorrectionServiceAvailability.IsAvailable(service, sourceLanguage));
@@ -2206,7 +2231,7 @@ namespace Easydict.WinUI.Views
                 {
                     resolution = ResolveQuickQueryLanguage(
                         detectedLanguage,
-                        HasEnabledGrammarCorrectionService(detectedLanguage));
+                        HasEnabledGrammarCorrectionService(detectedLanguage, serviceResult.ServiceId));
                     serviceResult.CurrentMode = resolution.EffectiveMode;
                 }
 
@@ -2474,6 +2499,7 @@ namespace Easydict.WinUI.Views
             if (_isQuerying)
             {
                 CancelCurrentQuery();
+                App.CancelOcrTranslate();
                 return;
             }
 
@@ -2607,7 +2633,7 @@ namespace Easydict.WinUI.Views
         /// Start a new translation query for all enabled services.
         /// Executes translations in parallel for multiple services.
         /// </summary>
-        private async Task StartQueryAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        private async Task StartQueryAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             if (_isClosing)
             {
@@ -2631,6 +2657,8 @@ namespace Easydict.WinUI.Views
             {
                 return;
             }
+
+            App.NotifyTranslationStarted();
 
             using var currentCts = new CancellationTokenSource();
             var previousCts = Interlocked.Exchange(ref _currentQueryCts, currentCts);
@@ -2679,7 +2707,7 @@ namespace Easydict.WinUI.Views
 
                 var resolution = ResolveQuickQueryLanguage(
                     detectedLanguage,
-                    HasEnabledGrammarCorrectionService(detectedLanguage));
+                    HasEnabledGrammarCorrectionService(detectedLanguage, focusedServiceId));
                 using (queryDiagnostics.Measure(TranslationDiagnosticStage.UiPreparation))
                 {
                     // Coarse on purpose: mode resolution rebuilds every service row, and the gap
@@ -2688,6 +2716,12 @@ namespace Easydict.WinUI.Views
                         resolution,
                         reinitializeServiceResults: true,
                         reason: "StartQueryModeResolved");
+
+                    // A prior explicit RunService/Bob request may have narrowed the live
+                    // rows. Restore the configured Main-window selection before this
+                    // ordinary query, even when its mode did not change.
+                    InitializeServiceResults(reason: "StartQueryRestoreConfiguredServices");
+                    PrepareServiceResultsForQueryStart();
 
                     var preparedTarget = resolution.EffectiveTargetLanguage;
                     _currentSnapshotDraft = null;
@@ -2701,6 +2735,8 @@ namespace Easydict.WinUI.Views
                             important: true);
                     }
                 }
+
+                ApplyFocusedServiceSelection(focusedServiceId);
 
                 var targetLanguage = resolution.EffectiveTargetLanguage;
 
@@ -2741,8 +2777,14 @@ namespace Easydict.WinUI.Views
                 if (phiSilicaPromptResult == PhiSilicaModelPreparationPromptResult.Disabled)
                 {
                     InitializeServiceResults(reason: "PhiSilicaDisabled");
+                    if (!string.IsNullOrWhiteSpace(focusedServiceId))
+                    {
+                        ResetAllServiceResultsLoadingState();
+                        return;
+                    }
+
                     if (resolution.EffectiveMode == QueryMode.GrammarCorrection &&
-                        !HasEnabledGrammarCorrectionService(detectedLanguage))
+                        !HasEnabledGrammarCorrectionService(detectedLanguage, focusedServiceId))
                     {
                         resolution = ResolveQuickQueryLanguage(
                             detectedLanguage,
@@ -2751,6 +2793,7 @@ namespace Easydict.WinUI.Views
                             resolution,
                             reinitializeServiceResults: true,
                             reason: "GrammarServiceDisabledFallback");
+                        ApplyFocusedServiceSelection(focusedServiceId);
                         targetLanguage = resolution.EffectiveTargetLanguage;
                         if (targetLanguage != TranslationLanguage.Auto)
                         {
@@ -3015,10 +3058,10 @@ namespace Easydict.WinUI.Views
         /// Wrapper that always tracks the query task before returning.
         /// Avoids "downgrading" from a running real task to a no-op completed task.
         /// </summary>
-        private Task StartQueryTrackedAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        private Task StartQueryTrackedAsync(QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             var oldTask = _currentQueryTask;
-            var newTask = StartQueryAsync(sourceKind);
+            var newTask = StartQueryAsync(sourceKind, focusedServiceId);
             Task trackedTask;
 
             // Only update _currentQueryTask if:
@@ -3057,6 +3100,46 @@ namespace Easydict.WinUI.Views
 
             PlaceholderText.Visibility = Visibility.Collapsed;
             ReorderResultsPanel();
+        }
+
+        /// <summary>
+        /// Explicit RunService/Bob actions may target a provider absent from the
+        /// Main window's configured rows. Build that row transiently, then enforce
+        /// single-service selection after any mode-driven rebuild.
+        /// </summary>
+        private void ApplyFocusedServiceSelection(string? focusedServiceId)
+        {
+            if (string.IsNullOrWhiteSpace(focusedServiceId))
+            {
+                return;
+            }
+
+            if (!_serviceResults.Any(row => string.Equals(row.ServiceId, focusedServiceId, StringComparison.OrdinalIgnoreCase)) &&
+                TranslationManagerService.Instance.Manager.Services.ContainsKey(focusedServiceId))
+            {
+                var configured = _settings.MainWindowEnabledServices;
+                if (!configured.Contains(focusedServiceId, StringComparer.OrdinalIgnoreCase))
+                {
+                    configured.Add(focusedServiceId);
+                    try
+                    {
+                        InitializeServiceResults(reason: "FocusedTransientService");
+                    }
+                    finally
+                    {
+                        configured.Remove(focusedServiceId);
+                    }
+                }
+            }
+
+            foreach (var row in _serviceResults)
+            {
+                row.EnabledQuery = string.Equals(row.ServiceId, focusedServiceId, StringComparison.OrdinalIgnoreCase);
+                row.IsExpanded = row.EnabledQuery;
+            }
+
+            // Recompute loading/collapse state now that the final selection is known.
+            PrepareServiceResultsForQueryStart();
         }
 
         /// <summary>
@@ -3461,7 +3544,8 @@ namespace Easydict.WinUI.Views
             {
                 if (completed is not null)
                 {
-                    // Rich-streaming services deliver the final result themselves. An empty text is
+                    // Rich-streaming services deliver the final result themselves. The manager
+                    // already applies ResultPostProcessor to Completed updates. An empty text is
                     // legitimate here (e.g. a NoResult outcome), so the empty-response check must not run.
                     result = completed with
                     {
@@ -3494,6 +3578,7 @@ namespace Easydict.WinUI.Views
                         ServiceName = serviceResult.ServiceDisplayName,
                         TimingMs = stopwatch.ElapsedMilliseconds
                     };
+                    result = TranslationManager.ResultPostProcessor?.Invoke(request, result) ?? result;
                 }
 
                 // Automatic-direction routing leaves ToLanguage as Auto; resolve the language actually
@@ -4809,12 +4894,15 @@ namespace Easydict.WinUI.Views
             App.OpenSavedItems(SavedItemsSection.Favorites);
         }
 
-        private async void OnSettingsClicked(object sender, RoutedEventArgs e)
+        private void OnSettingsClicked(object sender, RoutedEventArgs e)
         {
-            await ShowPageNavigationLoadingAsync();
             try
             {
-                if (!Frame.Navigate(typeof(SettingsPage)))
+                var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
+                {
+                    Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromRight
+                };
+                if (!Frame.Navigate(typeof(SettingsPage), null, transition))
                 {
                     HidePageNavigationLoading();
                 }
@@ -4825,21 +4913,6 @@ namespace Easydict.WinUI.Views
                 CrashDiagnostics.LogException("MainPage.NavigateSettings", ex, isTerminating: false, isHandled: true);
                 HidePageNavigationLoading();
             }
-        }
-
-        private async Task ShowPageNavigationLoadingAsync()
-        {
-            if (PageNavigationLoadingOverlay is null || PageNavigationLoadingRing is null)
-            {
-                return;
-            }
-
-            PageNavigationLoadingOverlay.Visibility = Visibility.Visible;
-            PageNavigationLoadingRing.Visibility = Visibility.Visible;
-            PageNavigationLoadingRing.IsActive = true;
-            SettingsButton.IsEnabled = false;
-
-            await Task.Delay(PageNavigationRenderDelayMs);
         }
 
         private void HidePageNavigationLoading()
@@ -4903,12 +4976,35 @@ namespace Easydict.WinUI.Views
         /// <summary>
         /// Set text to translate (called from external sources like hotkey).
         /// </summary>
-        public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual)
+        public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
-            _ = SetTextAndTranslateAsync(text, sourceKind);
+            _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId);
         }
 
-        private async Task SetTextAndTranslateAsync(string text, QuerySourceKind sourceKind)
+        /// <summary>Queue an external OCR/selection query if this page is still loading.</summary>
+        public void SetTextAndTranslateWhenReady(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
+        {
+            if (!_isLoaded || _detectionService is null)
+            {
+                _pendingExternalTranslation = (text, sourceKind, focusedServiceId);
+                return;
+            }
+            SetTextAndTranslate(text, sourceKind, focusedServiceId);
+        }
+
+        public void ShowExternalBusy(string statusText)
+        {
+            SetStatusSummary(statusText, important: false);
+            SetLoading(true);
+        }
+
+        public void ClearExternalBusy(string? statusText)
+        {
+            SetLoading(false);
+            SetStatusSummary(statusText ?? "", important: !string.IsNullOrWhiteSpace(statusText));
+        }
+
+        private async Task SetTextAndTranslateAsync(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)
         {
             // Switch out of Long Document mode for quick translate
             if (_currentMode == QueryMode.LongDocument)
@@ -4923,7 +5019,7 @@ namespace Easydict.WinUI.Views
             _targetLanguageSelector.Reset();
             HideSuggestionPopup();
             InputTextBox.Text = text;
-            _ = StartQueryTrackedAsync(sourceKind);
+            _ = StartQueryTrackedAsync(sourceKind, focusedServiceId);
         }
 
         public void QueueInputFocusAndSelectAll()

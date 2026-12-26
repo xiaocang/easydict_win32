@@ -64,14 +64,7 @@ public sealed class FixedWindowService : IDisposable
     /// </summary>
     public void Toggle()
     {
-        if (IsVisible)
-        {
-            Hide();
-        }
-        else
-        {
-            Show();
-        }
+        App.ToggleMainWindow();
     }
 
     /// <summary>Ensure a hidden window instance exists.</summary>
@@ -80,13 +73,7 @@ public sealed class FixedWindowService : IDisposable
     /// <summary>Show promptly while preserving focus in the selection source.</summary>
     internal void ShowWithoutActivation()
     {
-        var stopwatch = Stopwatch.StartNew();
-        var created = _fixedWindow == null;
-        EnsureWindowCreated();
-        CrashDiagnostics.Log($"[WindowShow] Fixed: creation={stopwatch.ElapsedMilliseconds}ms, new={created}");
-        _fixedWindow?.SetSelectionCapturePending(ShowRequests.IsPending);
-        _fixedWindow?.ShowWithoutActivation();
-        CrashDiagnostics.Log($"[WindowShow] Fixed: show requested={stopwatch.ElapsedMilliseconds}ms");
+        App.ShowMainWindowWithoutActivation();
     }
 
     /// <summary>
@@ -95,8 +82,7 @@ public sealed class FixedWindowService : IDisposable
     public void Show()
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _fixedWindow?.ShowAndActivate();
+        App.ShowMainWindowForInput();
     }
 
     /// <summary>
@@ -105,7 +91,10 @@ public sealed class FixedWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        _fixedWindow?.HideWindow();
+        if (_fixedWindow != null)
+            _fixedWindow.HideWindow();
+        else
+            App.HideMainWindow();
     }
 
     /// <summary>
@@ -114,9 +103,7 @@ public sealed class FixedWindowService : IDisposable
     public void ShowWithText(string text, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _fixedWindow?.SetTextAndTranslate(text, sourceKind);
-        _fixedWindow?.ShowAndActivate();
+        App.ShowMainWindowWithText(text, sourceKind);
     }
 
     /// <summary>

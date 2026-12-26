@@ -1,0 +1,82 @@
+using FluentAssertions;
+using Xunit;
+
+namespace Easydict.WinUI.Tests.Services;
+
+[Trait("Category", "Regression")]
+public class MiniFixedHotkeyToggleRegressionTests
+{
+    private static readonly string ProjectRoot = FindProjectRoot();
+    private static readonly string AppPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "App.xaml.cs");
+
+    [Theory]
+    [InlineData("private async void OnShowMiniWindowHotkey()", "private async void OnShowFixedWindowHotkey()")]
+    [InlineData("private async void OnShowFixedWindowHotkey()", "private void OnToggleMiniWindowHotkey()")]
+    public void RepeatedShowHotkey_UsesSharedMainWindowStateAndKeepsHideBehavior(string start, string end)
+    {
+        var app = File.ReadAllText(AppPath);
+        var startIndex = app.IndexOf(start, StringComparison.Ordinal);
+        var endIndex = app.IndexOf(end, startIndex + start.Length, StringComparison.Ordinal);
+
+        startIndex.Should().BeGreaterOrEqualTo(0);
+        endIndex.Should().BeGreaterThan(startIndex);
+        var handler = app[startIndex..endIndex];
+
+        var settingsGuardIndex = handler.IndexOf("if (IsSettingsReturnInProgress)", StringComparison.Ordinal);
+        var repeatedShowIndex = handler.IndexOf("if (ShouldHideMainWindowForHotkey(", StringComparison.Ordinal);
+        settingsGuardIndex.Should().BeGreaterOrEqualTo(0);
+        repeatedShowIndex.Should().BeGreaterThan(settingsGuardIndex,
+            "the Settings dialog guard must run before the shared-window hide branch");
+        var hideIndex = handler.IndexOf("HideSharedMainWindowForHotkey();", StringComparison.Ordinal);
+        hideIndex.Should().BeGreaterThan(repeatedShowIndex,
+            "the ordinary shared-window visibility toggle must keep its hide action");
+        handler.Should().NotContain("service.Hide();")
+            .And.NotContain("service.IsVisible")
+            .And.NotContain("service.IsForeground");
+        app.Should().Contain("MiniWindowService.Instance.ShowRequests.Invalidate();")
+            .And.Contain("FixedWindowService.Instance.ShowRequests.Invalidate();")
+            .And.Contain("HideMainWindow();")
+            .And.Contain("win32Visible={IsWindowVisible(mainHwnd)}")
+            .And.Contain("iconic={IsIconic(mainHwnd)}");
+    }
+
+    [Fact]
+    public void ShiftToggleHide_InvalidatesBothPendingRequestsBeforeHidingMain()
+    {
+        var app = File.ReadAllText(AppPath);
+        var toggleStart = app.IndexOf("public static void ToggleMainWindow()", StringComparison.Ordinal);
+        var toggleEnd = app.IndexOf("public static void ShowMainWindowBusy(", toggleStart, StringComparison.Ordinal);
+        toggleStart.Should().BeGreaterOrEqualTo(0);
+        toggleEnd.Should().BeGreaterThan(toggleStart);
+        var toggle = app[toggleStart..toggleEnd];
+
+        var visibilityCheckIndex = toggle.IndexOf("if (app._appWindow?.IsVisible == true)", StringComparison.Ordinal);
+        var invalidateIndex = toggle.IndexOf("InvalidateSharedMainWindowShowRequests();", StringComparison.Ordinal);
+        var hideIndex = toggle.IndexOf("app._appWindow.Hide();", StringComparison.Ordinal);
+        visibilityCheckIndex.Should().BeGreaterOrEqualTo(0);
+        invalidateIndex.Should().BeGreaterThan(visibilityCheckIndex);
+        hideIndex.Should().BeGreaterThan(invalidateIndex);
+
+        var helperStart = app.IndexOf("private static void InvalidateSharedMainWindowShowRequests()", StringComparison.Ordinal);
+        var helperEnd = app.IndexOf("private static void HideSharedMainWindowForHotkey()", helperStart, StringComparison.Ordinal);
+        helperStart.Should().BeGreaterOrEqualTo(0);
+        helperEnd.Should().BeGreaterThan(helperStart);
+        var helper = app[helperStart..helperEnd];
+        var miniInvalidateIndex = helper.IndexOf("MiniWindowService.Instance.ShowRequests.Invalidate();", StringComparison.Ordinal);
+        var fixedInvalidateIndex = helper.IndexOf("FixedWindowService.Instance.ShowRequests.Invalidate();", StringComparison.Ordinal);
+        miniInvalidateIndex.Should().BeGreaterOrEqualTo(0);
+        fixedInvalidateIndex.Should().BeGreaterThan(miniInvalidateIndex);
+    }
+
+    private static string FindProjectRoot()
+    {
+        var current = AppDomain.CurrentDomain.BaseDirectory;
+        while (!string.IsNullOrEmpty(current))
+        {
+            if (File.Exists(Path.Combine(current, "Easydict.Win32.sln"))) return current;
+            current = Path.GetDirectoryName(current);
+        }
+
+        return Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", ".."));
+    }
+}

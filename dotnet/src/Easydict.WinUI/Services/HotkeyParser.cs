@@ -30,7 +30,7 @@ public static class HotkeyParser
             return new HotkeyParseResult(false, 0, 0, "Hotkey string is empty");
         }
 
-        var parts = hotkeyString.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var parts = SplitParts(hotkeyString);
         if (parts.Length == 0)
         {
             return new HotkeyParseResult(false, 0, 0, "No hotkey parts found");
@@ -173,7 +173,7 @@ public static class HotkeyParser
             return trimmed;
         }
 
-        var parts = trimmed.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var parts = SplitParts(trimmed);
         for (var i = 0; i < parts.Length; i++)
         {
             if (TryResolveOemToken(parts[i], out var oemKey))
@@ -198,7 +198,7 @@ public static class HotkeyParser
             return trimmed;
         }
 
-        var parts = trimmed.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var parts = SplitParts(trimmed);
         for (var i = 0; i < parts.Length; i++)
         {
             if (!TryResolveOemToken(parts[i], out var oemKey))
@@ -212,6 +212,18 @@ public static class HotkeyParser
         }
 
         return string.Join('+', parts);
+    }
+
+    /// <summary>
+    /// Whitespace around separators is harmless. Also accept whitespace as a
+    /// separator ("Ctrl Alt T") and the full-width plus commonly typed with IMEs.
+    /// </summary>
+    private static string[] SplitParts(string value)
+    {
+        return value.Replace('＋', '+')
+            .Split(
+                ['+', ' ', '\t', '\r', '\n', '\u00A0', '\u3000'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     /// <summary>

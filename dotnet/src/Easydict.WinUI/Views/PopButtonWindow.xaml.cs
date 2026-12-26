@@ -707,29 +707,10 @@ public sealed partial class PopButtonWindow : Window
 
     private void StartTrayIconBob()
     {
+        // Keep the action strip stationary. The old idle bob animation restarted
+        // from offset zero whenever hover/press changed, making the icon jump.
         EnsureTrayIconVisual();
-        if (!AnimationsEnabled || _trayIconVisual is null)
-        {
-            StopTrayIconMotion();
-            return;
-        }
-
-        try
-        {
-            var animation = _trayIconVisual.Compositor.CreateVector3KeyFrameAnimation();
-            var durationMs = _isPressed ? 1500 : _isPointerOver ? 1100 : 760;
-            var distance = _isPressed ? -1.2f : _isPointerOver ? -1.8f : -2.5f;
-            animation.Duration = TimeSpan.FromMilliseconds(durationMs);
-            animation.IterationBehavior = AnimationIterationBehavior.Forever;
-            animation.Direction = AnimationDirection.Alternate;
-            animation.InsertKeyFrame(0, Vector3.Zero);
-            animation.InsertKeyFrame(1, new Vector3(0, distance, 0), CreateBobEase(_trayIconVisual.Compositor));
-            _trayIconVisual.StartAnimation(nameof(Visual.Offset), animation);
-        }
-        catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
-        {
-            Debug.WriteLine($"[PopButton] Could not start icon bob animation: {ex.Message}");
-        }
+        StopTrayIconMotion();
     }
 
     private static CompositionEasingFunction CreateBobEase(Compositor compositor)

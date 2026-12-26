@@ -41,7 +41,7 @@ public sealed class WindowShowLatencyTests : IDisposable
             var visibleMs = timer.ElapsedMilliseconds;
             visibleMs.Should().BeLessThan(2500, "the window must be visible before the simulated capture completes");
             GetForegroundWindow().Should().Be(sourceHwnd, "showing must preserve the source selection");
-            Thread.Sleep(600); // Past Mini's normal 500 ms auto-close grace period.
+            Thread.Sleep(600); // The pending shared window must stay visible during capture.
             IsWindowVisible(hwnd).Should().BeTrue();
             GetForegroundWindow().Should().Be(sourceHwnd);
             WaitUntil(() => GetForegroundWindow() == hwnd, TimeSpan.FromSeconds(8)).Should().BeTrue();
@@ -49,8 +49,6 @@ public sealed class WindowShowLatencyTests : IDisposable
             WaitUntil(() => input.Text == source.TextContent, TimeSpan.FromSeconds(5));
             input.Text.Should().Be(source.TextContent);
             _output.WriteLine($"{(fixedWindow ? "Fixed" : "Mini")} mainVisible={mainVisible} attempt={attempt}: visible={visibleMs}ms, ready={timer.ElapsedMilliseconds}ms (includes 3000ms test delay)");
-            SendRegisteredShowHotkey(fixedWindow);
-            WaitUntil(() => !IsWindowVisible(hwnd), TimeSpan.FromSeconds(3)).Should().BeTrue();
         }
     }
 
@@ -108,8 +106,9 @@ public sealed class WindowShowLatencyTests : IDisposable
             var visibleMs = timer.ElapsedMilliseconds;
             WaitUntil(() => GetForegroundWindow() == hwnd, TimeSpan.FromSeconds(8)).Should().BeTrue();
             _output.WriteLine($"{(fixedWindow ? "Fixed" : "Mini")} attempt={attempt}: visible={visibleMs}ms, activated={timer.ElapsedMilliseconds}ms");
+            source.BringToForeground();
             SendRegisteredShowHotkey(fixedWindow);
-            WaitUntil(() => !IsWindowVisible(hwnd), TimeSpan.FromSeconds(3)).Should().BeTrue();
+            WaitUntil(() => GetForegroundWindow() == hwnd, TimeSpan.FromSeconds(8)).Should().BeTrue();
         }
     }
 
@@ -145,22 +144,9 @@ public sealed class WindowShowLatencyTests : IDisposable
 
     private nint WaitForSecondaryWindow()
     {
-        nint result = 0;
-        WaitUntil(() =>
-        {
-            EnumWindows((hwnd, _) =>
-            {
-                GetWindowThreadProcessId(hwnd, out var pid);
-                if (pid == _launcher.Application.ProcessId && hwnd != _mainHwnd && IsWindowVisible(hwnd))
-                {
-                    result = hwnd;
-                    return false;
-                }
-                return true;
-            }, 0);
-            return result != 0;
-        }, TimeSpan.FromSeconds(5)).Should().BeTrue("a secondary window must become visible");
-        return result;
+        WaitUntil(() => IsWindowVisible(_mainHwnd), TimeSpan.FromSeconds(5))
+            .Should().BeTrue("the shared main window must become visible before selection capture completes");
+        return _mainHwnd;
     }
 
     private TextBox FindInput(nint hwnd)

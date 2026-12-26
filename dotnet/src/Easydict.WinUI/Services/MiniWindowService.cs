@@ -85,14 +85,7 @@ public sealed class MiniWindowService : IDisposable
     /// </summary>
     public void Toggle()
     {
-        if (IsVisible)
-        {
-            Hide();
-        }
-        else
-        {
-            Show();
-        }
+        App.ToggleMainWindow();
     }
 
     /// <summary>Ensure a hidden window instance exists.</summary>
@@ -101,13 +94,7 @@ public sealed class MiniWindowService : IDisposable
     /// <summary>Show promptly while preserving focus in the selection source.</summary>
     internal void ShowWithoutActivation()
     {
-        var stopwatch = Stopwatch.StartNew();
-        var created = _miniWindow == null;
-        EnsureWindowCreated();
-        CrashDiagnostics.Log($"[WindowShow] Mini: creation={stopwatch.ElapsedMilliseconds}ms, new={created}");
-        _miniWindow?.SetSelectionCapturePending(ShowRequests.IsPending);
-        _miniWindow?.ShowWithoutActivation();
-        CrashDiagnostics.Log($"[WindowShow] Mini: show requested={stopwatch.ElapsedMilliseconds}ms");
+        App.ShowMainWindowWithoutActivation();
     }
 
     /// <summary>
@@ -116,8 +103,7 @@ public sealed class MiniWindowService : IDisposable
     public void Show()
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowForInput();
     }
 
     /// <summary>
@@ -126,7 +112,10 @@ public sealed class MiniWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        _miniWindow?.HideWindow();
+        if (_miniWindow != null)
+            _miniWindow.HideWindow();
+        else
+            App.HideMainWindow();
     }
 
     /// <summary>
@@ -135,9 +124,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowWithText(string text, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.SetTextAndTranslate(text, sourceKind);
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowWithText(text, sourceKind);
     }
 
     /// <summary>Runs an in-app practice selection and observes only its own real translation result.</summary>
@@ -157,9 +144,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowWithTextForService(string text, string serviceId, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.SetTextAndQueryService(text, serviceId, sourceKind);
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowWithText(text, sourceKind, serviceId);
     }
 
     /// <summary>
@@ -170,9 +155,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowBusy(string statusText)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.SetBusyStatus(statusText);
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowBusy(statusText);
     }
 
     /// <summary>
@@ -181,7 +164,7 @@ public sealed class MiniWindowService : IDisposable
     /// </summary>
     public void ClearBusy(string? message = null)
     {
-        _miniWindow?.SetBusyStatus(message, showSpinner: false);
+        App.ClearMainWindowBusy(message);
     }
 
     /// <summary>

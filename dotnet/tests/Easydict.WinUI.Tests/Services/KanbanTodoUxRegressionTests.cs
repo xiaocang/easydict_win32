@@ -495,14 +495,29 @@ public class KanbanTodoUxRegressionTests
             AssertContainsInOrder(snippet,
                 "service.ShowWithoutActivation", "TextSelectionService.GetSelectedTextAsync(sourceWindow, cancellationToken)",
                 "selection capture must not gate window visibility");
-            AssertContainsInOrder(snippet, "service.Hide();", "await service.ShowRequests.RunAsync(",
-                "hiding a foreground or pending window must be immediate");
-            snippet.Should().Contain("service.ShowRequests.IsPending || (IsMainWindowVisible && IsMainWindowForeground)");
+            AssertContainsInOrder(snippet, "ShouldHideMainWindowForHotkey(", "HideSharedMainWindowForHotkey();",
+                "hiding a foreground or pending shared window must be immediate");
+            AssertContainsInOrder(snippet, "HideSharedMainWindowForHotkey();", "await service.ShowRequests.RunAsync(",
+                "the shared-window hide branch must run before starting a new show request");
+            snippet.Should().Contain("ShouldHideMainWindowForHotkey(");
             snippet.Should().Contain("service.ShowWithText(text, QuerySourceKind.Selection)");
             snippet.Should().Contain("GetForegroundWindow() == sourceWindow");
             serviceCode.Should().Contain("SelectionCaptureInterrupted += ShowRequests.Invalidate");
             windowCode.Should().Contain("_appWindow?.Show(false)");
         }
+        var sharedHideHelper = ExtractSnippet(
+            appCode,
+            "private static void HideSharedMainWindowForHotkey()",
+            "private bool ShouldHideMainWindowForHotkey(");
+        AssertContainsInOrder(sharedHideHelper,
+            "MiniWindowService.Instance.ShowRequests.Invalidate();",
+            "FixedWindowService.Instance.ShowRequests.Invalidate();",
+            "the shared hide should cancel Mini and Fixed show requests in order");
+        AssertContainsInOrder(sharedHideHelper,
+            "FixedWindowService.Instance.ShowRequests.Invalidate();",
+            "HideMainWindow();",
+            "the shared hide should cancel both requests before hiding Main");
+
         miniWindowCode.Should().Contain("if (_isSelectionCapturePending) return;");
         miniWindowCode.Should().Contain("if (generation != _autoCloseGeneration) return;");
 

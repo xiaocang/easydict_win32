@@ -34,10 +34,12 @@ public static class Program
     /// </summary>
     internal static bool PendingOcrTranslate { get; private set; }
     private static AppActivationArguments? _initialActivationArguments;
+    private static string[] _processArguments = [];
 
     [STAThread]
     static void Main(string[] args)
     {
+        _processArguments = args;
         CrashDiagnostics.RegisterGlobalHandlers();
         var fixtureOptions = FixtureLaunchOptions.Parse(args);
         Mutex? fixtureInstanceMutex = null;
@@ -426,15 +428,16 @@ public static class Program
     }
 
     internal static bool IsStartupLaunch(
-        string? launchArguments,
+        IEnumerable<string>? processArguments,
         ExtendedActivationKind? activationKind) =>
-        launchArguments?.Contains(
+        processArguments?.Any(argument => string.Equals(
+            argument,
             StartupService.StartupArgument,
-            StringComparison.OrdinalIgnoreCase) == true ||
+            StringComparison.OrdinalIgnoreCase)) == true ||
         activationKind == ExtendedActivationKind.StartupTask;
 
-    internal static bool IsStartupLaunch(string? launchArguments) =>
-        IsStartupLaunch(launchArguments, _initialActivationArguments?.Kind);
+    internal static bool IsStartupLaunch() =>
+        IsStartupLaunch(_processArguments, _initialActivationArguments?.Kind);
 
     internal static bool IsOcrTranslateActivation(AppActivationArguments activationArgs)
     {

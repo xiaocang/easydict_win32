@@ -145,21 +145,27 @@ public sealed class StartupServiceTests : IDisposable
     }
 
     [Fact]
-    public void StartupLaunch_IsDetectedFromExplicitArgument()
+    public void StartupLaunch_IsDetectedFromProcessArgumentWhenXamlArgumentsAreEmpty()
     {
-        Program.IsStartupLaunch("--startup", null).Should().BeTrue();
+        Program.IsStartupLaunch(new[] { "--startup" }, null).Should().BeTrue();
     }
 
     [Fact]
     public void StartupLaunch_IsDetectedFromMsixStartupTask()
     {
-        Program.IsStartupLaunch(null, ExtendedActivationKind.StartupTask).Should().BeTrue();
+        Program.IsStartupLaunch(Array.Empty<string>(), ExtendedActivationKind.StartupTask).Should().BeTrue();
     }
 
     [Fact]
     public void StartupLaunch_IsNotDetectedForNormalLaunch()
     {
-        Program.IsStartupLaunch(null, ExtendedActivationKind.Launch).Should().BeFalse();
+        Program.IsStartupLaunch(Array.Empty<string>(), ExtendedActivationKind.Launch).Should().BeFalse();
+    }
+
+    [Fact]
+    public void StartupLaunch_RequiresCompleteProcessArgument()
+    {
+        Program.IsStartupLaunch(new[] { "--startupish" }, ExtendedActivationKind.Launch).Should().BeFalse();
     }
 
     private static string? ReadValue()

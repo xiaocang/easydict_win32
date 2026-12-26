@@ -319,7 +319,7 @@ namespace Easydict.WinUI
             // If "minimize to tray on startup" is enabled, hide the window immediately
             // after activation (window must be activated first for services to initialize properly)
             var startupSettings = SettingsService.Instance;
-            var launchedByStartup = Program.IsStartupLaunch(e.Arguments);
+            var launchedByStartup = Program.IsStartupLaunch();
             if (launchedByStartup && startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
             {
                 CrashDiagnostics.Log("[OnLaunched] MinimizeToTrayOnStartup enabled, hiding window");

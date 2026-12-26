@@ -94,7 +94,7 @@ public sealed class MiniWindowService : IDisposable
     /// <summary>Show promptly while preserving focus in the selection source.</summary>
     internal void ShowWithoutActivation()
     {
-        // Single-window mode: selection capture must not flash a separate mini window.
+        App.ShowMainWindowWithoutActivation();
     }
 
     /// <summary>
@@ -112,7 +112,10 @@ public sealed class MiniWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        _miniWindow?.HideWindow();
+        if (_miniWindow != null)
+            _miniWindow.HideWindow();
+        else
+            App.HideMainWindow();
     }
 
     /// <summary>

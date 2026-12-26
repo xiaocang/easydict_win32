@@ -211,14 +211,22 @@ public class MiniWindowFocusTests : IDisposable
                 $"observed visible-to-focus={inputReadyObservedMs - visibleObservedMs}ms. " +
                 "Includes UIA polling and hotkey delivery overhead; no sub-second timing assertion.");
 
-            UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
+            ShowWindow(miniHwnd, 0);
             TestRetry.Until(() => !IsWindowVisible(miniHwnd), TimeSpan.FromSeconds(5), pollIntervalMs: 20)
-                .Should().BeTrue("the next iteration must reopen a hidden mini window");
+                .Should().BeTrue("the next iteration must reopen a hidden shared window");
         }
     }
 
     private void CloseMiniWindow(Window miniWindow)
     {
+        var hwnd = miniWindow.Properties.NativeWindowHandle.Value;
+        var mainHwnd = _launcher.GetMainWindow().Properties.NativeWindowHandle.Value;
+        if (hwnd == mainHwnd)
+        {
+            ShowWindow(hwnd, 0);
+            return;
+        }
+
         var closeButton = miniWindow.FindFirstDescendant(cf => cf.ByAutomationId("MiniWindowCloseButton"))
             ?? miniWindow.FindFirstDescendant(cf => cf.ByName("Close"));
         closeButton.Should().NotBeNull("Mini window must expose a close button for deterministic UIA teardown");
@@ -236,9 +244,9 @@ public class MiniWindowFocusTests : IDisposable
     {
         try
         {
-            return _launcher.Application
-                .GetAllTopLevelWindows(_launcher.Automation)
-                .FirstOrDefault(IsMiniWindowCandidate);
+            var windows = _launcher.Application.GetAllTopLevelWindows(_launcher.Automation);
+            return windows.FirstOrDefault(IsMiniWindowCandidate)
+                   ?? (windows.Length == 1 ? windows[0] : null);
         }
         catch
         {
@@ -281,4 +289,7 @@ public class MiniWindowFocusTests : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hwnd, int command);
 }

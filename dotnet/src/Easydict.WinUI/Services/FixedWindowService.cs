@@ -73,7 +73,7 @@ public sealed class FixedWindowService : IDisposable
     /// <summary>Show promptly while preserving focus in the selection source.</summary>
     internal void ShowWithoutActivation()
     {
-        // Single-window mode: selection capture must not flash a separate fixed window.
+        App.ShowMainWindowWithoutActivation();
     }
 
     /// <summary>
@@ -91,7 +91,10 @@ public sealed class FixedWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        _fixedWindow?.HideWindow();
+        if (_fixedWindow != null)
+            _fixedWindow.HideWindow();
+        else
+            App.HideMainWindow();
     }
 
     /// <summary>

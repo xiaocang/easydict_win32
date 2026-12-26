@@ -645,7 +645,7 @@ namespace Easydict.WinUI
                             service.Show();
                         CrashDiagnostics.Log($"[WindowShow] Mini: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
-                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
+                    () => GetForegroundWindow() == sourceWindow && !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
             }
             catch (Exception ex)
             {
@@ -685,7 +685,7 @@ namespace Easydict.WinUI
                             service.Show();
                         CrashDiagnostics.Log($"[WindowShow] Fixed: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
-                    () => !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
+                    () => GetForegroundWindow() == sourceWindow && !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
             }
             catch (Exception ex)
             {
@@ -1192,6 +1192,22 @@ namespace Easydict.WinUI
             {
                 app.ShowAndActivateWindow();
             }
+        }
+
+        internal static void ShowMainWindowWithoutActivation()
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(() =>
+            {
+                app.EnsureMainPageContent();
+                app._appWindow?.Show(false);
+            });
+        }
+
+        internal static void HideMainWindow()
+        {
+            if (Current is not App app || app._window is null) return;
+            app._window.DispatcherQueue.TryEnqueue(app.HideWindow);
         }
 
         public static void ShowMainWindowForInput()

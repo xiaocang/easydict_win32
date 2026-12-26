@@ -19,19 +19,32 @@ public class LanguageDetectionServiceTests : IDisposable
     [Fact]
     public async Task TryDetectLocally_DoesNotStartNetworkAndReusesCachedDetection()
     {
-        var calls = 0;
-        using var service = new LanguageDetectionService(SettingsService.Instance, (_, _) =>
+        var settings = SettingsService.Instance;
+        var originalFirst = settings.FirstLanguage;
+        var originalSecond = settings.SecondLanguage;
+        try
         {
-            calls++;
-            return Task.FromResult(Language.French);
-        });
-        service.TryDetectLocally("bonjour").Should().BeNull();
-        calls.Should().Be(0);
-        await service.DetectAsync("bonjour");
-        service.TryDetectLocally("bonjour").Should().Be(Language.French);
-        calls.Should().Be(1);
-        service.TryDetectLocally("カタカナ").Should().Be(Language.Japanese);
-        calls.Should().Be(1);
+            settings.FirstLanguage = "fr";
+            settings.SecondLanguage = "en";
+            var calls = 0;
+            using var service = new LanguageDetectionService(settings, (_, _) =>
+            {
+                calls++;
+                return Task.FromResult(Language.French);
+            });
+            service.TryDetectLocally("bonjour").Should().BeNull();
+            calls.Should().Be(0);
+            await service.DetectAsync("bonjour");
+            service.TryDetectLocally("bonjour").Should().Be(Language.French);
+            calls.Should().Be(1);
+            service.TryDetectLocally("カタカナ").Should().Be(Language.Japanese);
+            calls.Should().Be(1);
+        }
+        finally
+        {
+            settings.FirstLanguage = originalFirst;
+            settings.SecondLanguage = originalSecond;
+        }
     }
 
     private readonly SettingsService _settings;

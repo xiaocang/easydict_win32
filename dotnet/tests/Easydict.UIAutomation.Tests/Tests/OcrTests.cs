@@ -55,7 +55,7 @@ public class OcrTests : IDisposable
         var processId = (uint)_launcher.Application.ProcessId;
 
         // Capture initial state
-        var pathBefore = ScreenshotHelper.CaptureWindow(window, "40_ocr_before_hotkey");
+        var pathBefore = ScreenshotHelper.CaptureScreen("40_ocr_before_hotkey");
         _output.WriteLine($"Screenshot saved: {pathBefore}");
 
         // Press Ctrl+Alt+S to trigger OCR capture overlay

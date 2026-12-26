@@ -3352,6 +3352,26 @@
                                     FontSize="12"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         TextWrapping="Wrap"/>
+                                <StackPanel Spacing="6">
+                                    <TextBlock x:Name="AppIconLabelText" Text="App window and taskbar icon"
+                                               FontSize="14"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                                    <ComboBox x:Name="AppIconCombo"
+                                              AutomationProperties.AutomationId="AppIconCombo"
+                                              AutomationProperties.Name="App window and taskbar icon"
+                                              SelectionChanged="OnAppIconSelectionChanged"
+                                              SelectedIndex="0"
+                                              MinWidth="220">
+                                        <ComboBoxItem Content="Default" Tag="default"/>
+                                        <ComboBoxItem Content="E" Tag="e"/>
+                                        <ComboBoxItem Content="AJP" Tag="ajp"/>
+                                        <ComboBoxItem Content="WEN" Tag="wen"/>
+                                    </ComboBox>
+                                    <TextBlock x:Name="AppIconDescriptionText" Text="Choose the main window and taskbar icon. The tray icon below is configured separately."
+                                               FontSize="12"
+                                               TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                </StackPanel>
 
                                 <controls:FluentSettingRow>
 <TextBlock AutomationProperties.AutomationId="MinimizeToTrayLabel" Text="{Binding Header, ElementName=MinimizeToTrayToggle}" TextWrapping="Wrap" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
@@ -3368,6 +3388,18 @@
 <TextBlock Text="{Binding Header, ElementName=MinimizeToTrayOnStartupToggle}" TextWrapping="Wrap" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
 <ToggleSwitch x:Name="MinimizeToTrayOnStartupToggle"
                                         Header="Start minimized to tray">
+<ToggleSwitch.HeaderTemplate>
+<DataTemplate>
+<Grid Height="0"/>
+</DataTemplate>
+</ToggleSwitch.HeaderTemplate>
+</ToggleSwitch>
+</controls:FluentSettingRow>
+                                <controls:FluentSettingRow>
+<TextBlock x:Name="CloseToBackgroundLabelText" Text="Keep running in background when closing the window" TextWrapping="Wrap" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+<ToggleSwitch x:Name="CloseToBackgroundToggle"
+                                        AutomationProperties.AutomationId="CloseToBackgroundToggle"
+                                        AutomationProperties.Name="Keep running in background when closing the window">
 <ToggleSwitch.HeaderTemplate>
 <DataTemplate>
 <Grid Height="0"/>

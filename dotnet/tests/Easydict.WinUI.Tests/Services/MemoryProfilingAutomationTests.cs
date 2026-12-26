@@ -244,13 +244,52 @@ public sealed class MemoryProfilingAutomationTests
 
         app.Should().NotContain("--settings-worker");
         app.Should().NotContain("OpenSettingsWorkerAsync");
-        app.Should().NotContain("ProcessStartInfo");
-        app.Should().Contain("ShowAndActivateWindow();");
-        app.Should().Contain("frame.Navigate(typeof(SettingsPage))",
+        var settingsHandlerStart = app.IndexOf(
+            "private void OnTrayOpenSettings()",
+            StringComparison.Ordinal);
+        settingsHandlerStart.Should().BeGreaterThanOrEqualTo(0);
+        var settingsHandlerEnd = app.IndexOf(
+            "private void OnClipboardTextChanged",
+            settingsHandlerStart,
+            StringComparison.Ordinal);
+        settingsHandlerEnd.Should().BeGreaterThan(settingsHandlerStart);
+        var settingsHandler = app[settingsHandlerStart..settingsHandlerEnd];
+        settingsHandler.Should().Contain("ShowAndActivateWindow();");
+        settingsHandler.Should().Contain("frame.Navigate(typeof(SettingsPage))",
             "tray Settings should navigate inside the existing main window");
         mainPage.Should().Contain("await ShowPageNavigationLoadingAsync();");
         mainPage.Should().Contain("Frame.Navigate(typeof(SettingsPage))");
         mainPage.Should().NotContain("await App.OpenSettingsWorkerAsync()");
+    }
+
+    [Fact]
+    public void IconRefreshRestart_DoesNotLaunchWhenTheOldProcessTimesOut()
+    {
+        var script = App.BuildIconRefreshRestartScript(
+            @"C:\Program Files\Easydict\Easydict.exe",
+            @"C:\Program Files\Easydict",
+            1234);
+
+        script.Should().Contain("Wait-Process -Id 1234 -Timeout 30");
+        script.Should().Contain("if (Get-Process -Id 1234 -ErrorAction SilentlyContinue) { exit 1 }");
+        script.IndexOf("exit 1", StringComparison.Ordinal)
+            .Should().BeLessThan(script.IndexOf("Start-Process", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void App_TracksLongDocumentWorkAfterNavigatingAwayFromMainPage()
+    {
+        var appPath = Path.GetFullPath(Path.Combine(
+            ProjectRoot,
+            "src",
+            "Easydict.WinUI",
+            "App.xaml.cs"));
+        var app = File.ReadAllText(appPath);
+
+        app.Should().Contain("_mainPage = new WeakReference<MainPage>(mainPage);");
+        app.Should().Contain("rootFrame.Navigated += OnRootFrameNavigated;");
+        app.Should().Contain("app._mainPage?.TryGetTarget(out var page) == true");
+        app.Should().Contain("page.HasActiveLongDocumentWork");
     }
 
     [Fact]

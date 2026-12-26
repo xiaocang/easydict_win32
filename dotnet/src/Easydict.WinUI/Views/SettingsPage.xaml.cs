@@ -4904,6 +4904,9 @@ public sealed partial class SettingsPage : Page
         TrayIconLabelText.Text = trayIconLabel;
         AutomationProperties.SetName(TrayIconOptions, trayIconLabel);
         TrayIconDescriptionText.Text = loc.GetString("TrayIconDescription");
+        AppIconLabelText.Text = loc.GetString("AppIconLabel");
+        AppIconDescriptionText.Text = loc.GetString("AppIconDescription");
+        CloseToBackgroundLabelText.Text = loc.GetString("CloseToBackground");
         SetTrayIconOptionLabel(TrayIconDefaultOption, TrayIconDefaultCaption, loc.GetString("TrayIconDefault"));
         SetTrayIconOptionLabel(TrayIconEOption, TrayIconECaption, loc.GetString("TrayIconE"));
         SetTrayIconOptionLabel(TrayIconAjpOption, TrayIconAjpCaption, loc.GetString("TrayIconAjp"));
@@ -5562,6 +5565,7 @@ public sealed partial class SettingsPage : Page
         // ToggleSwitch changes
         AttachToggled(AutoSelectTargetToggle, OnSettingChanged);
         AttachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        AttachToggled(CloseToBackgroundToggle, OnSettingChanged);
         AttachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
         AttachToggled(ClipboardMonitorToggle, OnSettingChanged);
         AttachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
@@ -5708,6 +5712,7 @@ public sealed partial class SettingsPage : Page
 
         DetachToggled(AutoSelectTargetToggle, OnSettingChanged);
         DetachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        DetachToggled(CloseToBackgroundToggle, OnSettingChanged);
         DetachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
         DetachToggled(ClipboardMonitorToggle, OnSettingChanged);
         DetachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
@@ -6203,6 +6208,12 @@ public sealed partial class SettingsPage : Page
             return !SameSetting(SelectedTrayIconId, TrayIconCatalog.Normalize(_settings.TrayIconId));
         }
 
+        if (ReferenceEquals(sender, AppIconCombo))
+        {
+            return !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId,
+                TrayIconCatalog.Normalize(_settings.AppIconId));
+        }
+
         if (ReferenceEquals(sender, HoverWordLookupModifierCombo))
         {
             return !SameSetting(GetTagComboValue(HoverWordLookupModifierCombo, "Ctrl"), _settings.HoverWordLookupModifier);
@@ -6339,7 +6350,8 @@ public sealed partial class SettingsPage : Page
     private bool GeneralTabSettingsDifferFromSettings()
     {
         return !SameSetting(GetSelectedTag(AppThemeCombo) ?? "System", _settings.AppTheme)
-            || MinimizeToTrayToggle.IsOn != _settings.MinimizeToTray
+        || MinimizeToTrayToggle.IsOn != _settings.MinimizeToTray
+        || CloseToBackgroundToggle.IsOn != _settings.CloseToBackground
             || MinimizeToTrayOnStartupToggle.IsOn != _settings.MinimizeToTrayOnStartup
             || ClipboardMonitorToggle.IsOn != _settings.ClipboardMonitoring
             || MouseSelectionTranslateToggle.IsOn != _settings.MouseSelectionTranslate
@@ -6373,6 +6385,7 @@ public sealed partial class SettingsPage : Page
             || !SameSetting(GetSelectedTag(AnkiPreferredActionCombo) ?? SettingsService.AnkiPreferredFavorite, _settings.AnkiPreferredAction)
             || (GetSelectedTag(AnkiTargetPolicyCombo) == "Last") != _settings.AnkiRememberLast
             || !SameSetting(SelectedTrayIconId, TrayIconCatalog.Normalize(_settings.TrayIconId))
+            || !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId, TrayIconCatalog.Normalize(_settings.AppIconId))
             || HoverWordLookupToggle.IsOn != _settings.HoverWordLookupEnabled
             || !SameSetting(GetTagComboValue(HoverWordLookupModifierCombo, "Ctrl"), _settings.HoverWordLookupModifier)
             || HoverWordLookupOcrFallbackToggle.IsOn != _settings.HoverWordLookupUseOcrFallback
@@ -6688,8 +6701,10 @@ public sealed partial class SettingsPage : Page
 
             // App Theme - select based on current setting
             SelectComboByTag(AppThemeCombo, _settings.AppTheme);
+            SelectComboByTag(AppIconCombo, TrayIconCatalog.Normalize(_settings.AppIconId));
 
-            MinimizeToTrayToggle.IsOn = _settings.MinimizeToTray;
+        MinimizeToTrayToggle.IsOn = _settings.MinimizeToTray;
+        CloseToBackgroundToggle.IsOn = _settings.CloseToBackground;
             MinimizeToTrayOnStartupToggle.IsOn = _settings.MinimizeToTrayOnStartup;
             ClipboardMonitorToggle.IsOn = _settings.ClipboardMonitoring;
             MouseSelectionTranslateToggle.IsOn = _settings.MouseSelectionTranslate;
@@ -7995,6 +8010,8 @@ public sealed partial class SettingsPage : Page
         var originalProxyUri = _settings.ProxyUri;
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
+        var originalIconId = TrayIconCatalog.Normalize(_settings.TrayIconId);
+        var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
         // OS-override notice is shown only when the user newly selects it.
@@ -8320,6 +8337,7 @@ public sealed partial class SettingsPage : Page
 
         // Save behavior settings
         _settings.MinimizeToTray = MinimizeToTrayToggle.IsOn;
+        _settings.CloseToBackground = CloseToBackgroundToggle.IsOn;
         _settings.MinimizeToTrayOnStartup = MinimizeToTrayOnStartupToggle.IsOn;
         _settings.ClipboardMonitoring = ClipboardMonitorToggle.IsOn;
         _settings.MouseSelectionTranslate = MouseSelectionTranslateToggle.IsOn;
@@ -8330,6 +8348,9 @@ public sealed partial class SettingsPage : Page
         _settings.MouseSelectionGameExcludedApps = GetCommaSeparatedValues(MouseSelectionGameExcludedAppsBox.Text).ToList();
         _settings.MouseSelectionCopyAllowedApps = GetCommaSeparatedValues(MouseSelectionCopyAllowedAppsBox.Text).ToList();
         _settings.TrayIconId = SelectedTrayIconId;
+        _settings.AppIconId = GetSelectedTag(AppIconCombo) is { Length: > 0 } appIconId
+            ? TrayIconCatalog.Normalize(appIconId)
+            : TrayIconCatalog.DefaultId;
         _settings.AiContextLabEnabled = AiContextLabToggle.IsOn;
         _settings.AiWordRefinementLabEnabled = AiWordRefinementLabToggle.IsOn;
         _settings.AnkiEnabled = AnkiEnabledToggle.IsOn;
@@ -8527,6 +8548,28 @@ public sealed partial class SettingsPage : Page
                 XamlRoot = this.XamlRoot
             };
             await ShowDialogAsync(winSpaceDialog);
+        }
+
+        if (!string.Equals(originalIconId, TrayIconCatalog.Normalize(_settings.TrayIconId), StringComparison.Ordinal) ||
+            !string.Equals(originalAppIconId, TrayIconCatalog.Normalize(_settings.AppIconId), StringComparison.Ordinal))
+        {
+            // Explorer keeps a cached image for the running app button/pinned shortcut.
+            // A fresh process adopts the new icon everywhere.
+            var restart = true;
+            if (App.HasActiveLongDocumentWork)
+            {
+                var restartDialog = new ContentDialog
+                {
+                    Title = "Restart to update the app icon?",
+                    Content = "A long-document translation or export is still running. Restarting now will stop it. Choose Later to keep the current icon until you restart manually.",
+                    PrimaryButtonText = "Restart now",
+                    CloseButtonText = "Later",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.XamlRoot
+                };
+                restart = await ShowDialogAsync(restartDialog) == ContentDialogResult.Primary;
+            }
+            if (restart) App.RestartForIconRefresh();
         }
 
         return true;
@@ -9262,6 +9305,11 @@ public sealed partial class SettingsPage : Page
     private void OnTrayIconOptionChecked(object sender, RoutedEventArgs e)
     {
         UpdateTrayIconOptions();
+        OnSettingChanged(sender, e);
+    }
+
+    private void OnAppIconSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
         OnSettingChanged(sender, e);
     }
 

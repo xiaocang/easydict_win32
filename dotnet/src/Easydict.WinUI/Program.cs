@@ -33,10 +33,13 @@ public static class Program
     /// Checked by App.xaml.cs after InitializeServices() to trigger OCR on first launch.
     /// </summary>
     internal static bool PendingOcrTranslate { get; private set; }
+    private static AppActivationArguments? _initialActivationArguments;
+    private static string[] _processArguments = [];
 
     [STAThread]
     static void Main(string[] args)
     {
+        _processArguments = args;
         CrashDiagnostics.RegisterGlobalHandlers();
         var fixtureOptions = FixtureLaunchOptions.Parse(args);
         Mutex? fixtureInstanceMutex = null;
@@ -104,6 +107,8 @@ public static class Program
             }
 #endif
         }
+
+        _initialActivationArguments = TryGetInitialActivationArguments();
 
         // Determine if this launch should trigger OCR
         var shouldTriggerOcr = !fixtureOptions.IsFixtureMode &&
@@ -192,7 +197,10 @@ public static class Program
     {
         try
         {
-            var activationArgs = AppInstance.GetCurrent().GetActivatedEventArgs();
+            var activationArgs = _initialActivationArguments;
+            if (activationArgs is null)
+                return true;
+
             var instanceKey = SingleInstanceKey;
 #if WINUI_TEST
             // Each EXE launch in UI automation owns its process and window.
@@ -392,8 +400,8 @@ public static class Program
 
         try
         {
-            var activatedArgs = AppInstance.GetCurrent().GetActivatedEventArgs();
-            return IsOcrTranslateActivation(activatedArgs);
+            return _initialActivationArguments is { } activationArgs &&
+                IsOcrTranslateActivation(activationArgs);
         }
         catch (System.Runtime.InteropServices.COMException)
         {
@@ -401,6 +409,35 @@ public static class Program
         }
         return false;
     }
+
+    private static AppActivationArguments? TryGetInitialActivationArguments()
+    {
+        try
+        {
+            return AppInstance.GetCurrent().GetActivatedEventArgs();
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+        {
+            Console.Error.WriteLine($"[Easydict] Initial activation lookup failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    internal static bool IsStartupLaunch(
+        IEnumerable<string>? processArguments,
+        ExtendedActivationKind? activationKind) =>
+        processArguments?.Any(argument => string.Equals(
+            argument,
+            StartupService.StartupArgument,
+            StringComparison.OrdinalIgnoreCase)) == true ||
+        activationKind == ExtendedActivationKind.StartupTask;
+
+    internal static bool IsStartupLaunch() =>
+        IsStartupLaunch(_processArguments, _initialActivationArguments?.Kind);
 
     internal static bool IsOcrTranslateActivation(AppActivationArguments activationArgs)
     {

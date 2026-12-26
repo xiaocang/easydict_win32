@@ -62,6 +62,7 @@ namespace Easydict.WinUI
         private HoverWordLookupService? _hoverWordLookupService;
         private OcrTranslateService? _ocrTranslateService;
         private AppWindow? _appWindow;
+        private WeakReference<MainPage>? _mainPage;
 
         private bool? _lastSystemDark;
         private int _systemThemeRefreshQueued;
@@ -318,7 +319,8 @@ namespace Easydict.WinUI
             // If "minimize to tray on startup" is enabled, hide the window immediately
             // after activation (window must be activated first for services to initialize properly)
             var startupSettings = SettingsService.Instance;
-            if (startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
+            var launchedByStartup = Program.IsStartupLaunch();
+            if (launchedByStartup && startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
             {
                 CrashDiagnostics.Log("[OnLaunched] MinimizeToTrayOnStartup enabled, hiding window");
                 HideWindow();
@@ -1289,7 +1291,7 @@ namespace Easydict.WinUI
             var minimizeToTray = false;
             try
             {
-                minimizeToTray = SettingsService.Instance.MinimizeToTray;
+                minimizeToTray = SettingsService.Instance.CloseToBackground;
             }
             catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
             {
@@ -1627,7 +1629,62 @@ namespace Easydict.WinUI
         {
             Instance._trayIconService?.RefreshThemeIcon();
             Instance._popButtonService?.RefreshTrayIcon();
+            WindowIconService.SetWindowIcon(Instance._appWindow);
         }
+
+        /// <summary>
+        /// Launch a fresh process after an icon choice changed, then exit this
+        /// instance so the taskbar refreshes the running app's icon.
+        /// </summary>
+        public static void RestartForIconRefresh()
+        {
+            if (Current is not App app || app._window is null) return;
+            try
+            {
+                var exe = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+                var workDir = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
+                var script = BuildIconRefreshRestartScript(exe, workDir, Environment.ProcessId);
+                var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+                var helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}",
+                    WorkingDirectory = workDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                });
+                if (helper is null) return;
+                app._isSystemShutdownRequested = true;
+                app._window.DispatcherQueue.TryEnqueue(async () =>
+                {
+                    // Let SaveSettingsAsync return and save UI settle before closing.
+                    // The detached waiter only launches the new copy after this PID exits.
+                    await Task.Delay(200);
+                    app._window?.Close();
+                });
+            }
+            catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+            {
+                CrashDiagnostics.Log($"[App] Restart after icon change failed: {ex.Message}");
+            }
+        }
+
+        internal static string BuildIconRefreshRestartScript(string exe, string workDir, int processId)
+        {
+            var quotedExe = exe.Replace("'", "''");
+            var quotedWorkDir = workDir.Replace("'", "''");
+            return
+                $"Wait-Process -Id {processId} -Timeout 30 -ErrorAction SilentlyContinue; " +
+                $"if (Get-Process -Id {processId} -ErrorAction SilentlyContinue) {{ exit 1 }}; " +
+                $"Start-Process -FilePath '{quotedExe}' -WorkingDirectory '{quotedWorkDir}'";
+        }
+
+        public static bool HasActiveLongDocumentWork =>
+            Current is App app &&
+            app._mainPage?.TryGetTarget(out var page) == true &&
+            page.HasActiveLongDocumentWork;
 
         /// <summary>
         /// Apply app theme setting to all windows.
@@ -2306,6 +2363,11 @@ namespace Easydict.WinUI
         {
             if (sender is Frame frame)
             {
+                if (frame.Content is MainPage mainPage)
+                {
+                    _mainPage = new WeakReference<MainPage>(mainPage);
+                }
+
                 var deferContentChrome = e.NavigationMode == NavigationMode.Back && frame.Content is MainPage;
                 ApplyFrameTheme(
                     frame,

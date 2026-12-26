@@ -207,6 +207,18 @@ public sealed class SavedItemsTests : IDisposable
             TimeSpan.FromSeconds(15)).Result.Should().NotBeNull(
                 "the shared Main history entry opens the History section");
 
+        var returnToTranslation = Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(mainWindow, "SavedItemsReturnToTranslationButton"),
+            TimeSpan.FromSeconds(10)).Result;
+        returnToTranslation.Should().NotBeNull("the Fixed restoration check starts from the Main translation page");
+        if (returnToTranslation!.Patterns.Invoke.PatternOrDefault is { } returnInvoke)
+            returnInvoke.Invoke();
+        else
+            returnToTranslation.Click();
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(mainWindow, "InputTextBox"),
+            TimeSpan.FromSeconds(15)).Result.Should().NotBeNull("returning restores Main translation controls");
+
         mainWindow.SetForeground();
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
         Retry.WhileTrue(() => IsWindowVisible(mainHandle), TimeSpan.FromSeconds(5)).Result
@@ -217,7 +229,16 @@ public sealed class SavedItemsTests : IDisposable
         var fixedWindow = _launcher.GetMainWindow();
         fixedWindow.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
             "Fixed hotkeys use the same Main HWND in single-window mode");
-        UITestHelper.FindByAutomationIdOrName(fixedWindow, "HistoryButton").Should().NotBeNull();
+        var pageAtRestore = UITestHelper.FindByAutomationIdOrName(fixedWindow, "SavedItemsPageTitle") is not null
+            ? "SavedItems"
+            : UITestHelper.FindByAutomationIdOrName(fixedWindow, "InputTextBox") is not null ? "Main" : "unknown";
+        _output.WriteLine($"Fixed restore state: page={pageAtRestore}, foregroundHwnd=0x{GetForegroundWindow().ToInt64():X}, width={fixedWindow.BoundingRectangle.Width:F0}");
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(fixedWindow, "InputTextBox"),
+            TimeSpan.FromSeconds(15)).Result.Should().NotBeNull("Fixed restore returns to an interactive Main translation page");
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(fixedWindow, "HistoryButton"),
+            TimeSpan.FromSeconds(15)).Result.Should().NotBeNull("the wide Main History entry appears after the page is interactive");
         UITestHelper.FindByAutomationIdOrName(fixedWindow, "FavoritesButton").Should().NotBeNull();
         UITestHelper.FindByAutomationIdOrName(fixedWindow, "SavedItemsList").Should().BeNull();
     }
@@ -345,6 +366,9 @@ public sealed class SavedItemsTests : IDisposable
         AutomationElement Retention,
         AutomationElement Clear,
         AutomationElement ScrollViewer);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);

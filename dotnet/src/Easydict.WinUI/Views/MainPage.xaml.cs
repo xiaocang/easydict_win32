@@ -56,7 +56,7 @@ namespace Easydict.WinUI.Views
         private readonly List<ServiceQueryResult> _serviceResults = new();
         private QuerySnapshotDraft? _currentSnapshotDraft;
     private SavedQueryRerunRequest? _pendingSavedQueryRerun;
-    private (string Text, QuerySourceKind Kind, string? ServiceId)? _pendingExternalTranslation;
+        private (string Text, QuerySourceKind Kind, string? ServiceId, long Version)? _pendingExternalTranslation;
         private readonly List<IServiceResultView> _resultControls = new();
         private string? _staticUiSettingsSignature;
         private readonly TargetLanguageSelector _targetLanguageSelector;
@@ -64,6 +64,8 @@ namespace Easydict.WinUI.Views
         private readonly LatestPlaybackTaskObserver _sourcePlaybackObserver = new();
         private bool _isLoaded;
         private bool _isQuerying;
+        private bool _isTranslationQueryLoading;
+        private int _activeOcrOperationToken;
         private volatile bool _isClosing;
         private bool _suppressTargetLanguageSelectionChanged;
         private bool _suppressSourceLanguageSelectionChanged;
@@ -75,6 +77,9 @@ namespace Easydict.WinUI.Views
         private LongDocumentDeduplicationService? _longDocDedupService;
         private bool _longDocFeaturesInitialized;
         private bool _isModeSwitching;
+        private QueryMode? _modeSwitchTarget;
+        private TaskCompletionSource<bool>? _modeSwitchCompletion;
+        private long _externalTranslationRequestVersion;
         private LongDocumentTranslationCheckpoint? _longDocCheckpoint;
         private TranslationLanguage _longDocLastFrom = TranslationLanguage.Auto;
         private TranslationLanguage _longDocLastTo = TranslationLanguage.English;
@@ -314,7 +319,7 @@ namespace Easydict.WinUI.Views
         if (_pendingExternalTranslation is { } pendingExternal)
         {
             _pendingExternalTranslation = null;
-            _ = SetTextAndTranslateAsync(pendingExternal.Text, pendingExternal.Kind, pendingExternal.ServiceId);
+            _ = SetTextAndTranslateAsync(pendingExternal.Text, pendingExternal.Kind, pendingExternal.ServiceId, pendingExternal.Version);
         }
 #if PORTABLE_UPDATE_CHECK
             StartPortableUpdateCheck();
@@ -1427,7 +1432,33 @@ namespace Easydict.WinUI.Views
             ApplyThemeChrome(refreshServiceResults: refreshServiceResultChrome);
         }
 
-        internal Task<bool> ReturnToQuickTranslationForHotkeyAsync() => SwitchModeAsync(QueryMode.Translation);
+        internal async Task<bool> ReturnToQuickTranslationForHotkeyAsync()
+        {
+            if (!_isLoaded)
+            {
+                var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                RoutedEventHandler? loadedHandler = null;
+                loadedHandler = (_, _) =>
+                {
+                    Loaded -= loadedHandler;
+                    loaded.TrySetResult(true);
+                };
+                Loaded += loadedHandler;
+                if (_isClosing)
+                {
+                    Loaded -= loadedHandler;
+                    return false;
+                }
+                await loaded.Task;
+            }
+
+            var switched = await SwitchModeAsync(QueryMode.Translation);
+            if (switched)
+            {
+                QueueInputFocusAndSelectAll();
+            }
+            return switched;
+        }
 
         private async Task<bool> SwitchModeAsync(QueryMode newMode)
         {
@@ -1436,7 +1467,7 @@ namespace Easydict.WinUI.Views
                 return false;
             }
 
-            if (newMode == _currentMode)
+            if (newMode == _currentMode && !_isModeSwitching)
             {
                 SyncModeMenuSelection();
                 return true;
@@ -1445,10 +1476,15 @@ namespace Easydict.WinUI.Views
             if (_isModeSwitching)
             {
                 SyncModeMenuSelection();
-                return false;
+                return _modeSwitchTarget == newMode && _modeSwitchCompletion is { } pendingSwitch
+                    ? await pendingSwitch.Task
+                    : false;
             }
 
             var showLoading = IsTranslationLongDocSwitch(_currentMode, newMode);
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _modeSwitchCompletion = completion;
+            _modeSwitchTarget = newMode;
             _isModeSwitching = true;
             SetModeSwitchCommandsEnabled(false);
 
@@ -1487,6 +1523,9 @@ namespace Easydict.WinUI.Views
 
                 SetModeSwitchCommandsEnabled(true);
                 _isModeSwitching = false;
+                _modeSwitchTarget = null;
+                _modeSwitchCompletion = null;
+                completion.TrySetResult(_currentMode == newMode);
             }
         }
 
@@ -1589,8 +1628,7 @@ namespace Easydict.WinUI.Views
             // Skip clipboard auto-translate if specialized windows (Mini or Fixed) are currently active.
             // This prevents the Main Window from stealing focus or interfering when the user 
             // uses a hotkey that simulates Ctrl+C to trigger the specialized windows.
-            if (TextSelectionService.IsCapturingSelection ||
-                MiniWindowService.Instance.IsVisible || FixedWindowService.Instance.IsVisible)
+            if (MiniWindowService.Instance.IsVisible || FixedWindowService.Instance.IsVisible)
             {
                 Debug.WriteLine("[MainPage] Specialized window is visible, skipping clipboard auto-translate in Main Window");
                 return;
@@ -2462,11 +2500,13 @@ namespace Easydict.WinUI.Views
         {
             if (_isClosing) return;
 
-            _isQuerying = loading;
+            _isTranslationQueryLoading = loading;
+            var isLoading = _isTranslationQueryLoading || Volatile.Read(ref _activeOcrOperationToken) != 0;
+            _isQuerying = isLoading;
 
             var loc = LocalizationService.Instance;
             var translatingStatus = loc.GetString("StatusTranslating");
-            if (loading)
+            if (isLoading)
             {
                 UpdateStatus(null, translatingStatus);
             }
@@ -2475,11 +2515,11 @@ namespace Easydict.WinUI.Views
                 UpdateStatus(true, loc.GetString("StatusReady"));
             }
 
-            var tooltip = loading ? loc.GetString("Cancel") : loc.GetString("TranslateTooltip");
+            var tooltip = isLoading ? loc.GetString("Cancel") : loc.GetString("TranslateTooltip");
             ToolTipService.SetToolTip(TranslateButton, tooltip);
 
             // Swap icon: show cancel (X) glyph during query, translate glyph otherwise
-            var glyph = loading ? "\uE711" : "\uE8C1";
+            var glyph = isLoading ? "\uE711" : "\uE8C1";
             TranslateIcon.Glyph = glyph;
 
             // Hide progress rings (cancel icon replaces them)
@@ -2487,6 +2527,25 @@ namespace Easydict.WinUI.Views
             LoadingRing.Visibility = Visibility.Collapsed;
 
             ApplyTranslateButtonsChrome();
+        }
+
+        internal void SetOcrOperationActive(int operationToken, bool active)
+        {
+            if (active)
+            {
+                while (true)
+                {
+                    var current = Volatile.Read(ref _activeOcrOperationToken);
+                    if (operationToken <= current) return;
+                    if (Interlocked.CompareExchange(ref _activeOcrOperationToken, operationToken, current) == current) break;
+                }
+            }
+            else if (Interlocked.CompareExchange(ref _activeOcrOperationToken, 0, operationToken) != operationToken)
+            {
+                return;
+            }
+
+            SetLoading(_isTranslationQueryLoading);
         }
 
         /// <summary>
@@ -2498,6 +2557,9 @@ namespace Easydict.WinUI.Views
         {
             if (_isQuerying)
             {
+#if WINUI_TEST
+                CrashDiagnostics.Log($"[UIA] Main Cancel clicked; ocrToken={Volatile.Read(ref _activeOcrOperationToken)}");
+#endif
                 CancelCurrentQuery();
                 App.CancelOcrTranslate();
                 return;
@@ -4998,18 +5060,20 @@ namespace Easydict.WinUI.Views
         /// </summary>
         public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
-            _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId);
+            var version = Interlocked.Increment(ref _externalTranslationRequestVersion);
+            _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);
         }
 
         /// <summary>Queue an external OCR/selection query if this page is still loading.</summary>
         public void SetTextAndTranslateWhenReady(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
+            var version = Interlocked.Increment(ref _externalTranslationRequestVersion);
             if (!_isLoaded || _detectionService is null)
             {
-                _pendingExternalTranslation = (text, sourceKind, focusedServiceId);
+                _pendingExternalTranslation = (text, sourceKind, focusedServiceId, version);
                 return;
             }
-            SetTextAndTranslate(text, sourceKind, focusedServiceId);
+            _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);
         }
 
         public void ShowExternalBusy(string statusText)
@@ -5024,10 +5088,14 @@ namespace Easydict.WinUI.Views
             SetStatusSummary(statusText ?? "", important: !string.IsNullOrWhiteSpace(statusText));
         }
 
-        private async Task SetTextAndTranslateAsync(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)
+        private async Task SetTextAndTranslateAsync(
+            string text,
+            QuerySourceKind sourceKind,
+            string? focusedServiceId,
+            long requestVersion)
         {
             // Switch out of Long Document mode for quick translate
-            if (_currentMode == QueryMode.LongDocument)
+            if (_currentMode == QueryMode.LongDocument || _isModeSwitching)
             {
                 var switched = await SwitchModeAsync(QueryMode.Translation);
                 if (!switched)
@@ -5036,9 +5104,15 @@ namespace Easydict.WinUI.Views
                 }
             }
 
+            if (requestVersion != Volatile.Read(ref _externalTranslationRequestVersion) || _isClosing)
+            {
+                return;
+            }
+
             _targetLanguageSelector.Reset();
             HideSuggestionPopup();
             InputTextBox.Text = text;
+            QueueInputFocusAndSelectAll();
             _ = StartQueryTrackedAsync(sourceKind, focusedServiceId);
         }
 

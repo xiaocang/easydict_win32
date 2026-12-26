@@ -59,4 +59,32 @@ public sealed class DomainGlossaryServiceTests
 
         rewritten.Should().Be("[model]: /large-language-model/0\n大语言模型 零");
     }
+
+    [Fact]
+    public void ApplyTerms_PreservesCrLfFencedCodeAndRewritesSameTermOutsideFence()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision_score"] = "精确率"
+        };
+        const string markdown = "```\r\nprecision_score\r\n```\r\nprecision_score";
+
+        var rewritten = DomainGlossaryService.ReplaceTerms(markdown, terms);
+
+        rewritten.Should().Be("```\r\nprecision_score\r\n```\r\n精确率");
+    }
+
+    [Fact]
+    public void ApplyTerms_PreservesInlineAndFencedMarkdownCode()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["large language model"] = "大语言模型"
+        };
+        const string markdown = "A large language model uses `large language model` and ``large language model``.\n\n```csharp\nvar name = \"large language model\";\n```\n\n~~~\nlarge language model\n~~~";
+
+        var rewritten = DomainGlossaryService.ReplaceTerms(markdown, terms);
+
+        rewritten.Should().Be("A 大语言模型 uses `large language model` and ``large language model``.\n\n```csharp\nvar name = \"large language model\";\n```\n\n~~~\nlarge language model\n~~~");
+    }
 }

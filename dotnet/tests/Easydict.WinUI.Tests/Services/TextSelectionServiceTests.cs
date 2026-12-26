@@ -236,6 +236,111 @@ public class TextSelectionServiceTests
                 "terminal apps already skip the clipboard path; the suppression layer must not double-block them");
     }
 
+    [Fact]
+    public void ClipboardService_IgnoresOnlyRegisteredCaptureChanges()
+    {
+        const uint copiedSequence = 0xF1234567;
+        const uint restoredSequence = 0xF1234568;
+        const uint laterUserSequence = 0xF1234569;
+
+        ClipboardService.MarkAppOwnedSequence(copiedSequence);
+        ClipboardService.MarkAppOwnedSequence(restoredSequence);
+
+        ClipboardService.IsAppOwnedSequence(copiedSequence).Should().BeTrue();
+        ClipboardService.IsAppOwnedSequence(copiedSequence).Should().BeTrue(
+            "duplicate callbacks for one app-owned sequence stay filtered during its lifetime");
+        ClipboardService.IsAppOwnedSequence(restoredSequence).Should().BeTrue();
+        ClipboardService.IsAppOwnedSequence(laterUserSequence).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ClipboardCapture_PreservesCapturedTextWhenUserCopiesBeforeCleanup()
+    {
+        const uint capturedSequence = 0xF123456A;
+        const uint userCopySequence = 0xF123456B;
+        var currentSequence = capturedSequence;
+        var captureActive = true;
+        using var clipboardService = new ClipboardService
+        {
+            ShouldDeferClipboardChange = () => captureActive
+        };
+        var observed = new List<string>();
+        clipboardService.OnClipboardTextChanged += observed.Add;
+
+        clipboardService.QueueOrPublishClipboardText(capturedSequence, "A").Should().BeFalse(
+            "the listener may finish before capture has registered ownership");
+        var captured = TextSelectionService.TryAcceptClipboardTextProbe(
+            capturedSequence, capturedSequence,
+            new TextSelectionService.ClipboardProbe(HasText: true, Text: "A", AvailableFormatCount: 1));
+        captured.Should().NotBeNull();
+        var selectedText = captured!.Text;
+        clipboardService.QueueOrPublishClipboardText(capturedSequence, selectedText).Should().BeFalse(
+            "a duplicate listener callback for A must remain deferred until ownership is resolved");
+        currentSequence = userCopySequence;
+        clipboardService.QueueOrPublishClipboardText(capturedSequence, userCopySequence, "B").Should().BeFalse(
+            "a listener read that crossed a clipboard sequence change must not publish mismatched text");
+        clipboardService.QueueOrPublishClipboardText(userCopySequence, userCopySequence, "B").Should().BeFalse(
+            "a user copy received before capture cleanup must be deferred, not dropped");
+        var restoreAttempted = false;
+        var restored = TextSelectionService.TryWriteClipboardIfSequenceUnchanged(
+            capturedSequence, () => currentSequence, () => restoreAttempted = true, () => currentSequence,
+            out _);
+        captureActive = false;
+        clipboardService.FlushDeferredClipboardChanges();
+
+        selectedText.Should().Be("A");
+        restored.Should().BeFalse("cleanup must leave the user's newer copy untouched");
+        restoreAttempted.Should().BeFalse();
+        observed.Should().ContainSingle().Which.Should().Be("B");
+    }
+
+    [Fact]
+    public void ClipboardRestore_SkipsWriteWhenUserCopiesAfterCapture()
+    {
+        const uint capturedSequence = 0xF1234570;
+        const uint userCopySequence = 0xF1234571;
+        var currentSequence = userCopySequence;
+        var writeAttempted = false;
+
+        var wrote = TextSelectionService.TryWriteClipboardIfSequenceUnchanged(
+            capturedSequence,
+            () => currentSequence,
+            () => writeAttempted = true,
+            () => currentSequence,
+            out var restoredSequence);
+
+        wrote.Should().BeFalse();
+        writeAttempted.Should().BeFalse("restoration must not overwrite a user's newer copy");
+        restoredSequence.Should().Be(0);
+
+        using var clipboardService = new ClipboardService();
+        string? observedUserCopy = null;
+        clipboardService.OnClipboardTextChanged += text => observedUserCopy = text;
+        clipboardService.TryPublishClipboardText(userCopySequence, "new user copy").Should().BeTrue(
+            "the listener must still treat the user's copy as user initiated");
+        observedUserCopy.Should().Be("new user copy");
+    }
+
+    [Fact]
+    public void ClipboardRestore_RegistersSequenceCapturedByTheWrite()
+    {
+        const uint capturedSequence = 0xF1234572;
+        const uint restoredSequence = 0xF1234573;
+        var currentSequence = capturedSequence;
+
+        var wrote = TextSelectionService.TryWriteClipboardIfSequenceUnchanged(
+            capturedSequence,
+            () => currentSequence,
+            () => currentSequence = restoredSequence,
+            () => currentSequence,
+            out var resultingSequence);
+
+        wrote.Should().BeTrue();
+        resultingSequence.Should().Be(restoredSequence);
+        ClipboardService.IsAppOwnedSequence(restoredSequence).Should().BeTrue();
+        ClipboardService.IsAppOwnedSequence(restoredSequence + 1).Should().BeFalse();
+    }
+
     // ---- Clipboard restore decision (issue #168) ----
     // After a Ctrl+C selection capture we restore the user's original clipboard STATE
     // whenever Ctrl+C actually changed the clipboard (tracked via the sequence number):

@@ -321,8 +321,10 @@ public sealed class TranslationManager : IDisposable
         if (cacheKey is not null
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
-            return ResultPostProcessor?.Invoke(request, cached with { FromCache = true })
-                ?? (cached with { FromCache = true });
+            var cachedResult = cached with { FromCache = true };
+            return request.SkipResultPostProcessing
+                ? cachedResult
+                : ResultPostProcessor?.Invoke(request, cachedResult) ?? cachedResult;
         }
 
         // Perform translation with retry (a conservative policy gets exactly one attempt)
@@ -353,7 +355,9 @@ public sealed class TranslationManager : IDisposable
         }
 
         // Cache the raw provider result; glossary edits must also update cache hits.
-        return ResultPostProcessor?.Invoke(request, result) ?? result;
+        return request.SkipResultPostProcessing
+            ? result
+            : ResultPostProcessor?.Invoke(request, result) ?? result;
     }
 
     /// <summary>

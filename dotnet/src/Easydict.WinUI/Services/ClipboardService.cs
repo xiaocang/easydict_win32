@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Easydict.WinUI.Services;
@@ -7,6 +8,15 @@ namespace Easydict.WinUI.Services;
 /// </summary>
 public sealed class ClipboardService : IDisposable
 {
+    private static readonly object AppOwnedSequenceLock = new();
+    private static readonly Dictionary<uint, long> AppOwnedSequences = new();
+    private const long AppOwnedSequenceLifetimeMs = 30_000;
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+
+    private readonly object _pendingChangesLock = new();
+    private readonly List<(uint Sequence, string Text)> _pendingChanges = new();
     private bool _isMonitoring;
     private bool _isDisposed;
     private string _lastClipboardText = string.Empty;
@@ -21,6 +31,9 @@ public sealed class ClipboardService : IDisposable
     /// (e.g., foreground app is excluded from mouse selection translate).
     /// </summary>
     public Func<bool>? ShouldSkipClipboardChange { get; set; }
+
+    /// <summary>Defers publication while selection capture owns clipboard changes.</summary>
+    internal Func<bool>? ShouldDeferClipboardChange { get; set; }
 
     /// <summary>
     /// Gets or sets whether clipboard monitoring is enabled.
@@ -51,15 +64,13 @@ public sealed class ClipboardService : IDisposable
 
         try
         {
+            var sequence = GetClipboardSequenceNumber();
             var content = Clipboard.GetContent();
             if (content.Contains(StandardDataFormats.Text))
             {
                 var text = await content.GetTextAsync();
-                if (!string.IsNullOrWhiteSpace(text) && text != _lastClipboardText)
-                {
-                    _lastClipboardText = text;
-                    OnClipboardTextChanged?.Invoke(text);
-                }
+                var confirmedSequence = GetClipboardSequenceNumber();
+                QueueOrPublishClipboardText(sequence, confirmedSequence, text);
             }
         }
         catch
@@ -96,6 +107,84 @@ public sealed class ClipboardService : IDisposable
         var dataPackage = new DataPackage();
         dataPackage.SetText(text);
         Clipboard.SetContent(dataPackage);
+    }
+
+    internal bool TryPublishClipboardText(uint sequence, string? text)
+    {
+        if (IsAppOwnedSequence(sequence) || string.IsNullOrWhiteSpace(text))
+            return false;
+
+        lock (_pendingChangesLock)
+        {
+            if (text == _lastClipboardText) return false;
+            _lastClipboardText = text;
+        }
+
+        OnClipboardTextChanged?.Invoke(text);
+        return true;
+    }
+
+    internal bool QueueOrPublishClipboardText(uint sequence, string? text) =>
+        QueueOrPublishClipboardText(sequence, sequence, text);
+
+    internal bool QueueOrPublishClipboardText(uint observedSequence, uint confirmedSequence, string? text)
+    {
+        if (observedSequence != confirmedSequence || string.IsNullOrWhiteSpace(text)) return false;
+
+        lock (_pendingChangesLock)
+        {
+            if (ShouldDeferClipboardChange?.Invoke() == true)
+            {
+                _pendingChanges.Add((observedSequence, text));
+                return false;
+            }
+        }
+
+        return TryPublishClipboardText(observedSequence, text);
+    }
+
+    internal void FlushDeferredClipboardChanges()
+    {
+        List<(uint Sequence, string Text)> pending;
+        lock (_pendingChangesLock)
+        {
+            if (ShouldDeferClipboardChange?.Invoke() == true || _pendingChanges.Count == 0) return;
+            pending = [.. _pendingChanges];
+            _pendingChanges.Clear();
+        }
+
+        foreach (var change in pending)
+        {
+            TryPublishClipboardText(change.Sequence, change.Text);
+        }
+    }
+
+    internal static void MarkAppOwnedSequence(uint sequence)
+    {
+        lock (AppOwnedSequenceLock)
+        {
+            var now = Environment.TickCount64;
+            foreach (var expired in AppOwnedSequences
+                .Where(pair => now - pair.Value > AppOwnedSequenceLifetimeMs)
+                .Select(pair => pair.Key)
+                .ToArray())
+            {
+                AppOwnedSequences.Remove(expired);
+            }
+            AppOwnedSequences[sequence] = now;
+        }
+    }
+
+    internal static bool IsAppOwnedSequence(uint sequence)
+    {
+        lock (AppOwnedSequenceLock)
+        {
+            if (!AppOwnedSequences.TryGetValue(sequence, out var markedAt)) return false;
+            if (Environment.TickCount64 - markedAt <= AppOwnedSequenceLifetimeMs) return true;
+
+            AppOwnedSequences.Remove(sequence);
+            return false;
+        }
     }
 
     public void Dispose()

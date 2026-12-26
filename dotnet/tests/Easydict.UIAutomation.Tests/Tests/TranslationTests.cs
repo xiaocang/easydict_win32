@@ -20,6 +20,8 @@ public class TranslationTests : IDisposable
 {
     private readonly AppLauncher _launcher;
     private readonly ITestOutputHelper _output;
+    private readonly string? _previousSettingsDirectory;
+    private readonly string _settingsDirectory;
 
     private const string TestInputText = "Hello";
     private const int TranslationWaitMs = 8000;
@@ -27,6 +29,26 @@ public class TranslationTests : IDisposable
     public TranslationTests(ITestOutputHelper output)
     {
         _output = output;
+        _previousSettingsDirectory = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        _settingsDirectory = Path.Combine(Path.GetTempPath(), "Easydict.Translation.UIA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_settingsDirectory);
+        File.WriteAllText(Path.Combine(_settingsDirectory, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US",
+            EnableInternationalServices = true,
+            MainWindowEnabledServices = new[] { "google" },
+            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { ["google"] = true },
+            EnableShowWindowHotkey = false,
+            EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = true,
+            EnableShowFixedWindowHotkey = true,
+            EnableOcrTranslateHotkey = false,
+            EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false,
+            HoverWordLookupEnabled = false,
+            MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", _settingsDirectory);
         _launcher = new AppLauncher();
         _launcher.LaunchAuto(TimeSpan.FromSeconds(45));
     }
@@ -75,12 +97,13 @@ public class TranslationTests : IDisposable
         inputBox.Text = TestInputText;
         Keyboard.Type(VirtualKeyShort.ENTER);
 
-        _output.WriteLine($"Waiting {TranslationWaitMs}ms for translation results...");
-        Thread.Sleep(TranslationWaitMs);
+        var completedResult = Retry.WhileFalse(
+            () => HasCompletedGoogleResult(mainWindow), TimeSpan.FromSeconds(30)).Result;
+        if (!completedResult)
+            LogVisibleResultTexts(mainWindow);
+        completedResult.Should().BeTrue("Enter should produce a completed result from the configured Google Translate provider");
         var pathResult = ScreenshotHelper.CaptureWindow(mainWindow, "24_shared_main_mini_hotkey_after_translate");
         _output.WriteLine($"Screenshot saved: {pathResult}");
-        UITestHelper.FindByAutomationIdOrName(mainWindow, "ServiceResultItem_deepl")
-            .Should().NotBeNull("Enter translation results must appear on the shared Main window");
     }
 
     [Fact]
@@ -93,12 +116,38 @@ public class TranslationTests : IDisposable
         inputBox.Text = TestInputText;
         Keyboard.Type(VirtualKeyShort.ENTER);
 
-        _output.WriteLine($"Waiting {TranslationWaitMs}ms for translation results...");
-        Thread.Sleep(TranslationWaitMs);
+        var completedResult = Retry.WhileFalse(
+            () => HasCompletedGoogleResult(mainWindow), TimeSpan.FromSeconds(30)).Result;
+        if (!completedResult)
+            LogVisibleResultTexts(mainWindow);
+        completedResult.Should().BeTrue("Enter should produce a completed result from the configured Google Translate provider");
         var pathResult = ScreenshotHelper.CaptureWindow(mainWindow, "26_shared_main_fixed_hotkey_after_translate");
         _output.WriteLine($"Screenshot saved: {pathResult}");
-        UITestHelper.FindByAutomationIdOrName(mainWindow, "ServiceResultItem_deepl")
-            .Should().NotBeNull("Enter translation results must appear on the shared Main window");
+    }
+
+    private void LogVisibleResultTexts(Window window)
+    {
+        foreach (var candidate in window.FindAllDescendants(cf => cf.ByAutomationId("ResultText")))
+        {
+            _output.WriteLine($"ResultText visible={!candidate.IsOffscreen}, name='{candidate.Name}'");
+        }
+    }
+
+    private static bool HasCompletedGoogleResult(Window window)
+    {
+        try
+        {
+            return window.FindAllDescendants(cf => cf.ByAutomationId("ResultText"))
+                .Any(candidate => !candidate.IsOffscreen && candidate.Name.Trim() == "你好");
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
     }
 
     private Window ShowSharedMainFromMinimized(VirtualKeyShort hotkey)
@@ -126,6 +175,16 @@ public class TranslationTests : IDisposable
 
     public void Dispose()
     {
-        _launcher.Dispose();
+        try
+        {
+            _launcher.Dispose();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", _previousSettingsDirectory);
+            try { Directory.Delete(_settingsDirectory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 }

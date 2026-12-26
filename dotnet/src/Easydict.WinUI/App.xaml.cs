@@ -494,6 +494,8 @@ namespace Easydict.WinUI
                     var processName = PopButtonService.GetForegroundProcessName();
                     return SettingsService.Instance.IsMouseSelectionExcluded(processName);
                 };
+                _clipboardService.ShouldDeferClipboardChange = () => TextSelectionService.IsCapturingSelection;
+                TextSelectionService.SelectionCaptureCompleted += _clipboardService.FlushDeferredClipboardChanges;
                 _clipboardService.OnClipboardTextChanged += OnClipboardTextChanged;
                 _clipboardService.IsMonitoringEnabled = settings.ClipboardMonitoring;
             }
@@ -812,6 +814,17 @@ namespace Easydict.WinUI
             }
         }
 
+        private void OnMainOcrOperationActiveChanged(int operationToken, bool active)
+        {
+            _window?.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_window?.Content is Frame frame && frame.Content is MainPage mainPage)
+                {
+                    mainPage.SetOcrOperationActive(operationToken, active);
+                }
+            });
+        }
+
         // Lazily instantiate OcrTranslateService on first use. Must run on UI thread because
         // OcrTranslateService captures DispatcherQueue. Called from all OCR entry points
         // (hotkeys, tray menu, shell context menu signal, browser extension signal,
@@ -825,6 +838,7 @@ namespace Easydict.WinUI
                 _ocrTranslateService ??= new OcrTranslateService(
                     _window.DispatcherQueue,
                     ShowOcrFailureDialog);
+                _ocrTranslateService.MainOcrOperationActiveChanged += OnMainOcrOperationActiveChanged;
             }
             catch (Exception ex)
             {
@@ -998,31 +1012,36 @@ namespace Easydict.WinUI
         /// Public entry point for the OCR quick-action button in the translation windows.
         /// Runs the capture → OCR → translate flow on the UI thread (issue #172).
         /// </summary>
-        public static Task TriggerOcrTranslateAsync()
+        public static async Task TriggerOcrTranslateAsync()
         {
             var app = Instance;
             var dispatcher = app._window?.DispatcherQueue;
             if (dispatcher == null)
             {
-                return Task.CompletedTask;
+                return;
             }
 
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var enqueued = dispatcher.TryEnqueue(async () =>
             {
-                var ocrService = app.EnsureOcrTranslateService();
-                if (ocrService == null)
-                {
-                    System.Diagnostics.Debug.WriteLine("[App] OCR service not available for button trigger");
-                    return;
-                }
-
                 try
                 {
+                    var ocrService = app.EnsureOcrTranslateService();
+                    if (ocrService == null)
+                    {
+                        System.Diagnostics.Debug.WriteLine("[App] OCR service not available for button trigger");
+                        return;
+                    }
+
                     await ocrService.OcrTranslateAsync();
                 }
                 catch (Exception ex)
                 {
                     System.Diagnostics.Debug.WriteLine($"[App] TriggerOcrTranslateAsync error: {ex.Message}");
+                }
+                finally
+                {
+                    completion.TrySetResult();
                 }
             });
 
@@ -1030,13 +1049,17 @@ namespace Easydict.WinUI
             {
                 System.Diagnostics.Debug.WriteLine(
                     "[App] TriggerOcrTranslateAsync: failed to enqueue OCR action (dispatcher unavailable)");
+                return;
             }
 
-            return Task.CompletedTask;
+            await completion.Task;
         }
 
         internal static void CancelOcrTranslate()
         {
+#if WINUI_TEST
+            CrashDiagnostics.Log("[UIA] App.CancelOcrTranslate invoked");
+#endif
             if (Current is App app)
                 app._ocrTranslateService?.CancelCurrentOcrTranslate();
         }
@@ -1282,9 +1305,9 @@ namespace Easydict.WinUI
                 {
                     return;
                 }
-                if (app._window.Content is Frame { Content: MainPage mainPage } &&
-                    !await mainPage.ReturnToQuickTranslationForHotkeyAsync())
+                if (app._window.Content is Frame { Content: MainPage mainPage })
                 {
+                    await mainPage.ReturnToQuickTranslationForHotkeyAsync();
                     return;
                 }
                 app.FocusMainWindowInputForTyping();
@@ -1422,7 +1445,6 @@ namespace Easydict.WinUI
             {
                 _hideMainWindowOnDeactivate = true;
                 mainPage.SetTextAndTranslateWhenReady(text, sourceKind, focusedServiceId);
-                mainPage.QueueInputFocusAndSelectAll();
             }
         }
 

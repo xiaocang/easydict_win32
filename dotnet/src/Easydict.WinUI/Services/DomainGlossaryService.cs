@@ -13,7 +13,7 @@ namespace Easydict.WinUI.Services;
 public static class DomainGlossaryService
 {
     private static readonly Regex ProtectedTextRegex = new(
-        @"https?://[^\s<>()]+|www\.[^\s<>()]+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|(?m)^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
+        @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|https?://[^\s<>()]+|www\.[^\s<>()]+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 
@@ -129,19 +129,33 @@ public static class DomainGlossaryService
 
     internal static string ReplaceTerms(string text, IReadOnlyDictionary<string, string> terms)
     {
-        var protectedMatches = ProtectedTextRegex.Matches(text);
-        if (protectedMatches.Count == 0)
+        var protectedRanges = new List<(int Start, int End)>();
+        protectedRanges.AddRange(ProtectedTextRegex.Matches(text)
+            .Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(MarkdownResultRenderer.FindCodeRanges(text)
+            .Select(range => (range.Start, Math.Min(text.Length, range.End + 1))));
+
+        if (protectedRanges.Count == 0)
         {
             return ReplaceUnprotectedTerms(text, terms);
         }
 
+        protectedRanges.Sort((left, right) => left.Start.CompareTo(right.Start));
         var rewritten = new StringBuilder(text.Length);
         var cursor = 0;
-        foreach (Match match in protectedMatches)
+        foreach (var (start, end) in protectedRanges)
         {
-            rewritten.Append(ReplaceUnprotectedTerms(text[cursor..match.Index], terms));
-            rewritten.Append(match.Value);
-            cursor = match.Index + match.Length;
+            if (start >= cursor)
+            {
+                rewritten.Append(ReplaceUnprotectedTerms(text[cursor..start], terms));
+                rewritten.Append(text[start..end]);
+                cursor = end;
+            }
+            else if (end > cursor)
+            {
+                rewritten.Append(text[cursor..end]);
+                cursor = end;
+            }
         }
         rewritten.Append(ReplaceUnprotectedTerms(text[cursor..], terms));
         return rewritten.ToString();

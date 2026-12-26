@@ -67,10 +67,10 @@ public class DocumentContextExtractorTests
     [Fact]
     public async Task ExtractAsync_MapsOneCallPerPage()
     {
-        var calls = new ConcurrentBag<(string Text, string CustomPrompt)>();
+        var calls = new ConcurrentBag<(string Text, string CustomPrompt, bool SkipPostProcessing)>();
         var sut = BuildExtractor(req =>
         {
-            calls.Add((req.Text, req.CustomPrompt ?? string.Empty));
+            calls.Add((req.Text, req.CustomPrompt ?? string.Empty, req.SkipResultPostProcessing));
             return """{"summary":"x","glossary":{},"preservation_hints":[]}""";
         });
 
@@ -99,6 +99,7 @@ public class DocumentContextExtractorTests
 
         var reduceCalls = calls.Where(c => c.CustomPrompt == DocumentContextExtractor.ReduceSummaryPrompt).ToList();
         reduceCalls.Should().HaveCount(1);
+        calls.Should().OnlyContain(call => call.SkipPostProcessing);
     }
 
     [Fact]

@@ -56,6 +56,17 @@ public class SavedItemsExternalQueryRegressionTests
             .And.Contain("app._pendingExternalQueryServiceId = null;");
     }
 
+    [Fact]
+    public void ConcurrentExternalQueries_ShareModeSwitchAndOnlyLatestWritesInput()
+    {
+        var mainPage = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs"));
+
+        mainPage.Should().Contain("return _modeSwitchTarget == newMode && _modeSwitchCompletion is { } pendingSwitch")
+            .And.Contain("completion.TrySetResult(_currentMode == newMode);")
+            .And.Contain("requestVersion != Volatile.Read(ref _externalTranslationRequestVersion)")
+            .And.Contain("_pendingExternalTranslation = (text, sourceKind, focusedServiceId, version);");
+    }
+
     private static string FindProjectRoot()
     {
         var current = AppDomain.CurrentDomain.BaseDirectory;

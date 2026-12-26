@@ -4,6 +4,8 @@ using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
+using System.Drawing;
+using System.Runtime.InteropServices;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -26,6 +28,12 @@ public class OcrTests : IDisposable
 {
     private readonly AppLauncher _launcher;
     private readonly ITestOutputHelper _output;
+    private readonly string? _previousSettingsDirectory;
+    private readonly string? _previousRecognitionDelay;
+    private readonly string? _previousFixtureLogDirectory;
+    private readonly string? _previousExePath;
+    private readonly string _settingsDirectory;
+    private readonly string _fixtureLogDirectory;
 
     /// <summary>
     /// Time to wait for the capture overlay to appear after pressing the hotkey.
@@ -41,6 +49,37 @@ public class OcrTests : IDisposable
     public OcrTests(ITestOutputHelper output)
     {
         _output = output;
+        _previousSettingsDirectory = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        _previousRecognitionDelay = Environment.GetEnvironmentVariable("EASYDICT_UIA_OCR_RECOGNITION_DELAY_MS");
+        _previousFixtureLogDirectory = Environment.GetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR");
+        _previousExePath = Environment.GetEnvironmentVariable("EASYDICT_EXE_PATH");
+        _settingsDirectory = Path.Combine(Path.GetTempPath(), "Easydict.Ocr.UIA", Guid.NewGuid().ToString("N"));
+        _fixtureLogDirectory = Path.Combine(_settingsDirectory, "logs");
+        Directory.CreateDirectory(_settingsDirectory);
+        File.WriteAllText(Path.Combine(_settingsDirectory, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US",
+            EnableInternationalServices = true,
+            MainWindowEnabledServices = new[] { "google" },
+            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { ["google"] = true },
+            EnableShowWindowHotkey = false,
+            EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false,
+            EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = true,
+            EnableSilentOcrHotkey = true,
+            ClipboardMonitoring = false,
+            HoverWordLookupEnabled = false,
+            MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", _settingsDirectory);
+        var appExecutable = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "..",
+            "src", "Easydict.WinUI", "bin", "Debug", "net10.0-windows10.0.22621.0", "win-x64", "Easydict.WinUI.exe"));
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("EASYDICT_EXE_PATH")) && File.Exists(appExecutable))
+            Environment.SetEnvironmentVariable("EASYDICT_EXE_PATH", appExecutable);
+        Environment.SetEnvironmentVariable("EASYDICT_UIA_OCR_RECOGNITION_DELAY_MS", "15000");
+        Environment.SetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR", _fixtureLogDirectory);
         _launcher = new AppLauncher();
         _launcher.LaunchAuto(TimeSpan.FromSeconds(45));
     }
@@ -147,6 +186,152 @@ public class OcrTests : IDisposable
         }
 
         window.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void OcrHotkey_PreservesCancelAfterPreviousTranslationCompletes()
+    {
+        var window = _launcher.GetMainWindow();
+        window.SetForeground();
+        Thread.Sleep(1000);
+
+        var inputBox = UITestHelper.FindInputTextBox(window);
+        inputBox.Should().NotBeNull("Main must expose its translation input");
+        inputBox!.Click();
+        inputBox.Text = "Hello";
+        HasCompletedGoogleResult(window).Should().BeFalse("the translation result should not exist before Enter");
+        Keyboard.Type(VirtualKeyShort.ENTER);
+        var clipboardSequenceBeforeSnip = GetClipboardSequenceNumber();
+        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_S);
+        Thread.Sleep(1000);
+        SelectScreenRegion();
+        Retry.WhileFalse(() => GetClipboardSequenceNumber() != clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the native snip selection should publish a bitmap and start OCR recognition");
+        Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay started: 15000ms"),
+                TimeSpan.FromSeconds(5)).Result
+            .Should().BeTrue("the controllable slow recognition stage must have started before testing Cancel");
+
+        var previousTranslationCompleted = Retry.WhileFalse(
+            () => HasCompletedGoogleResult(window), TimeSpan.FromSeconds(30)).Result;
+        previousTranslationCompleted.Should().BeTrue("the first translation should finish while recognition is delayed");
+        if (!HasCancelButton(window))
+        {
+            foreach (var element in window.FindAllDescendants().Where(element =>
+                         element.Name.Contains("cancel", StringComparison.OrdinalIgnoreCase) ||
+                         element.Name.Contains("translate", StringComparison.OrdinalIgnoreCase)))
+                _output.WriteLine($"Accessible button candidate: name='{element.Name}', id='{element.AutomationId}', offscreen={element.IsOffscreen}");
+            var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
+            if (File.Exists(diagnosticsPath)) _output.WriteLine(File.ReadAllText(diagnosticsPath));
+        }
+        var cancelButton = Retry.WhileNull(() => FindCancelButton(window), TimeSpan.FromSeconds(5)).Result;
+        cancelButton.Should().NotBeNull("OCR should still own Main's Cancel button after the older translation completes");
+
+        _output.WriteLine($"Clicking cancel UIA element: name='{cancelButton!.Name}', id='{cancelButton.AutomationId}', type={cancelButton.ControlType}");
+        cancelButton.Patterns.Invoke.IsSupported.Should().BeTrue("Main Cancel should expose its UI Automation Invoke pattern");
+        cancelButton.Patterns.Invoke.Pattern.Invoke();
+        var cancelCleared = Retry.WhileFalse(() => !HasCancelButton(window), TimeSpan.FromSeconds(5)).Result;
+        if (!cancelCleared)
+        {
+            foreach (var element in window.FindAllDescendants(cf => cf.ByName("Cancel")))
+                _output.WriteLine($"Cancel remained: id='{element.AutomationId}', type={element.ControlType}, offscreen={element.IsOffscreen}");
+            var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
+            if (File.Exists(diagnosticsPath)) _output.WriteLine(File.ReadAllText(diagnosticsPath));
+        }
+        cancelCleared.Should().BeTrue("clicking Main Cancel should cancel the active OCR recognition");
+        Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay cancelled: OcrTranslate"),
+                TimeSpan.FromSeconds(5)).Result
+            .Should().BeTrue("the Main Cancel click must cancel the running recognition delay");
+    }
+
+    private bool HasFixtureLogEntry(string entry)
+    {
+        var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
+        try
+        {
+            return File.Exists(diagnosticsPath) && File.ReadAllText(diagnosticsPath).Contains(entry, StringComparison.Ordinal);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static void SelectScreenRegion()
+    {
+        var width = GetSystemMetrics(0);
+        var height = GetSystemMetrics(1);
+        var start = new Point(width / 4, height / 4);
+        var end = new Point(width / 2, height / 2);
+        Mouse.MoveTo(start);
+        Thread.Sleep(100);
+        Mouse.Down(MouseButton.Left);
+        Thread.Sleep(50);
+        var steps = Math.Max((Math.Abs(end.X - start.X) + Math.Abs(end.Y - start.Y)) / 10, 2);
+        for (var i = 1; i <= steps; i++)
+        {
+            var progress = (double)i / steps;
+            Mouse.MoveTo(new Point(
+                (int)(start.X + (end.X - start.X) * progress),
+                (int)(start.Y + (end.Y - start.Y) * progress)));
+            Thread.Sleep(10);
+        }
+        Mouse.Up(MouseButton.Left);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+
+    private static AutomationElement? FindCancelButton(Window window)
+    {
+        try
+        {
+            return window.FindAllDescendants(cf => cf.ByName("Cancel"))
+                .FirstOrDefault(element => !element.IsOffscreen);
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    private static bool HasCancelButton(Window window)
+    {
+        try
+        {
+            return window.FindAllDescendants(cf => cf.ByName("Cancel")).Any(element => !element.IsOffscreen);
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasCompletedGoogleResult(Window window)
+    {
+        try
+        {
+            return window.FindAllDescendants(cf => cf.ByAutomationId("ResultText"))
+                .Any(candidate => !candidate.IsOffscreen && candidate.Name.Trim() == "你好");
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
     }
 
     [Fact]
@@ -356,5 +541,12 @@ public class OcrTests : IDisposable
         catch { /* ignore cleanup errors */ }
 
         _launcher.Dispose();
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", _previousSettingsDirectory);
+        Environment.SetEnvironmentVariable("EASYDICT_EXE_PATH", _previousExePath);
+        Environment.SetEnvironmentVariable("EASYDICT_UIA_OCR_RECOGNITION_DELAY_MS", _previousRecognitionDelay);
+        Environment.SetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR", _previousFixtureLogDirectory);
+        try { Directory.Delete(_settingsDirectory, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }

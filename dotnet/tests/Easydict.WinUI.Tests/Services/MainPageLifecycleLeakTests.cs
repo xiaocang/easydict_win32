@@ -128,7 +128,9 @@ public class MainPageLifecycleLeakTests
         returnToQuickTranslation.Should().BeGreaterOrEqualTo(0);
         focusInput.Should().BeGreaterThan(returnToQuickTranslation,
             "empty-selection hotkeys must leave Long Document mode before focusing the quick input");
-        mainPage.Should().Contain("internal Task<bool> ReturnToQuickTranslationForHotkeyAsync() => SwitchModeAsync(QueryMode.Translation);");
+        mainPage.Should().Contain("internal async Task<bool> ReturnToQuickTranslationForHotkeyAsync()")
+            .And.Contain("await loaded.Task;")
+            .And.Contain("QueueInputFocusAndSelectAll();");
     }
 
     [Fact]
@@ -184,9 +186,16 @@ public class MainPageLifecycleLeakTests
 
         translateHandler.Should().Contain("CancelCurrentQuery();")
             .And.Contain("App.CancelOcrTranslate();");
-        app.Should().Contain("app._ocrTranslateService?.CancelCurrentOcrTranslate();");
+        app.Should().Contain("app._ocrTranslateService?.CancelCurrentOcrTranslate();")
+            .And.Contain("_ocrTranslateService.MainOcrOperationActiveChanged += OnMainOcrOperationActiveChanged;")
+            .And.Contain("mainPage.SetOcrOperationActive(operationToken, active);");
+        content.Should().Contain("var isLoading = _isTranslationQueryLoading || Volatile.Read(ref _activeOcrOperationToken) != 0;")
+            .And.Contain("internal void SetOcrOperationActive(int operationToken, bool active)")
+            .And.Contain("Interlocked.CompareExchange(ref _activeOcrOperationToken, 0, operationToken)");
         ocrService.Should().Contain("\"OcrTranslate\", showBusyStatus: true, cancelFromMainButton: true")
             .And.Contain("RunOcrPipelineAsync(\"SilentOcr\")")
+            .And.Contain("MainOcrOperationActiveChanged?.Invoke(busyToken, true);")
+            .And.Contain("MainOcrOperationActiveChanged?.Invoke(busyToken, false);")
             .And.Contain("_translateCancellationTarget.Set(cts);")
             .And.Contain("_translateCancellationTarget.Clear(cts);");
     }

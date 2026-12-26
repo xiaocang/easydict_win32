@@ -188,7 +188,7 @@ public static partial class MarkdownResultRenderer
     /// not be rewritten. Getting this from the parser is why a fenced block inside a blockquote
     /// or a four-space indented block is protected without a line-start rule.
     /// </summary>
-    private static List<(int Start, int End)> FindCodeRanges(string text)
+    internal static List<(int Start, int End)> FindCodeRanges(string text)
     {
         var ranges = new List<(int Start, int End)>();
 

@@ -417,25 +417,32 @@ public class TextSelectionServiceTests
         var bitmapProbe = new TextSelectionService.ClipboardProbe(
             HasText: false, Text: null, AvailableFormatCount: 1);
 
-        var selectedText = TextSelectionService.TryAcceptClipboardTextProbe(
-            copiedSequence, copiedSequence, blankProbe);
-        var retainedSequence = TextSelectionService.TryGetStableEmptyTextSequence(
-            copiedSequence, copiedSequence, blankProbe);
-        var racedSequence = TextSelectionService.TryGetStableEmptyTextSequence(
-            copiedSequence, copiedSequence + 1, blankProbe);
-        var bitmapSequence = TextSelectionService.TryGetStableEmptyTextSequence(
+        var bitmapFirstTracker = new TextSelectionService.ClipboardWaitTracker();
+        var bitmapCapture = bitmapFirstTracker.ObserveProbe(
             copiedSequence, copiedSequence, bitmapProbe);
-        var laterText = TextSelectionService.TryAcceptClipboardTextProbe(
+        var laterText = bitmapFirstTracker.ObserveProbe(
             copiedSequence + 1, copiedSequence + 1,
             new TextSelectionService.ClipboardProbe(HasText: true, Text: "copied selection", AvailableFormatCount: 1));
 
-        selectedText.Should().BeNull("a blank Ctrl+C result is not a selection");
-        retainedSequence.Should().Be(copiedSequence, "cleanup still needs the stable sequence to restore the saved clipboard");
-        racedSequence.Should().BeNull("a sequence change during the read is not a stable capture");
-        bitmapSequence.Should().BeNull("a bitmap-only intermediate clipboard state must not lock polling to its sequence");
+        bitmapCapture.Should().BeNull("a bitmap-only intermediate payload must keep polling");
+        bitmapFirstTracker.IsSupersededBy(copiedSequence + 1).Should().BeFalse(
+            "the bitmap sequence must not lock polling before text arrives");
         laterText!.Outcome.Should().Be(TextSelectionService.ClipWaitResult.Success,
             "polling must accept text that replaces an earlier bitmap payload");
         laterText.Text.Should().Be("copied selection");
+
+        var blankTextTracker = new TextSelectionService.ClipboardWaitTracker();
+        var selectedText = blankTextTracker.ObserveProbe(copiedSequence, copiedSequence, blankProbe);
+        var racedTracker = new TextSelectionService.ClipboardWaitTracker();
+        var racedText = racedTracker.ObserveProbe(copiedSequence, copiedSequence + 1, blankProbe);
+
+        selectedText.Should().BeNull("a blank Ctrl+C result is not a selection");
+        blankTextTracker.StableEmptyTextSequence.Should().Be(copiedSequence,
+            "cleanup still needs the stable blank-text sequence");
+        racedText.Should().BeNull("a sequence change during the read is not a stable capture");
+        racedTracker.StableEmptyTextSequence.Should().BeNull();
+        blankTextTracker.IsSupersededBy(copiedSequence + 1).Should().BeTrue(
+            "a newer user copy must supersede the blank copy for guarded cleanup");
 
         var currentSequence = copiedSequence + 1;
         var writeAttempted = false;

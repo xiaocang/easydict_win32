@@ -8477,7 +8477,7 @@ public sealed partial class SettingsPage : Page
     private async void OnSaveClick(object sender, RoutedEventArgs e)
     {
         var saved = await SaveSettingsAsync();
-        if (!saved) return;
+        if (!saved || App.IsIconRefreshRestartPending) return;
 
         await ShowSaveResultDialogAsync();
     }

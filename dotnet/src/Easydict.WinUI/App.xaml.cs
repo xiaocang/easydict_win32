@@ -70,6 +70,7 @@ namespace Easydict.WinUI
         private nint _appWindowSubclassHwnd;
         private SubclassProc? _appWindowSubclassProc;
         private volatile bool _isSystemShutdownRequested;
+        private int _iconRefreshRestartStarted;
         private bool _servicesInitialized;
         private Task? _shutdownCleanupTask;
         private bool _shutdownCleanupCompleted;
@@ -1347,6 +1348,7 @@ namespace Easydict.WinUI
             finally
             {
                 _shutdownCleanupCompleted = true;
+                CrashDiagnostics.Log($"[WindowClosing] Cleanup completed, pid={Environment.ProcessId}, shutdownRequested={_isSystemShutdownRequested}");
             }
 
             try
@@ -1638,15 +1640,27 @@ namespace Easydict.WinUI
         /// </summary>
         public static void RestartForIconRefresh()
         {
-            if (Current is not App app || app._window is null) return;
+            if (Current is not App app || app._window is null ||
+                Interlocked.CompareExchange(ref app._iconRefreshRestartStarted, 1, 0) != 0)
+            {
+                return;
+            }
+
+            CrashDiagnostics.Log($"[IconRefreshRestart] Requested, pid={Environment.ProcessId}");
+            System.Diagnostics.Process? helper = null;
             try
             {
                 var exe = Environment.ProcessPath;
-                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                {
+                    Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                    return;
+                }
+
                 var workDir = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
                 var script = BuildIconRefreshRestartScript(exe, workDir, Environment.ProcessId);
                 var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
-                var helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = "powershell.exe",
                     Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}",
@@ -1655,19 +1669,77 @@ namespace Easydict.WinUI
                     CreateNoWindow = true,
                     WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
                 });
-                if (helper is null) return;
-                app._isSystemShutdownRequested = true;
-                app._window.DispatcherQueue.TryEnqueue(async () =>
+                if (helper is null)
                 {
-                    // Let SaveSettingsAsync return and save UI settle before closing.
-                    // The detached waiter only launches the new copy after this PID exits.
-                    await Task.Delay(200);
-                    app._window?.Close();
-                });
+                    Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                    CrashDiagnostics.Log("[App] Restart after icon change failed: restart helper did not start");
+                    return;
+                }
+
+                CrashDiagnostics.Log($"[IconRefreshRestart] Helper started, pid={helper.Id}");
+                app._isSystemShutdownRequested = true;
+                if (!app._window.DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        CrashDiagnostics.Log($"[IconRefreshRestart] Close callback running, pid={Environment.ProcessId}");
+                        // Let SaveSettingsAsync return before tearing down services. Explicitly
+                        // dispose hidden floating windows so the process can exit after the icon refresh.
+                        await Task.Delay(200);
+                        try
+                        {
+                            await CleanupServicesAsync();
+                        }
+                        catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+                        {
+                            CrashDiagnostics.LogException(
+                                "App.IconRefreshRestart.CleanupServices",
+                                ex,
+                                isTerminating: false,
+                                isHandled: true);
+                        }
+                        finally
+                        {
+                            app._shutdownCleanupCompleted = true;
+                            app._window?.Close();
+                            app.Exit();
+                            CrashDiagnostics.Log($"[IconRefreshRestart] Cleanup complete and app exit requested, pid={Environment.ProcessId}");
+                        }
+                    }))
+                {
+                    app._isSystemShutdownRequested = false;
+                    Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                    try
+                    {
+                        helper.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+                    {
+                        CrashDiagnostics.Log($"[App] Could not stop restart helper after close scheduling failed: {ex.Message}");
+                    }
+
+                    CrashDiagnostics.Log("[App] Restart after icon change failed: window close could not be scheduled");
+                }
             }
             catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
             {
+                app._isSystemShutdownRequested = false;
+                Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                try
+                {
+                    if (helper is { HasExited: false })
+                    {
+                        helper.Kill(entireProcessTree: true);
+                    }
+                }
+                catch (Exception killException) when (!CrashDiagnostics.IsProcessFatal(killException))
+                {
+                    CrashDiagnostics.Log($"[App] Could not stop restart helper after restart setup failed: {killException.Message}");
+                }
+
                 CrashDiagnostics.Log($"[App] Restart after icon change failed: {ex.Message}");
+            }
+            finally
+            {
+                helper?.Dispose();
             }
         }
 
@@ -1680,6 +1752,9 @@ namespace Easydict.WinUI
                 $"if (Get-Process -Id {processId} -ErrorAction SilentlyContinue) {{ exit 1 }}; " +
                 $"Start-Process -FilePath '{quotedExe}' -WorkingDirectory '{quotedWorkDir}'";
         }
+
+        public static bool IsIconRefreshRestartPending =>
+            Current is App app && Volatile.Read(ref app._iconRefreshRestartStarted) != 0;
 
         public static bool HasActiveLongDocumentWork =>
             Current is App app &&

@@ -278,6 +278,57 @@ public sealed class MemoryProfilingAutomationTests
     }
 
     [Fact]
+    public void IconRefreshRestart_IsSingleFlightAndFallsBackWhenCloseCannotBeQueued()
+    {
+        var appPath = Path.GetFullPath(Path.Combine(
+            ProjectRoot,
+            "src",
+            "Easydict.WinUI",
+            "App.xaml.cs"));
+        var app = File.ReadAllText(appPath);
+        var restartStart = app.IndexOf("public static void RestartForIconRefresh()", StringComparison.Ordinal);
+        restartStart.Should().BeGreaterOrEqualTo(0);
+        var restartEnd = app.IndexOf("internal static string BuildIconRefreshRestartScript", restartStart, StringComparison.Ordinal);
+        restartEnd.Should().BeGreaterThan(restartStart);
+        var restart = app[restartStart..restartEnd];
+
+        restart.Should().Contain("Interlocked.CompareExchange(ref app._iconRefreshRestartStarted, 1, 0)",
+            "duplicate setting-save events must not queue multiple restarts");
+        restart.Should().Contain("if (helper is null)");
+        restart.Should().Contain("if (!app._window.DispatcherQueue.TryEnqueue(");
+        restart.Should().Contain("app._isSystemShutdownRequested = false;",
+            "a failed helper start or close enqueue must leave the current app usable");
+        restart.Should().Contain("helper.Kill(entireProcessTree: true)",
+            "a helper must not linger and launch after the current app stays open");
+
+        app.Should().Contain("if (minimizeToTray && !_isSystemShutdownRequested)",
+            "an icon restart must bypass close-to-background hiding and enter full cleanup");
+        app.Should().Contain("[IconRefreshRestart] Requested, pid=");
+        app.Should().Contain("[IconRefreshRestart] Helper started, pid=");
+        app.Should().Contain("[WindowClosing] Cleanup completed, pid=");
+        app.Should().Contain("FixedWindowService.Instance.Dispose();");
+        app.Should().Contain("MiniWindowService.Instance.Dispose();");
+
+        var settingsPagePath = Path.GetFullPath(Path.Combine(
+            ProjectRoot,
+            "src",
+            "Easydict.WinUI",
+            "Views",
+            "SettingsPage.xaml.cs"));
+        var settingsPage = File.ReadAllText(settingsPagePath);
+        var saveClickStart = settingsPage.IndexOf("private async void OnSaveClick(", StringComparison.Ordinal);
+        saveClickStart.Should().BeGreaterOrEqualTo(0);
+        var saveClickEnd = settingsPage.IndexOf("private async Task<bool> SaveSettingsAsync()", saveClickStart, StringComparison.Ordinal);
+        saveClickEnd.Should().BeGreaterThan(saveClickStart);
+        var saveClick = settingsPage[saveClickStart..saveClickEnd];
+        saveClick.Should().Contain("App.IsIconRefreshRestartPending");
+        saveClick.IndexOf("App.IsIconRefreshRestartPending", StringComparison.Ordinal)
+            .Should().BeLessThan(saveClick.IndexOf("ShowSaveResultDialogAsync", StringComparison.Ordinal),
+                "a closing window must not open a Save result dialog after queuing icon restart");
+        app.Should().Contain("public static bool IsIconRefreshRestartPending");
+    }
+
+    [Fact]
     public void App_TracksLongDocumentWorkAfterNavigatingAwayFromMainPage()
     {
         var appPath = Path.GetFullPath(Path.Combine(

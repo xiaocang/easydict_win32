@@ -370,15 +370,17 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void SettingsPage_LoadsViewsTabDuringInitialLoading()
+    public void SettingsPage_DefersViewsTabUntilSelected()
     {
         var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
         var initializeSettingsContent = GetMethodBody(codeBehind, "InitializeSettingsContent");
         var applySettingsTabSelection = GetMethodBody(codeBehind, "ApplySettingsTabSelection");
         var teardownOnUnload = GetMethodBody(codeBehind, "TeardownOnUnload");
 
-        initializeSettingsContent.Should().Contain("EnsureTabContentLoaded(SettingsTabId.Views);",
-            "Settings can inflate x:Load tab content behind the loading overlay");
+        initializeSettingsContent.Should().NotContain("EnsureTabContentLoaded(SettingsTabId.Views);",
+            "Views is x:Load-deferred and should inflate only when the user selects it");
+        initializeSettingsContent.Should().Contain("if (tabId == SettingsTabId.Views)",
+            "Views data must stay out of the initial load just like its deferred visual tree");
         initializeSettingsContent.Should().Contain("LoadSettings(deferLazyTabData: true);",
             "initial loading fills only the marked tabs; deferred tabs load on first open");
         initializeSettingsContent.Should().NotContain("QueueSettingsTabWarmup(cancellationToken);",
@@ -388,6 +390,30 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
             "high-frequency tab switches should not rebuild the Views tab after it has been loaded");
         teardownOnUnload.Should().Contain("ReleaseViewsTabContent();",
             "leaving SettingsPage should still release lazily loaded tab content");
+    }
+
+    [Fact]
+    public void SettingsPage_ChromeRefreshStylesOnlyTheInflatedViewsSubtree()
+    {
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+        var ensureTabContentLoaded = GetMethodBody(codeBehind, "EnsureTabContentLoaded");
+
+        ensureTabContentLoaded.Should().Contain("ApplyThemeChromeToSubtree(viewsContent);",
+            "a lazy tab should receive chrome without walking the unrelated tabs again");
+        ensureTabContentLoaded.Should().NotContain("ApplyThemeChrome();",
+            "inflating Views must not run the full-page theme pass");
+    }
+
+    [Fact]
+    public void SettingsPage_CoalescesNoOpThemeChromeRefreshes()
+    {
+        var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
+        var applyThemeChrome = GetMethodBody(codeBehind, "ApplyThemeChrome");
+
+        applyThemeChrome.Should().Contain("if (_appliedThemeChromeState == state)",
+            "ActualThemeChanged can fire again after a theme was already applied");
+        applyThemeChrome.Should().Contain("if (RequestedTheme != requestedTheme)",
+            "assigning the same RequestedTheme value raises redundant theme change notifications");
     }
 
     [Fact]
@@ -1063,28 +1089,26 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void SettingsPage_BackNavigationShowsLoadingOverlay()
+    public void SettingsPage_BackNavigationUsesReverseSlideWithoutSpinner()
     {
-        var xaml = File.ReadAllText(SettingsPageXamlPath);
         var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
         var onBackClick = GetMethodBody(codeBehind, "OnBackClick");
 
-        xaml.Should().Contain("x:Name=\"NavigationLoadingOverlay\"");
-        xaml.Should().Contain("x:Name=\"NavigationLoadingRing\"");
-        xaml.Should().Contain("Canvas.ZIndex=\"100\"");
-        onBackClick.Should().Contain("await ShowNavigationLoadingOverlayAsync()");
+        onBackClick.Should().NotContain("ShowNavigationLoadingOverlayAsync");
+        onBackClick.Should().Contain("SlideNavigationTransitionInfo");
+        onBackClick.Should().Contain("SlideNavigationTransitionEffect.FromLeft",
+            "returning to MainPage should reverse the slide direction");
         onBackClick.Should().Contain("HideNavigationLoadingOverlay()");
-        onBackClick.Should().Contain("frame.Navigate(typeof(MainPage))");
+        onBackClick.Should().Contain("frame.Navigate(typeof(MainPage), null, transition)");
         onBackClick.Should().Contain("var frame = Frame;");
         onBackClick.Should().Contain("frame.BackStack.Clear();");
         onBackClick.Should().Contain("frame.ForwardStack.Clear();");
-        onBackClick.Should().Contain("_releaseVisualTreeImmediatelyOnUnload = true;");
-        onBackClick.Should().Contain("navigated = frame.Navigate(typeof(MainPage));");
+        onBackClick.Should().NotContain("_releaseVisualTreeImmediatelyOnUnload");
+        onBackClick.Should().Contain("navigated = frame.Navigate(typeof(MainPage), null, transition);");
         onBackClick.Should().MatchRegex(
-            @"if \(navigated\)[\s\S]*QueueTeardownOnUnload\(deferVisualTreeRelease: false\);[\s\S]*frame\.BackStack\.Clear\(\);[\s\S]*frame\.ForwardStack\.Clear\(\);",
-            "SettingsPage itself must be removed from the navigation stack after returning to MainPage");
-        codeBehind.Should().Contain("NavigationLoadingRing.IsActive = true");
-        codeBehind.Should().Contain("await Task.Delay(50)");
+            @"if \(navigated\)[\s\S]*QueueTeardownOnUnload\(deferVisualTreeRelease: true\);[\s\S]*frame\.BackStack\.Clear\(\);[\s\S]*frame\.ForwardStack\.Clear\(\);",
+            "SettingsPage must stay visible through its slide-out and then leave the navigation stack");
+        codeBehind.Should().NotContain("ShowNavigationLoadingOverlayAsync");
     }
 
     [Fact]
@@ -1172,6 +1196,7 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
     {
         var prefixes = new[]
         {
+            "public void",
             "private void",
             "private static void",
             "private async void",

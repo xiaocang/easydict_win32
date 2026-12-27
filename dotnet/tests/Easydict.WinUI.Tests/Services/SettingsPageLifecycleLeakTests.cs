@@ -183,15 +183,17 @@ public class SettingsPageLifecycleLeakTests
     }
 
     [Fact]
-    public void SettingsPage_LoadingPhaseInitializesTabDataExceptDeferredServices()
+    public void SettingsPage_LoadingPhaseInitializesTabDataExceptDeferredTabs()
     {
         var content = File.ReadAllText(SettingsPagePath);
 
         content.Should().Contain("foreach (var tabId in Enum.GetValues<SettingsTabId>())",
             "Settings marks the tab data it loads behind the in-window loading overlay");
         content.Should().Contain("_initializedSettingsTabData.Add(tabId);");
+        content.Should().Contain("if (tabId == SettingsTabId.Views)",
+            "Views data must also be deferred until its x:Load content is selected");
         content.Should().Contain("EnsureTabContentLoaded(SettingsTabId.Views);",
-            "x:Load tab content should be inflated during Settings loading, not on first tab click");
+            "the Views content still has an explicit lazy inflation path");
         content.Should().Contain("LoadSettings(deferLazyTabData: true);",
             "only the tabs marked during loading may be filled; Services is deferred to first open");
         content.Should().Contain("EnsureAllSettingsTabDataInitialized();",

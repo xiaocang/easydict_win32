@@ -1,3 +1,6 @@
+using Easydict.TranslationService.ContentPreservation;
+using Easydict.TranslationService.FormulaProtection;
+using Easydict.TranslationService.LongDocument;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services;
 using FluentAssertions;
@@ -115,5 +118,49 @@ public sealed class DomainGlossaryServiceTests
         var rewritten = DomainGlossaryService.ReplaceTerms(markdown, terms);
 
         rewritten.Should().Be("A 大语言模型 uses `large language model` and ``large language model``.\n\n```csharp\nvar name = \"large language model\";\n```\n\n~~~\nlarge language model\n~~~");
+    }
+
+    [Fact]
+    public void ApplyTerms_PreservesParenthesizedUrlPartsAndRewritesOutsideUrl()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率"
+        };
+
+        DomainGlossaryService.ReplaceTerms(
+                "https://example.com/search?q=(precision) and precision",
+                terms)
+            .Should().Be("https://example.com/search?q=(precision) and 精确率");
+    }
+
+    [Fact]
+    public void ApplyTerms_PreservesFormulaPlaceholdersAndExactSpansWhileRewritingProse()
+    {
+        const string source = "The precision of \\alpha equals (x1, ..., xn); precision after.";
+        var preservation = new FormulaPreservationService();
+        var context = new BlockContext
+        {
+            Text = source,
+            BlockType = SourceBlockType.Paragraph
+        };
+        var protectedBlock = preservation.Protect(
+            context,
+            new ProtectionPlan { Mode = PreservationMode.None, SkipTranslation = false });
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率",
+            ["v0"] = "初始速度",
+            ["x1"] = "错误"
+        };
+
+        protectedBlock.ProtectedText.Should().Contain("{v0}");
+        protectedBlock.SoftSpans.Should().ContainSingle(span => span.RequiresExactPreservation);
+
+        var rewritten = DomainGlossaryService.ReplaceTerms(protectedBlock.ProtectedText, terms);
+        var restored = preservation.Restore(rewritten, protectedBlock);
+
+        restored.Status.Should().Be(RestoreStatus.FullRestore);
+        restored.Text.Should().Be("The 精确率 of \\alpha equals (x1, ..., xn); 精确率 after.");
     }
 }

@@ -295,7 +295,17 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             using var launcher = new AppLauncher();
             launcher.LaunchAuto(TimeSpan.FromSeconds(45));
             var window = launcher.GetMainWindow();
-            ResizeMain(window, 1100);
+            var desktop = ScreenshotHelper.GetVirtualScreenPhysicalBounds();
+            var dpiScale = ScreenshotHelper.GetWindowDpiScale(window);
+            var windowBounds = window.BoundingRectangle;
+            var availablePageWidth = (int)Math.Floor((desktop.Right - windowBounds.Left) / dpiScale) - 100;
+            var widePageWidth = Math.Min(1100, availablePageWidth);
+            output.WriteLine($"Main paging desktop={desktop.Width}x{desktop.Height} physical; windowLeft={windowBounds.Left}; dpiScale={dpiScale:F2}; availablePageWidth={availablePageWidth} DIP; requestedWidePageWidth={widePageWidth} DIP");
+            widePageWidth.Should().BeGreaterThanOrEqualTo(960,
+                "the runner desktop must leave enough client width to exercise the two-column layout");
+            ResizeMain(window, widePageWidth);
+            var wideLayout = WaitForMainLayout(window, expectedWide: true);
+            output.WriteLine($"Main paging wide layout: {wideLayout}");
             var input = Wait(window, "InputTextBox").AsTextBox();
             input.Click();
             input.Text = "paging regression test";
@@ -317,6 +327,8 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             AssertInputPaging(input, wideResults, "two-column");
 
             ResizeMain(window, 640);
+            var stackedLayout = WaitForMainLayout(window, expectedWide: false);
+            output.WriteLine($"Main paging stacked layout: {stackedLayout}");
             var stackedResults = Wait(window, "QuickTranslateContent");
             FlaUI.Core.Tools.Retry.WhileFalse(
                 () => stackedResults.Patterns.Scroll.Pattern.VerticallyScrollable.Value,
@@ -428,10 +440,11 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
     private static void ResizeMain(Window window, int width)
     {
         Resize(window, width);
+        var lastMetrics = "";
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            var metrics = Wait(window, "ModeMenuButton").Properties.ItemStatus.ValueOrDefault ?? "";
-            var match = Regex.Match(metrics, @"PageWidth=([0-9.]+)");
+            lastMetrics = Wait(window, "ModeMenuButton").Properties.ItemStatus.ValueOrDefault ?? "";
+            var match = Regex.Match(lastMetrics, @"PageWidth=([0-9.]+)");
             match.Success.Should().BeTrue();
             var actual = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
             if (Math.Abs(actual - width) < 0.5) return;
@@ -440,7 +453,24 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             ScreenshotHelper.TrySetWindowPhysicalBounds(window, bounds).Should().BeTrue();
             Thread.Sleep(300);
         }
-        throw new InvalidOperationException($"Cannot reach Main width {width} DIP");
+        var desktop = ScreenshotHelper.GetVirtualScreenPhysicalBounds();
+        var windowBounds = window.BoundingRectangle;
+        throw new InvalidOperationException(
+            $"Cannot reach Main width {width} DIP; last ItemStatus='{lastMetrics}'; " +
+            $"windowBounds={windowBounds}; desktop={desktop}; dpiScale={ScreenshotHelper.GetWindowDpiScale(window):F2}");
+    }
+
+    private static string WaitForMainLayout(Window window, bool expectedWide)
+    {
+        var expectedStatus = expectedWide ? "Wide=True" : "Wide=False";
+        var metrics = "";
+        FlaUI.Core.Tools.Retry.WhileFalse(() =>
+        {
+            metrics = Wait(window, "ModeMenuButton").Properties.ItemStatus.ValueOrDefault ?? "";
+            return metrics.Contains(expectedStatus, StringComparison.Ordinal);
+        }, TimeSpan.FromSeconds(3)).Result.Should().BeTrue(
+            $"Main layout should report {expectedStatus}; last ItemStatus='{metrics}'");
+        return metrics;
     }
 
     [Theory]

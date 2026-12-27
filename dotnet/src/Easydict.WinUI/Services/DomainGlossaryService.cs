@@ -13,7 +13,7 @@ namespace Easydict.WinUI.Services;
 public static class DomainGlossaryService
 {
     private static readonly Regex ProtectedTextRegex = new(
-        @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|https?://[^\s<>()]+|www\.[^\s<>()]+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
+        @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|\{v\d+\}|\[\[EQ_SOFT\]\][\s\S]*?\[\[/EQ_SOFT\]\]|\$(?:\\.|[^$\\])+\$|https?://(?:[^\s<>()]|\([^()\s]*\))+|www\.(?:[^\s<>()]|\([^()\s]*\))+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 

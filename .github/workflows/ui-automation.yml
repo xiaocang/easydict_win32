@@ -309,6 +309,7 @@ jobs:
         if: matrix.shard.name == 'Core & Settings'
         shell: pwsh
         run: |
+          dotnet/scripts/ci/Set-UiTestDisplayResolution.ps1 -Width 1920 -Height 1080
           # Hover fixtures require their temporary settings directory to reach the app.
           # Explorer/MSIX activation does not inherit the test process environment.
           $testExe = (Resolve-Path 'dotnet/msix/extracted/Easydict.WinUI.exe').Path

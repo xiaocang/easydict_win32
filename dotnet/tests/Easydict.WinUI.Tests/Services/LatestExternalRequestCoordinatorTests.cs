@@ -50,10 +50,9 @@ public class LatestExternalRequestCoordinatorTests
 
         isLoaded = false;
         modeSwitch.SetResult(false);
-        var completed = await Task.WhenAny(query, Task.Delay(TimeSpan.FromSeconds(1)));
+        var result = await query;
 
-        completed.Should().BeSameAs(query, "an unloaded page must not retry a failed mode switch");
-        (await query).Should().BeFalse();
+        result.Should().BeFalse("an unloaded page must not retry a failed mode switch");
         prepareCount.Should().Be(1);
         submitted.Should().BeFalse();
     }

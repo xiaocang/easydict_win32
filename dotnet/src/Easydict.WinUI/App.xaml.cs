@@ -63,6 +63,7 @@ namespace Easydict.WinUI
 
         private Window? _window;
         private MainPage? _cachedMainPage;
+        private long _externalQueryRequestGeneration;
         private TrayIconService? _trayIconService;
         private HotkeyService? _hotkeyService;
         private ClipboardService? _clipboardService;
@@ -126,6 +127,7 @@ namespace Easydict.WinUI
         private string? _pendingExternalQueryText;
         private QuerySourceKind _pendingExternalQuerySource;
         private string? _pendingExternalQueryServiceId;
+        private long _pendingExternalQueryGeneration;
         private bool _pendingExternalQueryFromSavedItems;
         private bool _hideMainWindowOnDeactivate;
 
@@ -1273,6 +1275,8 @@ namespace Easydict.WinUI
             app._window.DispatcherQueue.TryEnqueue(app.HideWindow);
         }
 
+        internal static void InvalidatePendingFloatingWindowCaptures() => InvalidateSharedMainWindowShowRequests();
+
         private static void InvalidateSharedMainWindowShowRequests()
         {
             MiniWindowService.Instance.ShowRequests.Invalidate();
@@ -1405,14 +1409,18 @@ namespace Easydict.WinUI
                 return;
             }
 
-            app._window?.DispatcherQueue.TryEnqueue(() => app.ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId));
+            var requestGeneration = Interlocked.Increment(ref app._externalQueryRequestGeneration);
+            app._window?.DispatcherQueue.TryEnqueue(() =>
+                app.ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId, requestGeneration));
         }
 
         internal static void CancelPendingExternalQuery()
         {
             if (Current is not App app) return;
+            Interlocked.Increment(ref app._externalQueryRequestGeneration);
             app._pendingExternalQueryText = null;
             app._pendingExternalQueryServiceId = null;
+            app._pendingExternalQueryGeneration = 0;
             app._pendingExternalQueryFromSavedItems = false;
         }
 
@@ -1420,16 +1428,22 @@ namespace Easydict.WinUI
             Current is App app && app._pendingExternalQueryFromSavedItems &&
             app._pendingExternalQueryText is { Length: > 0 };
 
-        private void QueueExternalQuery(string text, QuerySourceKind sourceKind, string? focusedServiceId, bool fromSavedItems = false)
+        private void QueueExternalQuery(string text, QuerySourceKind sourceKind, string? focusedServiceId, long requestGeneration, bool fromSavedItems = false)
         {
             _pendingExternalQueryText = text;
             _pendingExternalQuerySource = sourceKind;
             _pendingExternalQueryServiceId = focusedServiceId;
             _pendingExternalQueryFromSavedItems = fromSavedItems;
+            _pendingExternalQueryGeneration = requestGeneration;
         }
 
-        private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind, string? focusedServiceId = null)
+        private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind, string? focusedServiceId, long requestGeneration)
         {
+            if (requestGeneration != Volatile.Read(ref _externalQueryRequestGeneration))
+            {
+                return;
+            }
+
             ShowAndActivateWindow();
             var frame = EnsureRootFrame();
             if (frame is null)
@@ -1443,19 +1457,19 @@ namespace Easydict.WinUI
                 {
                     // Never discard unsaved Settings edits behind the user's back.
                     // Queue the external query until Settings saves/discards and leaves.
-                    QueueExternalQuery(text, sourceKind, focusedServiceId);
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration);
                     return;
                 }
                 if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)
                 {
                     // Keep the newest external input while the one leave prompt is open.
-                    QueueExternalQuery(text, sourceKind, focusedServiceId, fromSavedItems: true);
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration, fromSavedItems: true);
                     _ = savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();
                     return;
                 }
                 if (frame.Content is Views.SavedItemsPage)
                 {
-                    QueueExternalQuery(text, sourceKind, focusedServiceId, fromSavedItems: true);
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration, fromSavedItems: true);
                     frame.Navigate(typeof(MainPage));
                     return;
                 }
@@ -1471,7 +1485,13 @@ namespace Easydict.WinUI
 
         private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
         {
-            if (args.WindowActivationState != WindowActivationState.Deactivated || !ShouldHideMainWindowOnDeactivate())
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+            {
+                InvalidateSharedMainWindowShowRequests();
+                return;
+            }
+
+            if (!ShouldHideMainWindowOnDeactivate())
             {
                 return;
             }
@@ -1578,6 +1598,7 @@ namespace Easydict.WinUI
                 return;
             }
 
+            _cachedMainPage = null;
             if (_window?.Content is not Frame frame)
             {
                 CrashDiagnostics.Log($"[MemoryGate] Root frame release skipped: content={_window?.Content?.GetType().FullName ?? "<null>"}");
@@ -2654,11 +2675,18 @@ namespace Easydict.WinUI
                 {
                     var kind = _pendingExternalQuerySource;
                     var service = _pendingExternalQueryServiceId;
+                    var requestGeneration = _pendingExternalQueryGeneration;
                     _pendingExternalQueryText = null;
                     _pendingExternalQueryServiceId = null;
+                    _pendingExternalQueryGeneration = 0;
                     _pendingExternalQueryFromSavedItems = false;
                     _window?.DispatcherQueue.TryEnqueue(() =>
                     {
+                        if (requestGeneration != Volatile.Read(ref _externalQueryRequestGeneration))
+                        {
+                            return;
+                        }
+
                         _hideMainWindowOnDeactivate = true;
                         mainPage.SetTextAndTranslateWhenReady(queued, kind, service);
                         mainPage.QueueInputFocusAndSelectAll();

@@ -214,6 +214,7 @@ namespace Easydict.WinUI.Views
             _suggestionDebounceTimer.Tick += OnSuggestionDebounceTick;
 
             InputTextBox.TextChanged += OnInputTextChanged;
+            InputTextBox.GotFocus += OnInputTextBoxGotFocus;
             InputTextBox.SizeChanged += OnInputTextBoxSizeChanged;
             RootGrid.SizeChanged += OnRootGridSizeChanged;
             SuggestionPopup.Opened += OnSuggestionPopupOpened;
@@ -2393,7 +2394,7 @@ namespace Easydict.WinUI.Views
             {
                 Interlocked.CompareExchange(ref _manualQueryCts, null, cts);
                 cts.Dispose();
-                if (snapshotDraft is not null)
+                if (snapshotDraft is { HasResults: true })
                 {
                     using var recordCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                     await SavedItemsService.Instance.RecordSnapshotAsync(snapshotDraft, recordCts.Token);
@@ -3158,11 +3159,11 @@ namespace Easydict.WinUI.Views
             {
                 var ownsCurrentQuery = _queryCallbackOwnership.TryComplete(currentCts);
                 if (ownsCurrentQuery && !_isClosing) SetLoading(false);
-                if (ownsCurrentQuery && snapshotDraft is not null)
+                if (snapshotDraft is { HasResults: true })
                 {
                     using var recordCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                     await SavedItemsService.Instance.RecordSnapshotAsync(snapshotDraft, recordCts.Token);
-                    if (!_isClosing && IsCurrentQuery(currentCts))
+                    if (ownsCurrentQuery && !_isClosing && IsCurrentQuery(currentCts))
                         await RefreshCurrentQueryFavoriteAsync(snapshotDraft);
                 }
             }
@@ -5325,8 +5326,14 @@ namespace Easydict.WinUI.Views
             HideSuggestionPopup();
         }
 
+        private void OnInputTextBoxGotFocus(object sender, RoutedEventArgs e)
+        {
+            App.InvalidatePendingFloatingWindowCaptures();
+        }
+
         private void OnInputTextChanged(object sender, TextChangedEventArgs e)
         {
+            App.InvalidatePendingFloatingWindowCaptures();
             if (_suppressSuggestionTextChanged)
             {
                 return;

@@ -203,6 +203,33 @@ public sealed class ScreenCaptureService
 #if WINUI_TEST
         var lastLoggedSnippingProcessId = 0;
         var lastLoggedClipboardSequence = before;
+        var lastReadSequenceBefore = (uint?)null;
+        var lastReadSequenceAfter = (uint?)null;
+        var lastRejectionReason = "waiting for clipboard sequence change";
+
+        void LogDiagnosticSnapshot(
+            int foregroundProcessId,
+            string? foregroundProcessName,
+            uint sequence,
+            string reason)
+        {
+            var ownerProcessId = GetClipboardOwnerProcessId();
+            var ownerProcessName = GetProcessName(ownerProcessId) ?? "unknown";
+            var bitmapFormats = "unavailable";
+            try
+            {
+                bitmapFormats = string.Join(",", Clipboard.GetContent().AvailableFormats);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                bitmapFormats = $"read-error:{ex.GetType().Name}";
+            }
+
+            CrashDiagnostics.Log(
+                $"[ScreenCapture] UIA capture snapshot reason={reason} foreground={foregroundProcessId}:{foregroundProcessName ?? "unknown"} " +
+                $"clipboardOwner={ownerProcessId}:{ownerProcessName} sequence={sequence} baseline={before} " +
+                $"bitmapFormats=[{bitmapFormats}] readSequence={lastReadSequenceBefore?.ToString() ?? "n/a"}->{lastReadSequenceAfter?.ToString() ?? "n/a"}");
+        }
 #endif
 
         // The snipping overlay is asynchronous: the clipboard changes only after
@@ -236,6 +263,16 @@ public sealed class ScreenCaptureService
             var clipboardSequence = GetClipboardSequenceNumber();
             var sequenceChangedThisPoll = sessionTracker.ObserveClipboardSequence(clipboardSequence);
             var sequenceChanged = clipboardSequence != before;
+#if WINUI_TEST
+            if (attempt % 20 == 0)
+            {
+                LogDiagnosticSnapshot(
+                    foregroundProcessId,
+                    foregroundProcessName,
+                    clipboardSequence,
+                    lastRejectionReason);
+            }
+#endif
             if (sequenceChanged)
             {
                 var sequenceBeforeRead = GetClipboardSequenceNumber();
@@ -252,25 +289,45 @@ public sealed class ScreenCaptureService
 #endif
                 if (sessionTracker.ShouldCancelForClipboardChange(sequenceChangedThisPoll, ownerProcessId))
                 {
+#if WINUI_TEST
+                    lastRejectionReason = "cancelled: closed session followed by a new non-snipping clipboard sequence";
+                    LogDiagnosticSnapshot(foregroundProcessId, foregroundProcessName, clipboardSequence, lastRejectionReason);
+#endif
                     Debug.WriteLine("[ScreenCapture] Native snipping closed before clipboard image arrived");
                     return null;
                 }
 
                 if (sessionTracker.IsSnippingClipboardOwner(ownerProcessId))
                 {
+#if WINUI_TEST
+                    lastRejectionReason = "recognized snipping owner; checking bitmap format";
+#endif
                     try
                     {
                         var content = Clipboard.GetContent();
+#if WINUI_TEST
+                        var bitmapFormats = string.Join(",", content.AvailableFormats);
+#endif
                         if (!content.Contains(StandardDataFormats.Bitmap))
                         {
+#if WINUI_TEST
+                            lastRejectionReason = $"rejected: clipboard formats [{bitmapFormats}] do not include Bitmap";
+#endif
                             if (sessionTracker.IsClosed && ++pollsAfterSessionClosed >= 40)
                             {
+#if WINUI_TEST
+                                LogDiagnosticSnapshot(foregroundProcessId, foregroundProcessName, clipboardSequence, "timeout: closed session had no Bitmap format");
+#endif
                                 return null;
                             }
 
                             continue;
                         }
 
+#if WINUI_TEST
+                        lastRejectionReason = $"Bitmap format available [{bitmapFormats}]; decoding";
+                        lastReadSequenceBefore = sequenceBeforeRead;
+#endif
                         var bitmapRef = await content.GetBitmapAsync();
                         using var stream = await bitmapRef.OpenReadAsync();
                         var decoder = await BitmapDecoder.CreateAsync(stream);
@@ -280,6 +337,10 @@ public sealed class ScreenCaptureService
                         var height = softwareBitmap.PixelHeight;
                         if (width <= 0 || height <= 0)
                         {
+#if WINUI_TEST
+                            lastRejectionReason = $"rejected: invalid bitmap dimensions {width}x{height}";
+                            LogDiagnosticSnapshot(foregroundProcessId, foregroundProcessName, clipboardSequence, lastRejectionReason);
+#endif
                             return null;
                         }
 
@@ -294,15 +355,21 @@ public sealed class ScreenCaptureService
                         reader.ReadBytes(bytes);
                         bytes.AsSpan().CopyTo(buffer.Memory.Span);
                         var sequenceAfterRead = GetClipboardSequenceNumber();
+#if WINUI_TEST
+                        lastReadSequenceAfter = sequenceAfterRead;
+#endif
                         if (!sessionTracker.CanAcceptBitmap(ownerProcessId, sequenceBeforeRead, sequenceAfterRead))
                         {
                             buffer.Dispose();
 #if WINUI_TEST
+                            lastRejectionReason = $"rejected: clipboard sequence changed during bitmap decode {sequenceBeforeRead}->{sequenceAfterRead}";
+                            LogDiagnosticSnapshot(foregroundProcessId, foregroundProcessName, sequenceAfterRead, lastRejectionReason);
                             CrashDiagnostics.Log($"[ScreenCapture] UIA bitmap discarded after clipboard changed: {sequenceBeforeRead}->{sequenceAfterRead}");
 #endif
                             continue;
                         }
 #if WINUI_TEST
+                        lastRejectionReason = "accepted: recognized snipping owner and stable clipboard sequence";
                         CrashDiagnostics.Log($"[ScreenCapture] UIA native bitmap accepted owner={ownerProcessId}:{ownerProcessName ?? "unknown"} sequence={sequenceBeforeRead}");
 #endif
 
@@ -316,17 +383,38 @@ public sealed class ScreenCaptureService
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+#if WINUI_TEST
+                        lastRejectionReason = $"rejected: bitmap read failed with {ex.GetType().Name}";
+                        LogDiagnosticSnapshot(foregroundProcessId, foregroundProcessName, clipboardSequence, lastRejectionReason);
+#endif
                         Debug.WriteLine($"[ScreenCapture] Native snipping clipboard read failed: {ex.Message}");
                     }
                 }
+#if WINUI_TEST
+                else
+                {
+                    lastRejectionReason = $"rejected: clipboard owner {ownerProcessId}:{ownerProcessName ?? "unknown"} is not a recognized snipping process";
+                }
+#endif
             }
 
             if (sessionTracker.IsClosed && ++pollsAfterSessionClosed >= 40)
             {
+#if WINUI_TEST
+                LogDiagnosticSnapshot(foregroundProcessId, foregroundProcessName, clipboardSequence, "timeout: session closed without an acceptable snipping bitmap");
+#endif
                 return null;
             }
         }
 
+#if WINUI_TEST
+        var finalForegroundProcessId = GetForegroundProcessId();
+        LogDiagnosticSnapshot(
+            finalForegroundProcessId,
+            GetProcessName(finalForegroundProcessId),
+            GetClipboardSequenceNumber(),
+            "timeout: native snipping poll deadline expired");
+#endif
         return null;
     }
 

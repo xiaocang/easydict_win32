@@ -230,17 +230,21 @@ public class OcrTests : IDisposable
                 OverlayTimeout).Result
             .Should().BeTrue("the Windows native snipping flow should start before selecting a region");
         SelectScreenRegion();
-        Retry.WhileFalse(() => GetClipboardSequenceNumber() != clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10)).Result
+        WaitForClipboardSequenceChange(clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10),
+                "native snip selection should publish a bitmap")
             .Should().BeTrue("the native snip selection should publish a bitmap and start OCR recognition");
-        Retry.WhileFalse(
-                () => HasFixtureLogEntry("[ScreenCapture] UIA native bitmap accepted owner="),
-                TimeSpan.FromSeconds(10)).Result
+        WaitForFixtureLogEntry(
+                "[ScreenCapture] UIA native bitmap accepted owner=",
+                TimeSpan.FromSeconds(10),
+                "screenshot bitmap should be accepted")
             .Should().BeTrue("the screenshot bitmap must come from an identified snipping process and remain on the same clipboard sequence");
         var acceptedCaptureLog = File.ReadAllLines(Path.Combine(_fixtureLogDirectory, "debug.log"))
             .Last(line => line.Contains("[ScreenCapture] UIA native bitmap accepted owner=", StringComparison.Ordinal));
         _output.WriteLine($"Observed native screenshot clipboard writer: {acceptedCaptureLog}");
-        Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay started: 15000ms"),
-                TimeSpan.FromSeconds(5)).Result
+        WaitForFixtureLogEntry(
+                "[OcrTranslate] UIA recognition delay started: 15000ms",
+                TimeSpan.FromSeconds(5),
+                "controllable slow recognition stage should start")
             .Should().BeTrue("the controllable slow recognition stage must have started before releasing translation");
 
         _translationServer.ReleaseResponses();
@@ -292,10 +296,18 @@ public class OcrTests : IDisposable
         Retry.WhileFalse(() => HasFixtureLogEntry("[ScreenCapture] UIA native snipping started"), OverlayTimeout).Result
             .Should().BeTrue("the native Windows snipping flow should start before selecting a region");
         SelectScreenRegion();
-        Retry.WhileFalse(() => GetClipboardSequenceNumber() != clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10)).Result
+        WaitForClipboardSequenceChange(clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10),
+                "native snip selection should publish a bitmap")
             .Should().BeTrue("the native snip selection should publish a bitmap and start OCR recognition");
-        Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay started: 15000ms"),
-                TimeSpan.FromSeconds(5)).Result
+        WaitForFixtureLogEntry(
+                "[ScreenCapture] UIA native bitmap accepted owner=",
+                TimeSpan.FromSeconds(10),
+                "screenshot bitmap should be accepted")
+            .Should().BeTrue("the screenshot bitmap must come from an identified snipping process and remain on the same clipboard sequence");
+        WaitForFixtureLogEntry(
+                "[OcrTranslate] UIA recognition delay started: 15000ms",
+                TimeSpan.FromSeconds(5),
+                "slow OCR recognition stage should start")
             .Should().BeTrue("the slow OCR recognition stage must start before navigating to Settings");
         Retry.WhileFalse(() => HasCancelButton(window), TimeSpan.FromSeconds(5)).Result
             .Should().BeTrue("Main should show Cancel while the OCR operation is active");
@@ -329,6 +341,50 @@ public class OcrTests : IDisposable
         }
         translateButton.Should().NotBeNull("returning to Main after OCR ends in Settings should restore Translate");
         HasCancelButton(window).Should().BeFalse("a completed OCR operation must not leave Main in Cancel state");
+    }
+
+    private bool WaitForClipboardSequenceChange(uint sequenceBefore, TimeSpan timeout, string failureReason)
+    {
+        var changed = Retry.WhileFalse(
+            () => GetClipboardSequenceNumber() != sequenceBefore,
+            timeout).Result;
+        if (!changed)
+        {
+            WriteCaptureTimeoutDiagnostics(failureReason);
+        }
+
+        return changed;
+    }
+
+    private bool WaitForFixtureLogEntry(string entry, TimeSpan timeout, string failureReason)
+    {
+        var found = Retry.WhileFalse(() => HasFixtureLogEntry(entry), timeout).Result;
+        if (!found)
+        {
+            WriteCaptureTimeoutDiagnostics(failureReason);
+        }
+
+        return found;
+    }
+
+    private void WriteCaptureTimeoutDiagnostics(string failureReason)
+    {
+        _output.WriteLine($"Timed out waiting for OCR capture: {failureReason}");
+        var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
+        if (!File.Exists(diagnosticsPath))
+        {
+            _output.WriteLine($"Capture diagnostics file not found: {diagnosticsPath}");
+            return;
+        }
+
+        try
+        {
+            _output.WriteLine(File.ReadAllText(diagnosticsPath));
+        }
+        catch (IOException ex)
+        {
+            _output.WriteLine($"Could not read capture diagnostics: {ex.Message}");
+        }
     }
 
     private bool HasFixtureLogEntry(string entry)

@@ -69,6 +69,28 @@ public class SavedItemsExternalQueryRegressionTests
             .And.Contain("_pendingExternalTranslation = (text, sourceKind, focusedServiceId, version);");
     }
 
+    [Fact]
+    public void SavedItemsQueuedQuery_RejectsStaleDispatcherDeliveryByIngressGeneration()
+    {
+        var app = File.ReadAllText(AppPath);
+        var showStart = app.IndexOf("public static void ShowMainWindowWithText(", StringComparison.Ordinal);
+        var coreStart = app.IndexOf("private void ShowMainWindowWithTextCore(", showStart, StringComparison.Ordinal);
+        var navigationStart = app.IndexOf("private void OnRootFrameNavigated(", coreStart, StringComparison.Ordinal);
+        showStart.Should().BeGreaterOrEqualTo(0);
+        coreStart.Should().BeGreaterThan(showStart);
+        navigationStart.Should().BeGreaterThan(coreStart);
+
+        var ingress = app[showStart..coreStart];
+        var core = app[coreStart..navigationStart];
+        ingress.IndexOf("Interlocked.Increment(ref app._externalQueryRequestGeneration)", StringComparison.Ordinal)
+            .Should().BeLessThan(ingress.IndexOf("TryEnqueue", StringComparison.Ordinal),
+                "request order is assigned before dispatcher callbacks can run");
+        core.Should().Contain("requestGeneration != Volatile.Read(ref _externalQueryRequestGeneration)");
+        app.Should().Contain("_pendingExternalQueryGeneration = requestGeneration;")
+            .And.Contain("if (requestGeneration != Volatile.Read(ref _externalQueryRequestGeneration))")
+            .And.Contain("mainPage.SetTextAndTranslateWhenReady(queued, kind, service);");
+    }
+
     private static string FindProjectRoot()
     {
         var current = AppDomain.CurrentDomain.BaseDirectory;

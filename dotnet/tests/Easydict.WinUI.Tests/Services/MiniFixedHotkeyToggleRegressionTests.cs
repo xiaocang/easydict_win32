@@ -89,6 +89,23 @@ public class MiniFixedHotkeyToggleRegressionTests
             "ordinary close and hotkey hides must cancel pending captures and hide any legacy practice window first");
     }
 
+    [Fact]
+    public void MainActivationAndInputFocus_InvalidatePendingFloatingCaptures()
+    {
+        var app = File.ReadAllText(AppPath);
+        var mainPagePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs");
+        var mainPage = File.ReadAllText(mainPagePath);
+
+        var activationStart = app.IndexOf("private void OnMainWindowActivated(", StringComparison.Ordinal);
+        var activationEnd = app.IndexOf("private bool ShouldHideMainWindowOnDeactivate(", activationStart, StringComparison.Ordinal);
+        activationStart.Should().BeGreaterOrEqualTo(0);
+        activationEnd.Should().BeGreaterThan(activationStart);
+        app[activationStart..activationEnd].Should().Contain("InvalidateSharedMainWindowShowRequests();");
+
+        mainPage.Should().Contain("InputTextBox.GotFocus += OnInputTextBoxGotFocus;")
+            .And.Contain("App.InvalidatePendingFloatingWindowCaptures();");
+    }
+
     private static string FindProjectRoot()
     {
         var current = AppDomain.CurrentDomain.BaseDirectory;

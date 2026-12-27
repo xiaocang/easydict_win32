@@ -4,9 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using Easydict.TranslationService;
 using Markdig;
-using Markdig.Syntax;
-using Markdig.Syntax.Inlines;
 
 namespace Easydict.WinUI.Services;
 
@@ -180,89 +179,9 @@ public static partial class MarkdownResultRenderer
         return builder.ToString();
     }
 
-    /// <summary>
-    /// Character ranges Markdig parsed as code. Their contents are copied verbatim.
-    ///
-    /// <see cref="MarkdownObject.Span"/> covers a block together with its delimiters and any
-    /// container prefixes (<c>&gt; </c>, list indentation), which is exactly the region that must
-    /// not be rewritten. Getting this from the parser is why a fenced block inside a blockquote
-    /// or a four-space indented block is protected without a line-start rule.
-    /// </summary>
-    internal static List<(int Start, int End)> FindCodeRanges(string text)
-    {
-        var ranges = new List<(int Start, int End)>();
-
-        MarkdownDocument document;
-        try
-        {
-            document = Markdown.Parse(text, Pipeline);
-        }
-        catch
-        {
-            // A document Markdig cannot parse renders as plain text anyway; rewriting the
-            // delimiters is still better than dropping the content.
-            return ranges;
-        }
-
-        CollectCodeRanges(document, ranges);
-        ranges.Sort((left, right) => left.Start.CompareTo(right.Start));
-        return ranges;
-    }
-
-    private static void CollectCodeRanges(MarkdownObject node, List<(int Start, int End)> ranges)
-    {
-        switch (node)
-        {
-            case FencedCodeBlock or CodeBlock:
-                // A closed block's span covers its delimiters and container prefixes. A block
-                // that runs to the end of the document (an unclosed fence) keeps only the
-                // opening line in Span, so the content lines have to be added too.
-                ranges.Add((node.Span.Start, node.Span.End));
-                if (node is LeafBlock leafBlock && leafBlock.Lines.Count > 0)
-                {
-                    ranges.Add((leafBlock.Lines.Lines[0].Slice.Start,
-                        leafBlock.Lines.Lines[leafBlock.Lines.Count - 1].Slice.End));
-                }
-
-                return;
-
-            case LeafBlock leaf:
-                if (leaf.Inline is { } inline)
-                {
-                    CollectInlineCodeRanges(inline, ranges);
-                }
-
-                return;
-
-            case ContainerBlock container:
-                foreach (var child in container)
-                {
-                    CollectCodeRanges(child, ranges);
-                }
-
-                return;
-        }
-    }
-
-    private static void CollectInlineCodeRanges(ContainerInline container, List<(int Start, int End)> ranges)
-    {
-        foreach (var inline in container)
-        {
-            if (inline is CodeInline code)
-            {
-                // The inline's own span covers the code span including its backtick delimiters.
-                // Inline spans are only populated when the pipeline tracks precise locations.
-                if (!code.Span.IsEmpty)
-                {
-                    ranges.Add((code.Span.Start, code.Span.End));
-                }
-            }
-            else if (inline is ContainerInline nested)
-            {
-                CollectInlineCodeRanges(nested, ranges);
-            }
-        }
-    }
+    /// <summary>Code ranges shared with glossary rewriting so both leave parsed code verbatim.</summary>
+    internal static List<(int Start, int End)> FindCodeRanges(string text) =>
+        DomainGlossaryProcessor.FindCodeRanges(text).ToList();
 
     /// <summary>Markdown to an HTML fragment. Raw HTML in the input stays escaped.</summary>
     public static string ToHtmlFragment(string markdown)

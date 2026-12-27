@@ -18,6 +18,23 @@ public sealed class DomainGlossaryProcessorTests
             "Fee $5 and 精度 costs $8; formula $\\alpha + precision$; inline \\(precision + \\alpha\\); display \\[precision = \\frac{a}{b}\\]; escaped \\\\(精度 + 精度\\\\); URL https://example.com/search?q=(outer(precision)); mail precision@example.com; 精度; `precision`; [精度](https://example.com/precision)");
     }
 
+    [Theory]
+    [InlineData(
+        "precision outside\r\n```text\r\nprecision\r\n```\r\nprecision after",
+        "精度 outside\r\n```text\r\nprecision\r\n```\r\n精度 after")]
+    [InlineData(
+        "precision outside\r\n> ```text\r\n> precision\r\n> ```\r\nprecision after",
+        "精度 outside\r\n> ```text\r\n> precision\r\n> ```\r\n精度 after")]
+    [InlineData(
+        "precision outside\r\n\r\n    precision\r\n\r\nprecision after",
+        "精度 outside\r\n\r\n    precision\r\n\r\n精度 after")]
+    public void ReplaceTerms_UsesMarkdigCodeRangesAndRewritesOutsideCode(string text, string expected)
+    {
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms).Should().Be(expected);
+    }
+
     [Fact]
     public void ApplyTerms_PreservesMddRichEntryAcrossDisplayCopyAndReplace()
     {

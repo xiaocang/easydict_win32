@@ -409,6 +409,33 @@ public class TextSelectionServiceTests
     }
 
     [Fact]
+    public void EmptyClipboardTextProbe_RetainsStableSequenceWithoutBecomingSelection()
+    {
+        const uint copiedSequence = 0xF1234576;
+        var probe = new TextSelectionService.ClipboardProbe(
+            HasText: true, Text: "", AvailableFormatCount: 1);
+
+        var selectedText = TextSelectionService.TryAcceptClipboardTextProbe(
+            copiedSequence, copiedSequence, probe);
+        var retainedSequence = TextSelectionService.TryGetStableClipboardSequence(
+            copiedSequence, copiedSequence);
+        var racedSequence = TextSelectionService.TryGetStableClipboardSequence(
+            copiedSequence, copiedSequence + 1);
+
+        selectedText.Should().BeNull("a blank Ctrl+C result is not a selection");
+        retainedSequence.Should().Be(copiedSequence, "cleanup still needs the stable sequence to restore the saved clipboard");
+        racedSequence.Should().BeNull("a sequence change during the read is not a stable capture");
+
+        var currentSequence = copiedSequence + 1;
+        var writeAttempted = false;
+        var restored = TextSelectionService.TryWriteClipboardIfSequenceUnchanged(
+            copiedSequence, () => currentSequence, () => writeAttempted = true,
+            () => currentSequence, out _);
+        restored.Should().BeFalse("a newer user copy must win over cleanup");
+        writeAttempted.Should().BeFalse();
+    }
+
+    [Fact]
     public void ResolveClipboardRestore_RestoresText_WhenClipboardChanged_AndCopiedTextDiffers()
     {
         var (action, text) = TextSelectionService.ResolveClipboardRestore(

@@ -805,6 +805,7 @@ public static class TextSelectionService
     {
         var startTime = Environment.TickCount64;
         int consecutiveNonTextTicks = 0;
+        uint? stableClipboardSequence = null;
 
         while (Environment.TickCount64 - startTime < timeoutMs)
         {
@@ -814,6 +815,12 @@ public static class TextSelectionService
             // Clipboard changed from baseline - check if it has text
             if (currentSequence != baselineSequence)
             {
+                if (stableClipboardSequence is { } stableSequence && currentSequence != stableSequence)
+                {
+                    Debug.WriteLine($"[TextSelectionService] ClipWait: Clipboard changed again from {stableSequence} to {currentSequence}; preserving the first stable copy for guarded cleanup");
+                    return new ClipboardTextWaitResult(ClipWaitResult.Timeout, null, stableSequence);
+                }
+
                 Debug.WriteLine($"[TextSelectionService] ClipWait: Sequence changed from {baselineSequence} to {currentSequence}");
                 try
                 {
@@ -844,7 +851,14 @@ public static class TextSelectionService
                         Debug.WriteLine($"[TextSelectionService] ClipWait: Clipboard ready after {Environment.TickCount64 - startTime}ms with {probeResult.Probe.Text!.Length} chars");
                         return probeResult.Capture;
                     }
-                    else if (!probeResult.Probe.HasText && probeResult.Probe.AvailableFormatCount > 0)
+                    else
+                    {
+                        stableClipboardSequence ??= TryGetStableClipboardSequence(
+                            currentSequence, GetClipboardSequenceNumber());
+                    }
+
+                    if (probeResult is not null && probeResult.Capture is null &&
+                        !probeResult.Probe.HasText && probeResult.Probe.AvailableFormatCount > 0)
                     {
                         consecutiveNonTextTicks++;
                         Debug.WriteLine($"[TextSelectionService] ClipWait: Non-text payload detected ({probeResult.Probe.AvailableFormatCount} formats, tick {consecutiveNonTextTicks}/{2})");
@@ -873,8 +887,11 @@ public static class TextSelectionService
         }
 
         Debug.WriteLine($"[TextSelectionService] ClipWait: Timed out after {timeoutMs}ms (final sequence: {GetClipboardSequenceNumber()}, baseline: {baselineSequence})");
-        return new ClipboardTextWaitResult(ClipWaitResult.Timeout, null, null);
+        return new ClipboardTextWaitResult(ClipWaitResult.Timeout, null, stableClipboardSequence);
     }
+
+    internal static uint? TryGetStableClipboardSequence(uint observedSequence, uint confirmedSequence) =>
+        observedSequence == confirmedSequence ? observedSequence : null;
 
     internal static ClipboardTextWaitResult CreateNonTextPayloadWaitResult(uint sequence) =>
         new(ClipWaitResult.NonTextPayload, null, sequence);

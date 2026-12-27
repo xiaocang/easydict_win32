@@ -1,12 +1,20 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Easydict.TranslationService.Models;
+using Markdig;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 namespace Easydict.TranslationService;
 
 /// <summary>Shared glossary parsing and protected-text replacement for host and worker results.</summary>
 public static class DomainGlossaryProcessor
 {
+    private static readonly MarkdownPipeline CodeRangePipeline = new MarkdownPipelineBuilder()
+        .UsePreciseSourceLocation()
+        .DisableHtml()
+        .Build();
+
     private static readonly Regex ProtectedTextRegex = new(
         @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|\{v\d+\}|\[\[EQ_SOFT\]\][\s\S]*?\[\[/EQ_SOFT\]\]|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
@@ -97,6 +105,8 @@ public static class DomainGlossaryProcessor
     {
         var protectedRanges = new List<(int Start, int End)>();
         protectedRanges.AddRange(ProtectedTextRegex.Matches(text).Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(FindCodeRanges(text).Select(range =>
+            (range.Start, Math.Min(text.Length, range.End + 1))));
         protectedRanges.AddRange(FindUrlRanges(text));
         protectedRanges.AddRange(DollarDelimitedTextRegex.Matches(text)
             .Where(match => IsFormulaLikeDollarSpan(match.Value))
@@ -136,6 +146,62 @@ public static class DomainGlossaryProcessor
         }
         rewritten.Append(ReplaceUnprotectedTerms(text[cursor..], terms));
         return rewritten.ToString();
+    }
+
+    public static IReadOnlyList<(int Start, int End)> FindCodeRanges(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var ranges = new List<(int Start, int End)>();
+
+        MarkdownDocument document;
+        try
+        {
+            document = Markdown.Parse(text, CodeRangePipeline);
+        }
+        catch
+        {
+            return ranges;
+        }
+
+        CollectCodeRanges(document, ranges);
+        ranges.Sort((left, right) => left.Start.CompareTo(right.Start));
+        return ranges;
+    }
+
+    private static void CollectCodeRanges(MarkdownObject node, List<(int Start, int End)> ranges)
+    {
+        switch (node)
+        {
+            case FencedCodeBlock or CodeBlock:
+                ranges.Add((node.Span.Start, node.Span.End));
+                if (node is LeafBlock leafBlock && leafBlock.Lines.Count > 0)
+                {
+                    ranges.Add((leafBlock.Lines.Lines[0].Slice.Start,
+                        leafBlock.Lines.Lines[leafBlock.Lines.Count - 1].Slice.End));
+                }
+                return;
+            case LeafBlock leaf:
+                if (leaf.Inline is { } inline) CollectInlineCodeRanges(inline, ranges);
+                return;
+            case ContainerBlock container:
+                foreach (var child in container) CollectCodeRanges(child, ranges);
+                return;
+        }
+    }
+
+    private static void CollectInlineCodeRanges(ContainerInline container, List<(int Start, int End)> ranges)
+    {
+        foreach (var inline in container)
+        {
+            if (inline is CodeInline code)
+            {
+                if (!code.Span.IsEmpty) ranges.Add((code.Span.Start, code.Span.End));
+            }
+            else if (inline is ContainerInline nested)
+            {
+                CollectInlineCodeRanges(nested, ranges);
+            }
+        }
     }
 
     private static IEnumerable<(int Start, int End)> FindUrlRanges(string text)

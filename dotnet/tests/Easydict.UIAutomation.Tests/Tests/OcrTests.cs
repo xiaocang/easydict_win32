@@ -5,7 +5,11 @@ using FlaUI.Core.Input;
 using FlaUI.Core.Tools;
 using FlaUI.Core.WindowsAPI;
 using System.Drawing;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -34,6 +38,7 @@ public class OcrTests : IDisposable
     private readonly string? _previousExePath;
     private readonly string _settingsDirectory;
     private readonly string _fixtureLogDirectory;
+    private readonly OcrTranslationServer _translationServer;
 
     /// <summary>
     /// Time to wait for the capture overlay to appear after pressing the hotkey.
@@ -56,12 +61,28 @@ public class OcrTests : IDisposable
         _settingsDirectory = Path.Combine(Path.GetTempPath(), "Easydict.Ocr.UIA", Guid.NewGuid().ToString("N"));
         _fixtureLogDirectory = Path.Combine(_settingsDirectory, "logs");
         Directory.CreateDirectory(_settingsDirectory);
-        File.WriteAllText(Path.Combine(_settingsDirectory, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new
+        _translationServer = new OcrTranslationServer();
+        const string serviceId = "ai-profile:uia-ocr";
+        File.WriteAllText(Path.Combine(_settingsDirectory, "settings.json"), JsonSerializer.Serialize(new
         {
             UILanguage = "en-US",
             EnableInternationalServices = true,
-            MainWindowEnabledServices = new[] { "google" },
-            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { ["google"] = true },
+            SelectedLanguages = new[] { "en", "zh" },
+            FirstLanguage = "en",
+            SecondLanguage = "zh",
+            MainWindowEnabledServices = new[] { serviceId },
+            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
+            AiServiceProfilesSchemaVersion = 1,
+            AiServiceProfiles = new[] { new
+            {
+                ProfileId = "uia-ocr", ServiceId = serviceId, ProviderType = "custom-openai",
+                Name = "OCR UIA fixture", IsEnabled = true, IsAutoConnected = false, ConfigurationRevision = 0,
+                Configuration = new Dictionary<string, string>
+                {
+                    ["endpoint"] = _translationServer.Endpoint,
+                    ["model"] = "uia-ocr-fixture"
+                }
+            } },
             EnableShowWindowHotkey = false,
             EnableTranslateSelectionHotkey = false,
             EnableShowMiniWindowHotkey = false,
@@ -197,22 +218,30 @@ public class OcrTests : IDisposable
 
         var inputBox = UITestHelper.FindInputTextBox(window);
         inputBox.Should().NotBeNull("Main must expose its translation input");
+        _translationServer.HoldResponses = true;
         inputBox!.Click();
         inputBox.Text = "Hello";
-        HasCompletedGoogleResult(window).Should().BeFalse("the translation result should not exist before Enter");
+        HasCompletedFixtureResult(window).Should().BeFalse("the local fixture result should not exist before Enter");
         Keyboard.Type(VirtualKeyShort.ENTER);
+        Retry.WhileFalse(() => _translationServer.RequestStarted.IsCompleted, TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the local provider should receive the query before OCR starts");
+        _translationServer.RequestModel.Should().Be("uia-ocr-fixture");
+
         var clipboardSequenceBeforeSnip = GetClipboardSequenceNumber();
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_S);
-        Thread.Sleep(1000);
+        Retry.WhileFalse(() => HasFixtureLogEntry("[ScreenCapture] UIA native snipping started"),
+                OverlayTimeout).Result
+            .Should().BeTrue("the Windows native snipping flow should start before selecting a region");
         SelectScreenRegion();
         Retry.WhileFalse(() => GetClipboardSequenceNumber() != clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10)).Result
             .Should().BeTrue("the native snip selection should publish a bitmap and start OCR recognition");
         Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay started: 15000ms"),
                 TimeSpan.FromSeconds(5)).Result
-            .Should().BeTrue("the controllable slow recognition stage must have started before testing Cancel");
+            .Should().BeTrue("the controllable slow recognition stage must have started before releasing translation");
 
+        _translationServer.ReleaseResponses();
         var previousTranslationCompleted = Retry.WhileFalse(
-            () => HasCompletedGoogleResult(window), TimeSpan.FromSeconds(30)).Result;
+            () => HasCompletedFixtureResult(window), TimeSpan.FromSeconds(30)).Result;
         previousTranslationCompleted.Should().BeTrue("the first translation should finish while recognition is delayed");
         if (!HasCancelButton(window))
         {
@@ -249,7 +278,6 @@ public class OcrTests : IDisposable
         var window = _launcher.GetMainWindow();
         window.SetForeground();
         Thread.Sleep(1000);
-        var processId = (uint)_launcher.Application.ProcessId;
 
         var ocrButton = Retry.WhileNull(
             () => window.FindAllDescendants(cf => cf.ByAutomationId("OcrButton")).FirstOrDefault(element => !element.IsOffscreen),
@@ -257,7 +285,8 @@ public class OcrTests : IDisposable
         ocrButton.Should().NotBeNull("Main should expose its OCR button");
         var clipboardSequenceBeforeSnip = GetClipboardSequenceNumber();
         ocrButton!.Patterns.Invoke.Pattern.Invoke();
-        ScreenCaptureOverlayFinder.WaitForOverlay(processId, OverlayTimeout).Should().NotBe(IntPtr.Zero);
+        Retry.WhileFalse(() => HasFixtureLogEntry("[ScreenCapture] UIA native snipping started"), OverlayTimeout).Result
+            .Should().BeTrue("the native Windows snipping flow should start before selecting a region");
         SelectScreenRegion();
         Retry.WhileFalse(() => GetClipboardSequenceNumber() != clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10)).Result
             .Should().BeTrue("the native snip selection should publish a bitmap and start OCR recognition");
@@ -286,6 +315,14 @@ public class OcrTests : IDisposable
         var translateButton = Retry.WhileNull(
             () => window.FindAllDescendants(cf => cf.ByName("Translate")).FirstOrDefault(element => !element.IsOffscreen),
             TimeSpan.FromSeconds(10)).Result;
+        if (translateButton is null)
+        {
+            _output.WriteLine($"Fixture request started={_translationServer.RequestStarted.IsCompleted}, model={_translationServer.RequestModel}, result visible={HasCompletedFixtureResult(window)}, Cancel visible={HasCancelButton(window)}");
+            foreach (var button in window.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Button)))
+                _output.WriteLine($"Button: name='{button.Name}', id='{button.AutomationId}'");
+            var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
+            if (File.Exists(diagnosticsPath)) _output.WriteLine(File.ReadAllText(diagnosticsPath));
+        }
         translateButton.Should().NotBeNull("returning to Main after OCR ends in Settings should restore Translate");
         HasCancelButton(window).Should().BeFalse("a completed OCR operation must not leave Main in Cancel state");
     }
@@ -364,7 +401,7 @@ public class OcrTests : IDisposable
         }
     }
 
-    private static bool HasCompletedGoogleResult(Window window)
+    private static bool HasCompletedFixtureResult(Window window)
     {
         try
         {
@@ -574,8 +611,112 @@ public class OcrTests : IDisposable
         }
     }
 
+    private sealed class OcrTranslationServer : IDisposable
+    {
+        private const string Translation = "你好";
+        private readonly HttpListener _listener = new();
+        private readonly TaskCompletionSource _requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _responseGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task _loop;
+        private int _holdResponses;
+        private string? _requestModel;
+
+        public OcrTranslationServer()
+        {
+            var portProbe = new TcpListener(System.Net.IPAddress.Loopback, 0);
+            portProbe.Start();
+            var port = ((System.Net.IPEndPoint)portProbe.LocalEndpoint).Port;
+            portProbe.Stop();
+
+            var prefix = $"http://127.0.0.1:{port}/";
+            Endpoint = prefix + "v1/chat/completions";
+            _listener.Prefixes.Add(prefix);
+            _listener.Start();
+            _loop = Task.Run(ServeAsync);
+        }
+
+        public string Endpoint { get; }
+        public Task RequestStarted => _requestStarted.Task;
+        public string? RequestModel => Volatile.Read(ref _requestModel);
+        public bool HoldResponses
+        {
+            get => Volatile.Read(ref _holdResponses) != 0;
+            set
+            {
+                if (!value) _responseGate.TrySetResult();
+                Volatile.Write(ref _holdResponses, value ? 1 : 0);
+            }
+        }
+
+        public void ReleaseResponses() => _responseGate.TrySetResult();
+
+        private async Task ServeAsync()
+        {
+            while (_listener.IsListening)
+            {
+                HttpListenerContext context;
+                try
+                {
+                    context = await _listener.GetContextAsync();
+                }
+                catch (HttpListenerException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+
+                try
+                {
+                    using var reader = new StreamReader(context.Request.InputStream);
+                    var requestBody = await reader.ReadToEndAsync();
+                    using var request = JsonDocument.Parse(requestBody);
+                    Volatile.Write(ref _requestModel, request.RootElement.GetProperty("model").GetString());
+                    _requestStarted.TrySetResult();
+                    if (HoldResponses) await _responseGate.Task;
+
+                    var content = JsonSerializer.Serialize(new
+                    {
+                        choices = new[]
+                        {
+                            new { index = 0, delta = new { content = Translation }, finish_reason = (string?)null }
+                        }
+                    });
+                    var bytes = Encoding.UTF8.GetBytes($"data: {content}\n\ndata: [DONE]\n\n");
+                    context.Response.StatusCode = 200;
+                    context.Response.ContentType = "text/event-stream";
+                    context.Response.ContentLength64 = bytes.Length;
+                    await context.Response.OutputStream.WriteAsync(bytes);
+                }
+                catch (HttpListenerException)
+                {
+                    // The client can close a request when its query is cancelled.
+                }
+                catch (IOException)
+                {
+                    // The client can close a request when its query is cancelled.
+                }
+                finally
+                {
+                    try { context.Response.Close(); } catch { }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            ReleaseResponses();
+            _listener.Stop();
+            _listener.Close();
+            try { _loop.GetAwaiter().GetResult(); } catch (ObjectDisposedException) { }
+        }
+    }
+
     public void Dispose()
     {
+        _translationServer.Dispose();
         // Ensure overlay is dismissed before teardown
         try
         {

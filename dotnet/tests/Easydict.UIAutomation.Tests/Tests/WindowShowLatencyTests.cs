@@ -136,9 +136,33 @@ public sealed class WindowShowLatencyTests : IDisposable
     {
         _launcher.LaunchAuto(TimeSpan.FromSeconds(45));
         _mainHwnd = _launcher.GetMainWindow().Properties.NativeWindowHandle.Value;
-        SendMessageTimeout(_mainHwnd, 0x8000 + 202, delayMs, 0, 2, 5000, out var result)
-            .Should().NotBe(0, "the app must respond to the test control message");
-        result.Should().Be((nuint)1, "latency tests require an EasydictUiTestBuild=true app");
+        using var process = Process.GetProcessById(_launcher.Application.ProcessId);
+        var processPath = process.MainModule?.FileName;
+        GetWindowThreadProcessId(_mainHwnd, out var windowProcessId);
+        _output.WriteLine($"UIA app process={process.Id}, path={processPath}, Main HWND=0x{_mainHwnd:X}, owner process={windowProcessId}");
+
+        var handshakeTimer = Stopwatch.StartNew();
+        nint sendResult;
+        nuint result;
+        do
+        {
+            sendResult = SendMessageTimeout(_mainHwnd, 0x8000 + 202, delayMs, 0, 2, 1000, out result);
+            if (sendResult != 0 && result == 1) break;
+            Thread.Sleep(100);
+        } while (handshakeTimer.Elapsed < TimeSpan.FromSeconds(15));
+
+        _output.WriteLine($"UIA control handshake completed={sendResult != 0 && result == 1}, response={result}, elapsed={handshakeTimer.ElapsedMilliseconds}ms");
+        sendResult.Should().NotBe(0,
+            $"the launched app must respond to the test control message (process={process.Id}, path={processPath}, HWND=0x{_mainHwnd:X}, owner={windowProcessId})");
+        result.Should().Be((nuint)1,
+            $"latency tests require an EasydictUiTestBuild=true app and a Main HWND owned by the launched process (process={process.Id}, path={processPath}, HWND=0x{_mainHwnd:X}, owner={windowProcessId})");
+        windowProcessId.Should().Be((uint)process.Id, "the test control message must target the Main HWND owned by the launched process");
+        var expectedExePath = Environment.GetEnvironmentVariable("EASYDICT_EXE_PATH");
+        if (!string.IsNullOrWhiteSpace(expectedExePath))
+        {
+            Path.GetFullPath(processPath!).Should().Be(Path.GetFullPath(expectedExePath),
+                "the UIA test must launch the explicitly configured test executable");
+        }
         if (!mainVisible) ShowWindow(_mainHwnd, 0);
     }
 

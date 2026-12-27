@@ -65,6 +65,7 @@ namespace Easydict.WinUI.Views
         private bool _isLoaded;
         private bool _isQuerying;
         private bool _isTranslationQueryLoading;
+        private bool _isExternalOperationLoading;
         private int _activeOcrOperationToken;
         private volatile bool _isClosing;
         private bool _suppressTargetLanguageSelectionChanged;
@@ -2499,10 +2500,22 @@ namespace Easydict.WinUI.Views
 
         private void SetLoading(bool loading)
         {
+            _isTranslationQueryLoading = loading;
+            RefreshLoadingState();
+        }
+
+        private void SetExternalLoading(bool loading)
+        {
+            _isExternalOperationLoading = loading;
+            RefreshLoadingState();
+        }
+
+        private void RefreshLoadingState()
+        {
             if (_isClosing) return;
 
-            _isTranslationQueryLoading = loading;
-            var isLoading = _isTranslationQueryLoading || Volatile.Read(ref _activeOcrOperationToken) != 0;
+            var isLoading = _isTranslationQueryLoading || _isExternalOperationLoading ||
+                Volatile.Read(ref _activeOcrOperationToken) != 0;
             _isQuerying = isLoading;
 
             var loc = LocalizationService.Instance;
@@ -2533,7 +2546,8 @@ namespace Easydict.WinUI.Views
         internal void SyncOcrOperationState(int operationToken)
         {
             Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);
-            SetLoading(_isTranslationQueryLoading);
+            _isExternalOperationLoading = operationToken != 0;
+            RefreshLoadingState();
         }
 
         internal void SetOcrOperationActive(int operationToken, bool active)
@@ -3667,6 +3681,7 @@ namespace Easydict.WinUI.Views
                         ServiceName = serviceResult.ServiceDisplayName,
                         TimingMs = stopwatch.ElapsedMilliseconds
                     };
+                    result = result.ResolveTargetLanguage(request);
                     result = TranslationManager.ResultPostProcessor?.Invoke(request, result) ?? result;
                 }
 
@@ -5068,6 +5083,7 @@ namespace Easydict.WinUI.Views
         public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             var version = Interlocked.Increment(ref _externalTranslationRequestVersion);
+            SetExternalLoading(false);
             _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);
         }
 
@@ -5075,6 +5091,7 @@ namespace Easydict.WinUI.Views
         public void SetTextAndTranslateWhenReady(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
             var version = Interlocked.Increment(ref _externalTranslationRequestVersion);
+            SetExternalLoading(false);
             if (!_isLoaded || _detectionService is null)
             {
                 _pendingExternalTranslation = (text, sourceKind, focusedServiceId, version);
@@ -5086,12 +5103,12 @@ namespace Easydict.WinUI.Views
         public void ShowExternalBusy(string statusText)
         {
             SetStatusSummary(statusText, important: false);
-            SetLoading(true);
+            SetExternalLoading(true);
         }
 
         public void ClearExternalBusy(string? statusText)
         {
-            SetLoading(false);
+            SetExternalLoading(false);
             SetStatusSummary(statusText ?? "", important: !string.IsNullOrWhiteSpace(statusText));
         }
 

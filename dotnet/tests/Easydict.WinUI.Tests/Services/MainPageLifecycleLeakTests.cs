@@ -190,7 +190,7 @@ public class MainPageLifecycleLeakTests
             .And.Contain("_ocrTranslateService.MainOcrOperationActiveChanged += OnMainOcrOperationActiveChanged;")
             .And.Contain("mainPage.SetOcrOperationActive(operationToken, active);")
             .And.Contain("mainPage.SyncOcrOperationState(operationToken);");
-        content.Should().Contain("var isLoading = _isTranslationQueryLoading || Volatile.Read(ref _activeOcrOperationToken) != 0;")
+        content.Should().Contain("var isLoading = _isTranslationQueryLoading || _isExternalOperationLoading ||")
             .And.Contain("internal void SyncOcrOperationState(int operationToken)")
             .And.Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
             .And.Contain("internal void SetOcrOperationActive(int operationToken, bool active)")
@@ -201,6 +201,48 @@ public class MainPageLifecycleLeakTests
             .And.Contain("MainOcrOperationActiveChanged?.Invoke(busyToken, false);")
             .And.Contain("_translateCancellationTarget.Set(cts);")
             .And.Contain("_translateCancellationTarget.Clear(cts);");
+    }
+
+    [Fact]
+    public void MainPage_ExternalBusyCleanupPreservesTranslationOwnership()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var clearExternalBusy = GetMethodBody(content, "ClearExternalBusy");
+        var externalQuery = GetMethodBody(content, "SetTextAndTranslateWhenReady");
+        var syncOcrOperation = GetMethodBody(content, "SyncOcrOperationState");
+
+        content.Should().Contain("private bool _isExternalOperationLoading;");
+        syncOcrOperation.Should().Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
+            .And.Contain("_isExternalOperationLoading = operationToken != 0;")
+            .And.Contain("RefreshLoadingState();");
+        content.Should().Contain("_isTranslationQueryLoading || _isExternalOperationLoading ||");
+        clearExternalBusy.Should().Contain("SetExternalLoading(false);")
+            .And.NotContain("SetLoading(false);");
+        var clearExternal = externalQuery.IndexOf("SetExternalLoading(false);", StringComparison.Ordinal);
+        var startQuery = externalQuery.IndexOf(
+            "_ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);",
+            StringComparison.Ordinal);
+        clearExternal.Should().BeGreaterOrEqualTo(0);
+        startQuery.Should().BeGreaterThan(clearExternal,
+            "the external OCR busy owner must hand off to the query without leaving Cancel stuck");
+    }
+
+    [Fact]
+    public void App_ClosingToTrayInvalidatesPendingSharedWindowCaptures()
+    {
+        var app = File.ReadAllText(AppPath);
+        var onWindowClosing = GetMethodBody(app, "OnWindowClosing");
+        var minimizeToTrayBlock = onWindowClosing.IndexOf("if (minimizeToTray && !_isSystemShutdownRequested)", StringComparison.Ordinal);
+        var invalidate = onWindowClosing.IndexOf("InvalidateSharedMainWindowShowRequests();", minimizeToTrayBlock, StringComparison.Ordinal);
+        var hide = onWindowClosing.IndexOf("HideWindow();", minimizeToTrayBlock, StringComparison.Ordinal);
+
+        minimizeToTrayBlock.Should().BeGreaterOrEqualTo(0);
+        invalidate.Should().BeGreaterThan(minimizeToTrayBlock,
+            "a pending mini or fixed selection must be invalidated when the user closes to tray");
+        hide.Should().BeGreaterThan(invalidate,
+            "the shared window should hide only after pending capture requests are invalidated");
+        app.Should().Contain("MiniWindowService.Instance.ShowRequests.Invalidate();")
+            .And.Contain("FixedWindowService.Instance.ShowRequests.Invalidate();");
     }
 
     [Fact]
@@ -464,6 +506,8 @@ public class MainPageLifecycleLeakTests
         var prefixes = new[]
         {
             "private void",
+            "public void",
+            "internal void",
             "private async void",
             "private async Task",
             "protected override void"

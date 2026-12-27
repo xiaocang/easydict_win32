@@ -376,12 +376,12 @@ public class KanbanTodoUxRegressionTests
 
         AssertContainsInOrder(streamingQuery,
             "TranslatedText = finalText,",
-            "TranslationManager.ResultPostProcessor?.Invoke(request, result) ?? result",
-            "the assembled text result must pass through the configured post-processor");
+            "result = result.ResolveTargetLanguage(request);",
+            "automatic streaming targets must be resolved before the glossary post-processor runs");
         AssertContainsInOrder(streamingQuery,
+            "result = result.ResolveTargetLanguage(request);",
             "TranslationManager.ResultPostProcessor?.Invoke(request, result) ?? result",
-            "result = result.ResolveTargetLanguage(request)",
-            "post-processing must happen before automatic target-language resolution");
+            "the assembled text result must pass through the configured post-processor after its target is resolved");
     }
 
     [Fact]

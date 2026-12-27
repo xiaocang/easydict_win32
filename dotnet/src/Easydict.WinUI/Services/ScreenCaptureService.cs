@@ -118,6 +118,9 @@ public sealed class ScreenCaptureService
     {
         var before = GetClipboardSequenceNumber();
         var launched = await Launcher.LaunchUriAsync(new Uri("ms-screenclip:"));
+#if WINUI_TEST
+        CrashDiagnostics.Log("[ScreenCapture] UIA native snipping started");
+#endif
         if (!launched)
         {
             try

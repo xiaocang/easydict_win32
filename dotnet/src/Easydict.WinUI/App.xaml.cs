@@ -1622,6 +1622,7 @@ namespace Easydict.WinUI
 
                 try
                 {
+                    InvalidateSharedMainWindowShowRequests();
                     HideWindow();
                     return;
                 }

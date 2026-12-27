@@ -249,6 +249,31 @@ public class MainPageLifecycleLeakTests
     }
 
     [Fact]
+    public void MainPage_ClearsCachedOcrBusyAfterNavigationWithoutClearingNewerOcr()
+    {
+        var app = File.ReadAllText(AppPath);
+        var mainPage = File.ReadAllText(MainPagePath);
+        var clearBusy = GetMethodBody(app, "ClearMainWindowBusy");
+        var clearExternalBusy = GetMethodBody(mainPage, "ClearExternalBusy");
+
+        app.Should().Contain("private MainPage? _cachedMainPage;")
+            .And.Contain("internal static void RegisterMainPage(MainPage mainPage)");
+        mainPage.Should().Contain("App.RegisterMainPage(this);");
+        clearBusy.Should().Contain("app._cachedMainPage?.ClearExternalBusy(statusText, operationToken)",
+            "OCR can finish while Settings or Saved Items is current, so cleanup must target the cached Main page");
+        clearExternalBusy.Should().Contain("TryClearExternalBusyOperation(ref _externalBusyOperationToken, operationToken)")
+            .And.Contain("SetExternalLoading(false);");
+
+        var activeToken = 82;
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 81).Should().BeFalse(
+            "a late completion from a previous OCR must not clear the next OCR busy state");
+        activeToken.Should().Be(82);
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 82).Should().BeTrue(
+            "returning to cached Main should clear the busy state owned by the completed OCR");
+        activeToken.Should().Be(0);
+    }
+
+    [Fact]
     public void App_ClosingToTrayInvalidatesPendingSharedWindowCaptures()
     {
         var app = File.ReadAllText(AppPath);
@@ -571,6 +596,8 @@ public class MainPageLifecycleLeakTests
             "private void",
             "public void",
             "internal void",
+            "public static void",
+            "internal static void",
             "private async void",
             "private async Task",
             "protected override void"

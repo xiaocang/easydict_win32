@@ -80,6 +80,31 @@ public class ScreenCaptureServiceTests
     }
 
     [Fact]
+    public void NativeSnippingSession_RejectsOtherAppBitmapWhileSessionIsOpen()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardOwner(processId: 202, isSnippingProcess: false);
+
+        tracker.IsClosed.Should().BeFalse("the snipping overlay is still active");
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 10, sequenceAfterRead: 10)
+            .Should().BeFalse("only a recognized native snipping process may provide the screenshot");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_RejectsBitmapWhenClipboardChangesDuringRead()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardOwner(processId: 101, isSnippingProcess: true);
+
+        tracker.CanAcceptBitmap(ownerProcessId: 101, sequenceBeforeRead: 10, sequenceAfterRead: 11)
+            .Should().BeFalse("an external clipboard write replaced the screenshot during decoding");
+        tracker.CanAcceptBitmap(ownerProcessId: 101, sequenceBeforeRead: 11, sequenceAfterRead: 11)
+            .Should().BeTrue("an unchanged sequence binds the bitmap to its observed snipping owner");
+    }
+
+    [Fact]
     public void CancelCurrentCapture_DoesNotThrow_WhenIdle()
     {
         var service = new ScreenCaptureService();

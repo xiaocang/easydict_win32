@@ -152,19 +152,19 @@ public sealed class MiniWindowService : IDisposable
     /// OCR recognition, which used to run with nothing on screen at all (issue #216).
     /// The status is replaced as soon as <see cref="ShowWithText"/> starts the query.
     /// </summary>
-    public void ShowBusy(string statusText)
+    public void ShowBusy(string statusText, int operationToken = 0)
     {
         ShowRequests.Invalidate();
-        App.ShowMainWindowBusy(statusText);
+        App.ShowMainWindowBusy(statusText, operationToken);
     }
 
     /// <summary>
     /// End a <see cref="ShowBusy"/> phase that will not produce a query, leaving
     /// <paramref name="message"/> in the status line (null clears it).
     /// </summary>
-    public void ClearBusy(string? message = null)
+    public void ClearBusy(string? message = null, int operationToken = 0)
     {
-        App.ClearMainWindowBusy(message);
+        App.ClearMainWindowBusy(message, operationToken);
     }
 
     /// <summary>

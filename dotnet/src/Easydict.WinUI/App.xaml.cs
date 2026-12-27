@@ -62,6 +62,7 @@ namespace Easydict.WinUI
             nint lParam);
 
         private Window? _window;
+        private MainPage? _cachedMainPage;
         private TrayIconService? _trayIconService;
         private HotkeyService? _hotkeyService;
         private ClipboardService? _clipboardService;
@@ -1348,25 +1349,34 @@ namespace Easydict.WinUI
             });
         }
 
-        public static void ShowMainWindowBusy(string statusText)
+        internal static void RegisterMainPage(MainPage mainPage)
+        {
+            if (Current is App app)
+            {
+                app._cachedMainPage = mainPage;
+            }
+        }
+
+        public static void ShowMainWindowBusy(string statusText, int operationToken = 0)
         {
             if (Current is not App app || app._window is null) return;
             app._window.DispatcherQueue.TryEnqueue(() =>
             {
                 app.ShowAndActivateWindow();
-                if (app._window.Content is Frame { Content: MainPage page })
-                    page.ShowExternalBusy(statusText);
+                if (app._window.Content is Frame { Content: MainPage currentPage })
+                {
+                    app._cachedMainPage = currentPage;
+                }
+
+                app._cachedMainPage?.ShowExternalBusy(statusText, operationToken);
             });
         }
 
-        public static void ClearMainWindowBusy(string? statusText)
+        public static void ClearMainWindowBusy(string? statusText, int operationToken = 0)
         {
             if (Current is not App app || app._window is null) return;
             app._window.DispatcherQueue.TryEnqueue(() =>
-            {
-                if (app._window.Content is Frame { Content: MainPage page })
-                    page.ClearExternalBusy(statusText);
-            });
+                app._cachedMainPage?.ClearExternalBusy(statusText, operationToken));
         }
 
         public static void NotifyTranslationStarted()

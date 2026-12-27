@@ -69,6 +69,7 @@ namespace Easydict.WinUI.Views
         private bool _isTranslationQueryLoading;
         private bool _isExternalOperationLoading;
         private int _activeOcrOperationToken;
+        private int _externalBusyOperationToken;
         private volatile bool _isClosing;
         private bool _suppressTargetLanguageSelectionChanged;
         private bool _suppressSourceLanguageSelectionChanged;
@@ -267,6 +268,7 @@ namespace Easydict.WinUI.Views
 #endif
             _isClosing = false;
             _isLoaded = true;
+            App.RegisterMainPage(this);
             InitializeTranslationServices();
             if (_detectionService is null)
             {
@@ -2517,6 +2519,17 @@ namespace Easydict.WinUI.Views
 
         internal static bool IsLoadingState(bool translationQueryLoading, bool externalOperationLoading, int activeOcrOperationToken) =>
             translationQueryLoading || externalOperationLoading || activeOcrOperationToken != 0;
+
+        internal static bool TryClearExternalBusyOperation(ref int activeOperationToken, int operationToken)
+        {
+            if (operationToken == 0)
+            {
+                Interlocked.Exchange(ref activeOperationToken, 0);
+                return true;
+            }
+
+            return Interlocked.CompareExchange(ref activeOperationToken, 0, operationToken) == operationToken;
+        }
 
         private void RefreshLoadingState()
         {
@@ -5142,14 +5155,29 @@ namespace Easydict.WinUI.Views
             _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);
         }
 
-        public void ShowExternalBusy(string statusText)
+        public void ShowExternalBusy(string statusText, int operationToken = 0)
         {
+            if (operationToken != 0)
+            {
+                while (true)
+                {
+                    var current = Volatile.Read(ref _externalBusyOperationToken);
+                    if (operationToken <= current) return;
+                    if (Interlocked.CompareExchange(ref _externalBusyOperationToken, operationToken, current) == current) break;
+                }
+            }
+
             SetStatusSummary(statusText, important: false);
             SetExternalLoading(true);
         }
 
-        public void ClearExternalBusy(string? statusText)
+        public void ClearExternalBusy(string? statusText, int operationToken = 0)
         {
+            if (!TryClearExternalBusyOperation(ref _externalBusyOperationToken, operationToken))
+            {
+                return;
+            }
+
             SetExternalLoading(false);
             SetStatusSummary(statusText ?? "", important: !string.IsNullOrWhiteSpace(statusText));
         }

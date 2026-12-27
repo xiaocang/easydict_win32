@@ -56,9 +56,10 @@ public static class OcrTextMerger
                 var lastChar = prev[^1];
                 var firstChar = curr[0];
 
-                // If both characters are CJK, no space needed
+                // If both characters are CJK, no space needed. Dash and slash
+                // tokens need context so a leading option/list marker keeps its space.
                 if ((IsCjkChar(lastChar) && IsCjkChar(firstChar))
-                    || AttachesToAdjacentWord(prev, curr))
+                    || AttachesToAdjacentWord(prev, curr, i > 1 && IsStandaloneJoiner(words[i - 1])))
                 {
                     sb.Append(curr);
                 }
@@ -101,8 +102,7 @@ public static class OcrTextMerger
                 continue;
             }
 
-            if ((IsCjkChar(prevText[^1]) && IsCjkChar(currText[0]))
-                || AttachesToAdjacentWord(prevText, currText))
+            if (IsCjkChar(prevText[^1]) && IsCjkChar(currText[0]))
             {
                 sb.Append(currText);
                 continue;
@@ -112,8 +112,13 @@ public static class OcrTextMerger
             var averageCharWidth =
                 (previous.BoundingRect.Width + current.BoundingRect.Width) /
                 Math.Max(1, prevText.Length + currText.Length);
+            var isTightGap = averageCharWidth > 0 && gap <= averageCharWidth * 0.3;
             var letterBoundary = IsAsciiLetter(prevText[^1]) && IsAsciiLetter(currText[0]);
-            if (letterBoundary && averageCharWidth > 0 && gap <= averageCharWidth * 0.3)
+            if ((letterBoundary && isTightGap) || AttachesToAdjacentWord(
+                    prevText,
+                    currText,
+                    attachAfterStandaloneJoiner: isTightGap,
+                    requireTightGap: true))
             {
                 sb.Append(currText);
             }
@@ -134,16 +139,30 @@ public static class OcrTextMerger
     /// OCR tokenizes hyphenated compounds ("Open-vocabulary") and punctuation
     /// separately. Reattach them without inventing spaces around the punctuation.
     /// </summary>
-    private static bool AttachesToAdjacentWord(string previous, string current)
+    private static bool AttachesToAdjacentWord(
+        string previous,
+        string current,
+        bool attachAfterStandaloneJoiner = false,
+        bool requireTightGap = false)
     {
         var last = previous[^1];
         var first = current[0];
         if (last is '(' or '[' or '{' or '“' or '‘') return true;
         if (first is ')' or ']' or '}' or ',' or '.' or ';' or ':' or '!' or '?' or '%' or '”' or '’') return true;
-        if (last is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\') return true;
-        if (first is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\') return true;
+        if (last is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
+        {
+            var mayAttach = previous.Length != 1 || last != '-' || attachAfterStandaloneJoiner;
+            return mayAttach && (!requireTightGap || attachAfterStandaloneJoiner);
+        }
+        if (first is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
+        {
+            return current.Length == 1 && (!requireTightGap || attachAfterStandaloneJoiner);
+        }
         return false;
     }
+
+    private static bool IsStandaloneJoiner(string word) =>
+        word.Length == 1 && word[0] is '-' or '/' or '\\';
 
     /// <summary>
     /// Merge recognized OCR lines into final text.

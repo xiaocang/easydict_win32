@@ -34,6 +34,19 @@ public class OcrTextMergerTests
     }
 
     [Fact]
+    public void MergeWords_PreservesSpacesBeforeOptionsAndListMarkers()
+    {
+        OcrTextMerger.MergeWords(["git", "--help"]).Should().Be("git --help");
+        OcrTextMerger.MergeWords(["-", "item"]).Should().Be("- item");
+    }
+
+    [Fact]
+    public void MergeWords_StillJoinsTightHyphenatedCompounds()
+    {
+        OcrTextMerger.MergeWords(["Open", "-", "vocabulary"]).Should().Be("Open-vocabulary");
+    }
+
+    [Fact]
     public void MergeWords_CjkCharacters_NoSpacesBetween()
     {
         var words = new[] { "你", "好", "世", "界" };
@@ -105,6 +118,25 @@ public class OcrTextMergerTests
         // CJK Symbols and Punctuation range (3000-303F) includes 。and 、
         var words = new[] { "你好", "。", "世界" };
         OcrTextMerger.MergeWords(words).Should().Be("你好。世界");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_UsesGapsAroundDashAndSlash()
+    {
+        var words = new[]
+        {
+            new OcrWord { Text = "git", BoundingRect = new OcrRect(0, 0, 20, 10) },
+            new OcrWord { Text = "--help", BoundingRect = new OcrRect(35, 0, 50, 10) },
+            new OcrWord { Text = "-", BoundingRect = new OcrRect(0, 20, 5, 10) },
+            new OcrWord { Text = "item", BoundingRect = new OcrRect(18, 20, 20, 10) },
+            new OcrWord { Text = "Open", BoundingRect = new OcrRect(0, 40, 25, 10) },
+            new OcrWord { Text = "-", BoundingRect = new OcrRect(25, 40, 4, 10) },
+            new OcrWord { Text = "vocabulary", BoundingRect = new OcrRect(29, 40, 60, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(words.Take(2).ToArray()).Should().Be("git --help");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(2).Take(2).ToArray()).Should().Be("- item");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(4).ToArray()).Should().Be("Open-vocabulary");
     }
 
     #endregion

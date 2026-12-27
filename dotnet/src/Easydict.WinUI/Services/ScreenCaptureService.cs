@@ -109,26 +109,31 @@ public sealed class ScreenCaptureService
         return processId <= int.MaxValue ? (int)processId : 0;
     }
 
-    private static bool IsNativeSnippingProcess(int processId)
+    private static string? GetProcessName(int processId)
     {
         if (processId <= 0)
         {
-            return false;
+            return null;
         }
 
         try
         {
             using var process = Process.GetProcessById(processId);
-            var processName = process.ProcessName;
-            return string.Equals(processName, "ScreenClippingHost", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(processName, "SnippingTool", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(processName, "ScreenSketch", StringComparison.OrdinalIgnoreCase);
+            return process.ProcessName;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            return false;
+            return null;
         }
     }
+
+    private static bool IsNativeSnippingProcess(int processId) =>
+        IsNativeSnippingProcessName(GetProcessName(processId));
+
+    private static bool IsNativeSnippingProcessName(string? processName) =>
+        string.Equals(processName, "ScreenClippingHost", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(processName, "SnippingTool", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(processName, "ScreenSketch", StringComparison.OrdinalIgnoreCase);
 
     private static int GetClipboardOwnerProcessId()
     {
@@ -194,6 +199,10 @@ public sealed class ScreenCaptureService
         var rightButtonWasDown = IsKeyDown(VkRightButton);
         var sessionTracker = new NativeSnippingSessionTracker();
         var pollsAfterSessionClosed = 0;
+#if WINUI_TEST
+        var lastLoggedSnippingProcessId = 0;
+        var lastLoggedClipboardSequence = before;
+#endif
 
         // The snipping overlay is asynchronous: the clipboard changes only after
         // the user finishes selecting. Poll with a bounded lifetime.
@@ -202,9 +211,16 @@ public sealed class ScreenCaptureService
             cancellationToken.ThrowIfCancellationRequested();
             await Task.Delay(50, cancellationToken);
             var foregroundProcessId = GetForegroundProcessId();
-            sessionTracker.ObserveForegroundProcess(
-                foregroundProcessId,
-                IsNativeSnippingProcess(foregroundProcessId));
+            var foregroundProcessName = GetProcessName(foregroundProcessId);
+            var isSnippingForeground = IsNativeSnippingProcessName(foregroundProcessName);
+            sessionTracker.ObserveForegroundProcess(foregroundProcessId, isSnippingForeground);
+#if WINUI_TEST
+            if (isSnippingForeground && foregroundProcessId != lastLoggedSnippingProcessId)
+            {
+                CrashDiagnostics.Log($"[ScreenCapture] UIA snipping foreground owner={foregroundProcessId}:{foregroundProcessName}");
+                lastLoggedSnippingProcessId = foregroundProcessId;
+            }
+#endif
 
             var escapeIsDown = IsKeyDown(VkEscape);
             var rightButtonIsDown = IsKeyDown(VkRightButton);
@@ -219,14 +235,25 @@ public sealed class ScreenCaptureService
             var sequenceChanged = GetClipboardSequenceNumber() != before;
             if (sequenceChanged)
             {
+                var sequenceBeforeRead = GetClipboardSequenceNumber();
                 var ownerProcessId = GetClipboardOwnerProcessId();
+                var ownerProcessName = GetProcessName(ownerProcessId);
+                var isSnippingClipboardOwner = IsNativeSnippingProcessName(ownerProcessName);
+                sessionTracker.ObserveClipboardOwner(ownerProcessId, isSnippingClipboardOwner);
+#if WINUI_TEST
+                if (sequenceBeforeRead != lastLoggedClipboardSequence)
+                {
+                    CrashDiagnostics.Log($"[ScreenCapture] UIA clipboard owner={ownerProcessId}:{ownerProcessName ?? "unknown"} snipping={isSnippingClipboardOwner} sequence={sequenceBeforeRead}");
+                    lastLoggedClipboardSequence = sequenceBeforeRead;
+                }
+#endif
                 if (sessionTracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId))
                 {
                     Debug.WriteLine("[ScreenCapture] Native snipping closed before clipboard image arrived");
                     return null;
                 }
 
-                if (!sessionTracker.IsClosed || sessionTracker.IsSnippingClipboardOwner(ownerProcessId))
+                if (sessionTracker.IsSnippingClipboardOwner(ownerProcessId))
                 {
                     try
                     {
@@ -263,6 +290,19 @@ public sealed class ScreenCaptureService
                         var bytes = new byte[length];
                         reader.ReadBytes(bytes);
                         bytes.AsSpan().CopyTo(buffer.Memory.Span);
+                        var sequenceAfterRead = GetClipboardSequenceNumber();
+                        if (!sessionTracker.CanAcceptBitmap(ownerProcessId, sequenceBeforeRead, sequenceAfterRead))
+                        {
+                            buffer.Dispose();
+#if WINUI_TEST
+                            CrashDiagnostics.Log($"[ScreenCapture] UIA bitmap discarded after clipboard changed: {sequenceBeforeRead}->{sequenceAfterRead}");
+#endif
+                            continue;
+                        }
+#if WINUI_TEST
+                        CrashDiagnostics.Log($"[ScreenCapture] UIA native bitmap accepted owner={ownerProcessId}:{ownerProcessName ?? "unknown"} sequence={sequenceBeforeRead}");
+#endif
+
                         return new ScreenCaptureResult
                         {
                             PixelBuffer = buffer,

@@ -312,7 +312,8 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         if (!_dispatcherQueue.TryEnqueue(() =>
         {
             MiniWindowService.Instance.ShowBusy(
-                LocalizationService.Instance.GetString("StatusRecognizingText"));
+                LocalizationService.Instance.GetString("StatusRecognizingText"),
+                busyToken);
         }))
         {
             ReleaseBusyStatus(busyToken);
@@ -335,7 +336,8 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         if (Interlocked.CompareExchange(ref _busyStatusOwner, 0, busyToken) != busyToken) return;
 
         _dispatcherQueue.TryEnqueue(() => MiniWindowService.Instance.ClearBusy(
-            messageKey is null ? null : LocalizationService.Instance.GetString(messageKey)));
+            messageKey is null ? null : LocalizationService.Instance.GetString(messageKey),
+            busyToken));
     }
 
     private async Task<(IOcrService Engine, bool OwnedByCaller)> GetOcrEngineAsync(OcrServiceOptions options)

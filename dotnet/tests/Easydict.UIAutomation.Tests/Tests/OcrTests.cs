@@ -232,6 +232,13 @@ public class OcrTests : IDisposable
         SelectScreenRegion();
         Retry.WhileFalse(() => GetClipboardSequenceNumber() != clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10)).Result
             .Should().BeTrue("the native snip selection should publish a bitmap and start OCR recognition");
+        Retry.WhileFalse(
+                () => HasFixtureLogEntry("[ScreenCapture] UIA native bitmap accepted owner="),
+                TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the screenshot bitmap must come from an identified snipping process and remain on the same clipboard sequence");
+        var acceptedCaptureLog = File.ReadAllLines(Path.Combine(_fixtureLogDirectory, "debug.log"))
+            .Last(line => line.Contains("[ScreenCapture] UIA native bitmap accepted owner=", StringComparison.Ordinal));
+        _output.WriteLine($"Observed native screenshot clipboard writer: {acceptedCaptureLog}");
         Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay started: 15000ms"),
                 TimeSpan.FromSeconds(5)).Result
             .Should().BeTrue("the controllable slow recognition stage must have started before releasing translation");

@@ -168,6 +168,24 @@ public sealed class OcrWorkerClientFallbackTests
     }
 
     [Fact]
+    public void MapResult_PreservesOptionAndListMarkerSpaces_AndJoinsCompounds()
+    {
+        var dto = new OcrResultDto
+        {
+            Lines =
+            [
+                new OcrLineDto { Words = ["git", "--help"] },
+                new OcrLineDto { Words = ["-", "item"] },
+                new OcrLineDto { Words = ["Open", "-", "vocabulary"] },
+            ],
+        };
+
+        var result = OcrWorkerClient.MapResult(dto);
+
+        result.Text.Should().Be($"git --help{Environment.NewLine}- item{Environment.NewLine}Open-vocabulary");
+    }
+
+    [Fact]
     public void MapResult_FallsBackToWorkerText_WhenNoWordData()
     {
         var dto = new OcrResultDto

@@ -29,8 +29,22 @@ internal sealed class NativeSnippingSessionTracker
         }
     }
 
+    internal void ObserveClipboardOwner(int processId, bool isSnippingProcess)
+    {
+        if (processId <= 0 || !isSnippingProcess)
+        {
+            return;
+        }
+
+        _hasObservedSnippingProcess = true;
+        _snippingProcessIds.Add(processId);
+    }
+
     internal bool IsSnippingClipboardOwner(int processId) =>
         processId > 0 && _snippingProcessIds.Contains(processId);
+
+    internal bool CanAcceptBitmap(int ownerProcessId, uint sequenceBeforeRead, uint sequenceAfterRead) =>
+        IsSnippingClipboardOwner(ownerProcessId) && sequenceBeforeRead == sequenceAfterRead;
 
     internal bool ShouldCancelForClipboardChange(bool sequenceChanged, int ownerProcessId) =>
         IsClosed && sequenceChanged && !IsSnippingClipboardOwner(ownerProcessId);

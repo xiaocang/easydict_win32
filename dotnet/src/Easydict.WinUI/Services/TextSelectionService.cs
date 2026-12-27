@@ -851,7 +851,7 @@ public static class TextSelectionService
                         if (consecutiveNonTextTicks >= 2)
                         {
                             Debug.WriteLine($"[TextSelectionService] ClipWait: Fast-failing after {Environment.TickCount64 - startTime}ms — non-text clipboard payload confirmed");
-                            return new ClipboardTextWaitResult(ClipWaitResult.NonTextPayload, null, null);
+                            return CreateNonTextPayloadWaitResult(currentSequence);
                         }
                     }
                     else
@@ -875,6 +875,9 @@ public static class TextSelectionService
         Debug.WriteLine($"[TextSelectionService] ClipWait: Timed out after {timeoutMs}ms (final sequence: {GetClipboardSequenceNumber()}, baseline: {baselineSequence})");
         return new ClipboardTextWaitResult(ClipWaitResult.Timeout, null, null);
     }
+
+    internal static ClipboardTextWaitResult CreateNonTextPayloadWaitResult(uint sequence) =>
+        new(ClipWaitResult.NonTextPayload, null, sequence);
 
     internal static ClipboardTextWaitResult? TryAcceptClipboardTextProbe(
         uint observedSequence, uint confirmedSequence, ClipboardProbe probe)

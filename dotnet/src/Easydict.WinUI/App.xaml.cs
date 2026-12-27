@@ -1553,6 +1553,9 @@ namespace Easydict.WinUI
 
         private void HideWindow()
         {
+            InvalidateSharedMainWindowShowRequests();
+            MiniWindowService.HideLegacyWindowIfInitialized();
+            FixedWindowService.HideLegacyWindowIfInitialized();
             TextToSpeechService.StopIfInitialized();
             _appWindow?.Hide();
             ReleaseMainWindowContentForMemoryGate();

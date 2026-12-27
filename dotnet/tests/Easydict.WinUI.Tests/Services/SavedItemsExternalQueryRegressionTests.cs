@@ -57,13 +57,15 @@ public class SavedItemsExternalQueryRegressionTests
     }
 
     [Fact]
-    public void ConcurrentExternalQueries_ShareModeSwitchAndOnlyLatestWritesInput()
+    public void ConcurrentExternalQueries_WaitForOppositeModeSwitchAndOnlyLatestWritesInput()
     {
         var mainPage = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs"));
 
         mainPage.Should().Contain("return _modeSwitchTarget == newMode && _modeSwitchCompletion is { } pendingSwitch")
             .And.Contain("completion.TrySetResult(_currentMode == newMode);")
-            .And.Contain("requestVersion != Volatile.Read(ref _externalTranslationRequestVersion)")
+            .And.Contain("_externalTranslationRequests.RunLatestAsync(")
+            .And.Contain("EnsureTranslationModeForExternalQueryAsync(requestVersion)")
+            .And.Contain("_externalTranslationRequests.IsCurrent(requestVersion)")
             .And.Contain("_pendingExternalTranslation = (text, sourceKind, focusedServiceId, version);");
     }
 

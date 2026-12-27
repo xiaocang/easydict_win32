@@ -371,6 +371,22 @@ public class TextSelectionServiceTests
     // corrupted unrelated copy/paste flows.
 
     [Fact]
+    public void NonTextClipboardWaitResult_RetainsSequenceForRestoringSavedText()
+    {
+        const uint capturedSequence = 0xF1234575;
+        var waitResult = TextSelectionService.CreateNonTextPayloadWaitResult(capturedSequence);
+
+        waitResult.Outcome.Should().Be(TextSelectionService.ClipWaitResult.NonTextPayload);
+        waitResult.Sequence.Should().Be(capturedSequence);
+        waitResult.Text.Should().BeNull();
+
+        var (action, text) = TextSelectionService.ResolveClipboardRestore(
+            "saved clipboard text", originalWasEmpty: false, clipboardChanged: true, copiedText: waitResult.Text);
+        action.Should().Be(TextSelectionService.ClipboardRestoreAction.RestoreText);
+        text.Should().Be("saved clipboard text");
+    }
+
+    [Fact]
     public void ResolveClipboardRestore_RestoresText_WhenClipboardChanged_AndCopiedTextDiffers()
     {
         var (action, text) = TextSelectionService.ResolveClipboardRestore(

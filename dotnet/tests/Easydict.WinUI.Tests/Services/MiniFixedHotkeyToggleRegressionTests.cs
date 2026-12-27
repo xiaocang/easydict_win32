@@ -68,6 +68,27 @@ public class MiniFixedHotkeyToggleRegressionTests
         fixedInvalidateIndex.Should().BeGreaterThan(miniInvalidateIndex);
     }
 
+    [Fact]
+    public void OrdinaryHide_InvalidatesPendingCapturesAndHidesLegacyWindows()
+    {
+        var app = File.ReadAllText(AppPath);
+        var hideStart = app.IndexOf("private void HideWindow()", StringComparison.Ordinal);
+        var hideEnd = app.IndexOf("private void ReleaseMainWindowContentForMemoryGate()", hideStart, StringComparison.Ordinal);
+        hideStart.Should().BeGreaterOrEqualTo(0);
+        hideEnd.Should().BeGreaterThan(hideStart);
+        var hide = app[hideStart..hideEnd];
+
+        var invalidateIndex = hide.IndexOf("InvalidateSharedMainWindowShowRequests();", StringComparison.Ordinal);
+        var miniIndex = hide.IndexOf("MiniWindowService.HideLegacyWindowIfInitialized();", StringComparison.Ordinal);
+        var fixedIndex = hide.IndexOf("FixedWindowService.HideLegacyWindowIfInitialized();", StringComparison.Ordinal);
+        var windowHideIndex = hide.IndexOf("_appWindow?.Hide();", StringComparison.Ordinal);
+        invalidateIndex.Should().BeGreaterOrEqualTo(0);
+        miniIndex.Should().BeGreaterThan(invalidateIndex);
+        fixedIndex.Should().BeGreaterThan(miniIndex);
+        windowHideIndex.Should().BeGreaterThan(fixedIndex,
+            "ordinary close and hotkey hides must cancel pending captures and hide any legacy practice window first");
+    }
+
     private static string FindProjectRoot()
     {
         var current = AppDomain.CurrentDomain.BaseDirectory;

@@ -91,11 +91,11 @@ public sealed class FixedWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        if (_fixedWindow != null)
-            _fixedWindow.HideWindow();
-        else
-            App.HideMainWindow();
+        HideLegacyWindowIfInitialized();
+        App.HideMainWindow();
     }
+
+    internal static void HideLegacyWindowIfInitialized() => _instance?._fixedWindow?.HideWindow();
 
     /// <summary>
     /// Show the fixed window with text to translate.

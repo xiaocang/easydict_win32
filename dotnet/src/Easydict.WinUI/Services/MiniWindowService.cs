@@ -112,11 +112,11 @@ public sealed class MiniWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        if (_miniWindow != null)
-            _miniWindow.HideWindow();
-        else
-            App.HideMainWindow();
+        HideLegacyWindowIfInitialized();
+        App.HideMainWindow();
     }
+
+    internal static void HideLegacyWindowIfInitialized() => _instance?._miniWindow?.HideWindow();
 
     /// <summary>
     /// Show the mini window with text to translate.

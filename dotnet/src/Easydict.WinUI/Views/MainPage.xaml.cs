@@ -7,9 +7,11 @@ using Easydict.TranslationService.LongDocument;
 using Easydict.TranslationService.LocalModels;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
+using Easydict.TranslationService.TextActions;
 using Easydict.WinUI.Models;
 using Easydict.WinUI.Services;
 using Easydict.WinUI.Services.SavedItems;
+using Easydict.WinUI.Services.TextActions;
 using Easydict.WinUI.Services.DocumentExport;
 using Easydict.WinUI.Views.Controls;
 using Microsoft.UI.Input;
@@ -80,7 +82,7 @@ namespace Easydict.WinUI.Views
         private bool _isModeSwitching;
         private QueryMode? _modeSwitchTarget;
         private TaskCompletionSource<bool>? _modeSwitchCompletion;
-        private long _externalTranslationRequestVersion;
+        private readonly LatestExternalRequestCoordinator _externalTranslationRequests = new();
         private LongDocumentTranslationCheckpoint? _longDocCheckpoint;
         private TranslationLanguage _longDocLastFrom = TranslationLanguage.Auto;
         private TranslationLanguage _longDocLastTo = TranslationLanguage.English;
@@ -1286,11 +1288,14 @@ namespace Easydict.WinUI.Views
             SyncLocalModelPreparationProgressFromCoordinator();
 
             // Tooltips
+            var textActionsTooltip = loc.GetStringOrDefault("TextActionsButtonTooltip", "Text actions");
             ToolTipService.SetToolTip(PinButton, loc.GetString("PinWindowTooltip"));
             ToolTipService.SetToolTip(OcrButton, loc.GetString("OcrButtonTooltip"));
+            ToolTipService.SetToolTip(TextActionsButton, textActionsTooltip);
             ToolTipService.SetToolTip(SettingsButton, loc.GetString("SettingsTooltip"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PinButton, loc.GetString("PinWindowTooltip"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(OcrButton, loc.GetString("OcrButtonTooltip"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TextActionsButton, textActionsTooltip);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SettingsButton, loc.GetString("SettingsTooltip"));
             var historyText = loc.GetString("SavedItemsHistory");
             var favoritesText = loc.GetString("SavedItemsFavorites");
@@ -3754,9 +3759,42 @@ namespace Easydict.WinUI.Views
             return result;
         }
 
-        /// <summary>
-        /// Rebuild the Actions menu with the current text each time it opens.
-        /// </summary>
+        /// <summary>Rebuild the Actions menu with the current text each time it opens.</summary>
+        private void OnTextActionsFlyoutOpening(object? sender, object e)
+        {
+            TextActionFlyoutBuilder.Populate(TextActionsFlyout, BuildTextActionContext);
+        }
+
+        private TextActionContext? BuildTextActionContext()
+        {
+            var text = InputTextBox.Text?.Trim();
+            var result = _serviceResults.FirstOrDefault(serviceResult =>
+                serviceResult.HasSuccessfulResult &&
+                string.Equals(serviceResult.Result?.OriginalText?.Trim(), text, StringComparison.Ordinal))?.Result;
+            return CreateTextActionContext(
+                text, result?.OriginalText, result?.TranslatedText, GetSourceLanguage(), GetTargetLanguage());
+        }
+
+        internal static TextActionContext? CreateTextActionContext(
+            string? text,
+            string? translationSourceText,
+            string? translation,
+            TranslationLanguage sourceLanguage,
+            TranslationLanguage targetLanguage)
+        {
+            var trimmedText = text?.Trim();
+            if (string.IsNullOrEmpty(trimmedText))
+            {
+                return null;
+            }
+
+            var currentTranslation = string.Equals(
+                trimmedText, translationSourceText?.Trim(), StringComparison.Ordinal)
+                ? translation
+                : null;
+            return new TextActionContext(trimmedText, currentTranslation, sourceLanguage, targetLanguage);
+        }
+
         private TranslationLanguage GetSourceLanguage()
         {
             return LanguageComboHelper.GetSelectedLanguage(SourceLangCombo);
@@ -5082,7 +5120,7 @@ namespace Easydict.WinUI.Views
         /// </summary>
         public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
-            var version = Interlocked.Increment(ref _externalTranslationRequestVersion);
+            var version = _externalTranslationRequests.Begin();
             SetExternalLoading(false);
             _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);
         }
@@ -5090,7 +5128,7 @@ namespace Easydict.WinUI.Views
         /// <summary>Queue an external OCR/selection query if this page is still loading.</summary>
         public void SetTextAndTranslateWhenReady(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
-            var version = Interlocked.Increment(ref _externalTranslationRequestVersion);
+            var version = _externalTranslationRequests.Begin();
             SetExternalLoading(false);
             if (!_isLoaded || _detectionService is null)
             {
@@ -5118,26 +5156,52 @@ namespace Easydict.WinUI.Views
             string? focusedServiceId,
             long requestVersion)
         {
-            // Switch out of Long Document mode for quick translate
-            if (_currentMode == QueryMode.LongDocument || _isModeSwitching)
-            {
-                var switched = await SwitchModeAsync(QueryMode.Translation);
-                if (!switched)
+            await _externalTranslationRequests.RunLatestAsync(
+                requestVersion,
+                () => EnsureTranslationModeForExternalQueryAsync(requestVersion),
+                () =>
                 {
-                    return;
+                    if (_isClosing)
+                    {
+                        return;
+                    }
+
+                    _targetLanguageSelector.Reset();
+                    HideSuggestionPopup();
+                    InputTextBox.Text = text;
+                    QueueInputFocusAndSelectAll();
+                    _ = StartQueryTrackedAsync(sourceKind, focusedServiceId);
+                });
+        }
+
+        private async Task<bool> EnsureTranslationModeForExternalQueryAsync(long requestVersion)
+        {
+            while (!_isClosing && _externalTranslationRequests.IsCurrent(requestVersion))
+            {
+                if (_isModeSwitching)
+                {
+                    var pendingSwitch = _modeSwitchCompletion?.Task;
+                    if (pendingSwitch is null)
+                    {
+                        return false;
+                    }
+
+                    await pendingSwitch;
+                    continue;
+                }
+
+                if (_currentMode == QueryMode.Translation)
+                {
+                    return true;
+                }
+
+                if (await SwitchModeAsync(QueryMode.Translation))
+                {
+                    return true;
                 }
             }
 
-            if (requestVersion != Volatile.Read(ref _externalTranslationRequestVersion) || _isClosing)
-            {
-                return;
-            }
-
-            _targetLanguageSelector.Reset();
-            HideSuggestionPopup();
-            InputTextBox.Text = text;
-            QueueInputFocusAndSelectAll();
-            _ = StartQueryTrackedAsync(sourceKind, focusedServiceId);
+            return false;
         }
 
         public void QueueInputFocusAndSelectAll()

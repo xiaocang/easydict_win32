@@ -1,3 +1,5 @@
+using Easydict.TranslationService.Models;
+using Easydict.WinUI.Views;
 using FluentAssertions;
 using Xunit;
 
@@ -243,6 +245,39 @@ public class MainPageLifecycleLeakTests
             "the shared window should hide only after pending capture requests are invalidated");
         app.Should().Contain("MiniWindowService.Instance.ShowRequests.Invalidate();")
             .And.Contain("FixedWindowService.Instance.ShowRequests.Invalidate();");
+    }
+
+    [Fact]
+    public void MainPage_TextActionsUseCurrentInputAndSuccessfulTranslation()
+    {
+        var xaml = File.ReadAllText(MainPageXamlPath);
+        var content = File.ReadAllText(MainPagePath);
+
+        xaml.Should().Contain("x:Name=\"TextActionsButton\"")
+            .And.Contain("x:Name=\"TextActionsFlyout\" Opening=\"OnTextActionsFlyoutOpening\"");
+        content.Should().Contain("TextActionFlyoutBuilder.Populate(TextActionsFlyout, BuildTextActionContext);")
+            .And.Contain("var text = InputTextBox.Text?.Trim();")
+            .And.Contain("string.Equals(serviceResult.Result?.OriginalText?.Trim(), text, StringComparison.Ordinal)")
+            .And.Contain("CreateTextActionContext(")
+            .And.Contain("result?.OriginalText, result?.TranslatedText, GetSourceLanguage(), GetTargetLanguage()");
+    }
+
+    [Fact]
+    public void MainPage_TextActionContextUsesCurrentSourceAndTranslation()
+    {
+        var context = MainPage.CreateTextActionContext(
+            "  current source text  ", "current source text", "current translation",
+            Language.English, Language.SimplifiedChinese);
+        var staleContext = MainPage.CreateTextActionContext(
+            "current source text", "previous source text", "previous translation",
+            Language.English, Language.SimplifiedChinese);
+
+        context.Should().NotBeNull();
+        context!.Text.Should().Be("current source text");
+        context.Translation.Should().Be("current translation");
+        context.From.Should().Be(Language.English);
+        context.To.Should().Be(Language.SimplifiedChinese);
+        staleContext!.Translation.Should().BeNull("an action must not pair edited input with a previous query's result");
     }
 
     [Fact]

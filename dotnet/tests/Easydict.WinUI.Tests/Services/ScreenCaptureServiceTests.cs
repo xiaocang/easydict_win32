@@ -132,6 +132,28 @@ public class ScreenCaptureServiceTests
     }
 
     [Fact]
+    public void NativeSnippingSession_RejectsProxyBitmapReplacedAfterSessionSequenceSample()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardSequence(11, isSnippingForeground: true).Should().BeTrue();
+
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 11,
+                sequenceAfterRead: 11,
+                isSystemClipboardProxy: true)
+            .Should().BeTrue("the sequence sampled during the snipping session is eligible");
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 12,
+                sequenceAfterRead: 12,
+                isSystemClipboardProxy: true)
+            .Should().BeFalse("a proxy cannot replace the eligible image between the session sample and owner read");
+    }
+
+    [Fact]
     public void NativeSnippingSession_RejectsOtherAppBitmapWhileSessionIsOpen()
     {
         var tracker = new NativeSnippingSessionTracker();

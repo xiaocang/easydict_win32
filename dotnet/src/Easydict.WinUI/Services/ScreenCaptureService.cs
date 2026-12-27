@@ -308,7 +308,10 @@ public sealed class ScreenCaptureService
                     return null;
                 }
 
-                if (sessionTracker.CanReadBitmapFromOwner(ownerProcessId, isSystemClipboardProxy))
+                if (sessionTracker.CanReadBitmapFromOwner(
+                        ownerProcessId,
+                        isSystemClipboardProxy,
+                        sequenceBeforeRead))
                 {
 #if WINUI_TEST
                     lastRejectionReason = isSnippingClipboardOwner

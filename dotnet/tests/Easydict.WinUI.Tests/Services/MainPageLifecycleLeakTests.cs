@@ -192,7 +192,7 @@ public class MainPageLifecycleLeakTests
             .And.Contain("_ocrTranslateService.MainOcrOperationActiveChanged += OnMainOcrOperationActiveChanged;")
             .And.Contain("mainPage.SetOcrOperationActive(operationToken, active);")
             .And.Contain("mainPage.SyncOcrOperationState(operationToken);");
-        content.Should().Contain("var isLoading = _isTranslationQueryLoading || _isExternalOperationLoading ||")
+        content.Should().Contain("var isLoading = IsLoadingState(")
             .And.Contain("internal void SyncOcrOperationState(int operationToken)")
             .And.Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
             .And.Contain("internal void SetOcrOperationActive(int operationToken, bool active)")
@@ -215,9 +215,10 @@ public class MainPageLifecycleLeakTests
 
         content.Should().Contain("private bool _isExternalOperationLoading;");
         syncOcrOperation.Should().Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
-            .And.Contain("_isExternalOperationLoading = operationToken != 0;")
+            .And.NotContain("_isExternalOperationLoading =")
             .And.Contain("RefreshLoadingState();");
-        content.Should().Contain("_isTranslationQueryLoading || _isExternalOperationLoading ||");
+        content.Should().Contain("IsLoadingState(")
+            .And.Contain("translationQueryLoading || externalOperationLoading || activeOcrOperationToken != 0;");
         clearExternalBusy.Should().Contain("SetExternalLoading(false);")
             .And.NotContain("SetLoading(false);");
         var clearExternal = externalQuery.IndexOf("SetExternalLoading(false);", StringComparison.Ordinal);
@@ -227,6 +228,24 @@ public class MainPageLifecycleLeakTests
         clearExternal.Should().BeGreaterOrEqualTo(0);
         startQuery.Should().BeGreaterThan(clearExternal,
             "the external OCR busy owner must hand off to the query without leaving Cancel stuck");
+    }
+
+    [Fact]
+    public void MainPage_ReturningDuringNativeSelectionAndCancellingRestoresTranslate()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var syncOcrOperation = GetMethodBody(content, "SyncOcrOperationState");
+        var setOcrOperationActive = GetMethodBody(content, "SetOcrOperationActive");
+
+        syncOcrOperation.Should().Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
+            .And.NotContain("_isExternalOperationLoading =");
+        setOcrOperationActive.Should().Contain("Interlocked.CompareExchange(ref _activeOcrOperationToken, 0, operationToken)")
+            .And.Contain("SetLoading(_isTranslationQueryLoading);");
+
+        MainPage.IsLoadingState(translationQueryLoading: false, externalOperationLoading: false, activeOcrOperationToken: 41)
+            .Should().BeTrue("the active native selection keeps Translate in Cancel after Main reloads");
+        MainPage.IsLoadingState(translationQueryLoading: false, externalOperationLoading: false, activeOcrOperationToken: 0)
+            .Should().BeFalse("canceling before recognition must clear the only OCR busy owner");
     }
 
     [Fact]

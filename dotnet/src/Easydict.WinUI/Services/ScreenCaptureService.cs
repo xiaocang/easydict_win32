@@ -82,11 +82,44 @@ public sealed class ScreenCaptureService
     private static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll")]
+    private static extern IntPtr GetClipboardOwner();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int virtualKey);
 
     private const int VkEscape = 0x1B;
     private const int VkRightButton = 0x02;
     private static bool IsKeyDown(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
+    private static int GetForegroundProcessId()
+    {
+        var window = GetForegroundWindow();
+        if (window == IntPtr.Zero)
+        {
+            return 0;
+        }
+
+        _ = GetWindowThreadProcessId(window, out var processId);
+        return processId <= int.MaxValue ? (int)processId : 0;
+    }
+
+    private static int GetClipboardOwnerProcessId()
+    {
+        var owner = GetClipboardOwner();
+        if (owner == IntPtr.Zero)
+        {
+            return 0;
+        }
+
+        _ = GetWindowThreadProcessId(owner, out var processId);
+        return processId <= int.MaxValue ? (int)processId : 0;
+    }
 
     /// <summary>
     /// Uses the Windows native snipping experience, then waits for its bitmap to
@@ -134,10 +167,12 @@ public sealed class ScreenCaptureService
         CrashDiagnostics.Log("[ScreenCapture] UIA native snipping started");
 #endif
 
-        // Track Esc/right-click cancellation explicitly. Without this, a canceled
-        // snip left a 60s clipboard watcher that could consume an unrelated image.
+        // Track Esc/right-click cancellation explicitly. Also watch the foreground
+        // process so dismissing the toolbar ends the session even without a key event.
         var escapeWasDown = IsKeyDown(VkEscape);
         var rightButtonWasDown = IsKeyDown(VkRightButton);
+        var sessionTracker = new NativeSnippingSessionTracker(Environment.ProcessId);
+        var pollsAfterSessionClosed = 0;
 
         // The snipping overlay is asynchronous: the clipboard changes only after
         // the user finishes selecting. Poll with a bounded lifetime.
@@ -145,64 +180,83 @@ public sealed class ScreenCaptureService
         {
             cancellationToken.ThrowIfCancellationRequested();
             await Task.Delay(50, cancellationToken);
+            sessionTracker.ObserveForegroundProcess(GetForegroundProcessId());
+
             var escapeIsDown = IsKeyDown(VkEscape);
             var rightButtonIsDown = IsKeyDown(VkRightButton);
             if ((escapeIsDown && !escapeWasDown) || (rightButtonIsDown && !rightButtonWasDown))
             {
-                // User dismissed the native snipping overlay. Stop listening to
-                // the clipboard immediately rather than accepting a later image.
                 Debug.WriteLine("[ScreenCapture] Native snipping canceled by user");
                 return null;
             }
             escapeWasDown = escapeIsDown;
             rightButtonWasDown = rightButtonIsDown;
 
-            if (GetClipboardSequenceNumber() == before)
+            var sequenceChanged = GetClipboardSequenceNumber() != before;
+            if (sequenceChanged)
             {
-                continue;
-            }
-
-            try
-            {
-                var content = Clipboard.GetContent();
-                if (!content.Contains(StandardDataFormats.Bitmap))
+                var ownerProcessId = GetClipboardOwnerProcessId();
+                if (sessionTracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId))
                 {
-                    continue;
-                }
-
-                var bitmapRef = await content.GetBitmapAsync();
-                using var stream = await bitmapRef.OpenReadAsync();
-                var decoder = await BitmapDecoder.CreateAsync(stream);
-                using var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
-                    BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
-                var width = softwareBitmap.PixelWidth;
-                var height = softwareBitmap.PixelHeight;
-                if (width <= 0 || height <= 0)
-                {
+                    Debug.WriteLine("[ScreenCapture] Native snipping closed before clipboard image arrived");
                     return null;
                 }
 
-                var length = checked(width * height * 4);
-                var buffer = OwnedPixelBuffer.Rent(length);
-                var writer = new DataWriter();
-                writer.WriteBytes(new byte[length]);
-                var nativeBuffer = writer.DetachBuffer();
-                softwareBitmap.CopyToBuffer(nativeBuffer);
-                using var reader = DataReader.FromBuffer(nativeBuffer);
-                var bytes = new byte[length];
-                reader.ReadBytes(bytes);
-                bytes.AsSpan().CopyTo(buffer.Memory.Span);
-                return new ScreenCaptureResult
+                if (!sessionTracker.IsClosed || sessionTracker.IsSnippingClipboardOwner(ownerProcessId))
                 {
-                    PixelBuffer = buffer,
-                    PixelWidth = width,
-                    PixelHeight = height,
-                    ScreenRect = new OcrRect(0, 0, width, height)
-                };
+                    try
+                    {
+                        var content = Clipboard.GetContent();
+                        if (!content.Contains(StandardDataFormats.Bitmap))
+                        {
+                            if (sessionTracker.IsClosed && ++pollsAfterSessionClosed >= 40)
+                            {
+                                return null;
+                            }
+
+                            continue;
+                        }
+
+                        var bitmapRef = await content.GetBitmapAsync();
+                        using var stream = await bitmapRef.OpenReadAsync();
+                        var decoder = await BitmapDecoder.CreateAsync(stream);
+                        using var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
+                            BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+                        var width = softwareBitmap.PixelWidth;
+                        var height = softwareBitmap.PixelHeight;
+                        if (width <= 0 || height <= 0)
+                        {
+                            return null;
+                        }
+
+                        var length = checked(width * height * 4);
+                        var buffer = OwnedPixelBuffer.Rent(length);
+                        var writer = new DataWriter();
+                        writer.WriteBytes(new byte[length]);
+                        var nativeBuffer = writer.DetachBuffer();
+                        softwareBitmap.CopyToBuffer(nativeBuffer);
+                        using var reader = DataReader.FromBuffer(nativeBuffer);
+                        var bytes = new byte[length];
+                        reader.ReadBytes(bytes);
+                        bytes.AsSpan().CopyTo(buffer.Memory.Span);
+                        return new ScreenCaptureResult
+                        {
+                            PixelBuffer = buffer,
+                            PixelWidth = width,
+                            PixelHeight = height,
+                            ScreenRect = new OcrRect(0, 0, width, height)
+                        };
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Debug.WriteLine($"[ScreenCapture] Native snipping clipboard read failed: {ex.Message}");
+                    }
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+
+            if (sessionTracker.IsClosed && ++pollsAfterSessionClosed >= 40)
             {
-                Debug.WriteLine($"[ScreenCapture] Native snipping clipboard read failed: {ex.Message}");
+                return null;
             }
         }
 

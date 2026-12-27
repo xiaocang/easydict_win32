@@ -2515,12 +2515,17 @@ namespace Easydict.WinUI.Views
             RefreshLoadingState();
         }
 
+        internal static bool IsLoadingState(bool translationQueryLoading, bool externalOperationLoading, int activeOcrOperationToken) =>
+            translationQueryLoading || externalOperationLoading || activeOcrOperationToken != 0;
+
         private void RefreshLoadingState()
         {
             if (_isClosing) return;
 
-            var isLoading = _isTranslationQueryLoading || _isExternalOperationLoading ||
-                Volatile.Read(ref _activeOcrOperationToken) != 0;
+            var isLoading = IsLoadingState(
+                _isTranslationQueryLoading,
+                _isExternalOperationLoading,
+                Volatile.Read(ref _activeOcrOperationToken));
             _isQuerying = isLoading;
 
             var loc = LocalizationService.Instance;
@@ -2551,7 +2556,6 @@ namespace Easydict.WinUI.Views
         internal void SyncOcrOperationState(int operationToken)
         {
             Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);
-            _isExternalOperationLoading = operationToken != 0;
             RefreshLoadingState();
         }
 

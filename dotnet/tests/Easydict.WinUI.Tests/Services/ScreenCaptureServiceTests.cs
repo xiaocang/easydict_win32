@@ -44,6 +44,30 @@ public class ScreenCaptureServiceTests
     }
 
     [Fact]
+    public void NativeSnippingSession_ToolbarDismissalRejectsLaterUnrelatedBitmap()
+    {
+        var tracker = new NativeSnippingSessionTracker(applicationProcessId: 42);
+        tracker.ObserveForegroundProcess(processId: 101);
+        tracker.ObserveForegroundProcess(processId: 42);
+
+        tracker.IsClosed.Should().BeTrue("returning to the app means the native snipping UI was dismissed");
+        tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 202)
+            .Should().BeTrue("a later clipboard owner was not part of the snipping session");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_AcceptsSlightlyDelayedBitmapFromSnippingOwner()
+    {
+        var tracker = new NativeSnippingSessionTracker(applicationProcessId: 42);
+        tracker.ObserveForegroundProcess(processId: 101);
+        tracker.ObserveForegroundProcess(processId: 42);
+
+        tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 101)
+            .Should().BeFalse("the snipping process can publish its screenshot just after the UI closes");
+        tracker.IsSnippingClipboardOwner(processId: 101).Should().BeTrue();
+    }
+
+    [Fact]
     public void CancelCurrentCapture_DoesNotThrow_WhenIdle()
     {
         var service = new ScreenCaptureService();

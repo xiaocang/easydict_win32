@@ -262,6 +262,8 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
         Directory.CreateDirectory(directory);
         var reply = string.Concat(Enumerable.Repeat(
             "这是足够长的本地翻译结果，用来验证输入框保持焦点时 PageUp 和 PageDown 会滚动结果区域。", 80));
+        var sourceText = string.Join(Environment.NewLine, Enumerable.Range(1, 120)
+            .Select(line => $"Source line {line:000}: Shift+PageUp and Shift+PageDown must keep editing this source text."));
         using var server = new LocalOpenAiTranslationServer(reply);
         const string serviceId = "ai-profile:uia-main-paging";
         const string fixtureModel = "uia-main-paging-fixture";
@@ -307,9 +309,13 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             var wideLayout = WaitForMainLayout(window, expectedWide: true);
             output.WriteLine($"Main paging wide layout: {wideLayout}");
             var input = Wait(window, "InputTextBox").AsTextBox();
-            input.Click();
-            input.Text = "paging regression test";
+            input.Patterns.Value.Pattern.SetValue(sourceText);
+            input.Focus();
             Thread.Sleep(500);
+            server.RequestStarted.IsCompleted.Should().BeFalse("the source-editing check runs before any translation results exist");
+            AssertModifiedPageKeysSelectSource(input, "before results");
+            input.Patterns.Value.Pattern.SetValue(sourceText);
+            input.Focus();
             FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.ENTER);
             FlaUI.Core.Tools.Retry.WhileFalse(() => server.RequestStarted.IsCompleted,
                 TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the query must reach the local translation fixture");
@@ -324,6 +330,7 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
                 () => wideResults.Patterns.Scroll.Pattern.VerticallyScrollable.Value,
                 TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the long result must overflow the wide results viewport");
 
+            AssertModifiedPageKeysSelectSource(input, "two-column results", wideResults);
             AssertInputPaging(input, wideResults, "two-column");
 
             ResizeMain(window, 640);
@@ -334,6 +341,7 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
                 () => stackedResults.Patterns.Scroll.Pattern.VerticallyScrollable.Value,
                 TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the long result must overflow the stacked page");
             ScrollHelper.ScrollToPercent(stackedResults, 0);
+            AssertModifiedPageKeysSelectSource(input, "stacked results", stackedResults);
             AssertInputPaging(input, stackedResults, "stacked");
         }
         finally
@@ -341,6 +349,57 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettingsDir);
         }
     }
+
+    private static void AssertModifiedPageKeysSelectSource(
+        TextBox input,
+        string scenario,
+        AutomationElement? results = null)
+    {
+        input.Patterns.Text.IsSupported.Should().BeTrue("the source selection must be observable through UI Automation");
+        input.Focus();
+        FlaUI.Core.Tools.Retry.WhileFalse(() => input.Properties.HasKeyboardFocus.ValueOrDefault,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue();
+        var resultScrollBefore = results?.Patterns.Scroll.Pattern.VerticalScrollPercent.Value;
+
+        FlaUI.Core.Input.Keyboard.TypeSimultaneously(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.HOME);
+        GetSelectedSourceText(input).Should().BeEmpty("Ctrl+Home should collapse any previous selection");
+        using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.SHIFT))
+            FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x22);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => GetSelectedSourceText(input).Length > 0,
+            TimeSpan.FromSeconds(3),
+            TimeSpan.FromMilliseconds(100)).Result.Should().BeTrue(
+                $"Shift+PageDown should select source text {scenario}");
+        if (results is not null)
+        {
+            Math.Abs(results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value - resultScrollBefore!.Value)
+                .Should().BeLessThan(0.1, $"Shift+PageDown should leave the {scenario} results offset unchanged");
+        }
+
+        FlaUI.Core.Input.Keyboard.TypeSimultaneously(
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
+            FlaUI.Core.WindowsAPI.VirtualKeyShort.END);
+        GetSelectedSourceText(input).Should().BeEmpty("Ctrl+End should collapse the source selection");
+        using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.SHIFT))
+            FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x21);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => GetSelectedSourceText(input).Length > 0,
+            TimeSpan.FromSeconds(3),
+            TimeSpan.FromMilliseconds(100)).Result.Should().BeTrue(
+                $"Shift+PageUp should select source text {scenario}");
+
+        if (results is not null)
+        {
+            Math.Abs(results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value - resultScrollBefore!.Value)
+                .Should().BeLessThan(0.1, $"modified page keys should leave the {scenario} results offset unchanged");
+        }
+    }
+
+    private static string GetSelectedSourceText(TextBox input) =>
+        string.Concat(input.Patterns.Text.Pattern.GetSelection().Select(range => range.GetText(-1)))
+            .TrimEnd('\r', '\n');
 
     private static void AssertInputPaging(TextBox input, AutomationElement results, string layout)
     {

@@ -2706,16 +2706,18 @@ namespace Easydict.WinUI.Views
 
         private async void OnInputTextBoxKeyDown(object sender, KeyRoutedEventArgs e)
         {
-            if (TryScrollQuickResults(e.Key))
+            var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
+            var ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
+            var altState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu);
+            var isShiftDown = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            var isCtrlDown = ctrlState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            var isAltDown = altState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+            if (!isShiftDown && !isCtrlDown && !isAltDown && TryScrollQuickResults(e.Key))
             {
                 e.Handled = true;
                 return;
             }
-
-            var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-            var ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
-            var isShiftDown = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-            var isCtrlDown = ctrlState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
             var suggestionCommand = ResolveSuggestionNavigationCommand(
                 e.Key,

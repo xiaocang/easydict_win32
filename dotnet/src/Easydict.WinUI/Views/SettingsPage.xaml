@@ -291,7 +291,9 @@
                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
                 <Grid x:Name="TabContentHost">
                     <StackPanel x:Name="ServicesTabContent"
-                                Spacing="24">
+                                Spacing="24"
+                                x:Load="False"
+                                Visibility="Collapsed">
                     <!-- Service Overview -->
                     <StackPanel x:Name="EnabledServicesSection"
                             Spacing="12">
@@ -2645,6 +2647,7 @@
 
                     <StackPanel x:Name="LanguageTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- Language Preferences -->
                     <StackPanel x:Name="LanguagePreferencesSection"
@@ -2779,6 +2782,7 @@
 
                     <StackPanel x:Name="HotkeysTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- Hotkeys -->
                     <StackPanel x:Name="HotkeysSection"
@@ -2937,7 +2941,8 @@
 
                     <StackPanel x:Name="LabsTabContent"
                                 AutomationProperties.AutomationId="LabsTabContent"
-                                Spacing="12" Visibility="Collapsed">
+                                Spacing="12" Visibility="Collapsed"
+                                x:Load="False">
                         <TextBlock x:Name="LabsHeaderText" Text="Labs"
                                    FontSize="18" FontWeight="SemiBold"
                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
@@ -3761,6 +3766,7 @@
 
                     <StackPanel x:Name="AboutTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- About -->
                     <StackPanel x:Name="AboutSection"
@@ -3824,6 +3830,7 @@
 
                     <StackPanel x:Name="AdvancedTabContent"
                                 Spacing="24"
+                                x:Load="False"
                                 Visibility="Collapsed">
                     <!-- OCR (Text Recognition) Settings -->
                     <StackPanel x:Name="OcrSettingsSection"

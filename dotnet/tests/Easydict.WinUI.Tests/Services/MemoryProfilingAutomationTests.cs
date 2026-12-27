@@ -248,8 +248,9 @@ public sealed class MemoryProfilingAutomationTests
         app.Should().Contain("ShowAndActivateWindow();");
         app.Should().Contain("frame.Navigate(typeof(SettingsPage))",
             "tray Settings should navigate inside the existing main window");
-        mainPage.Should().Contain("await ShowPageNavigationLoadingAsync();");
-        mainPage.Should().Contain("Frame.Navigate(typeof(SettingsPage))");
+        mainPage.Should().Contain("SlideNavigationTransitionEffect.FromRight");
+        mainPage.Should().Contain("Frame.Navigate(typeof(SettingsPage), null, transition)");
+        mainPage.Should().NotContain("ShowPageNavigationLoadingAsync");
         mainPage.Should().NotContain("await App.OpenSettingsWorkerAsync()");
     }
 

@@ -115,6 +115,30 @@ public class SettingsLazyLabsTabTests
     }
 
     [Fact]
+    public void SettingsPage_GeneralLabels_LocalizeBeforeLabsInflationInZhCn()
+    {
+        var content = File.ReadAllText(SettingsPagePath);
+        var applyLocalization = SliceMethod(content, "private void ApplyLocalization()");
+        var applyBehaviorLocalization = SliceMethod(content, "private void ApplyBehaviorLocalization(");
+        var resourcesPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Strings", "zh-CN", "Resources.resw");
+        var resources = File.ReadAllText(resourcesPath);
+
+        applyLocalization.Should().Contain("ApplyBehaviorLocalization(loc);");
+        applyBehaviorLocalization.IndexOf("AppIconLabelText.Text = loc.GetString(\"AppIconLabel\");", StringComparison.Ordinal)
+            .Should().BeLessThan(applyBehaviorLocalization.IndexOf("AnkiEnabledToggle.Header =", StringComparison.Ordinal),
+                "General labels must be localized before the deferred Labs block on the first General load");
+        applyBehaviorLocalization.Should().Contain("AppIconDescriptionText.Text = loc.GetString(\"AppIconDescription\");");
+        applyBehaviorLocalization.Should().Contain("CloseToBackgroundLabelText.Text = loc.GetString(\"CloseToBackground\");");
+        applyBehaviorLocalization.Should().Contain("AutomationProperties.SetName(AppIconCombo, AppIconLabelText.Text);");
+        applyBehaviorLocalization.Should().Contain("AutomationProperties.SetName(CloseToBackgroundToggle, CloseToBackgroundLabelText.Text);");
+        Regex.Matches(resources, "<data name=\"(?:AppIconLabel|AppIconDescription|CloseToBackground)\"")
+            .Count.Should().Be(3, "zh-CN must provide all General labels used before Labs is loaded");
+        resources.Should().Contain("主窗口与任务栏图标");
+        resources.Should().Contain("选择主窗口和任务栏使用的图标；系统托盘图标在下方单独设置。");
+        resources.Should().Contain("关闭窗口后继续在后台运行");
+    }
+
+    [Fact]
     public void SettingsPage_LabsChangeHandlers_AttachAfterInflationAndDetachSymmetrically()
     {
         var content = File.ReadAllText(SettingsPagePath);

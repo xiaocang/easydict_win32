@@ -5184,6 +5184,11 @@ public sealed partial class SettingsPage : Page
         MarkdownResultRenderingToggle.Header = loc.GetString("MarkdownResultRenderingEnabled");
         EnableLocalDictionarySuggestionsLabelText.Text = loc.GetString("EnableLocalDictionarySuggestions");
         AutomationProperties.SetName(EnableLocalDictionarySuggestionsToggle, loc.GetString("EnableLocalDictionarySuggestions"));
+        AppIconLabelText.Text = loc.GetString("AppIconLabel");
+        AppIconDescriptionText.Text = loc.GetString("AppIconDescription");
+        AutomationProperties.SetName(AppIconCombo, AppIconLabelText.Text);
+        CloseToBackgroundLabelText.Text = loc.GetString("CloseToBackground");
+        AutomationProperties.SetName(CloseToBackgroundToggle, CloseToBackgroundLabelText.Text);
         if (LabsTabContent is not null)
         {
         AnkiEnabledToggle.Header = loc.GetStringOrDefault("AnkiEnabled", "AnkiConnect");
@@ -5222,9 +5227,6 @@ public sealed partial class SettingsPage : Page
         TrayIconLabelText.Text = trayIconLabel;
         AutomationProperties.SetName(TrayIconOptions, trayIconLabel);
         TrayIconDescriptionText.Text = loc.GetString("TrayIconDescription");
-        AppIconLabelText.Text = loc.GetString("AppIconLabel");
-        AppIconDescriptionText.Text = loc.GetString("AppIconDescription");
-        CloseToBackgroundLabelText.Text = loc.GetString("CloseToBackground");
         SetTrayIconOptionLabel(TrayIconDefaultOption, TrayIconDefaultCaption, loc.GetString("TrayIconDefault"));
         SetTrayIconOptionLabel(TrayIconEOption, TrayIconECaption, loc.GetString("TrayIconE"));
         SetTrayIconOptionLabel(TrayIconAjpOption, TrayIconAjpCaption, loc.GetString("TrayIconAjp"));

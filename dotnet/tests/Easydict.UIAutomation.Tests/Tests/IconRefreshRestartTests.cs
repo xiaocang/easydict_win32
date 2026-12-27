@@ -44,9 +44,9 @@ public sealed class IconRefreshRestartTests
             closeToBackground.Patterns.Toggle.Pattern.ToggleState.Value.Should().Be(FlaUI.Core.Definitions.ToggleState.Off);
             closeToBackground.Patterns.Toggle.Pattern.Toggle();
             WaitFor(mainWindow, "AppIconCombo").AsComboBox().Select(1);
+            using var oldProcess = Process.GetProcessById(oldProcessId);
             Invoke(WaitFor(mainWindow, "SaveButton"));
 
-            using var oldProcess = Process.GetProcessById(oldProcessId);
             var oldProcessExited = Retry.WhileFalse(
                     () => oldProcess.HasExited,
                     TimeSpan.FromSeconds(45),
@@ -112,11 +112,13 @@ public sealed class IconRefreshRestartTests
                 .Result.Should().BeTrue($"the {name} window should be visible before hiding it");
 
             UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, key);
+            var hwnd = candidate.Properties.NativeWindowHandle.Value;
             Retry.WhileTrue(
-                    () => IsWindowVisible(candidate.Properties.NativeWindowHandle.Value),
+                    () => IsWindowVisible(hwnd),
                     TimeSpan.FromSeconds(5),
                     TimeSpan.FromMilliseconds(100))
-                .Result.Should().BeTrue($"the {name} window should be hidden but remain created");
+                .Result.Should().BeTrue($"the {name} window should be hidden before restart");
+            IsWindow(hwnd).Should().BeTrue($"the {name} window should remain created while hidden");
         }
     }
 

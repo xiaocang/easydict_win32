@@ -149,7 +149,7 @@ public static class OcrTextMerger
         var first = current[0];
         if (last is '(' or '[' or '{' or '“' or '‘') return true;
         if (first is ')' or ']' or '}' or ',' or '.' or ';' or ':' or '!' or '?' or '%' or '”' or '’')
-            return !requireTightGap || attachAfterStandaloneJoiner;
+            return !requireTightGap || current.Length == 1 || first != '.' || attachAfterStandaloneJoiner;
         if (last is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
         {
             var mayAttach = previous.Length != 1 || last != '-' || attachAfterStandaloneJoiner;

@@ -142,6 +142,24 @@ public class OcrTextMergerTests
     }
 
     [Fact]
+    public void MergeWordsWithGeometry_AttachesStandalonePunctuationAcrossSmallBoxGap()
+    {
+        var commaWords = new[]
+        {
+            new OcrWord { Text = "example", BoundingRect = new OcrRect(0, 0, 40, 10) },
+            new OcrWord { Text = ",", BoundingRect = new OcrRect(45, 0, 3, 10) },
+        };
+        var periodWords = new[]
+        {
+            new OcrWord { Text = "sentence", BoundingRect = new OcrRect(0, 20, 45, 10) },
+            new OcrWord { Text = ".", BoundingRect = new OcrRect(50, 20, 2, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(commaWords).Should().Be("example,");
+        OcrTextMerger.MergeWordsWithGeometry(periodWords).Should().Be("sentence.");
+    }
+
+    [Fact]
     public void MergeWordsWithGeometry_UsesGapsAroundDashAndSlash()
     {
         var words = new[]

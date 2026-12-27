@@ -35,6 +35,14 @@ internal static class MainPageServiceRoutingPolicy
 
     internal static bool HasAvailableGrammarCorrectionService(
         Selection selection,
-        Func<string, bool> isAvailable) =>
-        selection.EnabledServices.Any(isAvailable);
+        string? focusedServiceId,
+        Func<string, bool> isAvailable)
+    {
+        if (!string.IsNullOrWhiteSpace(focusedServiceId))
+        {
+            return isAvailable(focusedServiceId);
+        }
+
+        return selection.EnabledServices.Any(isAvailable);
+    }
 }

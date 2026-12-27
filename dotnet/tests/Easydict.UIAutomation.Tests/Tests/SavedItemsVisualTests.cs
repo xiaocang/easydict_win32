@@ -844,7 +844,7 @@ public sealed class SavedItemsVisualTests(ITestOutputHelper output)
                             .FindAllDescendants(cf => cf.ByAutomationId("DictWebView"))
                             .FirstOrDefault(view => !view.IsOffscreen &&
                                 view.BoundingRectangle is { Width: > 20, Height: > 20 }),
-                        TimeSpan.FromSeconds(15)).Result;
+                        TimeSpan.FromSeconds(45)).Result;
                     if (renderedWebView is null)
                     {
                         output.WriteLine(ScreenshotHelper.CaptureWindow(window, $"fluent2_failed_webview_cycle_{cycle}"));

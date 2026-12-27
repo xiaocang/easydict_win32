@@ -2076,6 +2076,7 @@ namespace Easydict.WinUI.Views
             var profileSelection = SelectServiceProfile(focusedServiceId);
             return MainPageServiceRoutingPolicy.HasAvailableGrammarCorrectionService(
                 profileSelection,
+                focusedServiceId,
                 serviceId => manager.Services.TryGetValue(serviceId, out var service)
                     && GrammarCorrectionServiceAvailability.IsAvailable(service, sourceLanguage));
         }

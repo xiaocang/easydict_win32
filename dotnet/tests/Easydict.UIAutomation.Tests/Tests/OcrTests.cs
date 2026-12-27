@@ -344,9 +344,19 @@ public class OcrTests : IDisposable
         foreach (var otherCancel in window.FindAllDescendants(cf => cf.ByName("Cancel")).Where(element => !element.IsOffscreen))
         {
             var parent = otherCancel.Parent;
+            var parentName = "(unavailable)";
+            try
+            {
+                parentName = parent?.Name ?? "(none)";
+            }
+            catch (Exception ex)
+            {
+                parentName = $"(unsupported: {ex.GetType().Name})";
+            }
+
             _output.WriteLine(
                 $"Visible Cancel element: id='{otherCancel.AutomationId}', type={otherCancel.ControlType}, " +
-                $"parentId='{parent?.AutomationId}', parentName='{parent?.Name}', parentType={parent?.ControlType}");
+                $"parentId='{parent?.AutomationId}', parentName='{parentName}', parentType={parent?.ControlType}");
         }
     }
 

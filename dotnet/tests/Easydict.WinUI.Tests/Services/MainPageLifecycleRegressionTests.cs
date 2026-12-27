@@ -108,7 +108,31 @@ public sealed class MainPageLifecycleRegressionTests
         };
 
         MainPageServiceRoutingPolicy.HasAvailableGrammarCorrectionService(
-                selected, _ => capabilities[profile])
+                selected, focusedServiceId: null, isAvailable: _ => capabilities[profile])
+            .Should().Be(expectedAvailable);
+    }
+
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, true)]
+    public void GrammarCapability_FocusedRequestUsesOnlyTheTargetedService(
+        bool serviceAAvailable,
+        bool serviceBAvailable,
+        bool expectedAvailable)
+    {
+        var selected = MainPageServiceRoutingPolicy.Select(
+            MainPage.ServiceProfile.Mini,
+            Array.Empty<string>(), new Dictionary<string, bool>(),
+            new[] { "service-a", "service-b" }, new Dictionary<string, bool>(),
+            Array.Empty<string>(), new Dictionary<string, bool>());
+        var capabilities = new Dictionary<string, bool>
+        {
+            ["service-a"] = serviceAAvailable,
+            ["service-b"] = serviceBAvailable,
+        };
+
+        MainPageServiceRoutingPolicy.HasAvailableGrammarCorrectionService(
+                selected, "service-a", serviceId => capabilities[serviceId])
             .Should().Be(expectedAvailable);
     }
 

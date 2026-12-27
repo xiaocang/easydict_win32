@@ -135,6 +135,33 @@ public sealed class DomainGlossaryServiceTests
     }
 
     [Fact]
+    public void ApplyTerms_RewritesCurrencySurroundingProseButPreservesDollarMath()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率"
+        };
+        const string text = "The fee is $5 and precision costs $8. The formula is $\\alpha + precision$.";
+
+        DomainGlossaryService.ReplaceTerms(text, terms).Should().Be(
+            "The fee is $5 and 精确率 costs $8. The formula is $\\alpha + precision$.");
+    }
+
+    [Fact]
+    public void ApplyTerms_PreservesNestedParenthesesInUrlAndRewritesOutsideUrl()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率"
+        };
+
+        DomainGlossaryService.ReplaceTerms(
+                "https://example.com/search?q=(outer(precision)) and precision",
+                terms)
+            .Should().Be("https://example.com/search?q=(outer(precision)) and 精确率");
+    }
+
+    [Fact]
     public void ApplyTerms_PreservesFormulaPlaceholdersAndExactSpansWhileRewritingProse()
     {
         const string source = "The precision of \\alpha equals (x1, ..., xn); precision after.";
@@ -160,7 +187,8 @@ public sealed class DomainGlossaryServiceTests
         var rewritten = DomainGlossaryService.ReplaceTerms(protectedBlock.ProtectedText, terms);
         var restored = preservation.Restore(rewritten, protectedBlock);
 
-        restored.Status.Should().Be(RestoreStatus.FullRestore);
+        restored.Status.Should().Be(RestoreStatus.FullRestore,
+            $"ProtectedText='{protectedBlock.ProtectedText}', rewritten='{rewritten}', restored='{restored.Text}'");
         restored.Text.Should().Be("The 精确率 of \\alpha equals (x1, ..., xn); 精确率 after.");
     }
 }

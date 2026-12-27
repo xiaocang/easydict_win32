@@ -13,8 +13,18 @@ namespace Easydict.WinUI.Services;
 public static class DomainGlossaryService
 {
     private static readonly Regex ProtectedTextRegex = new(
-        @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|\{v\d+\}|\[\[EQ_SOFT\]\][\s\S]*?\[\[/EQ_SOFT\]\]|\$(?:\\.|[^$\\])+\$|https?://(?:[^\s<>()]|\([^()\s]*\))+|www\.(?:[^\s<>()]|\([^()\s]*\))+|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
+        @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|\{v\d+\}|\[\[EQ_SOFT\]\][\s\S]*?\[\[/EQ_SOFT\]\]|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
+
+    private static readonly Regex UrlStartRegex = new(
+        @"https?://|www\.",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
+
+    private static readonly Regex DollarDelimitedTextRegex = new(
+        @"\$\$(?:\\.|[^$\\])+\$\$|\$(?:\\.|[^$\\])+\$",
+        RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 
     private static readonly Regex EmailAddressRegex = new(
@@ -147,6 +157,10 @@ public static class DomainGlossaryService
         var protectedRanges = new List<(int Start, int End)>();
         protectedRanges.AddRange(ProtectedTextRegex.Matches(text)
             .Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(FindUrlRanges(text));
+        protectedRanges.AddRange(DollarDelimitedTextRegex.Matches(text)
+            .Where(match => IsFormulaLikeDollarSpan(match.Value))
+            .Select(match => (match.Index, match.Index + match.Length)));
         protectedRanges.AddRange(EmailAddressRegex.Matches(text)
             .Select(match => (match.Index, match.Index + match.Length)));
         protectedRanges.AddRange(MarkdownResultRenderer.FindCodeRanges(text)
@@ -194,6 +208,60 @@ public static class DomainGlossaryService
         }
         rewritten.Append(ReplaceUnprotectedTerms(text[cursor..], terms));
         return rewritten.ToString();
+    }
+
+    private static IEnumerable<(int Start, int End)> FindUrlRanges(string text)
+    {
+        foreach (Match match in UrlStartRegex.Matches(text))
+        {
+            var end = match.Index + match.Length;
+            var parenthesisDepth = 0;
+            while (end < text.Length)
+            {
+                var character = text[end];
+                if (char.IsWhiteSpace(character) || character is '<' or '>')
+                {
+                    break;
+                }
+
+                if (character == '(')
+                {
+                    parenthesisDepth++;
+                }
+                else if (character == ')')
+                {
+                    if (parenthesisDepth == 0)
+                    {
+                        break;
+                    }
+                    parenthesisDepth--;
+                }
+
+                end++;
+            }
+
+            if (end > match.Index)
+            {
+                yield return (match.Index, end);
+            }
+        }
+    }
+
+    private static bool IsFormulaLikeDollarSpan(string span)
+    {
+        var delimiterLength = span.StartsWith("$$", StringComparison.Ordinal) ? 2 : 1;
+        var content = span[delimiterLength..^delimiterLength].Trim();
+        if (content.Length == 0)
+        {
+            return false;
+        }
+
+        return Regex.IsMatch(content, @"^(?:\\[A-Za-z]+|[\p{L}\p{N}]+)$", RegexOptions.None,
+                   TimeSpan.FromMilliseconds(200))
+            || Regex.IsMatch(content, @"^\(\s*[A-Za-z]\d+\s*,\s*(?:\.{2,3}|…)\s*,\s*[A-Za-z]\w*\s*\)$",
+                RegexOptions.None, TimeSpan.FromMilliseconds(200))
+            || content.Any(character => character is '\\' or '_' or '^' or '=' or '+' or '-' or '*' or '/'
+                or '×' or '÷' or '±' or '≤' or '≥' or '≠' or '∑' or '∫' or '−');
     }
 
     private static string NormalizeReferenceId(string id)

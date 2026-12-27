@@ -67,6 +67,19 @@ public sealed class IconRefreshRestartTests
             .Result.Should().BeTrue(
                 "the asynchronous Save handler must persist TrayIconId before the test inspects the settings file");
 
+        var saveConfirmationButton = Retry.WhileNull(
+                () => mainWindow.FindFirstDescendant(cf => cf.ByName("OK")),
+                TimeSpan.FromSeconds(10),
+                TimeSpan.FromMilliseconds(100))
+            .Result;
+        saveConfirmationButton.Should().NotBeNull("saving a tray-only change must show its confirmation dialog");
+        Invoke(saveConfirmationButton!);
+        Retry.WhileTrue(
+                () => mainWindow.FindFirstDescendant(cf => cf.ByName("OK")) is not null,
+                TimeSpan.FromSeconds(10),
+                TimeSpan.FromMilliseconds(100))
+            .Success.Should().BeTrue("the save confirmation must close before navigating behind it");
+
         Retry.WhileFalse(
                 () => GetAppProcesses().Any(process => process.Id == processId),
                 TimeSpan.FromSeconds(5),

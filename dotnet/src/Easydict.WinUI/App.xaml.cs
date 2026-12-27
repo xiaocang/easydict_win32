@@ -1631,7 +1631,6 @@ namespace Easydict.WinUI
         {
             Instance._trayIconService?.RefreshThemeIcon();
             Instance._popButtonService?.RefreshTrayIcon();
-            WindowIconService.SetWindowIcon(Instance._appWindow);
         }
 
         /// <summary>

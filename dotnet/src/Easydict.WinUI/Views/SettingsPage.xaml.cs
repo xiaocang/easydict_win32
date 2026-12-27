@@ -8517,7 +8517,6 @@ public sealed partial class SettingsPage : Page
         var originalProxyUri = _settings.ProxyUri;
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
-        var originalIconId = TrayIconCatalog.Normalize(_settings.TrayIconId);
         var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
@@ -9062,8 +9061,7 @@ public sealed partial class SettingsPage : Page
             await ShowDialogAsync(winSpaceDialog);
         }
 
-        if (!string.Equals(originalIconId, TrayIconCatalog.Normalize(_settings.TrayIconId), StringComparison.Ordinal) ||
-            !string.Equals(originalAppIconId, TrayIconCatalog.Normalize(_settings.AppIconId), StringComparison.Ordinal))
+        if (!string.Equals(originalAppIconId, TrayIconCatalog.Normalize(_settings.AppIconId), StringComparison.Ordinal))
         {
             var restart = true;
             if (App.HasActiveLongDocumentWork)

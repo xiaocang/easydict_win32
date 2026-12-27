@@ -20,6 +20,47 @@ public sealed class IconRefreshRestartTests
     public IconRefreshRestartTests(ITestOutputHelper output) => _output = output;
 
     [Fact]
+    public void TrayIconChange_AppliesWithoutRestartingOrLosingInputDraft()
+    {
+        using var settings = new SettingsFixture();
+        using var launcher = new AppLauncher();
+        launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+        var mainWindow = launcher.GetMainWindow();
+        var processId = launcher.Application.ProcessId;
+        const string draft = "Keep this draft while changing the tray icon";
+
+        var input = WaitFor(mainWindow, "InputTextBox").AsTextBox();
+        input.Patterns.Value.Pattern.SetValue(draft);
+        mainWindow.SetForeground();
+        Invoke(WaitFor(mainWindow, "SettingsButton"));
+        Invoke(WaitFor(mainWindow, "SettingsTab_Labs"));
+
+        var trayIconOption = WaitFor(mainWindow, "TrayIconOptionE");
+        if (trayIconOption.Patterns.ScrollItem.IsSupported)
+            trayIconOption.Patterns.ScrollItem.Pattern.ScrollIntoView();
+        if (trayIconOption.Patterns.SelectionItem.IsSupported)
+            trayIconOption.Patterns.SelectionItem.Pattern.Select();
+        else
+            Invoke(trayIconOption);
+        Invoke(WaitFor(mainWindow, "SaveButton"));
+
+        using (var savedSettings = JsonDocument.Parse(File.ReadAllText(settings.SettingsPath)))
+        {
+            savedSettings.RootElement.GetProperty("TrayIconId").GetString().Should().Be("e");
+        }
+
+        Retry.WhileFalse(
+                () => GetAppProcesses().Any(process => process.Id == processId),
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromMilliseconds(100))
+            .Result.Should().BeTrue("a tray-only icon change must leave the current process running");
+        GetAppProcesses().Select(process => process.Id).Should().Contain(processId);
+        Invoke(WaitFor(mainWindow, "BackButton"));
+        WaitFor(mainWindow, "InputTextBox").AsTextBox().Text.Should().Be(draft,
+            "saving a tray icon must preserve the unsent input draft");
+    }
+
+    [Fact]
     public void AppIconChange_ExitsOldProcessAfterHiddenFloatingWindows()
     {
         using var settings = new SettingsFixture();
@@ -36,8 +77,40 @@ public sealed class IconRefreshRestartTests
             mainWindow.SetForeground();
             ShowAndHideWindow("Mini", VirtualKeyShort.KEY_M);
             ShowAndHideWindow("Fixed", VirtualKeyShort.KEY_F);
-            ResizeMainWindow(mainWindow, 1100, 900);
+            var mainWindowHandle = mainWindow.Properties.NativeWindowHandle.Value;
+            GetWindowRect(mainWindowHandle, out var initialBounds).Should().BeTrue();
+            GetMonitorWorkArea(mainWindowHandle, out var workArea).Should().BeTrue();
+            var windowDpi = GetDpiForWindow(mainWindowHandle);
+            var requestedWidth = Math.Min(workArea.Width, Math.Min(1100, Math.Max(240, (int)Math.Floor(workArea.Width * 0.8))));
+            var requestedHeight = Math.Min(workArea.Height, Math.Min(900, Math.Max(240, (int)Math.Floor(workArea.Height * 0.8))));
+            if (Math.Abs(requestedWidth - initialBounds.Width) < 20)
+            {
+                requestedWidth = Math.Min(workArea.Width, Math.Min(1100, Math.Max(240, (int)Math.Floor(workArea.Width * 0.7))));
+            }
+            if (Math.Abs(requestedHeight - initialBounds.Height) < 20)
+            {
+                requestedHeight = Math.Min(workArea.Height, Math.Min(900, Math.Max(240, (int)Math.Floor(workArea.Height * 0.7))));
+            }
+
+            mainWindow.Patterns.Transform.IsSupported.Should().BeTrue("the main window should be resizable");
+            mainWindow.Patterns.Transform.Pattern.CanResize.Value.Should().BeTrue();
+            mainWindow.Patterns.Transform.Pattern.Resize(requestedWidth, requestedHeight);
+            var resizeCompleted = Retry.WhileTrue(
+                () => Math.Abs(mainWindow.BoundingRectangle.Width - requestedWidth) > 5 ||
+                      Math.Abs(mainWindow.BoundingRectangle.Height - requestedHeight) > 5,
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromMilliseconds(100));
             var expectedBounds = mainWindow.BoundingRectangle;
+            var expectedBoundsAvailable = GetWindowRect(mainWindowHandle, out var resizedPhysicalBounds);
+            var widthChanged = expectedBoundsAvailable && Math.Abs(resizedPhysicalBounds.Width - initialBounds.Width) >= 20;
+            var heightChanged = expectedBoundsAvailable && Math.Abs(resizedPhysicalBounds.Height - initialBounds.Height) >= 20;
+            _output.WriteLine(
+                $"Resize diagnostics: workArea={workArea}, requestedTarget={requestedWidth}x{requestedHeight}, " +
+                $"initialBounds={initialBounds}, measuredBounds={(expectedBoundsAvailable ? resizedPhysicalBounds.ToString() : "unavailable")}, " +
+                $"uiAutomationBounds={expectedBounds}, dpi={windowDpi}, resizeSettled={resizeCompleted.Success}");
+            resizeCompleted.Success.Should().BeTrue("the requested size should settle before restart");
+            widthChanged.Should().BeTrue("the test must change the window width from its initial size before checking restoration");
+            heightChanged.Should().BeTrue("the test must change the window height from its initial size before checking restoration");
 
             mainWindow.SetForeground();
             Invoke(WaitFor(mainWindow, "SettingsButton"));
@@ -89,7 +162,11 @@ public sealed class IconRefreshRestartTests
                 TimeSpan.FromMilliseconds(100));
             replacementWindowReady.Success.Should().BeTrue("the replacement should restore its main window");
             replacementProcess.Refresh();
-            GetWindowRect(replacementProcess.MainWindowHandle, out var restoredBounds).Should().BeTrue();
+            var restoredBoundsAvailable = GetWindowRect(replacementProcess.MainWindowHandle, out var restoredBounds);
+            _output.WriteLine(
+                $"Window restore diagnostics: workArea={workArea}, requestedTarget={requestedWidth}x{requestedHeight}, " +
+                $"expectedBounds={expectedBounds}, measuredBounds={(restoredBoundsAvailable ? restoredBounds.ToString() : "unavailable")}, dpi={windowDpi}");
+            restoredBoundsAvailable.Should().BeTrue("the replacement window bounds should be measurable");
             Math.Abs(restoredBounds.Width - expectedBounds.Width).Should().BeLessThan(16,
                 "the resized width must be saved before icon restart cleanup");
             Math.Abs(restoredBounds.Height - expectedBounds.Height).Should().BeLessThan(16,
@@ -163,24 +240,38 @@ public sealed class IconRefreshRestartTests
         }
     }
 
-    private static void ResizeMainWindow(Window window, double width, double height)
-    {
-        window.Patterns.Transform.IsSupported.Should().BeTrue("the main window should be resizable");
-        window.Patterns.Transform.Pattern.CanResize.Value.Should().BeTrue();
-        window.Patterns.Transform.Pattern.Resize(width, height);
-        var resizeCompleted = Retry.WhileTrue(
-            () => Math.Abs(window.BoundingRectangle.Width - width) > 5 ||
-                  Math.Abs(window.BoundingRectangle.Height - height) > 5,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(100));
-        resizeCompleted.Success.Should().BeTrue("the requested size should settle before restart");
-    }
-
     private static Process[] GetAppProcesses() => Process.GetProcessesByName("Easydict.WinUI");
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(nint hwnd, out WindowRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo monitorInfo);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    private static bool GetMonitorWorkArea(nint hwnd, out WindowRect workArea)
+    {
+        var monitorInfo = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+        var success = GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref monitorInfo);
+        workArea = monitorInfo.WorkArea;
+        return success;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public uint Size;
+        public WindowRect MonitorArea;
+        public WindowRect WorkArea;
+        public uint Flags;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowRect
@@ -192,6 +283,9 @@ public sealed class IconRefreshRestartTests
 
         public readonly int Width => Right - Left;
         public readonly int Height => Bottom - Top;
+
+        public override string ToString() =>
+            $"({Left},{Top})-({Right},{Bottom}) {Width}x{Height}";
     }
 
     [DllImport("user32.dll")]
@@ -210,6 +304,7 @@ public sealed class IconRefreshRestartTests
         private readonly string? _previousFixtureLogDirectory = Environment.GetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR");
 
         public string LogPath { get; private set; } = string.Empty;
+        public string SettingsPath { get; private set; } = string.Empty;
 
         public SettingsFixture()
         {
@@ -231,7 +326,8 @@ public sealed class IconRefreshRestartTests
             File.Exists(exePath).Should().BeTrue($"the built app should exist at {exePath}");
             var directory = Path.Combine(Path.GetTempPath(), "Easydict.IconRestart.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+            SettingsPath = Path.Combine(directory, "settings.json");
+            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new
             {
                 UILanguage = "en-US",
                 AppTheme = "Light",

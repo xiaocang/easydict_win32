@@ -108,8 +108,8 @@ public static class DomainGlossaryProcessor
         protectedRanges.AddRange(FindCodeRanges(text).Select(range =>
             (range.Start, Math.Min(text.Length, range.End + 1))));
         protectedRanges.AddRange(FindUrlRanges(text));
-        protectedRanges.AddRange(DollarDelimitedTextRegex.Matches(text)
-            .Where(match => IsFormulaLikeDollarSpan(match.Value))
+        protectedRanges.AddRange(FindDollarDelimitedTextMatches(text)
+            .Where(match => IsFormulaLikeDollarSpan(text.Substring(match.Index, match.Length)))
             .Select(match => (match.Index, match.Index + match.Length)));
         protectedRanges.AddRange(FindBackslashDelimitedFormulaRanges(text));
         protectedRanges.AddRange(EmailAddressRegex.Matches(text).Select(match => (match.Index, match.Index + match.Length)));
@@ -202,6 +202,28 @@ public static class DomainGlossaryProcessor
                 CollectInlineCodeRanges(nested, ranges);
             }
         }
+    }
+
+    private static IEnumerable<Match> FindDollarDelimitedTextMatches(string text)
+    {
+        char[]? scanCharacters = null;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] != '$') continue;
+
+            var precedingBackslashes = 0;
+            for (var preceding = index - 1; preceding >= 0 && text[preceding] == '\\'; preceding--)
+            {
+                precedingBackslashes++;
+            }
+
+            if (precedingBackslashes % 2 == 0) continue;
+            scanCharacters ??= text.ToCharArray();
+            scanCharacters[index] = '\u0001';
+        }
+
+        var scanText = scanCharacters is null ? text : new string(scanCharacters);
+        return DollarDelimitedTextRegex.Matches(scanText).Cast<Match>();
     }
 
     private static IEnumerable<(int Start, int End)> FindUrlRanges(string text)

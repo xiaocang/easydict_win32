@@ -29,6 +29,28 @@ public class LatestExternalRequestCoordinatorTests
     }
 
     [Fact]
+    public async Task ClipboardQuery_ReplacesExternalQueryWaitingForLongDocumentSwitch()
+    {
+        var coordinator = new LatestExternalRequestCoordinator();
+        var longDocumentSwitch = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var submitted = new List<string>();
+        Task<bool> PrepareQuickTranslation() => longDocumentSwitch.Task;
+
+        var externalRequest = coordinator.Begin();
+        var externalTask = coordinator.RunLatestAsync(
+            externalRequest, PrepareQuickTranslation, () => submitted.Add("external"));
+        var clipboardRequest = coordinator.Begin();
+        var clipboardTask = coordinator.RunLatestAsync(
+            clipboardRequest, PrepareQuickTranslation, () => submitted.Add("clipboard"));
+
+        submitted.Should().BeEmpty("both requests must wait for the Long Document transition");
+        longDocumentSwitch.SetResult(true);
+        await Task.WhenAll(externalTask, clipboardTask);
+
+        submitted.Should().ContainSingle().Which.Should().Be("clipboard");
+    }
+
+    [Fact]
     public async Task ExternalQuery_UnloadedDuringModeSwitch_EndsWithoutSubmitting()
     {
         var coordinator = new LatestExternalRequestCoordinator();

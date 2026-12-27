@@ -18,6 +18,15 @@ public sealed class DomainGlossaryProcessorTests
             "Fee $5 and 精度 costs $8; formula $\\alpha + precision$; inline \\(precision + \\alpha\\); display \\[precision = \\frac{a}{b}\\]; escaped \\\\(精度 + 精度\\\\); URL https://example.com/search?q=(outer(precision)); mail precision@example.com; 精度; `precision`; [精度](https://example.com/precision)");
     }
 
+    [Fact]
+    public void ReplaceTerms_EscapedCurrencyDollarDoesNotConsumeFollowingFormula()
+    {
+        const string text = @"Cost \$5; formula $\alpha+1$";
+        var terms = DomainGlossaryProcessor.CreateTerms("alpha = 阿尔法");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms).Should().Be(text);
+    }
+
     [Theory]
     [InlineData(
         "precision outside\r\n```text\r\nprecision\r\n```\r\nprecision after",

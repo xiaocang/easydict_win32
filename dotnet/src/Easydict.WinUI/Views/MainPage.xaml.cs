@@ -1667,26 +1667,31 @@ namespace Easydict.WinUI.Views
                 return;
             }
 
-            // Auto-translate clipboard text
+            // Advance the request version as soon as clipboard input arrives so it invalidates
+            // external queries already waiting for a mode transition, even before this callback
+            // reaches the UI dispatcher.
+            var requestVersion = _externalTranslationRequests.Begin();
             DispatcherQueue.TryEnqueue(async () =>
             {
-                if (_isClosing)
+                if (_isClosing || !_externalTranslationRequests.IsCurrent(requestVersion))
                 {
                     return;
                 }
 
-                // Switch out of Long Document mode for quick translate
-                if (_currentMode == QueryMode.LongDocument)
-                {
-                    var switched = await SwitchModeAsync(QueryMode.Translation);
-                    if (!switched)
+                SetExternalLoading(false);
+                await _externalTranslationRequests.RunLatestAsync(
+                    requestVersion,
+                    () => EnsureTranslationModeForExternalQueryAsync(requestVersion),
+                    () =>
                     {
-                        return;
-                    }
-                }
+                        if (!_isLoaded || _isClosing)
+                        {
+                            return;
+                        }
 
-                InputTextBox.Text = text;
-                await StartQueryTrackedAsync(QuerySourceKind.Clipboard);
+                        InputTextBox.Text = text;
+                        _ = StartQueryTrackedAsync(QuerySourceKind.Clipboard);
+                    });
             });
         }
 

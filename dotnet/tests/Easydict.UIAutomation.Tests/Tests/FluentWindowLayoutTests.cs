@@ -361,10 +361,8 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             TimeSpan.FromSeconds(3)).Result.Should().BeTrue();
         var resultScrollBefore = results?.Patterns.Scroll.Pattern.VerticalScrollPercent.Value;
 
-        FlaUI.Core.Input.Keyboard.TypeSimultaneously(
-            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
-            FlaUI.Core.WindowsAPI.VirtualKeyShort.HOME);
-        GetSelectedSourceText(input).Should().BeEmpty("Ctrl+Home should collapse any previous selection");
+        CollapseSourceSelection(input, FlaUI.Core.WindowsAPI.VirtualKeyShort.HOME,
+            "Ctrl+Home should collapse any previous selection");
         using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.SHIFT))
             FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x22);
         FlaUI.Core.Tools.Retry.WhileFalse(
@@ -378,10 +376,8 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
                 .Should().BeLessThan(0.1, $"Shift+PageDown should leave the {scenario} results offset unchanged");
         }
 
-        FlaUI.Core.Input.Keyboard.TypeSimultaneously(
-            FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL,
-            FlaUI.Core.WindowsAPI.VirtualKeyShort.END);
-        GetSelectedSourceText(input).Should().BeEmpty("Ctrl+End should collapse the source selection");
+        CollapseSourceSelection(input, FlaUI.Core.WindowsAPI.VirtualKeyShort.END,
+            "Ctrl+End should collapse the source selection");
         using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.SHIFT))
             FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x21);
         FlaUI.Core.Tools.Retry.WhileFalse(
@@ -395,6 +391,20 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             Math.Abs(results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value - resultScrollBefore!.Value)
                 .Should().BeLessThan(0.1, $"modified page keys should leave the {scenario} results offset unchanged");
         }
+    }
+
+    private static void CollapseSourceSelection(
+        TextBox input,
+        FlaUI.Core.WindowsAPI.VirtualKeyShort caretKey,
+        string reason)
+    {
+        using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL))
+            FlaUI.Core.Input.Keyboard.Type(caretKey);
+
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => GetSelectedSourceText(input).Length == 0,
+            TimeSpan.FromSeconds(3),
+            TimeSpan.FromMilliseconds(100)).Result.Should().BeTrue(reason);
     }
 
     private static string GetSelectedSourceText(TextBox input) =>

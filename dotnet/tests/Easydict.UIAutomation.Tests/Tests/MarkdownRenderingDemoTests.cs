@@ -132,17 +132,17 @@ public sealed class MarkdownRenderingDemoTests
             {
                 wordFixtureTrigger.Patterns.Invoke.Pattern.Invoke();
             }
-            Retry.WhileFalse(() =>
+            Retry.WhileFalse(() => Attempt(() =>
             {
                 var card = window.FindFirstDescendant(cf => cf.ByAutomationId(ResultCard));
                 var text = card?.FindFirstDescendant(cf => cf.ByAutomationId("AiRefinementDemoInteractiveTranslation"));
-                var trigger = Attempt(() => window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownWordFixtureTrigger")));
+                var trigger = window.FindFirstDescendant(cf => cf.ByAutomationId("MarkdownWordFixtureTrigger"));
                 return text is not null
                     && text.Properties.Name.ValueOrDefault?.Contains("安静的空间", StringComparison.Ordinal)
                     == true
                     && trigger is not null
                     && trigger.Properties.Name.ValueOrDefault?.Contains("received for bing", StringComparison.OrdinalIgnoreCase) == true;
-            }, TimeSpan.FromSeconds(10)).Success.Should().BeTrue(
+            }) == true, TimeSpan.FromSeconds(10)).Success.Should().BeTrue(
                 "the Markdown sample must remain until the raw assertion, then inject a separate word-sample state");
 
             var rawView = Retry.WhileNull(

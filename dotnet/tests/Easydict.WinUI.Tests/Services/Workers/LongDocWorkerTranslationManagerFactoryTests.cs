@@ -15,6 +15,53 @@ namespace Easydict.WinUI.Tests.Services.Workers;
 public sealed class LongDocWorkerTranslationManagerFactoryTests
 {
     [Fact]
+    public void Build_AppliesGlossaryTermsAndPreservesFormulaPlaceholders()
+    {
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = true,
+            CustomGlossaryTerms = "cache phrase => 缓存术语\nprecision => 精度"
+        });
+        var request = new TranslationRequest
+        {
+            Text = "cache phrase {v0} precision",
+            ToLanguage = Language.SimplifiedChinese
+        };
+        var result = new TranslationResult
+        {
+            OriginalText = request.Text,
+            TranslatedText = "cache phrase {v0} precision",
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        var processed = manager.InstanceResultPostProcessor!(request, result);
+
+        processed.TranslatedText.Should().Be("缓存术语 {v0} 精度");
+        result.TranslatedText.Should().Be("cache phrase {v0} precision");
+    }
+
+    [Fact]
+    public void Build_DisabledGlossaryLeavesResultUnchanged()
+    {
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = false,
+            CustomGlossaryTerms = "precision => 精度"
+        });
+        var request = new TranslationRequest { Text = "precision", ToLanguage = Language.SimplifiedChinese };
+        var result = new TranslationResult
+        {
+            OriginalText = "precision",
+            TranslatedText = "precision",
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        manager.InstanceResultPostProcessor!(request, result).Should().BeSameAs(result);
+    }
+
+    [Fact]
     public void Build_RegistersWindowsLocalAiProxyService()
     {
         using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot

@@ -325,6 +325,8 @@ internal sealed class WorkerSpawner
             FormulaFontPattern = settings.FormulaFontPattern,
             FormulaCharPattern = settings.FormulaCharPattern,
             LongDocCustomPrompt = settings.LongDocCustomPrompt,
+            DomainGlossaryEnabled = settings.DomainGlossaryEnabled,
+            CustomGlossaryTerms = settings.CustomGlossaryTerms,
             LayoutDetectionMode = settings.LayoutDetectionMode,
             EnableInternationalServices = settings.EnableInternationalServices,
         };

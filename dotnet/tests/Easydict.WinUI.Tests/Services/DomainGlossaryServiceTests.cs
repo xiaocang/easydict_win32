@@ -48,6 +48,30 @@ public sealed class DomainGlossaryServiceTests
     }
 
     [Fact]
+    public void ApplyTerms_PreservesMddRichEntryTextAcrossDisplayCopyAndReplace()
+    {
+        var result = new TranslationResult
+        {
+            OriginalText = "entry",
+            TranslatedText = "precision is high",
+            RawHtml = "<p><strong>precision</strong> is high</p>",
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "dictionary"
+        };
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率"
+        };
+
+        var processed = DomainGlossaryService.ApplyTerms(result, terms);
+
+        processed.RawHtml.Should().Be("<p><strong>precision</strong> is high</p>");
+        processed.TranslatedText.Should().Be("precision is high");
+        processed.Should().BeSameAs(result,
+            "display uses RawHtml while copy and replacement use TranslatedText, so rich entries must remain unchanged");
+    }
+
+    [Fact]
     public void ApplyTerms_PreservesRelativeMarkdownReferenceDestinations()
     {
         var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

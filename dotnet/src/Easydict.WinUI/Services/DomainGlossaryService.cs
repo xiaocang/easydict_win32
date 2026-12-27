@@ -86,7 +86,8 @@ public static class DomainGlossaryService
     {
         var settings = SettingsService.Instance;
         if (!settings.DomainGlossaryEnabled ||
-            result.TargetLanguage != Language.SimplifiedChinese)
+            result.TargetLanguage != Language.SimplifiedChinese ||
+            !string.IsNullOrEmpty(result.RawHtml))
         {
             return result;
         }
@@ -122,6 +123,8 @@ public static class DomainGlossaryService
         TranslationResult result,
         IReadOnlyDictionary<string, string> terms)
     {
+        if (!string.IsNullOrEmpty(result.RawHtml)) return result;
+
         var text = ReplaceTerms(result.TranslatedText, terms);
         var definitions = result.WordResult?.Definitions;
         var rewrittenDefinitions = definitions?.Select(definition =>

@@ -45,6 +45,9 @@ public sealed class TranslationManager : IDisposable
     /// <summary>Optional host post-processor, e.g. domain terminology replacement.</summary>
     public static Func<TranslationRequest, TranslationResult, TranslationResult>? ResultPostProcessor { get; set; }
 
+    /// <summary>Optional manager-scoped post-processor for isolated worker settings.</summary>
+    public Func<TranslationRequest, TranslationResult, TranslationResult>? InstanceResultPostProcessor { get; set; }
+
     private const long TranslationCacheLimitKb = 8 * 1024;
     private const long PhoneticCacheLimitKb = 512;
 
@@ -324,7 +327,7 @@ public sealed class TranslationManager : IDisposable
             var cachedResult = cached with { FromCache = true };
             return request.SkipResultPostProcessing
                 ? cachedResult
-                : ResultPostProcessor?.Invoke(request, cachedResult) ?? cachedResult;
+                : ProcessResult(request, cachedResult);
         }
 
         // Perform translation with retry (a conservative policy gets exactly one attempt)
@@ -357,8 +360,13 @@ public sealed class TranslationManager : IDisposable
         // Cache the raw provider result; glossary edits must also update cache hits.
         return request.SkipResultPostProcessing
             ? result
-            : ResultPostProcessor?.Invoke(request, result) ?? result;
+            : ProcessResult(request, result);
     }
+
+    private TranslationResult ProcessResult(TranslationRequest request, TranslationResult result)
+        => InstanceResultPostProcessor?.Invoke(request, result)
+            ?? ResultPostProcessor?.Invoke(request, result)
+            ?? result;
 
     /// <summary>
     /// Enrich a translation result with an English pronunciation from Youdao when it has none.
@@ -770,7 +778,7 @@ public sealed class TranslationManager : IDisposable
         {
             var cachedResult = cached with { FromCache = true };
             yield return new TranslationStreamUpdate.Completed(
-                ResultPostProcessor?.Invoke(request, cachedResult) ?? cachedResult);
+                ProcessResult(request, cachedResult));
             yield break;
         }
 
@@ -827,7 +835,7 @@ public sealed class TranslationManager : IDisposable
                             // Auto on the automatic-direction path. Resolve it before it reaches
                             // language-dependent consumers such as text-to-speech.
                             completed = done.Result.ResolveTargetLanguage(request);
-                            var completedForCaller = ResultPostProcessor?.Invoke(request, completed) ?? completed;
+                            var completedForCaller = ProcessResult(request, completed);
                             update = new TranslationStreamUpdate.Completed(completedForCaller);
                         }
 

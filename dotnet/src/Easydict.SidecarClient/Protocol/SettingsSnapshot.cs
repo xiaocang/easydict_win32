@@ -192,6 +192,12 @@ public sealed class SettingsSnapshot
     [JsonPropertyName("longDocCustomPrompt")]
     public string? LongDocCustomPrompt { get; init; }
 
+    [JsonPropertyName("domainGlossaryEnabled")]
+    public bool? DomainGlossaryEnabled { get; init; }
+
+    [JsonPropertyName("customGlossaryTerms")]
+    public string? CustomGlossaryTerms { get; init; }
+
     [JsonPropertyName("layoutDetectionMode")]
     public string? LayoutDetectionMode { get; init; }
 

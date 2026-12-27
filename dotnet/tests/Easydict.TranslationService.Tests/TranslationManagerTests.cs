@@ -16,6 +16,37 @@ namespace Easydict.TranslationService.Tests;
 public class TranslationManagerTests : IDisposable
 {
     [Fact]
+    public async Task TranslateAsync_ReprocessesCachedResultsWithCurrentInstanceProcessorAndHonorsSkipFlag()
+    {
+        var service = new TestTranslationService("glossary-cache", "Test");
+        _manager.RegisterService(service);
+        var request = new TranslationRequest
+        {
+            Text = "precision",
+            FromLanguage = Language.English,
+            ToLanguage = Language.SimplifiedChinese
+        };
+        var term = "精度甲";
+        _manager.InstanceResultPostProcessor = (_, result) => result with
+        {
+            TranslatedText = result.TranslatedText.Replace("precision", term, StringComparison.Ordinal)
+        };
+
+        var first = await _manager.TranslateAsync(request, serviceId: service.ServiceId);
+        term = "精度乙";
+        var cached = await _manager.TranslateAsync(request, serviceId: service.ServiceId);
+        var contextOnly = await _manager.TranslateAsync(
+            request with { SkipResultPostProcessing = true },
+            serviceId: service.ServiceId);
+
+        first.TranslatedText.Should().Be("Translated: 精度甲");
+        cached.FromCache.Should().BeTrue();
+        cached.TranslatedText.Should().Be("Translated: 精度乙");
+        contextOnly.TranslatedText.Should().Be("Translated: precision");
+        service.TranslationCallCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task AutomaticDirection_ChangingPreferencesDoesNotReuseOldTranslation()
     {
         var service = new TestTranslationService("direction-cache", "Test");

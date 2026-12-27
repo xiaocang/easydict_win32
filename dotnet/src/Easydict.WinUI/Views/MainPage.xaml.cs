@@ -5161,7 +5161,7 @@ namespace Easydict.WinUI.Views
                 () => EnsureTranslationModeForExternalQueryAsync(requestVersion),
                 () =>
                 {
-                    if (_isClosing)
+                    if (!_isLoaded || _isClosing)
                     {
                         return;
                     }
@@ -5176,7 +5176,7 @@ namespace Easydict.WinUI.Views
 
         private async Task<bool> EnsureTranslationModeForExternalQueryAsync(long requestVersion)
         {
-            while (!_isClosing && _externalTranslationRequests.IsCurrent(requestVersion))
+            while (_isLoaded && !_isClosing && _externalTranslationRequests.IsCurrent(requestVersion))
             {
                 if (_isModeSwitching)
                 {

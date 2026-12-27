@@ -281,6 +281,15 @@ public class MainPageLifecycleLeakTests
     }
 
     [Fact]
+    public void MainPage_ExternalQueryStopsWaitingWhenUnloaded()
+    {
+        var content = File.ReadAllText(MainPagePath);
+
+        content.Should().Contain("while (_isLoaded && !_isClosing && _externalTranslationRequests.IsCurrent(requestVersion))")
+            .And.Contain("if (!_isLoaded || _isClosing)");
+    }
+
+    [Fact]
     public void ServiceRowsUseLocalizedStatusTextProvider()
     {
         var richControl = File.ReadAllText(ServiceResultItemPath);

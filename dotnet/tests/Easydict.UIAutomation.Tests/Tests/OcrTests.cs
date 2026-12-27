@@ -329,11 +329,13 @@ public class OcrTests : IDisposable
                 TimeSpan.FromSeconds(20)).Result
             .Should().BeTrue("OCR should finish while the shared window is still showing Settings");
 
-        var completionLogged = Retry.WhileFalse(
-                () => HasFixtureLogEntry("[OcrTranslate] UIA operation completed: OcrTranslate;"),
+        var completionLog = Retry.WhileNull(
+                () => GetFixtureLogEntry("[OcrTranslate] UIA operation completed: OcrTranslate;"),
                 TimeSpan.FromSeconds(5)).Result;
-        completionLogged.Should().BeTrue("OCR completion should be logged after its operation token is cleared");
-        var recognizedText = HasFixtureLogEntry("recognizedText=True");
+        completionLog.Should().NotBeNull("OCR completion should be logged after its operation token is cleared");
+        completionLog.Should().Contain("activeToken=0", "the OCR owner must be cleared before completion is reported");
+        _output.WriteLine($"OCR completion branch: {completionLog}");
+        var recognizedText = completionLog!.Contains("recognizedText=True", StringComparison.Ordinal);
 
         backButton!.Patterns.Invoke.Pattern.Invoke();
         if (recognizedText)
@@ -356,7 +358,9 @@ public class OcrTests : IDisposable
         }
         else
         {
-            _output.WriteLine("OCR completed without recognized text; no translation request is expected.");
+            _translationServer.RequestStarted.IsCompleted.Should().BeFalse(
+                "OCR without recognized text must not send a translation request");
+            _output.WriteLine("OCR completed without recognized text; no translation request was sent.");
         }
 
         var translateRestored = Retry.WhileFalse(
@@ -451,6 +455,21 @@ public class OcrTests : IDisposable
         catch (IOException)
         {
             return false;
+        }
+    }
+
+    private string? GetFixtureLogEntry(string entry)
+    {
+        var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
+        try
+        {
+            return File.Exists(diagnosticsPath)
+                ? File.ReadLines(diagnosticsPath).LastOrDefault(line => line.Contains(entry, StringComparison.Ordinal))
+                : null;
+        }
+        catch (IOException)
+        {
+            return null;
         }
     }
 

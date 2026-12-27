@@ -84,16 +84,10 @@ public sealed class IconRefreshRestartTests
             var scaleFactor = windowDpi / 96d;
             var minimumWidth = Math.Min(workArea.Width, (int)Math.Ceiling(400 * scaleFactor));
             var minimumHeight = Math.Min(workArea.Height, (int)Math.Ceiling(500 * scaleFactor));
-            var requestedWidth = SelectTargetDimension(workArea.Width, minimumWidth, 1100, 0.8);
-            var requestedHeight = SelectTargetDimension(workArea.Height, minimumHeight, 900, 0.8);
-            if (Math.Abs(requestedWidth - initialBounds.Width) < 20)
-            {
-                requestedWidth = SelectTargetDimension(workArea.Width, minimumWidth, 1100, 0.7);
-            }
-            if (Math.Abs(requestedHeight - initialBounds.Height) < 20)
-            {
-                requestedHeight = SelectTargetDimension(workArea.Height, minimumHeight, 900, 0.7);
-            }
+            var requestedWidth = SelectTargetDimension(
+                workArea.Width, minimumWidth, 1100, 0.8, initialBounds.Width);
+            var requestedHeight = SelectTargetDimension(
+                workArea.Height, minimumHeight, 900, 0.8, initialBounds.Height);
 
             mainWindow.Patterns.Transform.IsSupported.Should().BeTrue("the main window should be resizable");
             mainWindow.Patterns.Transform.Pattern.CanResize.Value.Should().BeTrue();
@@ -221,11 +215,38 @@ public sealed class IconRefreshRestartTests
         }
     }
 
-    private static int SelectTargetDimension(int workAreaDimension, int minimumPhysicalDimension, int cap, double workAreaRatio)
+    private static int SelectTargetDimension(
+        int workAreaDimension,
+        int minimumPhysicalDimension,
+        int cap,
+        double workAreaRatio,
+        int initialDimension)
     {
         var minimum = Math.Min(workAreaDimension, minimumPhysicalDimension);
         var maximum = Math.Max(minimum, Math.Min(workAreaDimension, cap));
-        return Math.Clamp((int)Math.Floor(workAreaDimension * workAreaRatio), minimum, maximum);
+        var preferred = Math.Clamp((int)Math.Floor(workAreaDimension * workAreaRatio), minimum, maximum);
+        const int minimumChange = 20;
+        if (Math.Abs(preferred - initialDimension) >= minimumChange)
+            return preferred;
+
+        var candidates = new List<int>(2);
+        var leftMaximum = Math.Min(maximum, initialDimension - minimumChange);
+        if (leftMaximum >= minimum)
+            candidates.Add(Math.Clamp(preferred, minimum, leftMaximum));
+
+        var rightMinimum = Math.Max(minimum, initialDimension + minimumChange);
+        if (rightMinimum <= maximum)
+            candidates.Add(Math.Clamp(preferred, rightMinimum, maximum));
+
+        if (candidates.Count == 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot select a legal resize target at least {minimumChange}px from the initial dimension. " +
+                $"workArea={workAreaDimension}, minimum={minimum}, maximum={maximum}, " +
+                $"initial={initialDimension}, preferred={preferred}.");
+        }
+
+        return candidates.MinBy(candidate => Math.Abs(candidate - preferred));
     }
 
     private static AutomationElement WaitFor(Window window, string automationId)

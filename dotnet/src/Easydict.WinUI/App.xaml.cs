@@ -837,7 +837,11 @@ namespace Easydict.WinUI
             {
                 if (_window?.Content is Frame frame && frame.Content is MainPage mainPage)
                 {
-                    mainPage.SetOcrOperationActive(operationToken, active);
+                    // OCR can finish while Main is not the current page. An earlier active
+                    // notification may then run after Main is shown again, so reconcile with the
+                    // service's current owner instead of replaying the queued event's stale state.
+                    var currentOperationToken = _ocrTranslateService?.ActiveMainOcrOperationToken ?? 0;
+                    mainPage.SyncOcrOperationState(currentOperationToken);
                 }
             });
         }

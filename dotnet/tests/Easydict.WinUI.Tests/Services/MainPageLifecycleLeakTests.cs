@@ -185,13 +185,16 @@ public class MainPageLifecycleLeakTests
         var app = File.ReadAllText(AppPath);
         var ocrService = File.ReadAllText(OcrTranslateServicePath);
         var translateHandler = GetMethodBody(content, "OnTranslateClicked");
+        var ocrOperationChanged = GetMethodBody(app, "OnMainOcrOperationActiveChanged");
 
         translateHandler.Should().Contain("CancelCurrentQuery();")
             .And.Contain("App.CancelOcrTranslate();");
         app.Should().Contain("app._ocrTranslateService?.CancelCurrentOcrTranslate();")
             .And.Contain("_ocrTranslateService.MainOcrOperationActiveChanged += OnMainOcrOperationActiveChanged;")
-            .And.Contain("mainPage.SetOcrOperationActive(operationToken, active);")
             .And.Contain("mainPage.SyncOcrOperationState(operationToken);");
+        ocrOperationChanged.Should().Contain("var currentOperationToken = _ocrTranslateService?.ActiveMainOcrOperationToken ?? 0;")
+            .And.Contain("mainPage.SyncOcrOperationState(currentOperationToken);")
+            .And.NotContain("mainPage.SetOcrOperationActive(operationToken, active);");
         content.Should().Contain("var isLoading = IsLoadingState(")
             .And.Contain("internal void SyncOcrOperationState(int operationToken)")
             .And.Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")

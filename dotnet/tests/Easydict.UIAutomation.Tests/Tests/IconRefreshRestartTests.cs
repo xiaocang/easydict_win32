@@ -82,8 +82,8 @@ public sealed class IconRefreshRestartTests
             GetMonitorWorkArea(mainWindowHandle, out var workArea).Should().BeTrue();
             var windowDpi = GetDpiForWindow(mainWindowHandle);
             var scaleFactor = windowDpi / 96d;
-            var minimumWidth = Math.Min(workArea.Width, (int)Math.Ceiling(400 * scaleFactor));
-            var minimumHeight = Math.Min(workArea.Height, (int)Math.Ceiling(500 * scaleFactor));
+            var minimumWidth = (int)Math.Ceiling(400 * scaleFactor);
+            var minimumHeight = (int)Math.Ceiling(500 * scaleFactor);
             var requestedWidth = SelectTargetDimension(
                 workArea.Width, minimumWidth, 1100, 0.8, initialBounds.Width);
             var requestedHeight = SelectTargetDimension(
@@ -215,6 +215,28 @@ public sealed class IconRefreshRestartTests
         }
     }
 
+    [Fact]
+    public void SelectTargetDimension_WhenInitialMatchesCap_ChoosesLegalDifferentSize()
+    {
+        SelectTargetDimension(1920, 400, 1100, 0.8, 1100).Should().Be(1080);
+    }
+
+    [Theory]
+    [InlineData(720, 750, 900, 700)]
+    [InlineData(1200, 1000, 900, 800)]
+    public void SelectTargetDimension_WhenDpiMinimumHasNoLegalInterval_ReportsBounds(
+        int workAreaDimension,
+        int minimumPhysicalDimension,
+        int cap,
+        int initialDimension)
+    {
+        Action select = () => SelectTargetDimension(
+            workAreaDimension, minimumPhysicalDimension, cap, 0.8, initialDimension);
+
+        select.Should().Throw<InvalidOperationException>()
+            .WithMessage($"*workArea={workAreaDimension}*minimum={minimumPhysicalDimension}*cap={cap}*");
+    }
+
     private static int SelectTargetDimension(
         int workAreaDimension,
         int minimumPhysicalDimension,
@@ -222,8 +244,15 @@ public sealed class IconRefreshRestartTests
         double workAreaRatio,
         int initialDimension)
     {
-        var minimum = Math.Min(workAreaDimension, minimumPhysicalDimension);
-        var maximum = Math.Max(minimum, Math.Min(workAreaDimension, cap));
+        var minimum = minimumPhysicalDimension;
+        var maximum = Math.Min(workAreaDimension, cap);
+        if (minimum > maximum)
+        {
+            throw new InvalidOperationException(
+                $"Cannot select a resize target because the DPI minimum exceeds the capped work area. " +
+                $"workArea={workAreaDimension}, minimum={minimum}, cap={cap}, maximum={maximum}, initial={initialDimension}.");
+        }
+
         var preferred = Math.Clamp((int)Math.Floor(workAreaDimension * workAreaRatio), minimum, maximum);
         const int minimumChange = 20;
         if (Math.Abs(preferred - initialDimension) >= minimumChange)

@@ -101,6 +101,7 @@ public static class DomainGlossaryProcessor
         protectedRanges.AddRange(DollarDelimitedTextRegex.Matches(text)
             .Where(match => IsFormulaLikeDollarSpan(match.Value))
             .Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(FindBackslashDelimitedFormulaRanges(text));
         protectedRanges.AddRange(EmailAddressRegex.Matches(text).Select(match => (match.Index, match.Index + match.Length)));
         var referenceIds = ReferenceDefinitionRegex.Matches(text)
             .Select(match => NormalizeReferenceId(match.Groups["id"].Value))
@@ -156,6 +157,50 @@ public static class DomainGlossaryProcessor
                 end++;
             }
             if (end > match.Index) yield return (match.Index, end);
+        }
+    }
+
+    private static IEnumerable<(int Start, int End)> FindBackslashDelimitedFormulaRanges(string text)
+    {
+        for (var index = 0; index < text.Length;)
+        {
+            if (text[index] != '\\')
+            {
+                index++;
+                continue;
+            }
+
+            var runEnd = index + 1;
+            while (runEnd < text.Length && text[runEnd] == '\\') runEnd++;
+            var slashCount = runEnd - index;
+            if (runEnd < text.Length && slashCount % 2 == 1 && text[runEnd] is '(' or '[')
+            {
+                var closing = text[runEnd] == '(' ? ')' : ']';
+                var formulaStart = runEnd - 1;
+                var formulaEnd = -1;
+                for (var search = runEnd + 1; search < text.Length;)
+                {
+                    if (text[search] != '\\')
+                    {
+                        search++;
+                        continue;
+                    }
+
+                    var closingStart = search;
+                    while (search < text.Length && text[search] == '\\') search++;
+                    if (search < text.Length && text[search] == closing && (search - closingStart) % 2 == 1)
+                    {
+                        formulaEnd = search + 1;
+                        yield return (formulaStart, formulaEnd);
+                        break;
+                    }
+                }
+
+                index = formulaEnd >= 0 ? formulaEnd : runEnd;
+                continue;
+            }
+
+            index = runEnd;
         }
     }
 

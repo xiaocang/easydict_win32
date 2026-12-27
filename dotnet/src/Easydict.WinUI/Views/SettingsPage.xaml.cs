@@ -7779,8 +7779,9 @@ public sealed partial class SettingsPage : Page
         // Unregister from TranslationManager
         TranslationManagerService.Instance.UnregisterMdxDictionary(serviceId);
 
-        // Rebuild UI
-        LoadSettings(deferLazyTabData: true);
+        // Rebuild only the regions this removal changed. LoadSettings would also re-read
+        // every other initialized tab and revert unsaved edits there.
+        RefreshAfterServiceListChange(serviceId, dictionaries: true, plugins: false);
     }
 
     /// <summary>
@@ -8045,7 +8046,9 @@ public sealed partial class SettingsPage : Page
             if (!_settings.FixedWindowEnabledServices.Contains(serviceId)) _settings.FixedWindowEnabledServices.Add(serviceId);
 
             _settings.Save();
-        LoadSettings(deferLazyTabData: true);
+            // Rebuild only the regions this import changed; a full LoadSettings would
+            // re-read unrelated initialized tabs and revert their unsaved edits.
+            RefreshAfterServiceListChange(serviceId, dictionaries: true, plugins: false);
 
             var loc = LocalizationService.Instance;
             if (imported.IsEncrypted)
@@ -8334,6 +8337,7 @@ public sealed partial class SettingsPage : Page
             }
             else if (result == ContentDialogResult.Secondary)
             {
+                // Discard changes — restore SelectedLanguages to pre-edit snapshot
                 _settings.SelectedLanguages = _originalSelectedLanguages;
                 _hasUnsavedChanges = false;
             }
@@ -8975,6 +8979,10 @@ public sealed partial class SettingsPage : Page
         // Reload hotkeys immediately
         CrashDiagnostics.Log("[SettingsPage] Triggering hotkey reload");
         var hotkeyFailures = App.HotkeyService?.ReloadHotkeys();
+        if (hotkeyFailures is { Count: 0 })
+        {
+            HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);
+        }
 
         // Refresh window service results to pick up new EnabledQuery settings
         MiniWindowService.Instance.RefreshServiceResults();
@@ -9717,7 +9725,7 @@ public sealed partial class SettingsPage : Page
 
     /// <summary>
     /// Handle Enable International Services toggle change.
-    /// Updates IsAvailable on all service items and unchecks unavailable services.
+    /// Updates availability and clears selections that become unavailable.
     /// </summary>
     private void OnEnableInternationalServicesToggled(object sender, RoutedEventArgs e)
     {
@@ -9725,6 +9733,7 @@ public sealed partial class SettingsPage : Page
 
         var enabled = EnableInternationalServicesToggle.IsOn;
         _pendingEnableInternationalServices = enabled;
+        EnsureSettingsTabDataInitialized(SettingsTabId.Views);
 
         UpdateServiceAvailability(_mainWindowServices, enabled);
         UpdateServiceAvailability(_miniWindowServices, enabled);
@@ -9742,6 +9751,376 @@ public sealed partial class SettingsPage : Page
     }
 
     /// <summary>
+    /// Rebuilds only the regions that an MDX/Bob import or removal actually changed.
+    ///
+    /// Those paths used to call LoadSettings(deferLazyTabData: true), which re-reads every
+    /// already-initialized tab from disk and silently reverted unsaved edits in unrelated
+    /// tabs (the review's P1). Keep the refresh scoped:
+    ///  * Services: the imported-dictionary cards and their credential rows.
+    ///  * Plugins: the Bob plugin cards and the Text Actions rows.
+    ///  * Views: the one list entry that was added or removed, inserted or deleted in place
+    ///    so the other rows keep their unsaved checkbox and query-mode edits.
+    /// Everything else (General, Language, Hotkeys, ...) keeps whatever the user has typed.
+    ///
+    /// The caller has already mutated _settings and saved it, so a tab that was never
+    /// opened has nothing to refresh; it reads the new state on first selection.
+    /// </summary>
+    private void RefreshAfterServiceListChange(string? changedServiceId, bool dictionaries, bool plugins)
+    {
+        var wasLoading = _isLoading;
+        _isLoading = true;
+        try
+        {
+            if (dictionaries && IsSettingsTabInitialized(SettingsTabId.Services))
+            {
+                // Rebuilding the cards re-creates every credential editor, including the ones
+                // belonging to dictionaries this call did not touch. Those editors hold text
+                // that only reaches settings on Save, so carry their drafts across the rebuild.
+                var mdxDrafts = CaptureMdxCredentialDrafts();
+                UpdateImportedMdxSummary();
+                BuildImportedMdxConfigUI();
+                ApplyMdxCredentialDrafts(mdxDrafts);
+                RefreshLocalDictionarySuggestionState();
+                if (ServicesTabContent is { } servicesContent)
+                {
+                    ApplyThemeChromeToSubtree(servicesContent);
+                }
+            }
+
+            if (plugins && IsSettingsTabInitialized(SettingsTabId.Plugins))
+            {
+                // Same contract as the MDX cards: an unrelated plugin's option editors keep
+                // whatever the user has typed but not saved yet.
+                var bobDrafts = CaptureBobOptionDrafts();
+                UpdateBobPluginsSummary();
+                BuildInstalledBobPluginsConfigUI();
+                ApplyBobOptionDrafts(bobDrafts);
+                BuildTextActionsUI();
+                if (PluginsTabContent is { } pluginsContent)
+                {
+                    ApplyThemeChromeToSubtree(pluginsContent);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(changedServiceId))
+            {
+                ApplyServiceListDeltaToViews(changedServiceId);
+            }
+
+            RefreshHoverWordLookupServiceChoices();
+        }
+        finally
+        {
+            _isLoading = wasLoading;
+        }
+    }
+
+    /// <summary>
+    /// Adds or removes the changed service in the Views lists when that tab is live. The
+    /// surrounding rows are left exactly as they are: rebuilding the collections from
+    /// _settings here would revert unsaved checkboxes the user has not saved yet.
+    /// </summary>
+    private void ApplyServiceListDeltaToViews(string serviceId)
+    {
+        if (!IsSettingsTabInitialized(SettingsTabId.Views))
+        {
+            return;
+        }
+
+        using var handle = TranslationManagerService.Instance.AcquireHandle();
+        var manager = handle.Manager;
+        ApplyServiceListDelta(_mainWindowServices, _settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery, manager, serviceId, _isMainWindowReorderModeEnabled);
+        ApplyServiceListDelta(_miniWindowServices, _settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery, manager, serviceId, _isMiniWindowReorderModeEnabled);
+        ApplyServiceListDelta(_fixedWindowServices, _settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery, manager, serviceId, _isFixedWindowReorderModeEnabled);
+    }
+
+    private void ApplyServiceListDelta(
+        ObservableCollection<ServiceCheckItem> collection,
+        List<string> enabledServices,
+        Dictionary<string, bool> enabledQuerySettings,
+        TranslationManager manager,
+        string serviceId,
+        bool isReorderModeEnabled)
+    {
+        var existingIndex = -1;
+        ServiceCheckItem? existing = null;
+        for (var i = 0; i < collection.Count; i++)
+        {
+            if (string.Equals(collection[i].ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                existingIndex = i;
+                existing = collection[i];
+                break;
+            }
+        }
+
+        // Present in _settings means the operation added it; absent means it removed it.
+        var stillEnabled = enabledServices.Contains(serviceId, StringComparer.OrdinalIgnoreCase);
+
+        if (!stillEnabled)
+        {
+            if (existing is null)
+            {
+                return;
+            }
+
+            existing.PropertyChanged -= OnServiceItemPropertyChanged;
+            collection.Remove(existing);
+            return;
+        }
+
+        var item = CreateServiceCheckItem(serviceId, enabledServices, enabledQuerySettings, manager, isReorderModeEnabled);
+        if (item is null)
+        {
+            return;
+        }
+
+        if (existing is not null)
+        {
+            // Re-installing a Bob plugin keeps its ServiceId but may change its name and resets
+            // the three window query modes to manual. The row is bound with {Binding}, so an
+            // init-only setter would leave the old name and the old auto-query on screen and a
+            // later Save would write that stale value back. Replace the row in place: the other
+            // rows keep their unsaved checkbox, query-mode and order edits.
+            existing.PropertyChanged -= OnServiceItemPropertyChanged;
+            if (_changeHandlersRegistered)
+            {
+                item.PropertyChanged += OnServiceItemPropertyChanged;
+            }
+
+            collection[existingIndex] = item;
+            return;
+        }
+
+        // Insert where a full rebuild would put it, so the saved order survives without
+        // re-creating the rows around it.
+        var managerOrder = manager.Services.Keys.ToList();
+        var insertAt = collection.Count;
+        var candidateKey = ServiceSortKey(serviceId, enabledServices, managerOrder);
+        for (var i = 0; i < collection.Count; i++)
+        {
+            var otherKey = ServiceSortKey(collection[i].ServiceId, enabledServices, managerOrder);
+            if (otherKey.CompareTo(candidateKey) > 0)
+            {
+                insertAt = i;
+                break;
+            }
+        }
+
+        if (_changeHandlersRegistered)
+        {
+            item.PropertyChanged += OnServiceItemPropertyChanged;
+        }
+
+        collection.Insert(insertAt, item);
+    }
+
+    /// <summary>
+    /// Builds a Views row exactly the way <see cref="PopulateServiceCollection"/> does, or null
+    /// when the service is not offered in Views or is no longer registered.
+    /// </summary>
+    private ServiceCheckItem? CreateServiceCheckItem(
+        string serviceId,
+        List<string> enabledServices,
+        Dictionary<string, bool> enabledQuerySettings,
+        TranslationManager manager,
+        bool isReorderModeEnabled)
+    {
+        if (!ShouldIncludeServiceInViews(serviceId, _settings.AiServiceProfiles))
+        {
+            return null;
+        }
+
+        if (!manager.Services.TryGetValue(serviceId, out var service))
+        {
+            return null;
+        }
+
+        var internationalEnabled = _pendingEnableInternationalServices ?? _settings.EnableInternationalServices;
+        var isInternationalOnly = SettingsService.InternationalOnlyServices.Contains(serviceId);
+        var isAvailable = internationalEnabled || !isInternationalOnly;
+
+        return new ServiceCheckItem
+        {
+            ServiceId = serviceId,
+            DisplayName = service.DisplayName,
+            IsChecked = isAvailable && enabledServices.Contains(serviceId),
+            EnabledQuery = enabledQuerySettings.TryGetValue(serviceId, out var stored) ? stored : true,
+            IsAvailable = isAvailable,
+            IsUnconfigured = service.RequiresApiKey && !service.IsConfigured,
+            OriginBadgeText = ServiceOriginHelper.BadgeText(ServiceOriginHelper.Resolve(service, serviceId)),
+            // A list in reorder mode shows move buttons on every row; a row inserted or replaced
+            // while it is on must look like its neighbours instead of silently losing the controls.
+            IsReorderModeEnabled = isReorderModeEnabled
+        };
+    }
+
+    /// <summary>
+    /// The sort key PopulateServiceCollection orders by: saved position first, then the
+    /// built-in display order, then registration order.
+    /// </summary>
+    private static (int EnabledIndex, int DisplayOrder, int RegistrationIndex) ServiceSortKey(
+        string serviceId,
+        List<string> enabledServices,
+        List<string> managerOrder)
+    {
+        var enabledIndex = enabledServices.FindIndex(id =>
+            string.Equals(id, serviceId, StringComparison.OrdinalIgnoreCase));
+        if (enabledIndex < 0)
+        {
+            enabledIndex = int.MaxValue;
+        }
+
+        var registrationIndex = managerOrder.FindIndex(id =>
+            string.Equals(id, serviceId, StringComparison.OrdinalIgnoreCase));
+        if (registrationIndex < 0)
+        {
+            registrationIndex = int.MaxValue;
+        }
+
+        // GetSettingsServiceDisplayOrder adds its offset to the index, so cap it to keep
+        // an unregistered id from overflowing.
+        var orderIndex = registrationIndex == int.MaxValue ? 0 : registrationIndex;
+        var displayOrder = GetSettingsServiceDisplayOrder(serviceId, orderIndex);
+        return (enabledIndex, displayOrder, registrationIndex);
+    }
+
+    /// <summary>
+    /// Re-reads the one General affordance that depends on the imported-dictionary count,
+    /// without touching the rest of General. Importing an MDX dictionary enables input
+    /// suggestions; deleting the last one disables it and shows the hint again.
+    /// </summary>
+    private void RefreshLocalDictionarySuggestionState()
+    {
+        if (!IsSettingsTabInitialized(SettingsTabId.General) || EnableLocalDictionarySuggestionsToggle is null)
+        {
+            return;
+        }
+
+        var state = GetLocalDictionarySuggestionsToggleState(_settings.ImportedMdxDictionaries.Count);
+        EnableLocalDictionarySuggestionsToggle.IsEnabled = state.IsEnabled;
+        EnableLocalDictionarySuggestionsHintText.Text = state.HintText;
+        EnableLocalDictionarySuggestionsHintText.Visibility = string.IsNullOrEmpty(state.HintText)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Snapshots the MDX credential editors as they are on screen. Only the fields that are
+    /// actually live are captured; a dictionary whose card has never been built has nothing
+    /// to carry over and is read from settings as usual.
+    /// </summary>
+    private Dictionary<string, (string Email, string Regcode)> CaptureMdxCredentialDrafts()
+    {
+        var drafts = new Dictionary<string, (string Email, string Regcode)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (serviceId, fields) in _mdxCredentialFields)
+        {
+            drafts[serviceId] = (fields.EmailBox.Text, fields.RegcodeBox.Password);
+        }
+        return drafts;
+    }
+
+    /// <summary>
+    /// Puts the captured credential drafts back into the editors the rebuild just created.
+    /// Settings are deliberately untouched: Save remains the only path to disk.
+    /// </summary>
+    private void ApplyMdxCredentialDrafts(Dictionary<string, (string Email, string Regcode)> drafts)
+    {
+        foreach (var (serviceId, draft) in drafts)
+        {
+            if (!_mdxCredentialFields.TryGetValue(serviceId, out var fields))
+            {
+                continue;
+            }
+
+            fields.EmailBox.Text = draft.Email;
+            fields.RegcodeBox.Password = draft.Regcode;
+        }
+    }
+
+    /// <summary>
+    /// Snapshots the Bob option editors, keyed by plugin and option identifier. Same contract
+    /// as the MDX drafts: what the user typed survives a rebuild of the plugin cards.
+    /// </summary>
+    private Dictionary<(string ServiceId, string OptionId), string> CaptureBobOptionDrafts()
+    {
+        var drafts = new Dictionary<(string ServiceId, string OptionId), string>();
+        foreach (var (serviceId, fields) in _bobOptionFields)
+        {
+            foreach (var (option, field) in fields)
+            {
+                var value = field switch
+                {
+                    PasswordBox password => password.Password,
+                    TextBox text => text.Text,
+                    ComboBox combo => (combo.SelectedItem as ComboBoxItem)?.Tag as string,
+                    _ => null
+                };
+                if (value is not null)
+                {
+                    drafts[(serviceId, option.Identifier)] = value;
+                }
+            }
+        }
+        return drafts;
+    }
+
+    private void ApplyBobOptionDrafts(Dictionary<(string ServiceId, string OptionId), string> drafts)
+    {
+        foreach (var (serviceId, fields) in _bobOptionFields)
+        {
+            foreach (var (option, field) in fields)
+            {
+                if (!drafts.TryGetValue((serviceId, option.Identifier), out var draft))
+                {
+                    continue;
+                }
+
+                switch (field)
+                {
+                    case PasswordBox password:
+                        password.Password = draft;
+                        break;
+                    case TextBox text:
+                        text.Text = draft;
+                        break;
+                    case ComboBox combo:
+                        var item = combo.Items.OfType<ComboBoxItem>()
+                            .FirstOrDefault(candidate => string.Equals(candidate.Tag as string, draft, StringComparison.Ordinal));
+                        if (item is not null)
+                        {
+                            combo.SelectedItem = item;
+                        }
+                        break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The hover-word lookup combo in Labs lists the services enabled in the Mini and Main
+    /// windows, so an MDX/Bob import or removal changes its options. Rebuild only the options
+    /// and keep the user's current pick when it is still offered: the pick is often an
+    /// unsaved edit, and blanking it would look like the user changed it.
+    /// </summary>
+    private void RefreshHoverWordLookupServiceChoices()
+    {
+        if (HoverWordLookupServiceCombo is null)
+        {
+            return;
+        }
+
+        var current = GetTagComboValue(HoverWordLookupServiceCombo, "");
+
+        PopulateHoverWordLookupServiceCombo();
+        AppendAiProfileChoices(HoverWordLookupServiceCombo);
+
+        var stillOffered = HoverWordLookupServiceCombo.Items.OfType<ComboBoxItem>().Any(item =>
+            string.Equals(item.Tag as string, current, StringComparison.OrdinalIgnoreCase));
+        SetTagComboValue(HoverWordLookupServiceCombo, stillOffered ? current : "", "");
+    }
+
+    /// <summary>
     /// Update IsAvailable and uncheck unavailable services in a collection.
     /// </summary>
     private static void UpdateServiceAvailability(ObservableCollection<ServiceCheckItem> collection, bool internationalEnabled)
@@ -9750,8 +10129,6 @@ public sealed partial class SettingsPage : Page
         {
             var isInternationalOnly = SettingsService.InternationalOnlyServices.Contains(item.ServiceId);
             item.IsAvailable = internationalEnabled || !isInternationalOnly;
-
-            // Uncheck unavailable services
             if (!item.IsAvailable && item.IsChecked)
             {
                 item.IsChecked = false;

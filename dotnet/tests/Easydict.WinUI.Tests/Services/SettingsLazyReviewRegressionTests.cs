@@ -28,20 +28,185 @@ public class SettingsLazyReviewRegressionTests
     {
         Page.Should().NotContain("LoadSettings(MinimalThemeService.IsActive);");
         BobPage.Should().NotContain("LoadSettings(MinimalThemeService.IsActive);");
-        Regex.Matches(Page + BobPage, @"LoadSettings\(deferLazyTabData: true\)").Count.Should().BeGreaterThanOrEqualTo(4);
+        Regex.Matches(Page + BobPage, @"LoadSettings\(deferLazyTabData: true\)").Count.Should().BeGreaterThanOrEqualTo(2);
+    }
+
+    /// <summary>
+    /// The Owner's P1 on this review: an MDX or Bob import/removal must refresh only the
+    /// regions it changed and leave every other tab's unsaved edits alone. LoadSettings
+    /// re-reads each initialized tab from disk, so it must not appear on those four paths.
+    /// </summary>
+    [Fact]
+    public void DictionaryAndPluginImportRemoval_DoNotReloadAllTabs()
+    {
+        var importMdx = Extract(Page, "private async void OnImportMdxDictionaryClicked");
+        var deleteMdx = Extract(Page, "private async Task DeleteMdxDictionaryAsync");
+        var importBob = Extract(BobPage, "private async void OnImportBobPluginClicked");
+        var removeBob = Extract(BobPage, "private async Task RemoveBobPluginAsync");
+
+        foreach (var method in new[] { importMdx, deleteMdx, importBob, removeBob })
+        {
+            method.Should().NotContain("LoadSettings(",
+                "these paths must refresh only what they changed; a full LoadSettings reverts unsaved edits in other tabs");
+            method.Should().Contain("RefreshAfterServiceListChange(");
+        }
+
+        importMdx.Should().Contain("dictionaries: true");
+        deleteMdx.Should().Contain("dictionaries: true");
+        importBob.Should().Contain("plugins: true");
+        removeBob.Should().Contain("plugins: true");
     }
 
     [Fact]
-    public void InternationalToggle_IsPreservedUntilDeferredViewsIsPopulated()
+    public void TargetedRefresh_LeavesUnopenedTabsAndSurroundingRowsAlone()
+    {
+        var refresh = Extract(Page, "private void RefreshAfterServiceListChange");
+        refresh.Should().Contain("IsSettingsTabInitialized(SettingsTabId.Services)");
+        refresh.Should().Contain("IsSettingsTabInitialized(SettingsTabId.Plugins)");
+        refresh.Should().Contain("_isLoading = true;");
+        refresh.Should().Contain("_isLoading = wasLoading;");
+
+        var delta = Extract(Page, "private void ApplyServiceListDelta(");
+        delta.Should().Contain("collection.Remove(existing);");
+        delta.Should().Contain("collection.Insert(insertAt, item);");
+        delta.Should().NotContain("collection.Clear()",
+            "clearing the Views lists would drop unsaved checkbox edits on the other rows");
+
+        var views = Extract(Page, "private void ApplyServiceListDeltaToViews");
+        views.Should().Contain("IsSettingsTabInitialized(SettingsTabId.Views)");
+    }
+
+    [Fact]
+    public void Refresh_CarriesOtherCardsDraftsAcrossTheRebuild()
+    {
+        var refresh = Extract(Page, "private void RefreshAfterServiceListChange");
+        var mdxCapture = refresh.IndexOf("CaptureMdxCredentialDrafts()", StringComparison.Ordinal);
+        var mdxBuild = refresh.IndexOf("BuildImportedMdxConfigUI();", StringComparison.Ordinal);
+        var mdxApply = refresh.IndexOf("ApplyMdxCredentialDrafts(mdxDrafts);", StringComparison.Ordinal);
+        mdxCapture.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(mdxBuild);
+        mdxApply.Should().BeGreaterThan(mdxBuild);
+
+        var bobCapture = refresh.IndexOf("CaptureBobOptionDrafts()", StringComparison.Ordinal);
+        var bobBuild = refresh.IndexOf("BuildInstalledBobPluginsConfigUI();", StringComparison.Ordinal);
+        var bobApply = refresh.IndexOf("ApplyBobOptionDrafts(bobDrafts);", StringComparison.Ordinal);
+        bobCapture.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(bobBuild);
+        bobApply.Should().BeGreaterThan(bobBuild);
+
+        var mdxApplyBody = Extract(Page, "private void ApplyMdxCredentialDrafts");
+        mdxApplyBody.Should().Contain("fields.EmailBox.Text = draft.Email;");
+        mdxApplyBody.Should().Contain("fields.RegcodeBox.Password = draft.Regcode;");
+        mdxApplyBody.Should().NotContain("_settings.Save()",
+            "a draft is editor state, not a setting; Save stays the only path to disk");
+
+        var bobApplyBody = Extract(Page, "private void ApplyBobOptionDrafts");
+        bobApplyBody.Should().Contain("password.Password = draft;");
+        bobApplyBody.Should().Contain("text.Text = draft;");
+    }
+
+    [Fact]
+    public void HoverLookupCombo_KeepsAStillValidPickAndFallsBackWhenItIsGone()
+    {
+        var refresh = Extract(Page, "private void RefreshAfterServiceListChange");
+        refresh.Should().Contain("RefreshHoverWordLookupServiceChoices();");
+
+        var method = Extract(Page, "private void RefreshHoverWordLookupServiceChoices");
+        method.Should().Contain("var current = GetTagComboValue(HoverWordLookupServiceCombo,");
+        method.Should().Contain("stillOffered ? current :");
+        method.Should().NotContain("HoverWordLookupToggle.IsOn",
+            "the refresh must not touch the rest of the unsaved Labs state");
+    }
+
+    [Fact]
+    public void ViewsDelta_ReplacesAnExistingRowInPlace()
+    {
+        var delta = Extract(Page, "private void ApplyServiceListDelta(");
+        var existingBranch = delta.IndexOf("if (existing is not null)", StringComparison.Ordinal);
+        existingBranch.Should().BeGreaterThanOrEqualTo(0);
+
+        delta.Should().Contain("collection[existingIndex] = item;",
+            "a same-id reinstall changes the display name and resets query modes; the row is bound with {Binding} " +
+            "so it has to be rebuilt, and an init-only setter would leave the old name on screen");
+        delta.Should().Contain("existing.PropertyChanged -= OnServiceItemPropertyChanged;");
+        delta.Should().Contain("item.PropertyChanged += OnServiceItemPropertyChanged;",
+            "the replacement row must keep reporting unsaved changes");
+        delta.Should().Contain("CreateServiceCheckItem(",
+            "the replacement must be built by the same code as a fresh row, or the two drift apart");
+        delta.Should().NotContain("collection.Clear()");
+
+        var build = Extract(Page, "private ServiceCheckItem? CreateServiceCheckItem(");
+        build.Should().Contain("EnabledQuery = enabledQuerySettings.TryGetValue(serviceId, out var stored) ? stored : true,");
+        build.Should().Contain("IsChecked = isAvailable && enabledServices.Contains(serviceId),");
+    }
+
+    [Fact]
+    public void ViewsDelta_InheritsReorderModeOfItsList()
+    {
+        var views = Extract(Page, "private void ApplyServiceListDeltaToViews");
+        views.Should().Contain("_isMainWindowReorderModeEnabled");
+        views.Should().Contain("_isMiniWindowReorderModeEnabled");
+        views.Should().Contain("_isFixedWindowReorderModeEnabled");
+
+        var build = Extract(Page, "private ServiceCheckItem? CreateServiceCheckItem(");
+        build.Should().Contain("IsReorderModeEnabled = isReorderModeEnabled");
+    }
+
+    [Fact]
+    public void LocalDictionarySuggestions_RefreshTouchesOnlyItsOwnAffordance()
+    {
+        var method = Extract(Page, "private void RefreshLocalDictionarySuggestionState");
+        method.Should().Contain("GetLocalDictionarySuggestionsToggleState(_settings.ImportedMdxDictionaries.Count)");
+        method.Should().Contain("EnableLocalDictionarySuggestionsToggle.IsEnabled = state.IsEnabled;");
+        method.Should().NotContain("CompactModeToggle");
+    }
+
+    [Fact]
+    public void InternationalToggle_EnsuresViewsInitializedWithoutReloadingPendingEdits()
     {
         var page = Page;
         page.Should().Contain("private bool? _pendingEnableInternationalServices;");
         var toggle = Extract(page, "private void OnEnableInternationalServicesToggled");
-        toggle.Should().Contain("_pendingEnableInternationalServices = enabled;");
+        var pending = toggle.IndexOf("_pendingEnableInternationalServices = enabled;", StringComparison.Ordinal);
+        var ensure = toggle.IndexOf("EnsureSettingsTabDataInitialized(SettingsTabId.Views);", StringComparison.Ordinal);
+        var availability = toggle.IndexOf("UpdateServiceAvailability(_mainWindowServices, enabled);", StringComparison.Ordinal);
+        pending.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(ensure);
+        ensure.Should().BeLessThan(availability);
+        toggle.Should().NotContain("LoadSettingsForTab(SettingsTabId.Views);",
+            "reloading an initialized Views tab discards unsaved edits");
+        toggle.Should().Contain("EnsureDefaultServiceEnabled(_mainWindowServices, mainServices);");
         Regex.Matches(page, @"PopulateServiceCollection\([^\n]+manager, _pendingEnableInternationalServices\)")
             .Count.Should().Be(3);
         page.Should().Contain("bool? internationalOverride = null)");
         page.Should().Contain("internationalOverride ?? settings.EnableInternationalServices");
+        page.Should().Contain("IsChecked = isAvailable && enabledServices.Contains(serviceId),");
+        var updateAvailability = Extract(page, "private static void UpdateServiceAvailability");
+        updateAvailability.Should().Contain("if (!item.IsAvailable && item.IsChecked)");
+        updateAvailability.Should().Contain("item.IsChecked = false;");
+    }
+
+    [Fact]
+    public void BackNavigationFailure_ClearsTheInProgressGuard()
+    {
+        var guardedReturn = Extract(Page, "internal async Task<bool> ReturnToMainPageForHotkeyAsync");
+        guardedReturn.Should().MatchRegex(
+            @"finally\s*\{\s*_isReturningToMainPage = false;\s*App\.SetSettingsReturnInProgress\(false\);");
+        guardedReturn.Should().MatchRegex(
+            @"if \(!returnedToMainPage && !_isUnloaded\)\s*\{\s*SetSettingsInteractionEnabled\(true\);",
+            "a failed return must leave Settings usable for another Back attempt");
+
+        var navigation = Extract(Page, "private async Task<bool> ReturnToMainPageCoreAsync");
+        navigation.Should().MatchRegex(
+            @"catch \(Exception ex\)[\s\S]*?HideNavigationLoadingOverlay\(\);\s*return false;");
+        navigation.Should().MatchRegex(
+            @"return true;\s*\}\s*HideNavigationLoadingOverlay\(\);\s*return false;");
+    }
+
+    [Fact]
+    public void SuccessfulHotkeyReload_ClearsAcknowledgedWarningsOnlyWhenServiceExists()
+    {
+        var method = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        method.Should().Contain("if (hotkeyFailures is { Count: 0 })");
+        method.Should().Contain("HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);");
+        method.Should().NotContain("ResetIfNoFailures(hotkeyFailures ??");
     }
 
     [Fact]

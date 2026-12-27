@@ -2530,6 +2530,12 @@ namespace Easydict.WinUI.Views
             ApplyTranslateButtonsChrome();
         }
 
+        internal void SyncOcrOperationState(int operationToken)
+        {
+            Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);
+            SetLoading(_isTranslationQueryLoading);
+        }
+
         internal void SetOcrOperationActive(int operationToken, bool active)
         {
             if (active)

@@ -23,7 +23,7 @@ public static class DomainGlossaryService
         TimeSpan.FromMilliseconds(200));
 
     private static readonly Regex ReferenceLinkRegex = new(
-        @"(?<!\!)\[(?<label>(?:\\.|[^\]\r\n])*)\](?:\[(?<id>(?:\\.|[^\]\r\n])*)\])?",
+        @"\[(?<label>(?:\\.|[^\]\r\n])*)\](?:\[(?<id>(?:\\.|[^\]\r\n])*)\])?",
         RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 

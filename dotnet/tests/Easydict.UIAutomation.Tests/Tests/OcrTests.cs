@@ -264,6 +264,8 @@ public class OcrTests : IDisposable
         Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay started: 15000ms"),
                 TimeSpan.FromSeconds(5)).Result
             .Should().BeTrue("the slow OCR recognition stage must start before navigating to Settings");
+        Retry.WhileFalse(() => HasCancelButton(window), TimeSpan.FromSeconds(5)).Result
+            .Should().BeTrue("Main should show Cancel while the OCR operation is active");
 
         var settingsButton = Retry.WhileNull(
             () => window.FindAllDescendants(cf => cf.ByName("Settings")).FirstOrDefault(element => !element.IsOffscreen),

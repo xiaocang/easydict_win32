@@ -833,7 +833,7 @@ namespace Easydict.WinUI
             }
 
             var operationToken = app._ocrTranslateService?.ActiveMainOcrOperationToken ?? 0;
-            mainPage.SetOcrOperationActive(operationToken, operationToken != 0);
+            mainPage.SyncOcrOperationState(operationToken);
         }
 
         // Lazily instantiate OcrTranslateService on first use. Must run on UI thread because

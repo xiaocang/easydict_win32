@@ -78,6 +78,8 @@ public sealed class DomainGlossaryServiceTests
     [InlineData("[metric][precision]\n[precision]: /metric\nprecision", "[metric][precision]\n[precision]: /metric\n精确率")]
     [InlineData("[precision][]\n[precision]: /metric\nprecision", "[precision][]\n[precision]: /metric\n精确率")]
     [InlineData("[precision]\n[precision]: /metric\nprecision", "[precision]\n[precision]: /metric\n精确率")]
+    [InlineData("![precision]\n[precision]: /metric\nprecision", "![precision]\n[precision]: /metric\n精确率")]
+    [InlineData("![precision][]\n[precision]: /metric\nprecision", "![precision][]\n[precision]: /metric\n精确率")]
     public void ApplyTerms_PreservesDefinedMarkdownReferenceIds(string markdown, string expected)
     {
         var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

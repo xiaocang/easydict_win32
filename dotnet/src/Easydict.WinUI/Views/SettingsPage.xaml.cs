@@ -6757,6 +6757,11 @@ public sealed partial class SettingsPage : Page
             return AutoSelectTargetToggle.IsOn != _settings.AutoSelectTargetLanguage;
         }
 
+        if (ReferenceEquals(sender, CloseToBackgroundToggle))
+        {
+            return CloseToBackgroundToggle.IsOn != _settings.CloseToBackground;
+        }
+
         if (ReferenceEquals(sender, FoundryLocalEndpointBox))
         {
             return !SameSetting(FoundryLocalEndpointBox.Text?.Trim() ?? "", _settings.FoundryLocalEndpoint);
@@ -6860,6 +6865,8 @@ public sealed partial class SettingsPage : Page
         return !SameSetting(GetSelectedTag(AppThemeCombo) ?? "System", _settings.AppTheme)
             || MinimizeToTrayToggle.IsOn != _settings.MinimizeToTray
             || MinimizeToTrayOnStartupToggle.IsOn != _settings.MinimizeToTrayOnStartup
+            || CloseToBackgroundToggle.IsOn != _settings.CloseToBackground
+            || !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId, TrayIconCatalog.Normalize(_settings.AppIconId))
             || ClipboardMonitorToggle.IsOn != _settings.ClipboardMonitoring
             || MouseSelectionTranslateToggle.IsOn != _settings.MouseSelectionTranslate
             || !SameSequence(GetCommaSeparatedValues(MouseSelectionExcludedAppsBox.Text), _settings.MouseSelectionExcludedApps)
@@ -6892,7 +6899,6 @@ public sealed partial class SettingsPage : Page
             || !SameSetting(GetSelectedTag(AnkiPreferredActionCombo) ?? SettingsService.AnkiPreferredFavorite, _settings.AnkiPreferredAction)
             || (GetSelectedTag(AnkiTargetPolicyCombo) == "Last") != _settings.AnkiRememberLast
             || !SameSetting(SelectedTrayIconId, TrayIconCatalog.Normalize(_settings.TrayIconId))
-            || !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId, TrayIconCatalog.Normalize(_settings.AppIconId))
             || HoverWordLookupToggle.IsOn != _settings.HoverWordLookupEnabled
             || !SameSetting(GetTagComboValue(HoverWordLookupModifierCombo, "Ctrl"), _settings.HoverWordLookupModifier)
             || HoverWordLookupOcrFallbackToggle.IsOn != _settings.HoverWordLookupUseOcrFallback
@@ -7257,7 +7263,6 @@ public sealed partial class SettingsPage : Page
             SelectComboByTag(AnkiTargetPolicyCombo, _settings.AnkiRememberLast ? "Last" : "Default");
             AnkiOptionsPanel.Visibility = _settings.AnkiEnabled ? Visibility.Visible : Visibility.Collapsed;
             SelectTrayIconOption(_settings.TrayIconId);
-            SelectComboByTag(AppIconCombo, TrayIconCatalog.Normalize(_settings.AppIconId));
             UpdateTrayIconOptions();
             HoverWordLookupToggle.IsOn = _settings.HoverWordLookupEnabled;
             SetTagComboValue(HoverWordLookupModifierCombo, _settings.HoverWordLookupModifier, "Ctrl");

@@ -36,7 +36,13 @@ public class TranslationManagerTests : IDisposable
         term = "精度乙";
         var cached = await _manager.TranslateAsync(request, serviceId: service.ServiceId);
         var contextOnly = await _manager.TranslateAsync(
-            request with { SkipResultPostProcessing = true },
+            new TranslationRequest
+            {
+                Text = request.Text,
+                FromLanguage = request.FromLanguage,
+                ToLanguage = request.ToLanguage,
+                SkipResultPostProcessing = true
+            },
             serviceId: service.ServiceId);
 
         first.TranslatedText.Should().Be("Translated: 精度甲");

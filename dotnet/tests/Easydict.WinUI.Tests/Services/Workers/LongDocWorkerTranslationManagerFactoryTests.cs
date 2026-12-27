@@ -5,6 +5,7 @@ using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
+using Easydict.WinUI.Services;
 using FluentAssertions;
 using Xunit;
 using WorkerTranslationManagerFactory = LongDocWorker::Easydict.Workers.LongDoc.Infrastructure.WorkerTranslationManagerFactory;
@@ -39,6 +40,33 @@ public sealed class LongDocWorkerTranslationManagerFactoryTests
 
         processed.TranslatedText.Should().Be("缓存术语 {v0} 精度");
         result.TranslatedText.Should().Be("cache phrase {v0} precision");
+    }
+
+    [Fact]
+    public void Build_UsesSameGlossaryProtectionAsInProcessForMoneyFormulaUrlEmailAndMarkdown()
+    {
+        const string text = "Fee $5 and precision costs $8; formula $\\alpha + precision$. URL https://example.com/search?q=(outer(precision)); mail precision@example.com; precision; `precision`; [precision](https://example.com/precision)";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = true,
+            CustomGlossaryTerms = "precision => 精度"
+        });
+        var request = new TranslationRequest { Text = text, ToLanguage = Language.SimplifiedChinese };
+        var result = new TranslationResult
+        {
+            OriginalText = text,
+            TranslatedText = text,
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        var worker = manager.InstanceResultPostProcessor!(request, result);
+        var inProcess = DomainGlossaryService.ApplyTerms(result, terms);
+
+        worker.Should().BeEquivalentTo(inProcess);
+        worker.TranslatedText.Should().Be(
+            "Fee $5 and 精度 costs $8; formula $\\alpha + precision$. URL https://example.com/search?q=(outer(precision)); mail precision@example.com; 精度; `precision`; [精度](https://example.com/precision)");
     }
 
     [Fact]

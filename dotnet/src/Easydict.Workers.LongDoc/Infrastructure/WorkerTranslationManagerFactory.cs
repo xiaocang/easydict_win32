@@ -150,8 +150,8 @@ internal static class WorkerTranslationManagerFactory
         });
 
         ConfigureAiProfiles(manager, snapshot);
-        manager.InstanceResultPostProcessor = (request, result) =>
-            WorkerDomainGlossary.Apply(snapshot, request, result);
+        manager.InstanceResultPostProcessor = (_, result) =>
+            WorkerDomainGlossary.Apply(snapshot, result);
 
         return manager;
     }

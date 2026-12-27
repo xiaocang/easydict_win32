@@ -22,8 +22,10 @@ public class TranslationTests : IDisposable
     private readonly ITestOutputHelper _output;
     private readonly string? _previousSettingsDirectory;
     private readonly string _settingsDirectory;
+    private readonly LocalOpenAiTranslationServer _translationServer;
 
     private const string TestInputText = "Hello";
+    private const string FixtureModel = "uia-shared-window-fixture";
     private const int TranslationWaitMs = 8000;
 
     public TranslationTests(ITestOutputHelper output)
@@ -32,12 +34,28 @@ public class TranslationTests : IDisposable
         _previousSettingsDirectory = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
         _settingsDirectory = Path.Combine(Path.GetTempPath(), "Easydict.Translation.UIA", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_settingsDirectory);
+        _translationServer = new LocalOpenAiTranslationServer("你好");
+        const string serviceId = "ai-profile:uia-shared-window";
         File.WriteAllText(Path.Combine(_settingsDirectory, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new
         {
             UILanguage = "en-US",
             EnableInternationalServices = true,
-            MainWindowEnabledServices = new[] { "google" },
-            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { ["google"] = true },
+            SelectedLanguages = new[] { "en", "zh" },
+            FirstLanguage = "en",
+            SecondLanguage = "zh",
+            MainWindowEnabledServices = new[] { serviceId },
+            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
+            AiServiceProfilesSchemaVersion = 1,
+            AiServiceProfiles = new[] { new
+            {
+                ProfileId = "uia-shared-window", ServiceId = serviceId, ProviderType = "custom-openai",
+                Name = "Shared window UIA fixture", IsEnabled = true, IsAutoConnected = false, ConfigurationRevision = 0,
+                Configuration = new Dictionary<string, string>
+                {
+                    ["endpoint"] = _translationServer.Endpoint,
+                    ["model"] = FixtureModel
+                }
+            } },
             EnableShowWindowHotkey = false,
             EnableTranslateSelectionHotkey = false,
             EnableShowMiniWindowHotkey = true,
@@ -96,12 +114,13 @@ public class TranslationTests : IDisposable
         inputBox!.Click();
         inputBox.Text = TestInputText;
         Keyboard.Type(VirtualKeyShort.ENTER);
+        AssertFixtureRequestStarted();
 
         var completedResult = Retry.WhileFalse(
-            () => HasCompletedGoogleResult(mainWindow), TimeSpan.FromSeconds(30)).Result;
+            () => HasCompletedFixtureResult(mainWindow), TimeSpan.FromSeconds(30)).Result;
         if (!completedResult)
             LogVisibleResultTexts(mainWindow);
-        completedResult.Should().BeTrue("Enter should produce a completed result from the configured Google Translate provider");
+        completedResult.Should().BeTrue("Enter should produce a completed result from the local translation fixture");
         var pathResult = ScreenshotHelper.CaptureWindow(mainWindow, "24_shared_main_mini_hotkey_after_translate");
         _output.WriteLine($"Screenshot saved: {pathResult}");
     }
@@ -115,12 +134,13 @@ public class TranslationTests : IDisposable
         inputBox!.Click();
         inputBox.Text = TestInputText;
         Keyboard.Type(VirtualKeyShort.ENTER);
+        AssertFixtureRequestStarted();
 
         var completedResult = Retry.WhileFalse(
-            () => HasCompletedGoogleResult(mainWindow), TimeSpan.FromSeconds(30)).Result;
+            () => HasCompletedFixtureResult(mainWindow), TimeSpan.FromSeconds(30)).Result;
         if (!completedResult)
             LogVisibleResultTexts(mainWindow);
-        completedResult.Should().BeTrue("Enter should produce a completed result from the configured Google Translate provider");
+        completedResult.Should().BeTrue("Enter should produce a completed result from the local translation fixture");
         var pathResult = ScreenshotHelper.CaptureWindow(mainWindow, "26_shared_main_fixed_hotkey_after_translate");
         _output.WriteLine($"Screenshot saved: {pathResult}");
     }
@@ -133,7 +153,14 @@ public class TranslationTests : IDisposable
         }
     }
 
-    private static bool HasCompletedGoogleResult(Window window)
+    private void AssertFixtureRequestStarted()
+    {
+        Retry.WhileFalse(() => _translationServer.RequestStarted.IsCompleted, TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("Enter should send the query to the local translation fixture");
+        _translationServer.RequestModel.Should().Be(FixtureModel);
+    }
+
+    private static bool HasCompletedFixtureResult(Window window)
     {
         try
         {
@@ -181,6 +208,7 @@ public class TranslationTests : IDisposable
         }
         finally
         {
+            _translationServer.Dispose();
             Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", _previousSettingsDirectory);
             try { Directory.Delete(_settingsDirectory, recursive: true); }
             catch (IOException) { }

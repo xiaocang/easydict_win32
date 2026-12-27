@@ -106,7 +106,16 @@ public sealed class ClipboardService : IDisposable
     {
         var dataPackage = new DataPackage();
         dataPackage.SetText(text);
-        Clipboard.SetContent(dataPackage);
+        SetContentAndMarkAppOwnedSequence(() => Clipboard.SetContent(dataPackage), GetClipboardSequenceNumber);
+    }
+
+    internal static void SetContentAndMarkAppOwnedSequence(Action setContent, Func<uint> getSequenceNumber)
+    {
+        ArgumentNullException.ThrowIfNull(setContent);
+        ArgumentNullException.ThrowIfNull(getSequenceNumber);
+
+        setContent();
+        MarkAppOwnedSequence(getSequenceNumber());
     }
 
     internal bool TryPublishClipboardText(uint sequence, string? text)

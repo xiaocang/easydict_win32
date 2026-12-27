@@ -254,6 +254,28 @@ public class TextSelectionServiceTests
     }
 
     [Fact]
+    public void ClipboardService_SetTextMarksAppOwnedSequenceBeforePublishing()
+    {
+        const uint appSequence = 0xF1234574;
+        var currentSequence = 0u;
+        var writeAttempted = false;
+        using var clipboardService = new ClipboardService();
+
+        ClipboardService.SetContentAndMarkAppOwnedSequence(
+            () =>
+            {
+                writeAttempted = true;
+                currentSequence = appSequence;
+            },
+            () => currentSequence);
+
+        writeAttempted.Should().BeTrue();
+        clipboardService.TryPublishClipboardText(appSequence, "translated result").Should().BeFalse(
+            "a text write performed by the app must not be queued back as user input");
+        ClipboardService.IsAppOwnedSequence(appSequence).Should().BeTrue();
+    }
+
+    [Fact]
     public void ClipboardCapture_PreservesCapturedTextWhenUserCopiesBeforeCleanup()
     {
         const uint capturedSequence = 0xF123456A;

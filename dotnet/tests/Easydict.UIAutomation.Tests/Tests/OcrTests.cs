@@ -69,6 +69,8 @@ public class OcrTests : IDisposable
             SecondLanguage = "zh",
             MainWindowEnabledServices = new[] { serviceId },
             MainWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
+            MiniWindowEnabledServices = new[] { serviceId },
+            MiniWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
             AiServiceProfilesSchemaVersion = 1,
             AiServiceProfiles = new[] { new
             {
@@ -327,19 +329,54 @@ public class OcrTests : IDisposable
                 TimeSpan.FromSeconds(20)).Result
             .Should().BeTrue("OCR should finish while the shared window is still showing Settings");
 
+        var completionLogged = Retry.WhileFalse(
+                () => HasFixtureLogEntry("[OcrTranslate] UIA operation completed: OcrTranslate;"),
+                TimeSpan.FromSeconds(5)).Result;
+        completionLogged.Should().BeTrue("OCR completion should be logged after its operation token is cleared");
+        var recognizedText = HasFixtureLogEntry("recognizedText=True");
+
         backButton!.Patterns.Invoke.Pattern.Invoke();
-        var translateButton = Retry.WhileNull(
-            () => FindMainTranslateButton(window),
-            TimeSpan.FromSeconds(10)).Result;
-        if (translateButton is null)
+        if (recognizedText)
         {
-            _output.WriteLine($"Fixture request started={_translationServer.RequestStarted.IsCompleted}, model={_translationServer.RequestModel}, result visible={HasCompletedFixtureResult(window)}, Cancel visible={HasCancelButton(window)}");
+            var requestStarted = Retry.WhileFalse(
+                () => _translationServer.RequestStarted.IsCompleted,
+                TimeSpan.FromSeconds(15)).Result;
+            if (!requestStarted)
+            {
+                _output.WriteLine(
+                    $"recognizedText=True, fixtureRequestStarted=False, button='{FindMainTranslateButton(window)?.Name}', " +
+                    $"cancelVisible={HasCancelButton(window)}");
+                var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
+                if (File.Exists(diagnosticsPath)) _output.WriteLine(File.ReadAllText(diagnosticsPath));
+            }
+            requestStarted.Should().BeTrue("recognized OCR text should start the configured local translation request");
+            _translationServer.RequestModel.Should().Be("uia-ocr-fixture");
+            Retry.WhileFalse(() => HasCompletedFixtureResult(window), TimeSpan.FromSeconds(30)).Result
+                .Should().BeTrue("the local translation request should finish before the Main button is checked");
+        }
+        else
+        {
+            _output.WriteLine("OCR completed without recognized text; no translation request is expected.");
+        }
+
+        var translateRestored = Retry.WhileFalse(
+            () => FindMainTranslateButton(window)?.Name == "Translate",
+            TimeSpan.FromSeconds(10)).Result;
+        if (!translateRestored)
+        {
+            _output.WriteLine(
+                $"recognizedText={recognizedText}, fixtureRequestStarted={_translationServer.RequestStarted.IsCompleted}, " +
+                $"model={_translationServer.RequestModel}, resultVisible={HasCompletedFixtureResult(window)}, " +
+                $"cancelVisible={HasCancelButton(window)}");
             foreach (var button in window.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Button)))
                 _output.WriteLine($"Button: name='{button.Name}', id='{button.AutomationId}'");
             var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
             if (File.Exists(diagnosticsPath)) _output.WriteLine(File.ReadAllText(diagnosticsPath));
         }
-        translateButton.Should().NotBeNull("returning to Main after OCR ends in Settings should restore its translation button");
+        translateRestored.Should().BeTrue(
+            "after OCR and any resulting local translation finish, Main should restore its translation button");
+        var translateButton = FindMainTranslateButton(window);
+        translateButton.Should().NotBeNull("returning to Main should expose the main translation button");
         translateButton!.Name.Should().Be("Translate", "the Main translation button should no longer be in Cancel state");
         foreach (var otherCancel in window.FindAllDescendants(cf => cf.ByName("Cancel")).Where(element => !element.IsOffscreen))
         {

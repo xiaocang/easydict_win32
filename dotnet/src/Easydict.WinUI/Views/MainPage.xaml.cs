@@ -2568,10 +2568,17 @@ namespace Easydict.WinUI.Views
         {
             if (_isClosing) return;
 
+            var activeOcrOperationToken = Volatile.Read(ref _activeOcrOperationToken);
             var isLoading = IsLoadingState(
                 _isTranslationQueryLoading,
                 _isExternalOperationLoading,
-                Volatile.Read(ref _activeOcrOperationToken));
+                activeOcrOperationToken);
+#if WINUI_TEST
+            CrashDiagnostics.Log(
+                $"[UIA] Main button loading state: isLoading={isLoading}; " +
+                $"translationQuery={_isTranslationQueryLoading}; externalOperation={_isExternalOperationLoading}; " +
+                $"ocrToken={activeOcrOperationToken}");
+#endif
             _isQuerying = isLoading;
 
             var loc = LocalizationService.Instance;

@@ -270,12 +270,14 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
             Interlocked.CompareExchange(ref _currentCts, null, cts);
             if (cancelFromMainButton)
             {
-#if WINUI_TEST
-                CrashDiagnostics.Log($"[OcrTranslate] UIA operation completed: {label}");
-#endif
                 _translateCancellationTarget.Clear(cts);
                 SetActiveMainOcrOperationToken(busyToken, active: false);
                 MainOcrOperationActiveChanged?.Invoke(busyToken, false);
+#if WINUI_TEST
+                CrashDiagnostics.Log(
+                    $"[OcrTranslate] UIA operation completed: {label}; token={busyToken}; " +
+                    $"recognizedText={recognizedText is not null}; activeToken={ActiveMainOcrOperationToken}");
+#endif
             }
         }
     }

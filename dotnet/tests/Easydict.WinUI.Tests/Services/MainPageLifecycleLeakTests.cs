@@ -205,7 +205,17 @@ public class MainPageLifecycleLeakTests
             .And.Contain("MainOcrOperationActiveChanged?.Invoke(busyToken, true);")
             .And.Contain("MainOcrOperationActiveChanged?.Invoke(busyToken, false);")
             .And.Contain("_translateCancellationTarget.Set(cts);")
-            .And.Contain("_translateCancellationTarget.Clear(cts);");
+            .And.Contain("_translateCancellationTarget.Clear(cts);")
+            .And.Contain("recognizedText={recognizedText is not null}");
+        var clearTargetIndex = ocrService.IndexOf("_translateCancellationTarget.Clear(cts);", StringComparison.Ordinal);
+        var clearTokenIndex = ocrService.IndexOf("SetActiveMainOcrOperationToken(busyToken, active: false);", StringComparison.Ordinal);
+        var notifyInactiveIndex = ocrService.IndexOf("MainOcrOperationActiveChanged?.Invoke(busyToken, false);", StringComparison.Ordinal);
+        var completedLogIndex = ocrService.IndexOf("UIA operation completed: {label}", StringComparison.Ordinal);
+        clearTargetIndex.Should().BeGreaterOrEqualTo(0);
+        clearTokenIndex.Should().BeGreaterThan(clearTargetIndex);
+        notifyInactiveIndex.Should().BeGreaterThan(clearTokenIndex);
+        completedLogIndex.Should().BeGreaterThan(notifyInactiveIndex,
+            "the test completion marker must not race ahead of token cleanup and UI notification");
     }
 
     [Fact]

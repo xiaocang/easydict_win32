@@ -835,12 +835,18 @@ namespace Easydict.WinUI
         {
             _window?.DispatcherQueue.TryEnqueue(() =>
             {
-                if (_window?.Content is Frame frame && frame.Content is MainPage mainPage)
+                var currentOperationToken = _ocrTranslateService?.ActiveMainOcrOperationToken ?? 0;
+                var isMainCurrent = _window?.Content is Frame frame && frame.Content is MainPage;
+#if WINUI_TEST
+                CrashDiagnostics.Log(
+                    $"[UIA] Main OCR notification applied: eventToken={operationToken}; active={active}; " +
+                    $"currentToken={currentOperationToken}; mainCurrent={isMainCurrent}");
+#endif
+                if (_window?.Content is Frame mainFrame && mainFrame.Content is MainPage mainPage)
                 {
                     // OCR can finish while Main is not the current page. An earlier active
                     // notification may then run after Main is shown again, so reconcile with the
                     // service's current owner instead of replaying the queued event's stale state.
-                    var currentOperationToken = _ocrTranslateService?.ActiveMainOcrOperationToken ?? 0;
                     mainPage.SyncOcrOperationState(currentOperationToken);
                 }
             });

@@ -156,7 +156,9 @@ public static class OcrTextMerger
         }
         if (first is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
         {
-            return current.Length == 1 && (!requireTightGap || attachAfterStandaloneJoiner);
+            return requireTightGap
+                ? attachAfterStandaloneJoiner
+                : current.Length == 1;
         }
         return false;
     }

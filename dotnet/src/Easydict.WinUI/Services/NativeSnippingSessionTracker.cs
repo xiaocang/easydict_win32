@@ -8,6 +8,8 @@ internal sealed class NativeSnippingSessionTracker
 {
     private readonly HashSet<int> _snippingProcessIds = [];
     private bool _hasObservedSnippingProcess;
+    private bool _hasObservedClipboardSequence;
+    private uint _lastClipboardSequence;
 
     internal bool IsClosed { get; private set; }
 
@@ -46,6 +48,14 @@ internal sealed class NativeSnippingSessionTracker
     internal bool CanAcceptBitmap(int ownerProcessId, uint sequenceBeforeRead, uint sequenceAfterRead) =>
         IsSnippingClipboardOwner(ownerProcessId) && sequenceBeforeRead == sequenceAfterRead;
 
-    internal bool ShouldCancelForClipboardChange(bool sequenceChanged, int ownerProcessId) =>
-        IsClosed && sequenceChanged && !IsSnippingClipboardOwner(ownerProcessId);
+    internal bool ObserveClipboardSequence(uint sequence)
+    {
+        var sequenceChanged = _hasObservedClipboardSequence && sequence != _lastClipboardSequence;
+        _lastClipboardSequence = sequence;
+        _hasObservedClipboardSequence = true;
+        return sequenceChanged;
+    }
+
+    internal bool ShouldCancelForClipboardChange(bool sequenceChangedSinceLastObservation, int ownerProcessId) =>
+        IsClosed && sequenceChangedSinceLastObservation && !IsSnippingClipboardOwner(ownerProcessId);
 }

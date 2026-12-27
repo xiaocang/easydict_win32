@@ -198,6 +198,7 @@ public sealed class ScreenCaptureService
         var escapeWasDown = IsKeyDown(VkEscape);
         var rightButtonWasDown = IsKeyDown(VkRightButton);
         var sessionTracker = new NativeSnippingSessionTracker();
+        sessionTracker.ObserveClipboardSequence(before);
         var pollsAfterSessionClosed = 0;
 #if WINUI_TEST
         var lastLoggedSnippingProcessId = 0;
@@ -232,7 +233,9 @@ public sealed class ScreenCaptureService
             escapeWasDown = escapeIsDown;
             rightButtonWasDown = rightButtonIsDown;
 
-            var sequenceChanged = GetClipboardSequenceNumber() != before;
+            var clipboardSequence = GetClipboardSequenceNumber();
+            var sequenceChangedThisPoll = sessionTracker.ObserveClipboardSequence(clipboardSequence);
+            var sequenceChanged = clipboardSequence != before;
             if (sequenceChanged)
             {
                 var sequenceBeforeRead = GetClipboardSequenceNumber();
@@ -247,7 +250,7 @@ public sealed class ScreenCaptureService
                     lastLoggedClipboardSequence = sequenceBeforeRead;
                 }
 #endif
-                if (sessionTracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId))
+                if (sessionTracker.ShouldCancelForClipboardChange(sequenceChangedThisPoll, ownerProcessId))
                 {
                     Debug.WriteLine("[ScreenCapture] Native snipping closed before clipboard image arrived");
                     return null;

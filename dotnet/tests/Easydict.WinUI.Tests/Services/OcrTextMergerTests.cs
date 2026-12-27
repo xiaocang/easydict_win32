@@ -132,11 +132,14 @@ public class OcrTextMergerTests
             new OcrWord { Text = "Open", BoundingRect = new OcrRect(0, 40, 25, 10) },
             new OcrWord { Text = "-", BoundingRect = new OcrRect(25, 40, 4, 10) },
             new OcrWord { Text = "vocabulary", BoundingRect = new OcrRect(29, 40, 60, 10) },
+            new OcrWord { Text = "Open", BoundingRect = new OcrRect(0, 60, 25, 10) },
+            new OcrWord { Text = "-vocabulary", BoundingRect = new OcrRect(25, 60, 70, 10) },
         };
 
         OcrTextMerger.MergeWordsWithGeometry(words.Take(2).ToArray()).Should().Be("git --help");
         OcrTextMerger.MergeWordsWithGeometry(words.Skip(2).Take(2).ToArray()).Should().Be("- item");
-        OcrTextMerger.MergeWordsWithGeometry(words.Skip(4).ToArray()).Should().Be("Open-vocabulary");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(4).Take(3).ToArray()).Should().Be("Open-vocabulary");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(7).ToArray()).Should().Be("Open-vocabulary");
     }
 
     #endregion

@@ -51,7 +51,7 @@ public class ScreenCaptureServiceTests
         tracker.ObserveForegroundProcess(processId: 42, isSnippingProcess: false);
 
         tracker.IsClosed.Should().BeTrue("returning to the original foreground app means the snipping UI was dismissed");
-        tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 42)
+        tracker.ShouldCancelForClipboardChange(sequenceChangedSinceLastObservation: true, ownerProcessId: 42)
             .Should().BeTrue("the original app is not the screenshot clipboard owner");
     }
 
@@ -63,7 +63,7 @@ public class ScreenCaptureServiceTests
         tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
 
         tracker.IsClosed.Should().BeTrue("leaving the snipping process ends the native capture session");
-        tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 202)
+        tracker.ShouldCancelForClipboardChange(sequenceChangedSinceLastObservation: true, ownerProcessId: 202)
             .Should().BeTrue("another foreground app must not be registered as a screenshot writer");
     }
 
@@ -74,9 +74,38 @@ public class ScreenCaptureServiceTests
         tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
         tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
 
-        tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 101)
+        tracker.ShouldCancelForClipboardChange(sequenceChangedSinceLastObservation: true, ownerProcessId: 101)
             .Should().BeFalse("the snipping process can publish its screenshot just after the UI closes");
         tracker.IsSnippingClipboardOwner(processId: 101).Should().BeTrue();
+    }
+
+    [Fact]
+    public void NativeSnippingSession_ContinuesAfterForeignClipboardWriteBeforeCloseUntilSnippingBitmapArrives()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse("the initial sequence establishes the baseline");
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardOwner(processId: 202, isSnippingProcess: false);
+
+        var sequenceChanged = tracker.ObserveClipboardSequence(11);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 202)
+            .Should().BeFalse("an external sequence observed while the snipping UI is open is not a post-close write");
+
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
+        sequenceChanged = tracker.ObserveClipboardSequence(11);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 202)
+            .Should().BeFalse("the same external sequence at closure must not end the delayed screenshot wait");
+
+        tracker.ObserveClipboardOwner(processId: 101, isSnippingProcess: true);
+        sequenceChanged = tracker.ObserveClipboardSequence(12);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 101)
+            .Should().BeFalse("the native snipping process can publish a later clipboard sequence");
+        tracker.CanAcceptBitmap(ownerProcessId: 101, sequenceBeforeRead: 12, sequenceAfterRead: 12)
+            .Should().BeTrue();
+
+        sequenceChanged = tracker.ObserveClipboardSequence(13);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 202)
+            .Should().BeTrue("a new unrelated write after closure still cancels the wait");
     }
 
     [Fact]

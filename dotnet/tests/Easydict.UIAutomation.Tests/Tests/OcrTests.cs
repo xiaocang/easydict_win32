@@ -717,13 +717,17 @@ public class OcrTests : IDisposable
     public void Dispose()
     {
         _translationServer.Dispose();
-        // Ensure overlay is dismissed before teardown
+        // Ensure an active capture UI is dismissed before tearing down the app.
         try
         {
             var processId = (uint)_launcher.Application.ProcessId;
             if (ScreenCaptureOverlayFinder.Find(processId) != IntPtr.Zero)
             {
                 DismissOverlay(processId);
+            }
+            else if (HasFixtureLogEntry("[ScreenCapture] UIA native snipping started"))
+            {
+                Keyboard.Type(VirtualKeyShort.ESCAPE);
             }
         }
         catch { /* ignore cleanup errors */ }

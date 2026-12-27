@@ -118,9 +118,6 @@ public sealed class ScreenCaptureService
     {
         var before = GetClipboardSequenceNumber();
         var launched = await Launcher.LaunchUriAsync(new Uri("ms-screenclip:"));
-#if WINUI_TEST
-        CrashDiagnostics.Log("[ScreenCapture] UIA native snipping started");
-#endif
         if (!launched)
         {
             try
@@ -132,6 +129,10 @@ public sealed class ScreenCaptureService
                 return null;
             }
         }
+
+#if WINUI_TEST
+        CrashDiagnostics.Log("[ScreenCapture] UIA native snipping started");
+#endif
 
         // Track Esc/right-click cancellation explicitly. Without this, a canceled
         // snip left a 60s clipboard watcher that could consume an unrelated image.

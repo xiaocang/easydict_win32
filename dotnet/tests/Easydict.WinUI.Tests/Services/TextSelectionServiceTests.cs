@@ -280,7 +280,8 @@ public class TextSelectionServiceTests
     {
         const uint firstUserSequence = 0xF1234575;
         const uint appSequence = 0xF1234576;
-        const uint secondUserSequence = 0xF1234577;
+        // Keep this isolated from the bitmap-to-text regression's registered sequence.
+        const uint secondUserSequence = 0xF123457A;
         using var clipboardService = new ClipboardService();
         var observed = new List<string>();
         clipboardService.OnClipboardTextChanged += observed.Add;

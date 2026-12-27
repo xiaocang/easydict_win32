@@ -127,6 +127,7 @@ namespace Easydict.WinUI
         private string? _pendingExternalQueryText;
         private QuerySourceKind _pendingExternalQuerySource;
         private string? _pendingExternalQueryServiceId;
+        private MainPage.ServiceProfile _pendingExternalQueryProfile = MainPage.ServiceProfile.Main;
         private long _pendingExternalQueryGeneration;
         private bool _pendingExternalQueryFromSavedItems;
         private bool _hideMainWindowOnDeactivate;
@@ -666,9 +667,15 @@ namespace Easydict.WinUI
                     text =>
                     {
                         if (!string.IsNullOrWhiteSpace(text))
-                            service.ShowWithText(text, QuerySourceKind.Selection);
+                        {
+                            service.ShowRequests.Invalidate();
+                            ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Mini);
+                        }
                         else
-                            service.Show();
+                        {
+                            service.ShowRequests.Invalidate();
+                            ShowMainWindowForInput(MainPage.ServiceProfile.Mini);
+                        }
                         CrashDiagnostics.Log($"[WindowShow] Mini: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
                     () => GetForegroundWindow() == sourceWindow && !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
@@ -708,9 +715,15 @@ namespace Easydict.WinUI
                     text =>
                     {
                         if (!string.IsNullOrWhiteSpace(text))
-                            service.ShowWithText(text, QuerySourceKind.Selection);
+                        {
+                            service.ShowRequests.Invalidate();
+                            ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Fixed);
+                        }
                         else
-                            service.Show();
+                        {
+                            service.ShowRequests.Invalidate();
+                            ShowMainWindowForInput(MainPage.ServiceProfile.Fixed);
+                        }
                         CrashDiagnostics.Log($"[WindowShow] Fixed: activation requested={stopwatch.ElapsedMilliseconds}ms");
                     },
                     () => GetForegroundWindow() == sourceWindow && !_isSystemShutdownRequested && !_shutdownCleanupCompleted && _shutdownCleanupTask == null);
@@ -1306,7 +1319,9 @@ namespace Easydict.WinUI
             return shouldHide;
         }
 
-        public static void ShowMainWindowForInput()
+        public static void ShowMainWindowForInput() => ShowMainWindowForInput(MainPage.ServiceProfile.Main);
+
+        internal static void ShowMainWindowForInput(MainPage.ServiceProfile profile)
         {
             if (Current is not App app || app._window is null) return;
             app._window.DispatcherQueue.TryEnqueue(async () =>
@@ -1324,9 +1339,11 @@ namespace Easydict.WinUI
                 }
                 if (app._window.Content is Frame { Content: MainPage mainPage })
                 {
+                    mainPage.SetServiceProfileForRoutedInput(profile);
                     await mainPage.ReturnToQuickTranslationForHotkeyAsync();
                     return;
                 }
+                app._cachedMainPage?.SetServiceProfileForRoutedInput(profile);
                 app.FocusMainWindowInputForTyping();
             });
         }
@@ -1403,7 +1420,24 @@ namespace Easydict.WinUI
         /// <summary>
         /// Single-window mode: OCR, selection, hover and tray queries all reuse MainPage.
         /// </summary>
-        public static void ShowMainWindowWithText(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
+        public static void ShowMainWindowWithText(
+            string text,
+            QuerySourceKind sourceKind = QuerySourceKind.Manual,
+            string? focusedServiceId = null) =>
+            ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId, MainPage.ServiceProfile.Main);
+
+        internal static void ShowMainWindowWithTextForProfile(
+            string text,
+            QuerySourceKind sourceKind,
+            MainPage.ServiceProfile profile,
+            string? focusedServiceId = null) =>
+            ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId, profile);
+
+        private static void ShowMainWindowWithTextCore(
+            string text,
+            QuerySourceKind sourceKind,
+            string? focusedServiceId,
+            MainPage.ServiceProfile profile)
         {
             if (Current is not App app)
             {
@@ -1412,7 +1446,7 @@ namespace Easydict.WinUI
 
             var requestGeneration = Interlocked.Increment(ref app._externalQueryRequestGeneration);
             app._window?.DispatcherQueue.TryEnqueue(() =>
-                app.ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId, requestGeneration));
+                app.ShowMainWindowWithTextCore(text, sourceKind, focusedServiceId, profile, requestGeneration));
         }
 
         internal static void CancelPendingExternalQuery()
@@ -1421,6 +1455,7 @@ namespace Easydict.WinUI
             Interlocked.Increment(ref app._externalQueryRequestGeneration);
             app._pendingExternalQueryText = null;
             app._pendingExternalQueryServiceId = null;
+            app._pendingExternalQueryProfile = MainPage.ServiceProfile.Main;
             app._pendingExternalQueryGeneration = 0;
             app._pendingExternalQueryFromSavedItems = false;
         }
@@ -1429,16 +1464,28 @@ namespace Easydict.WinUI
             Current is App app && app._pendingExternalQueryFromSavedItems &&
             app._pendingExternalQueryText is { Length: > 0 };
 
-        private void QueueExternalQuery(string text, QuerySourceKind sourceKind, string? focusedServiceId, long requestGeneration, bool fromSavedItems = false)
+        private void QueueExternalQuery(
+            string text,
+            QuerySourceKind sourceKind,
+            string? focusedServiceId,
+            MainPage.ServiceProfile profile,
+            long requestGeneration,
+            bool fromSavedItems = false)
         {
             _pendingExternalQueryText = text;
             _pendingExternalQuerySource = sourceKind;
             _pendingExternalQueryServiceId = focusedServiceId;
+            _pendingExternalQueryProfile = profile;
             _pendingExternalQueryFromSavedItems = fromSavedItems;
             _pendingExternalQueryGeneration = requestGeneration;
         }
 
-        private void ShowMainWindowWithTextCore(string text, QuerySourceKind sourceKind, string? focusedServiceId, long requestGeneration)
+        private void ShowMainWindowWithTextCore(
+            string text,
+            QuerySourceKind sourceKind,
+            string? focusedServiceId,
+            MainPage.ServiceProfile profile,
+            long requestGeneration)
         {
             if (requestGeneration != Volatile.Read(ref _externalQueryRequestGeneration))
             {
@@ -1458,19 +1505,19 @@ namespace Easydict.WinUI
                 {
                     // Never discard unsaved Settings edits behind the user's back.
                     // Queue the external query until Settings saves/discards and leaves.
-                    QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration);
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration);
                     return;
                 }
                 if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)
                 {
                     // Keep the newest external input while the one leave prompt is open.
-                    QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration, fromSavedItems: true);
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration, fromSavedItems: true);
                     _ = savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();
                     return;
                 }
                 if (frame.Content is Views.SavedItemsPage)
                 {
-                    QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration, fromSavedItems: true);
+                    QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration, fromSavedItems: true);
                     frame.Navigate(typeof(MainPage));
                     return;
                 }
@@ -1480,6 +1527,7 @@ namespace Easydict.WinUI
             if (frame.Content is MainPage mainPage)
             {
                 _hideMainWindowOnDeactivate = true;
+                mainPage.SetServiceProfileForRoutedInput(profile);
                 mainPage.SetTextAndTranslateWhenReady(text, sourceKind, focusedServiceId);
             }
         }
@@ -2678,9 +2726,11 @@ namespace Easydict.WinUI
                 {
                     var kind = _pendingExternalQuerySource;
                     var service = _pendingExternalQueryServiceId;
+                    var profile = _pendingExternalQueryProfile;
                     var requestGeneration = _pendingExternalQueryGeneration;
                     _pendingExternalQueryText = null;
                     _pendingExternalQueryServiceId = null;
+                    _pendingExternalQueryProfile = MainPage.ServiceProfile.Main;
                     _pendingExternalQueryGeneration = 0;
                     _pendingExternalQueryFromSavedItems = false;
                     _window?.DispatcherQueue.TryEnqueue(() =>
@@ -2691,6 +2741,7 @@ namespace Easydict.WinUI
                         }
 
                         _hideMainWindowOnDeactivate = true;
+                        mainPage.SetServiceProfileForRoutedInput(profile);
                         mainPage.SetTextAndTranslateWhenReady(queued, kind, service);
                         mainPage.QueueInputFocusAndSelectAll();
                     });

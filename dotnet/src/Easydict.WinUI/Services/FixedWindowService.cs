@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Easydict.WinUI.Models;
+using Easydict.WinUI.Views;
 using Microsoft.UI.Dispatching;
 
 namespace Easydict.WinUI.Services;
@@ -103,7 +104,7 @@ public sealed class FixedWindowService : IDisposable
     public void ShowWithText(string text, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        App.ShowMainWindowWithText(text, sourceKind);
+        App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Fixed);
     }
 
     /// <summary>

@@ -31,6 +31,13 @@ namespace Easydict.WinUI.Views
     /// </summary>
     public partial class MainPage : Page
     {
+        internal enum ServiceProfile
+        {
+            Main,
+            Mini,
+            Fixed,
+        }
+
         private const double SavedItemsHeaderBreakpoint = 600;
 
         /// <summary>
@@ -100,6 +107,9 @@ namespace Easydict.WinUI.Views
         private bool _hasAutoPlayedCurrentQuery = false;
         private ContentDialog? _currentDialog;
         private readonly bool _useMemoryAbVariantB;
+        private ServiceProfile _serviceProfile = ServiceProfile.Main;
+        private string? _activeFocusedServiceId;
+        private bool _preserveServiceProfileForNextQuery;
         private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _suggestionDebounceTimer;
 
         // Frame-rate streaming text applicator — see StreamingTextCoalescer.
@@ -302,8 +312,13 @@ namespace Easydict.WinUI.Views
             ApplyButtonVisibility();
             UpdatePinState();
 
-            // Initialize service result controls based on enabled services
+            // Initialize service result controls from the active window profile. Explicit
+            // focused-service results survive cached navigation to Settings and Saved Items.
             InitializeServiceResults(skipRebuildWhenDebugFlagSet: true, reason: "OnPageLoaded");
+            if (!string.IsNullOrWhiteSpace(_activeFocusedServiceId))
+            {
+                ApplyFocusedServiceSelection(_activeFocusedServiceId);
+            }
 
             // Re-apply result font size to any reused result controls (issue #172)
             ServiceResultViewHost.RefreshAppearance(_resultControls);
@@ -384,6 +399,14 @@ namespace Easydict.WinUI.Views
         {
             App.CancelHideMainWindowOnDeactivate();
             base.OnNavigatedFrom(e);
+        }
+
+        internal void SetServiceProfileForRoutedInput(ServiceProfile profile)
+        {
+            _serviceProfile = profile;
+            _activeFocusedServiceId = null;
+            _preserveServiceProfileForNextQuery = true;
+            InitializeServiceResults(reason: $"RoutedProfile:{profile}");
         }
 
         private void QueueApplyThemeChrome(
@@ -1712,9 +1735,19 @@ namespace Easydict.WinUI.Views
                 return;
             }
 
-            // Get enabled services and EnabledQuery settings from settings
-            var enabledServices = _settings.MainWindowEnabledServices;
-            var enabledQuerySettings = _settings.MainWindowServiceEnabledQuery;
+            var (configuredServices, enabledQuerySettings) = _serviceProfile switch
+            {
+                ServiceProfile.Mini => (_settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery),
+                ServiceProfile.Fixed => (_settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery),
+                _ => (_settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery),
+            };
+            IEnumerable<string> enabledServices = configuredServices;
+            if (!string.IsNullOrWhiteSpace(_activeFocusedServiceId) &&
+                !configuredServices.Contains(_activeFocusedServiceId, StringComparer.OrdinalIgnoreCase))
+            {
+                enabledServices = configuredServices.Append(_activeFocusedServiceId);
+            }
+
             var manager = fixtureManager ?? TranslationManagerService.Instance.Manager;
             var grammarSourceLanguage = _lastQuickQueryResolution?.EffectiveSourceLanguage
                 ?? TranslationLanguage.Auto;
@@ -2752,6 +2785,16 @@ namespace Easydict.WinUI.Views
                 return;
             }
 
+            if (_preserveServiceProfileForNextQuery)
+            {
+                _preserveServiceProfileForNextQuery = false;
+            }
+            else
+            {
+                _serviceProfile = ServiceProfile.Main;
+            }
+            _activeFocusedServiceId = focusedServiceId;
+
             HideSuggestionPopup();
 
             if (_detectionService is null)
@@ -3239,19 +3282,8 @@ namespace Easydict.WinUI.Views
             if (!_serviceResults.Any(row => string.Equals(row.ServiceId, focusedServiceId, StringComparison.OrdinalIgnoreCase)) &&
                 TranslationManagerService.Instance.Manager.Services.ContainsKey(focusedServiceId))
             {
-                var configured = _settings.MainWindowEnabledServices;
-                if (!configured.Contains(focusedServiceId, StringComparer.OrdinalIgnoreCase))
-                {
-                    configured.Add(focusedServiceId);
-                    try
-                    {
-                        InitializeServiceResults(reason: "FocusedTransientService");
-                    }
-                    finally
-                    {
-                        configured.Remove(focusedServiceId);
-                    }
-                }
+                _activeFocusedServiceId = focusedServiceId;
+                InitializeServiceResults(reason: "FocusedTransientService");
             }
 
             foreach (var row in _serviceResults)

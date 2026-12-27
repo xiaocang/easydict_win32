@@ -124,7 +124,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowWithText(string text, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        App.ShowMainWindowWithText(text, sourceKind);
+        App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Mini);
     }
 
     /// <summary>Runs an in-app practice selection and observes only its own real translation result.</summary>
@@ -144,7 +144,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowWithTextForService(string text, string serviceId, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        App.ShowMainWindowWithText(text, sourceKind, serviceId);
+        App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Mini, serviceId);
     }
 
     /// <summary>

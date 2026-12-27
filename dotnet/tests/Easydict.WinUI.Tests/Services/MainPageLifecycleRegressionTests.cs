@@ -43,6 +43,41 @@ public sealed class MainPageLifecycleRegressionTests
         app.Should().Contain("app._cachedMainPage?.ClearExternalBusy(statusText, operationToken)");
     }
 
+    [Fact]
+    public void MainPageResultRows_UseTheSelectedMainMiniOrFixedProfile()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var miniWindowService = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "MiniWindowService.cs"));
+        var fixedWindowService = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "FixedWindowService.cs"));
+
+        mainPage.Should().Contain("ServiceProfile.Mini => (_settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery)");
+        mainPage.Should().Contain("ServiceProfile.Fixed => (_settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery)");
+        mainPage.Should().Contain("_settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery");
+        miniWindowService.Should().Contain("App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Mini)");
+        fixedWindowService.Should().Contain("App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Fixed)");
+        mainPage.Should().Contain("_serviceProfile = ServiceProfile.Main;");
+        mainPage.Should().Contain("_activeFocusedServiceId = focusedServiceId;");
+        mainPage.Should().NotContain("configured.Add(focusedServiceId)",
+            "a RunService/Bob row must remain transient without mutating persisted configuration");
+    }
+
+    [Fact]
+    public void TargetedAndFloatingProfileState_SurvivesMainPageNavigationRoundTrips()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var app = File.ReadAllText(AppPath);
+
+        mainPage.Should().Contain("if (!string.IsNullOrWhiteSpace(_activeFocusedServiceId))");
+        mainPage.Should().Contain("ApplyFocusedServiceSelection(_activeFocusedServiceId);");
+        mainPage.Should().Contain("enabledServices = configuredServices.Append(_activeFocusedServiceId);");
+        mainPage.Should().Contain("internal void SetServiceProfileForRoutedInput(ServiceProfile profile)");
+
+        app.Should().Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Mini)");
+        app.Should().Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Fixed)");
+        app.Should().Contain("_pendingExternalQueryProfile = profile;");
+        app.Should().Contain("mainPage.SetServiceProfileForRoutedInput(profile);");
+    }
+
     private static string FindProjectRoot()
     {
         var current = AppDomain.CurrentDomain.BaseDirectory;

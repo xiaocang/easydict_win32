@@ -109,6 +109,27 @@ public sealed class ScreenCaptureService
         return processId <= int.MaxValue ? (int)processId : 0;
     }
 
+    private static bool IsNativeSnippingProcess(int processId)
+    {
+        if (processId <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            var processName = process.ProcessName;
+            return string.Equals(processName, "ScreenClippingHost", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "SnippingTool", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "ScreenSketch", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
     private static int GetClipboardOwnerProcessId()
     {
         var owner = GetClipboardOwner();
@@ -171,7 +192,7 @@ public sealed class ScreenCaptureService
         // process so dismissing the toolbar ends the session even without a key event.
         var escapeWasDown = IsKeyDown(VkEscape);
         var rightButtonWasDown = IsKeyDown(VkRightButton);
-        var sessionTracker = new NativeSnippingSessionTracker(Environment.ProcessId);
+        var sessionTracker = new NativeSnippingSessionTracker();
         var pollsAfterSessionClosed = 0;
 
         // The snipping overlay is asynchronous: the clipboard changes only after
@@ -180,7 +201,10 @@ public sealed class ScreenCaptureService
         {
             cancellationToken.ThrowIfCancellationRequested();
             await Task.Delay(50, cancellationToken);
-            sessionTracker.ObserveForegroundProcess(GetForegroundProcessId());
+            var foregroundProcessId = GetForegroundProcessId();
+            sessionTracker.ObserveForegroundProcess(
+                foregroundProcessId,
+                IsNativeSnippingProcess(foregroundProcessId));
 
             var escapeIsDown = IsKeyDown(VkEscape);
             var rightButtonIsDown = IsKeyDown(VkRightButton);

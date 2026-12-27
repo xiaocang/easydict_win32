@@ -44,23 +44,35 @@ public class ScreenCaptureServiceTests
     }
 
     [Fact]
-    public void NativeSnippingSession_ToolbarDismissalRejectsLaterUnrelatedBitmap()
+    public void NativeSnippingSession_ReturnToOriginalAppRejectsItsLaterUnrelatedBitmap()
     {
-        var tracker = new NativeSnippingSessionTracker(applicationProcessId: 42);
-        tracker.ObserveForegroundProcess(processId: 101);
-        tracker.ObserveForegroundProcess(processId: 42);
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveForegroundProcess(processId: 42, isSnippingProcess: false);
 
-        tracker.IsClosed.Should().BeTrue("returning to the app means the native snipping UI was dismissed");
+        tracker.IsClosed.Should().BeTrue("returning to the original foreground app means the snipping UI was dismissed");
+        tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 42)
+            .Should().BeTrue("the original app is not the screenshot clipboard owner");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_ReturnToAnotherAppRejectsItsLaterUnrelatedBitmap()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
+
+        tracker.IsClosed.Should().BeTrue("leaving the snipping process ends the native capture session");
         tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 202)
-            .Should().BeTrue("a later clipboard owner was not part of the snipping session");
+            .Should().BeTrue("another foreground app must not be registered as a screenshot writer");
     }
 
     [Fact]
     public void NativeSnippingSession_AcceptsSlightlyDelayedBitmapFromSnippingOwner()
     {
-        var tracker = new NativeSnippingSessionTracker(applicationProcessId: 42);
-        tracker.ObserveForegroundProcess(processId: 101);
-        tracker.ObserveForegroundProcess(processId: 42);
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
 
         tracker.ShouldCancelForClipboardChange(sequenceChanged: true, ownerProcessId: 101)
             .Should().BeFalse("the snipping process can publish its screenshot just after the UI closes");

@@ -1,33 +1,32 @@
 namespace Easydict.WinUI.Services;
 
 /// <summary>
-/// Tracks foreground process ownership for a native Windows snipping session so
-/// delayed clipboard publication can be distinguished from a later user copy.
+/// Tracks the native snipping process so a later foreground app cannot be
+/// mistaken for the process that will publish a delayed screenshot.
 /// </summary>
-internal sealed class NativeSnippingSessionTracker(int applicationProcessId)
+internal sealed class NativeSnippingSessionTracker
 {
     private readonly HashSet<int> _snippingProcessIds = [];
+    private bool _hasObservedSnippingProcess;
 
     internal bool IsClosed { get; private set; }
 
-    internal void ObserveForegroundProcess(int processId)
+    internal void ObserveForegroundProcess(int processId, bool isSnippingProcess)
     {
         if (IsClosed || processId <= 0)
         {
             return;
         }
 
-        if (processId == applicationProcessId)
+        if (isSnippingProcess)
         {
-            if (_snippingProcessIds.Count > 0)
-            {
-                IsClosed = true;
-            }
-
-            return;
+            _hasObservedSnippingProcess = true;
+            _snippingProcessIds.Add(processId);
         }
-
-        _snippingProcessIds.Add(processId);
+        else if (_hasObservedSnippingProcess)
+        {
+            IsClosed = true;
+        }
     }
 
     internal bool IsSnippingClipboardOwner(int processId) =>

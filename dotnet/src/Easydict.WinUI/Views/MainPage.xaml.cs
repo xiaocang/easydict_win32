@@ -2666,6 +2666,12 @@ namespace Easydict.WinUI.Views
 
         private async void OnInputTextBoxKeyDown(object sender, KeyRoutedEventArgs e)
         {
+            if (TryScrollQuickResults(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
+
             var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
             var ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
             var isShiftDown = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);

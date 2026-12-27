@@ -19,7 +19,7 @@ public sealed class ClipboardService : IDisposable
     private readonly List<(uint Sequence, string Text)> _pendingChanges = new();
     private bool _isMonitoring;
     private bool _isDisposed;
-    private string _lastClipboardText = string.Empty;
+    private uint? _lastPublishedClipboardSequence;
 
     /// <summary>
     /// Fired when clipboard text changes (only when monitoring is enabled).
@@ -125,8 +125,8 @@ public sealed class ClipboardService : IDisposable
 
         lock (_pendingChangesLock)
         {
-            if (text == _lastClipboardText) return false;
-            _lastClipboardText = text;
+            if (sequence == _lastPublishedClipboardSequence) return false;
+            _lastPublishedClipboardSequence = sequence;
         }
 
         OnClipboardTextChanged?.Invoke(text);

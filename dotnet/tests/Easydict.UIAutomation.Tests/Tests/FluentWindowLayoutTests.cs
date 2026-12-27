@@ -254,6 +254,101 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
         finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previous); }
     }
 
+    [Fact]
+    public void Main_InputPageKeysScrollResultsInStackedAndTwoColumnLayouts()
+    {
+        var previousSettingsDir = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.MainInputPaging", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var reply = string.Concat(Enumerable.Repeat(
+            "这是足够长的本地翻译结果，用来验证输入框保持焦点时 PageUp 和 PageDown 会滚动结果区域。", 80));
+        using var server = new LocalOpenAiTranslationServer(reply);
+        const string serviceId = "ai-profile:uia-main-paging";
+        const string fixtureModel = "uia-main-paging-fixture";
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Light", EnableInternationalServices = true,
+            SelectedLanguages = new[] { "en", "zh" }, FirstLanguage = "en", SecondLanguage = "zh",
+            MainWindowEnabledServices = new[] { serviceId },
+            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
+            AiServiceProfilesSchemaVersion = 1,
+            AiServiceProfiles = new[] { new
+            {
+                ProfileId = "uia-main-paging", ServiceId = serviceId, ProviderType = "custom-openai",
+                Name = "Main input paging fixture", IsEnabled = true, IsAutoConnected = false, ConfigurationRevision = 0,
+                Configuration = new Dictionary<string, string>
+                {
+                    ["endpoint"] = server.Endpoint,
+                    ["model"] = fixtureModel
+                }
+            } },
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false, EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, HoverWordLookupEnabled = false, MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+
+        try
+        {
+            using var dpi = new PerMonitorDpiScope();
+            using var launcher = new AppLauncher();
+            launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+            var window = launcher.GetMainWindow();
+            ResizeMain(window, 1100);
+            var input = Wait(window, "InputTextBox").AsTextBox();
+            input.Click();
+            input.Text = "paging regression test";
+            Thread.Sleep(500);
+            FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.ENTER);
+            FlaUI.Core.Tools.Retry.WhileFalse(() => server.RequestStarted.IsCompleted,
+                TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the query must reach the local translation fixture");
+            server.RequestModel.Should().Be(fixtureModel);
+
+            FlaUI.Core.Tools.Retry.WhileFalse(
+                () => window.FindAllDescendants(cf => cf.ByAutomationId("ResultText"))
+                    .Any(candidate => !candidate.IsOffscreen && candidate.Name.Contains(reply[..40], StringComparison.Ordinal)),
+                TimeSpan.FromSeconds(20)).Result.Should().BeTrue("the local long translation result must be rendered");
+            var wideResults = Wait(window, "QuickResultsScrollViewer");
+            FlaUI.Core.Tools.Retry.WhileFalse(
+                () => wideResults.Patterns.Scroll.Pattern.VerticallyScrollable.Value,
+                TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the long result must overflow the wide results viewport");
+
+            AssertInputPaging(input, wideResults, "two-column");
+
+            ResizeMain(window, 640);
+            var stackedResults = Wait(window, "QuickTranslateContent");
+            FlaUI.Core.Tools.Retry.WhileFalse(
+                () => stackedResults.Patterns.Scroll.Pattern.VerticallyScrollable.Value,
+                TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the long result must overflow the stacked page");
+            ScrollHelper.ScrollToPercent(stackedResults, 0);
+            AssertInputPaging(input, stackedResults, "stacked");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettingsDir);
+        }
+    }
+
+    private static void AssertInputPaging(TextBox input, AutomationElement results, string layout)
+    {
+        input.Focus();
+        FlaUI.Core.Tools.Retry.WhileFalse(() => input.Properties.HasKeyboardFocus.ValueOrDefault,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue();
+        var top = results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value;
+        FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x22);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value > top + 1,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue($"PageDown from the focused input scrolls {layout} results");
+        input.Properties.HasKeyboardFocus.ValueOrDefault.Should().BeTrue("paging results must keep input focus");
+
+        FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x21);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value <= top + 1,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue($"PageUp from the focused input returns toward the {layout} results top");
+        input.Properties.HasKeyboardFocus.ValueOrDefault.Should().BeTrue("paging results must keep input focus");
+    }
+
     [Theory]
     [InlineData("Light")]
     [InlineData("Dark")]

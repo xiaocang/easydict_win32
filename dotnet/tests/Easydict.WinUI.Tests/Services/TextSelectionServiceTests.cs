@@ -276,6 +276,28 @@ public class TextSelectionServiceTests
     }
 
     [Fact]
+    public void ClipboardService_RepeatedUserCopyAfterAppOwnedWrite_IsPublishedAgain()
+    {
+        const uint firstUserSequence = 0xF1234575;
+        const uint appSequence = 0xF1234576;
+        const uint secondUserSequence = 0xF1234577;
+        using var clipboardService = new ClipboardService();
+        var observed = new List<string>();
+        clipboardService.OnClipboardTextChanged += observed.Add;
+
+        clipboardService.TryPublishClipboardText(firstUserSequence, "A").Should().BeTrue();
+        ClipboardService.MarkAppOwnedSequence(appSequence);
+        clipboardService.TryPublishClipboardText(appSequence, "B").Should().BeFalse(
+            "the app's translated clipboard text must not trigger a query");
+        clipboardService.TryPublishClipboardText(secondUserSequence, "A").Should().BeTrue(
+            "a new user copy sequence must publish even when its text matches the previous user copy");
+        clipboardService.TryPublishClipboardText(secondUserSequence, "A").Should().BeFalse(
+            "duplicate callbacks for the same clipboard sequence must remain suppressed");
+
+        observed.Should().Equal("A", "A");
+    }
+
+    [Fact]
     public void ClipboardCapture_PreservesCapturedTextWhenUserCopiesBeforeCleanup()
     {
         const uint capturedSequence = 0xF123456A;

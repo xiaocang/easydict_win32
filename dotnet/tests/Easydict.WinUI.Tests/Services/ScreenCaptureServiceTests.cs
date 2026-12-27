@@ -124,11 +124,44 @@ public class ScreenCaptureServiceTests
             .Should().BeFalse("the clipboard must remain stable during decoding");
 
         tracker.ObserveForegroundProcess(processId: 303, isSnippingProcess: false);
+        tracker.ObserveClipboardSequence(11, isSnippingForeground: false)
+            .Should().BeFalse("a no-change poll consumes the immediate-close allowance");
         var unrelatedSequenceChanged = tracker.ObserveClipboardSequence(12, isSnippingForeground: false);
         tracker.ShouldCancelForClipboardChange(unrelatedSequenceChanged, ownerProcessId: 202, isSystemClipboardProxy: true)
             .Should().BeTrue("a later system-host write after the snipping UI closes is unrelated");
         tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 12, sequenceAfterRead: 12, isSystemClipboardProxy: true)
             .Should().BeFalse();
+    }
+
+    [Fact]
+    public void NativeSnippingSession_AcceptsProxyWriteObservedInSamePollAsSnippingClose()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
+        var sequenceChanged = tracker.ObserveClipboardSequence(11, isSnippingForeground: false);
+
+        tracker.ShouldCancelForClipboardChange(
+                sequenceChanged,
+                ownerProcessId: 202,
+                isSystemClipboardProxy: true)
+            .Should().BeFalse("a proxy write observed in the close poll can still be the screenshot");
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 11,
+                sequenceAfterRead: 11,
+                isSystemClipboardProxy: true)
+            .Should().BeTrue();
+
+        tracker.ObserveClipboardSequence(12, isSnippingForeground: false).Should().BeTrue();
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 12,
+                sequenceAfterRead: 12,
+                isSystemClipboardProxy: true)
+            .Should().BeFalse("only the sequence from the immediate close observation is eligible");
     }
 
     [Fact]

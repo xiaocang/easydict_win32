@@ -121,6 +121,27 @@ public class OcrTextMergerTests
     }
 
     [Fact]
+    public void MergeWordsWithGeometry_UsesGapForLeadingPeriodAndKeepsTightExtension()
+    {
+        var words = new[]
+        {
+            new OcrWord { Text = "Use", BoundingRect = new OcrRect(0, 0, 25, 10) },
+            new OcrWord { Text = ".NET", BoundingRect = new OcrRect(37, 0, 30, 10) },
+            new OcrWord { Text = "the", BoundingRect = new OcrRect(0, 20, 20, 10) },
+            new OcrWord { Text = ".git", BoundingRect = new OcrRect(32, 20, 24, 10) },
+            new OcrWord { Text = "file", BoundingRect = new OcrRect(0, 40, 24, 10) },
+            new OcrWord { Text = ".txt", BoundingRect = new OcrRect(24, 40, 22, 10) },
+            new OcrWord { Text = "sentence", BoundingRect = new OcrRect(0, 60, 45, 10) },
+            new OcrWord { Text = ".", BoundingRect = new OcrRect(45, 60, 2, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(words.Take(2).ToArray()).Should().Be("Use .NET");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(2).Take(2).ToArray()).Should().Be("the .git");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(4).Take(2).ToArray()).Should().Be("file.txt");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(6).ToArray()).Should().Be("sentence.");
+    }
+
+    [Fact]
     public void MergeWordsWithGeometry_UsesGapsAroundDashAndSlash()
     {
         var words = new[]

@@ -274,6 +274,28 @@ public class MainPageLifecycleLeakTests
     }
 
     [Fact]
+    public void OcrSuccess_ClearsItsBusyTokenBeforeQueuedQueryCanBeCancelled()
+    {
+        var ocrService = File.ReadAllText(OcrTranslateServicePath);
+        var runPipeline = GetMethodBody(ocrService, "RunOcrPipelineAsync");
+        var clearBusy = GetMethodBody(ocrService, "ClearBusyStatus");
+
+        runPipeline.Should().Contain("ClearBusyStatus(busyToken, messageKey: null);")
+            .And.NotContain("ReleaseBusyStatus(busyToken);",
+                "a recognized result may be discarded while the Saved Items leave prompt is open");
+        clearBusy.Should().Contain("Interlocked.CompareExchange(ref _busyStatusOwner, 0, busyToken) != busyToken")
+            .And.Contain("MiniWindowService.Instance.ClearBusy(")
+            .And.Contain("busyToken));");
+
+        var activeToken = 82;
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 81).Should().BeFalse(
+            "late cleanup from an older OCR must not clear a newer OCR busy state");
+        activeToken.Should().Be(82);
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 82).Should().BeTrue();
+        activeToken.Should().Be(0);
+    }
+
+    [Fact]
     public void App_ClosingToTrayInvalidatesPendingSharedWindowCaptures()
     {
         var app = File.ReadAllText(AppPath);
@@ -600,6 +622,7 @@ public class MainPageLifecycleLeakTests
             "internal static void",
             "private async void",
             "private async Task",
+            "private async Task<string?>",
             "protected override void"
         };
         var start = prefixes

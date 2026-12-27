@@ -259,9 +259,9 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
             }
             else
             {
-                // The query takes the status line from here and shows "translating" on its own:
-                // drop ownership without touching the UI.
-                ReleaseBusyStatus(busyToken);
+                // The query takes over after this method returns. Clear this token first so a
+                // queued query cancelled by a Saved Items leave prompt cannot strand Main as busy.
+                ClearBusyStatus(busyToken, messageKey: null);
             }
             if (pipelineLockAcquired)
             {

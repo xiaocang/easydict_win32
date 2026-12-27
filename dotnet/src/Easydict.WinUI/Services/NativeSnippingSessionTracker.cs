@@ -9,6 +9,7 @@ internal sealed class NativeSnippingSessionTracker
     private readonly HashSet<int> _snippingProcessIds = [];
     private bool _hasObservedSnippingProcess;
     private bool _hasObservedClipboardSequence;
+    private bool _snippingClosedSinceLastClipboardObservation;
     private uint? _clipboardSequenceChangedWhileSnipping;
     private uint _lastClipboardSequence;
 
@@ -26,9 +27,10 @@ internal sealed class NativeSnippingSessionTracker
             _hasObservedSnippingProcess = true;
             _snippingProcessIds.Add(processId);
         }
-        else if (_hasObservedSnippingProcess)
+        else if (_hasObservedSnippingProcess && !IsClosed)
         {
             IsClosed = true;
+            _snippingClosedSinceLastClipboardObservation = true;
         }
     }
 
@@ -67,10 +69,12 @@ internal sealed class NativeSnippingSessionTracker
         if (sequenceChanged)
         {
             _clipboardSequenceChangedWhileSnipping =
-                isSnippingForeground && _hasObservedSnippingProcess && !IsClosed
+                _hasObservedSnippingProcess &&
+                ((isSnippingForeground && !IsClosed) || _snippingClosedSinceLastClipboardObservation)
                     ? sequence
                     : null;
         }
+        _snippingClosedSinceLastClipboardObservation = false;
         _lastClipboardSequence = sequence;
         _hasObservedClipboardSequence = true;
         return sequenceChanged;

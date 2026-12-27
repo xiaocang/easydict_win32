@@ -81,15 +81,18 @@ public sealed class IconRefreshRestartTests
             GetWindowRect(mainWindowHandle, out var initialBounds).Should().BeTrue();
             GetMonitorWorkArea(mainWindowHandle, out var workArea).Should().BeTrue();
             var windowDpi = GetDpiForWindow(mainWindowHandle);
-            var requestedWidth = Math.Min(workArea.Width, Math.Min(1100, Math.Max(240, (int)Math.Floor(workArea.Width * 0.8))));
-            var requestedHeight = Math.Min(workArea.Height, Math.Min(900, Math.Max(240, (int)Math.Floor(workArea.Height * 0.8))));
+            var scaleFactor = windowDpi / 96d;
+            var minimumWidth = Math.Min(workArea.Width, (int)Math.Ceiling(400 * scaleFactor));
+            var minimumHeight = Math.Min(workArea.Height, (int)Math.Ceiling(500 * scaleFactor));
+            var requestedWidth = SelectTargetDimension(workArea.Width, minimumWidth, 1100, 0.8);
+            var requestedHeight = SelectTargetDimension(workArea.Height, minimumHeight, 900, 0.8);
             if (Math.Abs(requestedWidth - initialBounds.Width) < 20)
             {
-                requestedWidth = Math.Min(workArea.Width, Math.Min(1100, Math.Max(240, (int)Math.Floor(workArea.Width * 0.7))));
+                requestedWidth = SelectTargetDimension(workArea.Width, minimumWidth, 1100, 0.7);
             }
             if (Math.Abs(requestedHeight - initialBounds.Height) < 20)
             {
-                requestedHeight = Math.Min(workArea.Height, Math.Min(900, Math.Max(240, (int)Math.Floor(workArea.Height * 0.7))));
+                requestedHeight = SelectTargetDimension(workArea.Height, minimumHeight, 900, 0.7);
             }
 
             mainWindow.Patterns.Transform.IsSupported.Should().BeTrue("the main window should be resizable");
@@ -105,7 +108,8 @@ public sealed class IconRefreshRestartTests
             var widthChanged = expectedBoundsAvailable && Math.Abs(resizedPhysicalBounds.Width - initialBounds.Width) >= 20;
             var heightChanged = expectedBoundsAvailable && Math.Abs(resizedPhysicalBounds.Height - initialBounds.Height) >= 20;
             _output.WriteLine(
-                $"Resize diagnostics: workArea={workArea}, requestedTarget={requestedWidth}x{requestedHeight}, " +
+                $"Resize diagnostics: workArea={workArea}, dpi={windowDpi}, dpiMinimum={minimumWidth}x{minimumHeight}, " +
+                $"requestedTarget={requestedWidth}x{requestedHeight}, " +
                 $"initialBounds={initialBounds}, measuredBounds={(expectedBoundsAvailable ? resizedPhysicalBounds.ToString() : "unavailable")}, " +
                 $"uiAutomationBounds={expectedBounds}, dpi={windowDpi}, resizeSettled={resizeCompleted.Success}");
             resizeCompleted.Success.Should().BeTrue("the requested size should settle before restart");
@@ -215,6 +219,13 @@ public sealed class IconRefreshRestartTests
                 .Result.Should().BeTrue($"the {name} window should be hidden before restart");
             IsWindow(hwnd).Should().BeTrue($"the {name} window should remain created while hidden");
         }
+    }
+
+    private static int SelectTargetDimension(int workAreaDimension, int minimumPhysicalDimension, int cap, double workAreaRatio)
+    {
+        var minimum = Math.Min(workAreaDimension, minimumPhysicalDimension);
+        var maximum = Math.Max(minimum, Math.Min(workAreaDimension, cap));
+        return Math.Clamp((int)Math.Floor(workAreaDimension * workAreaRatio), minimum, maximum);
     }
 
     private static AutomationElement WaitFor(Window window, string automationId)

@@ -412,19 +412,30 @@ public class TextSelectionServiceTests
     public void EmptyClipboardTextProbe_RetainsStableSequenceWithoutBecomingSelection()
     {
         const uint copiedSequence = 0xF1234576;
-        var probe = new TextSelectionService.ClipboardProbe(
+        var blankProbe = new TextSelectionService.ClipboardProbe(
             HasText: true, Text: "", AvailableFormatCount: 1);
+        var bitmapProbe = new TextSelectionService.ClipboardProbe(
+            HasText: false, Text: null, AvailableFormatCount: 1);
 
         var selectedText = TextSelectionService.TryAcceptClipboardTextProbe(
-            copiedSequence, copiedSequence, probe);
-        var retainedSequence = TextSelectionService.TryGetStableClipboardSequence(
-            copiedSequence, copiedSequence);
-        var racedSequence = TextSelectionService.TryGetStableClipboardSequence(
-            copiedSequence, copiedSequence + 1);
+            copiedSequence, copiedSequence, blankProbe);
+        var retainedSequence = TextSelectionService.TryGetStableEmptyTextSequence(
+            copiedSequence, copiedSequence, blankProbe);
+        var racedSequence = TextSelectionService.TryGetStableEmptyTextSequence(
+            copiedSequence, copiedSequence + 1, blankProbe);
+        var bitmapSequence = TextSelectionService.TryGetStableEmptyTextSequence(
+            copiedSequence, copiedSequence, bitmapProbe);
+        var laterText = TextSelectionService.TryAcceptClipboardTextProbe(
+            copiedSequence + 1, copiedSequence + 1,
+            new TextSelectionService.ClipboardProbe(HasText: true, Text: "copied selection", AvailableFormatCount: 1));
 
         selectedText.Should().BeNull("a blank Ctrl+C result is not a selection");
         retainedSequence.Should().Be(copiedSequence, "cleanup still needs the stable sequence to restore the saved clipboard");
         racedSequence.Should().BeNull("a sequence change during the read is not a stable capture");
+        bitmapSequence.Should().BeNull("a bitmap-only intermediate clipboard state must not lock polling to its sequence");
+        laterText!.Outcome.Should().Be(TextSelectionService.ClipWaitResult.Success,
+            "polling must accept text that replaces an earlier bitmap payload");
+        laterText.Text.Should().Be("copied selection");
 
         var currentSequence = copiedSequence + 1;
         var writeAttempted = false;

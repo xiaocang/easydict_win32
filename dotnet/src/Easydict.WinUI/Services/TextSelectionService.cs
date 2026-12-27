@@ -853,8 +853,8 @@ public static class TextSelectionService
                     }
                     else
                     {
-                        stableClipboardSequence ??= TryGetStableClipboardSequence(
-                            currentSequence, GetClipboardSequenceNumber());
+                        stableClipboardSequence ??= TryGetStableEmptyTextSequence(
+                            currentSequence, GetClipboardSequenceNumber(), probeResult.Probe);
                     }
 
                     if (probeResult is not null && probeResult.Capture is null &&
@@ -890,8 +890,11 @@ public static class TextSelectionService
         return new ClipboardTextWaitResult(ClipWaitResult.Timeout, null, stableClipboardSequence);
     }
 
-    internal static uint? TryGetStableClipboardSequence(uint observedSequence, uint confirmedSequence) =>
-        observedSequence == confirmedSequence ? observedSequence : null;
+    internal static uint? TryGetStableEmptyTextSequence(
+        uint observedSequence, uint confirmedSequence, ClipboardProbe probe) =>
+        observedSequence == confirmedSequence && probe.HasText && string.IsNullOrWhiteSpace(probe.Text)
+            ? observedSequence
+            : null;
 
     internal static ClipboardTextWaitResult CreateNonTextPayloadWaitResult(uint sequence) =>
         new(ClipWaitResult.NonTextPayload, null, sequence);

@@ -825,6 +825,17 @@ namespace Easydict.WinUI
             });
         }
 
+        internal static void SyncMainOcrOperation(MainPage mainPage)
+        {
+            if (Current is not App app)
+            {
+                return;
+            }
+
+            var operationToken = app._ocrTranslateService?.ActiveMainOcrOperationToken ?? 0;
+            mainPage.SetOcrOperationActive(operationToken, operationToken != 0);
+        }
+
         // Lazily instantiate OcrTranslateService on first use. Must run on UI thread because
         // OcrTranslateService captures DispatcherQueue. Called from all OCR entry points
         // (hotkeys, tray menu, shell context menu signal, browser extension signal,

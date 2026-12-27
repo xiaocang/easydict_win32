@@ -243,6 +243,51 @@ public class OcrTests : IDisposable
             .Should().BeTrue("the Main Cancel click must cancel the running recognition delay");
     }
 
+    [Fact]
+    public void OcrCompletionWhileSettingsIsOpen_ResetsMainButtonWhenReturning()
+    {
+        var window = _launcher.GetMainWindow();
+        window.SetForeground();
+        Thread.Sleep(1000);
+        var processId = (uint)_launcher.Application.ProcessId;
+
+        var ocrButton = Retry.WhileNull(
+            () => window.FindAllDescendants(cf => cf.ByAutomationId("OcrButton")).FirstOrDefault(element => !element.IsOffscreen),
+            TimeSpan.FromSeconds(5)).Result;
+        ocrButton.Should().NotBeNull("Main should expose its OCR button");
+        var clipboardSequenceBeforeSnip = GetClipboardSequenceNumber();
+        ocrButton!.Patterns.Invoke.Pattern.Invoke();
+        ScreenCaptureOverlayFinder.WaitForOverlay(processId, OverlayTimeout).Should().NotBe(IntPtr.Zero);
+        SelectScreenRegion();
+        Retry.WhileFalse(() => GetClipboardSequenceNumber() != clipboardSequenceBeforeSnip, TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the native snip selection should publish a bitmap and start OCR recognition");
+        Retry.WhileFalse(() => HasFixtureLogEntry("[OcrTranslate] UIA recognition delay started: 15000ms"),
+                TimeSpan.FromSeconds(5)).Result
+            .Should().BeTrue("the slow OCR recognition stage must start before navigating to Settings");
+
+        var settingsButton = Retry.WhileNull(
+            () => window.FindAllDescendants(cf => cf.ByName("Settings")).FirstOrDefault(element => !element.IsOffscreen),
+            TimeSpan.FromSeconds(5)).Result;
+        settingsButton.Should().NotBeNull("Main should expose its Settings button");
+        settingsButton!.Patterns.Invoke.Pattern.Invoke();
+
+        var backButton = Retry.WhileNull(
+            () => window.FindAllDescendants(cf => cf.ByAutomationId("BackButton")).FirstOrDefault(element => !element.IsOffscreen),
+            TimeSpan.FromSeconds(5)).Result;
+        backButton.Should().NotBeNull("Settings should be open while OCR recognition continues");
+        Retry.WhileFalse(
+                () => HasFixtureLogEntry("[OcrTranslate] UIA operation completed: OcrTranslate"),
+                TimeSpan.FromSeconds(20)).Result
+            .Should().BeTrue("OCR should finish while the shared window is still showing Settings");
+
+        backButton!.Patterns.Invoke.Pattern.Invoke();
+        var translateButton = Retry.WhileNull(
+            () => window.FindAllDescendants(cf => cf.ByName("Translate")).FirstOrDefault(element => !element.IsOffscreen),
+            TimeSpan.FromSeconds(10)).Result;
+        translateButton.Should().NotBeNull("returning to Main after OCR ends in Settings should restore Translate");
+        HasCancelButton(window).Should().BeFalse("a completed OCR operation must not leave Main in Cancel state");
+    }
+
     private bool HasFixtureLogEntry(string entry)
     {
         var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");

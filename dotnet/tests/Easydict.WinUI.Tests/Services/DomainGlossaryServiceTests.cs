@@ -74,6 +74,20 @@ public sealed class DomainGlossaryServiceTests
         rewritten.Should().Be("```\r\nprecision_score\r\n```\r\n精确率");
     }
 
+    [Theory]
+    [InlineData("[metric][precision]\n[precision]: /metric\nprecision", "[metric][precision]\n[precision]: /metric\n精确率")]
+    [InlineData("[precision][]\n[precision]: /metric\nprecision", "[precision][]\n[precision]: /metric\n精确率")]
+    [InlineData("[precision]\n[precision]: /metric\nprecision", "[precision]\n[precision]: /metric\n精确率")]
+    public void ApplyTerms_PreservesDefinedMarkdownReferenceIds(string markdown, string expected)
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率"
+        };
+
+        DomainGlossaryService.ReplaceTerms(markdown, terms).Should().Be(expected);
+    }
+
     [Fact]
     public void ApplyTerms_PreservesInlineAndFencedMarkdownCode()
     {

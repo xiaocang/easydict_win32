@@ -273,6 +273,7 @@ namespace Easydict.WinUI.Views
             // CleanupResourcesAsync. Idempotent across cached-navigation re-loads.
             _streamingCoalescer ??= new StreamingTextCoalescer(DispatcherQueue);
             SetLoading(false);
+            App.SyncMainOcrOperation(this);
 
             // Apply localization first (populates combos), then settings (selects saved language).
             // Cached navigation back from Settings should not rebuild static combo/tool-tip state

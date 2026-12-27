@@ -324,6 +324,15 @@ jobs:
           $testExe = (Resolve-Path 'dotnet/msix/extracted/Easydict.WinUI.exe').Path
           "EASYDICT_EXE_PATH=$testExe" >> $env:GITHUB_ENV
 
+      - name: Configure isolated OCR test launch
+        if: matrix.shard.name == 'OCR'
+        shell: pwsh
+        run: |
+          # The OCR fixture supplies EASYDICT_SETTINGS_DIR and fixture environment variables.
+          # Launch directly so the app inherits them instead of using Explorer/MSIX activation.
+          $testExe = (Resolve-Path 'dotnet/msix/extracted/Easydict.WinUI.exe').Path
+          "EASYDICT_EXE_PATH=$testExe" >> $env:GITHUB_ENV
+
       - name: Configure isolated dictionary test launch
         if: matrix.shard.name == 'Advanced'
         shell: pwsh

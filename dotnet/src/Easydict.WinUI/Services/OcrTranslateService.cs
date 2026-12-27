@@ -55,6 +55,9 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
     // Other code may Cancel() but must NOT Dispose().
     private CancellationTokenSource? _currentCts;
     private readonly OcrTranslateCancellationTarget _translateCancellationTarget = new();
+    private int _activeMainOcrOperationToken;
+
+    internal int ActiveMainOcrOperationToken => Volatile.Read(ref _activeMainOcrOperationToken);
 
     public OcrTranslateService(DispatcherQueue dispatcherQueue)
         : this(dispatcherQueue, failureReporter: null)
@@ -147,6 +150,7 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         var busyToken = Interlocked.Increment(ref _nextBusyStatusToken);
         if (cancelFromMainButton)
         {
+            SetActiveMainOcrOperationToken(busyToken, active: true);
             MainOcrOperationActiveChanged?.Invoke(busyToken, true);
         }
         try
@@ -266,10 +270,29 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
             Interlocked.CompareExchange(ref _currentCts, null, cts);
             if (cancelFromMainButton)
             {
+#if WINUI_TEST
+                CrashDiagnostics.Log($"[OcrTranslate] UIA operation completed: {label}");
+#endif
                 _translateCancellationTarget.Clear(cts);
+                SetActiveMainOcrOperationToken(busyToken, active: false);
                 MainOcrOperationActiveChanged?.Invoke(busyToken, false);
             }
         }
+    }
+
+    private void SetActiveMainOcrOperationToken(int operationToken, bool active)
+    {
+        if (active)
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _activeMainOcrOperationToken);
+                if (operationToken <= current) return;
+                if (Interlocked.CompareExchange(ref _activeMainOcrOperationToken, operationToken, current) == current) return;
+            }
+        }
+
+        Interlocked.CompareExchange(ref _activeMainOcrOperationToken, 0, operationToken);
     }
 
     /// <summary>Hands each pipeline invocation its own busy-status token.</summary>

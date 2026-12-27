@@ -17,6 +17,16 @@ public static class DomainGlossaryService
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 
+    private static readonly Regex ReferenceDefinitionRegex = new(
+        @"(?m)^\s{0,3}\[(?<id>(?:\\.|[^\]\r\n])+)\]:",
+        RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
+
+    private static readonly Regex ReferenceLinkRegex = new(
+        @"(?<!\!)\[(?<label>(?:\\.|[^\]\r\n])*)\](?:\[(?<id>(?:\\.|[^\]\r\n])*)\])?",
+        RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
+
     private static readonly (string Source, string Chinese)[] BuiltInTerms =
     [
         ("retrieval-augmented generation", "检索增强生成"),
@@ -135,6 +145,24 @@ public static class DomainGlossaryService
         protectedRanges.AddRange(MarkdownResultRenderer.FindCodeRanges(text)
             .Select(range => (range.Start, Math.Min(text.Length, range.End + 1))));
 
+        var referenceIds = ReferenceDefinitionRegex.Matches(text)
+            .Select(match => NormalizeReferenceId(match.Groups["id"].Value))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in ReferenceLinkRegex.Matches(text))
+        {
+            var label = match.Groups["label"].Value;
+            var idGroup = match.Groups["id"];
+            var referenceId = NormalizeReferenceId(idGroup.Success && idGroup.Length > 0 ? idGroup.Value : label);
+            if (!referenceIds.Contains(referenceId))
+            {
+                continue;
+            }
+
+            protectedRanges.Add(idGroup.Success && idGroup.Length > 0
+                ? (idGroup.Index - 1, idGroup.Index + idGroup.Length + 1)
+                : (match.Index, match.Index + match.Length));
+        }
+
         if (protectedRanges.Count == 0)
         {
             return ReplaceUnprotectedTerms(text, terms);
@@ -159,6 +187,12 @@ public static class DomainGlossaryService
         }
         rewritten.Append(ReplaceUnprotectedTerms(text[cursor..], terms));
         return rewritten.ToString();
+    }
+
+    private static string NormalizeReferenceId(string id)
+    {
+        var unescaped = Regex.Replace(id, @"\\(.)", "$1", RegexOptions.None, TimeSpan.FromMilliseconds(200));
+        return Regex.Replace(unescaped.Trim(), @"\s+", " ", RegexOptions.None, TimeSpan.FromMilliseconds(200));
     }
 
     private static string ReplaceUnprotectedTerms(string text, IReadOnlyDictionary<string, string> terms)

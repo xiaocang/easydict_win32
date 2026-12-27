@@ -477,7 +477,8 @@
                         Style="{StaticResource EasydictPrimaryRoundButtonStyle}"
                         VerticalAlignment="Center"
                         ToolTipService.ToolTip="Translate"
-                        AutomationProperties.Name="Translate">
+                        AutomationProperties.Name="Translate"
+                        AutomationProperties.AutomationId="MainTranslateButton">
                         <Grid>
                             <ProgressRing
                                 x:Name="LoadingRing"

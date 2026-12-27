@@ -20,7 +20,7 @@ public class SavedItemsExternalQueryRegressionTests
         var app = File.ReadAllText(AppPath);
         var savedItems = File.ReadAllText(SavedItemsInteractionPath);
 
-        app.Should().Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration, fromSavedItems: true);")
+        app.Should().Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration, fromSavedItems: true);")
             .And.Contain("if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)")
             .And.Contain("savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();")
             .And.Contain("_pendingExternalQuerySource = sourceKind;")
@@ -38,7 +38,7 @@ public class SavedItemsExternalQueryRegressionTests
             .And.Contain("frame.Navigate(typeof(MainPage));")
             .And.Contain("_pendingExternalQueryFromSavedItems = false;");
         app.Should().Contain("if (frame.Content is SettingsPage)")
-            .And.Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration);");
+            .And.Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration);");
     }
 
     [Fact]
@@ -74,13 +74,17 @@ public class SavedItemsExternalQueryRegressionTests
     {
         var app = File.ReadAllText(AppPath);
         var showStart = app.IndexOf("public static void ShowMainWindowWithText(", StringComparison.Ordinal);
-        var coreStart = app.IndexOf("private void ShowMainWindowWithTextCore(", showStart, StringComparison.Ordinal);
+        var staticCoreStart = app.IndexOf("private static void ShowMainWindowWithTextCore(", showStart, StringComparison.Ordinal);
+        var pendingQueryStart = app.IndexOf("internal static void CancelPendingExternalQuery(", staticCoreStart, StringComparison.Ordinal);
+        var coreStart = app.IndexOf("private void ShowMainWindowWithTextCore(", pendingQueryStart, StringComparison.Ordinal);
         var navigationStart = app.IndexOf("private void OnRootFrameNavigated(", coreStart, StringComparison.Ordinal);
         showStart.Should().BeGreaterOrEqualTo(0);
-        coreStart.Should().BeGreaterThan(showStart);
+        staticCoreStart.Should().BeGreaterThan(showStart);
+        pendingQueryStart.Should().BeGreaterThan(staticCoreStart);
+        coreStart.Should().BeGreaterThan(pendingQueryStart);
         navigationStart.Should().BeGreaterThan(coreStart);
 
-        var ingress = app[showStart..coreStart];
+        var ingress = app[showStart..pendingQueryStart];
         var core = app[coreStart..navigationStart];
         ingress.IndexOf("Interlocked.Increment(ref app._externalQueryRequestGeneration)", StringComparison.Ordinal)
             .Should().BeLessThan(ingress.IndexOf("TryEnqueue", StringComparison.Ordinal),

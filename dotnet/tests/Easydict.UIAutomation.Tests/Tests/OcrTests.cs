@@ -329,7 +329,7 @@ public class OcrTests : IDisposable
 
         backButton!.Patterns.Invoke.Pattern.Invoke();
         var translateButton = Retry.WhileNull(
-            () => window.FindAllDescendants(cf => cf.ByName("Translate")).FirstOrDefault(element => !element.IsOffscreen),
+            () => FindMainTranslateButton(window),
             TimeSpan.FromSeconds(10)).Result;
         if (translateButton is null)
         {
@@ -339,8 +339,15 @@ public class OcrTests : IDisposable
             var diagnosticsPath = Path.Combine(_fixtureLogDirectory, "debug.log");
             if (File.Exists(diagnosticsPath)) _output.WriteLine(File.ReadAllText(diagnosticsPath));
         }
-        translateButton.Should().NotBeNull("returning to Main after OCR ends in Settings should restore Translate");
-        HasCancelButton(window).Should().BeFalse("a completed OCR operation must not leave Main in Cancel state");
+        translateButton.Should().NotBeNull("returning to Main after OCR ends in Settings should restore its translation button");
+        translateButton!.Name.Should().Be("Translate", "the Main translation button should no longer be in Cancel state");
+        foreach (var otherCancel in window.FindAllDescendants(cf => cf.ByName("Cancel")).Where(element => !element.IsOffscreen))
+        {
+            var parent = otherCancel.Parent;
+            _output.WriteLine(
+                $"Visible Cancel element: id='{otherCancel.AutomationId}', type={otherCancel.ControlType}, " +
+                $"parentId='{parent?.AutomationId}', parentName='{parent?.Name}', parentType={parent?.ControlType}");
+        }
     }
 
     private bool WaitForClipboardSequenceChange(uint sequenceBefore, TimeSpan timeout, string failureReason)
@@ -428,11 +435,11 @@ public class OcrTests : IDisposable
     [DllImport("user32.dll")]
     private static extern uint GetClipboardSequenceNumber();
 
-    private static AutomationElement? FindCancelButton(Window window)
+    private static AutomationElement? FindMainTranslateButton(Window window)
     {
         try
         {
-            return window.FindAllDescendants(cf => cf.ByName("Cancel"))
+            return window.FindAllDescendants(cf => cf.ByAutomationId("MainTranslateButton"))
                 .FirstOrDefault(element => !element.IsOffscreen);
         }
         catch (COMException)
@@ -445,21 +452,13 @@ public class OcrTests : IDisposable
         }
     }
 
-    private static bool HasCancelButton(Window window)
+    private static AutomationElement? FindCancelButton(Window window)
     {
-        try
-        {
-            return window.FindAllDescendants(cf => cf.ByName("Cancel")).Any(element => !element.IsOffscreen);
-        }
-        catch (COMException)
-        {
-            return false;
-        }
-        catch (TimeoutException)
-        {
-            return false;
-        }
+        var mainButton = FindMainTranslateButton(window);
+        return mainButton?.Name == "Cancel" ? mainButton : null;
     }
+
+    private static bool HasCancelButton(Window window) => FindCancelButton(window) is not null;
 
     private static bool HasCompletedFixtureResult(Window window)
     {

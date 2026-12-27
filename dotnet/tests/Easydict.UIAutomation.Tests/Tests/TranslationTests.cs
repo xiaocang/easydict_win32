@@ -45,6 +45,10 @@ public class TranslationTests : IDisposable
             SecondLanguage = "zh",
             MainWindowEnabledServices = new[] { serviceId },
             MainWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
+            MiniWindowEnabledServices = new[] { serviceId },
+            MiniWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
+            FixedWindowEnabledServices = new[] { serviceId },
+            FixedWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
             AiServiceProfilesSchemaVersion = 1,
             AiServiceProfiles = new[] { new
             {

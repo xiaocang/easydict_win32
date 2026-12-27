@@ -483,10 +483,10 @@ public class KanbanTodoUxRegressionTests
             "private async void OnShowFixedWindowHotkey()",
             "private void OnToggleMiniWindowHotkey()");
 
-        foreach (var (snippet, serviceCode, windowCode) in new[]
+        foreach (var (snippet, serviceCode, windowCode, profile) in new[]
         {
-            (miniHotkeySnippet, miniServiceCode, miniWindowCode),
-            (fixedHotkeySnippet, fixedServiceCode, fixedWindowCode)
+            (miniHotkeySnippet, miniServiceCode, miniWindowCode, "Mini"),
+            (fixedHotkeySnippet, fixedServiceCode, fixedWindowCode, "Fixed")
         })
         {
             AssertContainsInOrder(snippet,
@@ -500,7 +500,8 @@ public class KanbanTodoUxRegressionTests
             AssertContainsInOrder(snippet, "HideSharedMainWindowForHotkey();", "await service.ShowRequests.RunAsync(",
                 "the shared-window hide branch must run before starting a new show request");
             snippet.Should().Contain("ShouldHideMainWindowForHotkey(");
-            snippet.Should().Contain("service.ShowWithText(text, QuerySourceKind.Selection)");
+            snippet.Should().Contain($"ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.{profile})",
+                "each hotkey must display the shared Main window using its own service profile");
             snippet.Should().Contain("GetForegroundWindow() == sourceWindow");
             serviceCode.Should().Contain("SelectionCaptureInterrupted += ShowRequests.Invalidate");
             windowCode.Should().Contain("_appWindow?.Show(false)");

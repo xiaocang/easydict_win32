@@ -1735,18 +1735,9 @@ namespace Easydict.WinUI.Views
                 return;
             }
 
-            var (configuredServices, enabledQuerySettings) = _serviceProfile switch
-            {
-                ServiceProfile.Mini => (_settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery),
-                ServiceProfile.Fixed => (_settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery),
-                _ => (_settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery),
-            };
-            IEnumerable<string> enabledServices = configuredServices;
-            if (!string.IsNullOrWhiteSpace(_activeFocusedServiceId) &&
-                !configuredServices.Contains(_activeFocusedServiceId, StringComparer.OrdinalIgnoreCase))
-            {
-                enabledServices = configuredServices.Append(_activeFocusedServiceId);
-            }
+            var profileSelection = SelectServiceProfile(_activeFocusedServiceId);
+            IEnumerable<string> enabledServices = profileSelection.EnabledServices;
+            var enabledQuerySettings = profileSelection.EnabledQuerySettings;
 
             var manager = fixtureManager ?? TranslationManagerService.Instance.Manager;
             var grammarSourceLanguage = _lastQuickQueryResolution?.EffectiveSourceLanguage
@@ -2066,20 +2057,27 @@ namespace Easydict.WinUI.Views
                 MinimalThemeService.IsActive && allowMinimalTimeout ? MinimalLanguageDetectionTimeout : null);
         }
 
+        private MainPageServiceRoutingPolicy.Selection SelectServiceProfile(string? focusedServiceId = null) =>
+            MainPageServiceRoutingPolicy.Select(
+                _serviceProfile,
+                _settings.MainWindowEnabledServices,
+                _settings.MainWindowServiceEnabledQuery,
+                _settings.MiniWindowEnabledServices,
+                _settings.MiniWindowServiceEnabledQuery,
+                _settings.FixedWindowEnabledServices,
+                _settings.FixedWindowServiceEnabledQuery,
+                focusedServiceId);
+
         private bool HasEnabledGrammarCorrectionService(
             TranslationLanguage sourceLanguage,
             string? focusedServiceId = null)
         {
             var manager = TranslationManagerService.Instance.Manager;
-            if (!string.IsNullOrWhiteSpace(focusedServiceId))
-            {
-                return manager.Services.TryGetValue(focusedServiceId, out var focusedService)
-                    && GrammarCorrectionServiceAvailability.IsAvailable(focusedService, sourceLanguage);
-            }
-
-            return _settings.MainWindowEnabledServices.Any(serviceId =>
-                manager.Services.TryGetValue(serviceId, out var service)
-                && GrammarCorrectionServiceAvailability.IsAvailable(service, sourceLanguage));
+            var profileSelection = SelectServiceProfile(focusedServiceId);
+            return MainPageServiceRoutingPolicy.HasAvailableGrammarCorrectionService(
+                profileSelection,
+                serviceId => manager.Services.TryGetValue(serviceId, out var service)
+                    && GrammarCorrectionServiceAvailability.IsAvailable(service, sourceLanguage));
         }
 
         private AutomaticTranslationRouter? CreateAutomaticTranslationRouter(
@@ -2588,6 +2586,7 @@ namespace Easydict.WinUI.Views
 
             var tooltip = isLoading ? loc.GetString("Cancel") : loc.GetString("TranslateTooltip");
             ToolTipService.SetToolTip(TranslateButton, tooltip);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TranslateButton, tooltip);
 
             // Swap icon: show cancel (X) glyph during query, translate glyph otherwise
             var glyph = isLoading ? "\uE711" : "\uE8C1";

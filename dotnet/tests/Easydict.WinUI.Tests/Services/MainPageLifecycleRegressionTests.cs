@@ -1,3 +1,5 @@
+using Easydict.TranslationService.Models;
+using Easydict.WinUI.Views;
 using FluentAssertions;
 using Xunit;
 
@@ -43,39 +45,104 @@ public sealed class MainPageLifecycleRegressionTests
         app.Should().Contain("app._cachedMainPage?.ClearExternalBusy(statusText, operationToken)");
     }
 
-    [Fact]
-    public void MainPageResultRows_UseTheSelectedMainMiniOrFixedProfile()
+    [Theory]
+    [InlineData(0, "main-auto", true, "main-manual", false)]
+    [InlineData(1, "mini-auto", true, "mini-manual", false)]
+    [InlineData(2, "fixed-auto", true, "fixed-manual", false)]
+    public void RoutedQuery_UsesTheSelectedProfilesServicesAndAutoManualSettings(
+        int profileValue,
+        string autoService,
+        bool expectedAuto,
+        string manualService,
+        bool expectedManual)
     {
-        var mainPage = File.ReadAllText(MainPagePath);
-        var miniWindowService = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "MiniWindowService.cs"));
-        var fixedWindowService = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "FixedWindowService.cs"));
+        var profile = (MainPage.ServiceProfile)profileValue;
+        var mainServices = new[] { "main-auto", "main-manual" };
+        var miniServices = new[] { "mini-auto", "mini-manual" };
+        var fixedServices = new[] { "fixed-auto", "fixed-manual" };
+        var mainQuery = new Dictionary<string, bool> { ["main-auto"] = true, ["main-manual"] = false };
+        var miniQuery = new Dictionary<string, bool> { ["mini-auto"] = true, ["mini-manual"] = false };
+        var fixedQuery = new Dictionary<string, bool> { ["fixed-auto"] = true, ["fixed-manual"] = false };
 
-        mainPage.Should().Contain("ServiceProfile.Mini => (_settings.MiniWindowEnabledServices, _settings.MiniWindowServiceEnabledQuery)");
-        mainPage.Should().Contain("ServiceProfile.Fixed => (_settings.FixedWindowEnabledServices, _settings.FixedWindowServiceEnabledQuery)");
-        mainPage.Should().Contain("_settings.MainWindowEnabledServices, _settings.MainWindowServiceEnabledQuery");
-        miniWindowService.Should().Contain("App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Mini)");
-        fixedWindowService.Should().Contain("App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Fixed)");
-        mainPage.Should().Contain("_serviceProfile = ServiceProfile.Main;");
-        mainPage.Should().Contain("_activeFocusedServiceId = focusedServiceId;");
-        mainPage.Should().NotContain("configured.Add(focusedServiceId)",
-            "a RunService/Bob row must remain transient without mutating persisted configuration");
+        var selected = MainPageServiceRoutingPolicy.Select(
+            profile, mainServices, mainQuery, miniServices, miniQuery, fixedServices, fixedQuery);
+
+        selected.EnabledServices.Should().Contain(autoService).And.Contain(manualService);
+        ServiceQuerySelection.IsEnabled(autoService, ServiceOrigin.BuiltIn, selected.EnabledQuerySettings)
+            .Should().Be(expectedAuto);
+        ServiceQuerySelection.IsEnabled(manualService, ServiceOrigin.BuiltIn, selected.EnabledQuerySettings)
+            .Should().Be(expectedManual);
+
+        var otherProfileService = profile switch
+        {
+            MainPage.ServiceProfile.Main => "mini-auto",
+            MainPage.ServiceProfile.Mini => "fixed-auto",
+            _ => "main-auto",
+        };
+        selected.EnabledServices.Should().NotContain(otherProfileService);
     }
 
-    [Fact]
-    public void TargetedAndFloatingProfileState_SurvivesMainPageNavigationRoundTrips()
+    [Theory]
+    [InlineData(true, false, 0, true)]
+    [InlineData(true, false, 1, false)]
+    [InlineData(false, true, 0, false)]
+    [InlineData(false, true, 1, true)]
+    public void GrammarCapability_UsesTheSameSelectedProfileAsServiceResults(
+        bool mainServiceAvailable,
+        bool miniServiceAvailable,
+        int profileValue,
+        bool expectedAvailable)
     {
-        var mainPage = File.ReadAllText(MainPagePath);
-        var app = File.ReadAllText(AppPath);
+        var profile = (MainPage.ServiceProfile)profileValue;
+        var mainServices = new[] { "grammar-service" };
+        var miniServices = new[] { "grammar-service" };
+        var selected = MainPageServiceRoutingPolicy.Select(
+            profile,
+            mainServices, new Dictionary<string, bool>(),
+            miniServices, new Dictionary<string, bool>(),
+            Array.Empty<string>(), new Dictionary<string, bool>());
+        var capabilities = new Dictionary<MainPage.ServiceProfile, bool>
+        {
+            [MainPage.ServiceProfile.Main] = mainServiceAvailable,
+            [MainPage.ServiceProfile.Mini] = miniServiceAvailable,
+        };
 
-        mainPage.Should().Contain("if (!string.IsNullOrWhiteSpace(_activeFocusedServiceId))");
-        mainPage.Should().Contain("ApplyFocusedServiceSelection(_activeFocusedServiceId);");
-        mainPage.Should().Contain("enabledServices = configuredServices.Append(_activeFocusedServiceId);");
-        mainPage.Should().Contain("internal void SetServiceProfileForRoutedInput(ServiceProfile profile)");
+        MainPageServiceRoutingPolicy.HasAvailableGrammarCorrectionService(
+                selected, _ => capabilities[profile])
+            .Should().Be(expectedAvailable);
+    }
 
-        app.Should().Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Mini)");
-        app.Should().Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Fixed)");
-        app.Should().Contain("_pendingExternalQueryProfile = profile;");
-        app.Should().Contain("mainPage.SetServiceProfileForRoutedInput(profile);");
+    // This covers the production routing policy and query selection. The current UIA
+    // harness has no deterministic service catalog/RunService fixture, so actual focused
+    // result persistence across Settings and Saved Items navigation remains unverified.
+    [Fact]
+    public void OrdinaryMainQuery_RestoresMainProfileAndFocusedRunServiceIsTransientAndSelected()
+    {
+        var mainServices = new[] { "main-auto", "main-manual" };
+        var mainQuery = new Dictionary<string, bool> { ["main-auto"] = true, ["main-manual"] = false };
+        var miniServices = new[] { "mini-auto" };
+        var miniQuery = new Dictionary<string, bool> { ["mini-auto"] = false };
+        var fixedServices = new[] { "fixed-auto" };
+        var fixedQuery = new Dictionary<string, bool> { ["fixed-auto"] = false };
+
+        var routed = MainPageServiceRoutingPolicy.Select(
+            MainPage.ServiceProfile.Mini,
+            mainServices, mainQuery, miniServices, miniQuery, fixedServices, fixedQuery,
+            focusedServiceId: "run-service");
+        routed.EnabledServices.Should().Contain("run-service");
+        ServiceQuerySelection.IsEnabled("run-service", ServiceOrigin.BuiltIn, routed.EnabledQuerySettings, "run-service")
+            .Should().BeTrue();
+        ServiceQuerySelection.IsEnabled("mini-auto", ServiceOrigin.BuiltIn, routed.EnabledQuerySettings, "run-service")
+            .Should().BeFalse();
+        miniServices.Should().NotContain("run-service", "the focused row must not mutate persisted profile configuration");
+
+        var ordinaryMain = MainPageServiceRoutingPolicy.Select(
+            MainPage.ServiceProfile.Main,
+            mainServices, mainQuery, miniServices, miniQuery, fixedServices, fixedQuery);
+        ordinaryMain.EnabledServices.Should().Equal(mainServices);
+        ordinaryMain.EnabledQuerySettings.Should().BeSameAs(mainQuery);
+        ServiceQuerySelection.IsEnabled("main-auto", ServiceOrigin.BuiltIn, ordinaryMain.EnabledQuerySettings).Should().BeTrue();
+        ServiceQuerySelection.IsEnabled("main-manual", ServiceOrigin.BuiltIn, ordinaryMain.EnabledQuerySettings).Should().BeFalse();
     }
 
     private static string FindProjectRoot()

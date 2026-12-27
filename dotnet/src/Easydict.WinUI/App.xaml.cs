@@ -1686,6 +1686,19 @@ namespace Easydict.WinUI
                         await Task.Delay(200);
                         try
                         {
+                            app.SaveWindowDimensions();
+                        }
+                        catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+                        {
+                            CrashDiagnostics.LogException(
+                                "App.IconRefreshRestart.SaveWindowDimensions",
+                                ex,
+                                isTerminating: false,
+                                isHandled: true);
+                        }
+
+                        try
+                        {
                             await CleanupServicesAsync();
                         }
                         catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))

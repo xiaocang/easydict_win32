@@ -36,6 +36,8 @@ public sealed class IconRefreshRestartTests
             mainWindow.SetForeground();
             ShowAndHideWindow("Mini", VirtualKeyShort.KEY_M);
             ShowAndHideWindow("Fixed", VirtualKeyShort.KEY_F);
+            ResizeMainWindow(mainWindow, 1100, 900);
+            var expectedBounds = mainWindow.BoundingRectangle;
 
             mainWindow.SetForeground();
             Invoke(WaitFor(mainWindow, "SettingsButton"));
@@ -76,6 +78,17 @@ public sealed class IconRefreshRestartTests
             spawnedProcessIds.UnionWith(activeProcesses.Select(process => process.Id).Where(id => !baselineProcessIds.Contains(id)));
             activeProcesses.Should().ContainSingle("only one Easydict process may remain after icon refresh");
             activeProcesses[0].Id.Should().NotBe(oldProcessId);
+            using var replacementProcess = activeProcesses[0];
+            Retry.WhileFalse(
+                    () => replacementProcess.MainWindowHandle != IntPtr.Zero,
+                    TimeSpan.FromSeconds(15),
+                    TimeSpan.FromMilliseconds(100))
+                .Result.Should().BeTrue("the replacement should restore its main window");
+            GetWindowRect(replacementProcess.MainWindowHandle, out var restoredBounds).Should().BeTrue();
+            Math.Abs(restoredBounds.Width - expectedBounds.Width).Should().BeLessThan(16,
+                "the resized width must be saved before icon restart cleanup");
+            Math.Abs(restoredBounds.Height - expectedBounds.Height).Should().BeLessThan(16,
+                "the resized height must be saved before icon restart cleanup");
         }
         finally
         {
@@ -145,7 +158,36 @@ public sealed class IconRefreshRestartTests
         }
     }
 
+    private static void ResizeMainWindow(Window window, double width, double height)
+    {
+        window.Patterns.Transform.IsSupported.Should().BeTrue("the main window should be resizable");
+        window.Patterns.Transform.Pattern.CanResize.Value.Should().BeTrue();
+        window.Patterns.Transform.Pattern.Resize(width, height);
+        Retry.WhileTrue(
+                () => Math.Abs(window.BoundingRectangle.Width - width) > 5 ||
+                      Math.Abs(window.BoundingRectangle.Height - height) > 5,
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromMilliseconds(100))
+            .Result.Should().BeFalse("the requested size should settle before restart");
+    }
+
     private static Process[] GetAppProcesses() => Process.GetProcessesByName("Easydict.WinUI");
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint hwnd, out WindowRect rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+
+        public readonly int Width => Right - Left;
+        public readonly int Height => Bottom - Top;
+    }
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -166,17 +208,21 @@ public sealed class IconRefreshRestartTests
 
         public SettingsFixture()
         {
-            var projectRoot = FindProjectRoot();
-            var exePath = Path.Combine(
-                projectRoot,
-                "src",
-                "Easydict.WinUI",
-                "bin",
-                "x64",
-                "Release",
-                "net10.0-windows10.0.22621.0",
-                "win-x64",
-                "Easydict.WinUI.exe");
+            var exePath = _previousExePath;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                var projectRoot = FindProjectRoot();
+                exePath = Path.Combine(
+                    projectRoot,
+                    "src",
+                    "Easydict.WinUI",
+                    "bin",
+                    "x64",
+                    "Release",
+                    "net10.0-windows10.0.22621.0",
+                    "win-x64",
+                    "Easydict.WinUI.exe");
+            }
             File.Exists(exePath).Should().BeTrue($"the built app should exist at {exePath}");
             var directory = Path.Combine(Path.GetTempPath(), "Easydict.IconRestart.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);

@@ -44,10 +44,28 @@ public sealed class IconRefreshRestartTests
             Invoke(trayIconOption);
         Invoke(WaitFor(mainWindow, "SaveButton"));
 
-        using (var savedSettings = JsonDocument.Parse(File.ReadAllText(settings.SettingsPath)))
-        {
-            savedSettings.RootElement.GetProperty("TrayIconId").GetString().Should().Be("e");
-        }
+        Retry.WhileFalse(
+                () =>
+                {
+                    try
+                    {
+                        using var savedSettings = JsonDocument.Parse(File.ReadAllText(settings.SettingsPath));
+                        return savedSettings.RootElement.TryGetProperty("TrayIconId", out var trayIconId) &&
+                               string.Equals(trayIconId.GetString(), "e", StringComparison.Ordinal);
+                    }
+                    catch (IOException)
+                    {
+                        return false;
+                    }
+                    catch (JsonException)
+                    {
+                        return false;
+                    }
+                },
+                TimeSpan.FromSeconds(15),
+                TimeSpan.FromMilliseconds(100))
+            .Result.Should().BeTrue(
+                "the asynchronous Save handler must persist TrayIconId before the test inspects the settings file");
 
         Retry.WhileFalse(
                 () => GetAppProcesses().Any(process => process.Id == processId),
@@ -63,6 +81,7 @@ public sealed class IconRefreshRestartTests
     [Fact]
     public void AppIconChange_ExitsOldProcessAfterHiddenFloatingWindows()
     {
+        using var dpi = new PerMonitorDpiScope();
         using var settings = new SettingsFixture();
         var baselineProcessIds = GetAppProcesses().Select(process => process.Id).ToHashSet();
         using var launcher = new AppLauncher();

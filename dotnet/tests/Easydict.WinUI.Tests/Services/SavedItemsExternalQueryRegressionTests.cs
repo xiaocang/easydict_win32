@@ -20,7 +20,7 @@ public class SavedItemsExternalQueryRegressionTests
         var app = File.ReadAllText(AppPath);
         var savedItems = File.ReadAllText(SavedItemsInteractionPath);
 
-        app.Should().Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, fromSavedItems: true);")
+        app.Should().Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration, fromSavedItems: true);")
             .And.Contain("if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)")
             .And.Contain("savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();")
             .And.Contain("_pendingExternalQuerySource = sourceKind;")
@@ -38,7 +38,7 @@ public class SavedItemsExternalQueryRegressionTests
             .And.Contain("frame.Navigate(typeof(MainPage));")
             .And.Contain("_pendingExternalQueryFromSavedItems = false;");
         app.Should().Contain("if (frame.Content is SettingsPage)")
-            .And.Contain("QueueExternalQuery(text, sourceKind, focusedServiceId);");
+            .And.Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, requestGeneration);");
     }
 
     [Fact]

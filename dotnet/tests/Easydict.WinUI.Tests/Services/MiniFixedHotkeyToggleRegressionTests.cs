@@ -106,6 +106,26 @@ public class MiniFixedHotkeyToggleRegressionTests
             .And.Contain("App.InvalidatePendingFloatingWindowCaptures();");
     }
 
+    [Fact]
+    public void StaleDeactivationCallback_CannotHideMainAfterReactivation()
+    {
+        var app = File.ReadAllText(AppPath);
+        var start = app.IndexOf("private void OnMainWindowActivated(", StringComparison.Ordinal);
+        var end = app.IndexOf("private bool ShouldHideMainWindowOnDeactivate(", start, StringComparison.Ordinal);
+        start.Should().BeGreaterOrEqualTo(0);
+        end.Should().BeGreaterThan(start);
+        var handler = app[start..end];
+
+        handler.Should().Contain("var activationGeneration = Interlocked.Increment(ref _mainWindowActivationGeneration);");
+        var enqueueIndex = handler.IndexOf("TryEnqueue(() =>", StringComparison.Ordinal);
+        var staleCheckIndex = handler.IndexOf("activationGeneration != Volatile.Read(ref _mainWindowActivationGeneration)", StringComparison.Ordinal);
+        var hideIndex = handler.IndexOf("_appWindow?.Hide();", StringComparison.Ordinal);
+        enqueueIndex.Should().BeGreaterOrEqualTo(0);
+        staleCheckIndex.Should().BeGreaterThan(enqueueIndex);
+        hideIndex.Should().BeGreaterThan(staleCheckIndex,
+            "a queued deactivation must still belong to the latest activation event before it can hide Main");
+    }
+
     private static string FindProjectRoot()
     {
         var current = AppDomain.CurrentDomain.BaseDirectory;

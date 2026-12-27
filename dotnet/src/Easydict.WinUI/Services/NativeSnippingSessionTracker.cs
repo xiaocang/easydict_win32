@@ -9,6 +9,7 @@ internal sealed class NativeSnippingSessionTracker
     private readonly HashSet<int> _snippingProcessIds = [];
     private bool _hasObservedSnippingProcess;
     private bool _hasObservedClipboardSequence;
+    private bool _clipboardSequenceChangedWhileSnipping;
     private uint _lastClipboardSequence;
 
     internal bool IsClosed { get; private set; }
@@ -45,17 +46,36 @@ internal sealed class NativeSnippingSessionTracker
     internal bool IsSnippingClipboardOwner(int processId) =>
         processId > 0 && _snippingProcessIds.Contains(processId);
 
-    internal bool CanAcceptBitmap(int ownerProcessId, uint sequenceBeforeRead, uint sequenceAfterRead) =>
-        IsSnippingClipboardOwner(ownerProcessId) && sequenceBeforeRead == sequenceAfterRead;
+    internal bool CanReadBitmapFromOwner(int ownerProcessId, bool isSystemClipboardProxy) =>
+        IsSnippingClipboardOwner(ownerProcessId) ||
+        (isSystemClipboardProxy && _clipboardSequenceChangedWhileSnipping);
 
-    internal bool ObserveClipboardSequence(uint sequence)
+    internal bool CanAcceptBitmap(
+        int ownerProcessId,
+        uint sequenceBeforeRead,
+        uint sequenceAfterRead,
+        bool isSystemClipboardProxy = false) =>
+        CanReadBitmapFromOwner(ownerProcessId, isSystemClipboardProxy) && sequenceBeforeRead == sequenceAfterRead;
+
+    internal bool ObserveClipboardSequence(uint sequence, bool isSnippingForeground = false)
     {
         var sequenceChanged = _hasObservedClipboardSequence && sequence != _lastClipboardSequence;
+        if (sequenceChanged)
+        {
+            _clipboardSequenceChangedWhileSnipping =
+                isSnippingForeground &&
+                _hasObservedSnippingProcess &&
+                !IsClosed;
+        }
         _lastClipboardSequence = sequence;
         _hasObservedClipboardSequence = true;
         return sequenceChanged;
     }
 
-    internal bool ShouldCancelForClipboardChange(bool sequenceChangedSinceLastObservation, int ownerProcessId) =>
-        IsClosed && sequenceChangedSinceLastObservation && !IsSnippingClipboardOwner(ownerProcessId);
+    internal bool ShouldCancelForClipboardChange(
+        bool sequenceChangedSinceLastObservation,
+        int ownerProcessId,
+        bool isSystemClipboardProxy = false) =>
+        IsClosed && sequenceChangedSinceLastObservation &&
+        !CanReadBitmapFromOwner(ownerProcessId, isSystemClipboardProxy);
 }

@@ -130,6 +130,7 @@ namespace Easydict.WinUI
         private long _pendingExternalQueryGeneration;
         private bool _pendingExternalQueryFromSavedItems;
         private bool _hideMainWindowOnDeactivate;
+        private long _mainWindowActivationGeneration;
 
         /// <summary>
         /// In-flight or completed read of whether Windows will launch the app.
@@ -1485,6 +1486,7 @@ namespace Easydict.WinUI
 
         private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
         {
+            var activationGeneration = Interlocked.Increment(ref _mainWindowActivationGeneration);
             if (args.WindowActivationState != WindowActivationState.Deactivated)
             {
                 InvalidateSharedMainWindowShowRequests();
@@ -1501,7 +1503,8 @@ namespace Easydict.WinUI
             // alive. A normal re-show restores them; a new query overwrites.
             _window?.DispatcherQueue.TryEnqueue(() =>
             {
-                if (!ShouldHideMainWindowOnDeactivate())
+                if (activationGeneration != Volatile.Read(ref _mainWindowActivationGeneration) ||
+                    !ShouldHideMainWindowOnDeactivate())
                 {
                     return;
                 }

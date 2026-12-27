@@ -135,6 +135,11 @@ public sealed class ScreenCaptureService
         string.Equals(processName, "SnippingTool", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(processName, "ScreenSketch", StringComparison.OrdinalIgnoreCase);
 
+    // Windows can surface a native snip with a system-host clipboard owner. The
+    // session tracker still requires the sequence change during this snipping UI session.
+    private static bool IsSystemClipboardProxyProcessName(string? processName) =>
+        string.Equals(processName, "svchost", StringComparison.OrdinalIgnoreCase);
+
     private static int GetClipboardOwnerProcessId()
     {
         var owner = GetClipboardOwner();
@@ -261,7 +266,9 @@ public sealed class ScreenCaptureService
             rightButtonWasDown = rightButtonIsDown;
 
             var clipboardSequence = GetClipboardSequenceNumber();
-            var sequenceChangedThisPoll = sessionTracker.ObserveClipboardSequence(clipboardSequence);
+            var sequenceChangedThisPoll = sessionTracker.ObserveClipboardSequence(
+                clipboardSequence,
+                isSnippingForeground);
             var sequenceChanged = clipboardSequence != before;
 #if WINUI_TEST
             if (attempt % 20 == 0)
@@ -279,6 +286,7 @@ public sealed class ScreenCaptureService
                 var ownerProcessId = GetClipboardOwnerProcessId();
                 var ownerProcessName = GetProcessName(ownerProcessId);
                 var isSnippingClipboardOwner = IsNativeSnippingProcessName(ownerProcessName);
+                var isSystemClipboardProxy = IsSystemClipboardProxyProcessName(ownerProcessName);
                 sessionTracker.ObserveClipboardOwner(ownerProcessId, isSnippingClipboardOwner);
 #if WINUI_TEST
                 if (sequenceBeforeRead != lastLoggedClipboardSequence)
@@ -287,7 +295,10 @@ public sealed class ScreenCaptureService
                     lastLoggedClipboardSequence = sequenceBeforeRead;
                 }
 #endif
-                if (sessionTracker.ShouldCancelForClipboardChange(sequenceChangedThisPoll, ownerProcessId))
+                if (sessionTracker.ShouldCancelForClipboardChange(
+                        sequenceChangedThisPoll,
+                        ownerProcessId,
+                        isSystemClipboardProxy))
                 {
 #if WINUI_TEST
                     lastRejectionReason = "cancelled: closed session followed by a new non-snipping clipboard sequence";
@@ -297,10 +308,12 @@ public sealed class ScreenCaptureService
                     return null;
                 }
 
-                if (sessionTracker.IsSnippingClipboardOwner(ownerProcessId))
+                if (sessionTracker.CanReadBitmapFromOwner(ownerProcessId, isSystemClipboardProxy))
                 {
 #if WINUI_TEST
-                    lastRejectionReason = "recognized snipping owner; checking bitmap format";
+                    lastRejectionReason = isSnippingClipboardOwner
+                        ? "recognized snipping owner; checking bitmap format"
+                        : "system clipboard proxy tied to a sequence change during the snipping foreground session; checking bitmap format";
 #endif
                     try
                     {
@@ -358,7 +371,11 @@ public sealed class ScreenCaptureService
 #if WINUI_TEST
                         lastReadSequenceAfter = sequenceAfterRead;
 #endif
-                        if (!sessionTracker.CanAcceptBitmap(ownerProcessId, sequenceBeforeRead, sequenceAfterRead))
+                        if (!sessionTracker.CanAcceptBitmap(
+                                ownerProcessId,
+                                sequenceBeforeRead,
+                                sequenceAfterRead,
+                                isSystemClipboardProxy))
                         {
                             buffer.Dispose();
 #if WINUI_TEST
@@ -393,7 +410,9 @@ public sealed class ScreenCaptureService
 #if WINUI_TEST
                 else
                 {
-                    lastRejectionReason = $"rejected: clipboard owner {ownerProcessId}:{ownerProcessName ?? "unknown"} is not a recognized snipping process";
+                    lastRejectionReason = isSystemClipboardProxy
+                        ? $"rejected: system clipboard proxy {ownerProcessId}:{ownerProcessName} had no clipboard sequence change observed during the active snipping foreground session"
+                        : $"rejected: clipboard owner {ownerProcessId}:{ownerProcessName ?? "unknown"} is not a recognized snipping process";
                 }
 #endif
             }

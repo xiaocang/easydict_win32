@@ -91,6 +91,19 @@ public sealed class DomainGlossaryServiceTests
     }
 
     [Fact]
+    public void ApplyTerms_PreservesBareEmailsAndMarkdownEmailLinkDestinations()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率"
+        };
+        const string text = "precision@example.com and user+precision@precision.example and precision@localhost; [contact](mailto:precision@example.com) precision";
+
+        DomainGlossaryService.ReplaceTerms(text, terms).Should().Be(
+            "precision@example.com and user+precision@precision.example and precision@localhost; [contact](mailto:precision@example.com) 精确率");
+    }
+
+    [Fact]
     public void ApplyTerms_PreservesInlineAndFencedMarkdownCode()
     {
         var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

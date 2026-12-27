@@ -8280,14 +8280,20 @@ public sealed partial class SettingsPage : Page
 
         _isReturningToMainPage = true;
         App.SetSettingsReturnInProgress(true);
+        var returnedToMainPage = false;
         try
         {
-            return await ReturnToMainPageCoreAsync();
+            returnedToMainPage = await ReturnToMainPageCoreAsync();
+            return returnedToMainPage;
         }
         finally
         {
             _isReturningToMainPage = false;
             App.SetSettingsReturnInProgress(false);
+            if (!returnedToMainPage && !_isUnloaded)
+            {
+                SetSettingsInteractionEnabled(true);
+            }
         }
     }
 
@@ -8476,6 +8482,7 @@ public sealed partial class SettingsPage : Page
     {
         if (_isSaving) return false;
         _isSaving = true;
+        SetSettingsInteractionEnabled(false);
         try
         {
             return await SaveSettingsCoreAsync();
@@ -8483,7 +8490,18 @@ public sealed partial class SettingsPage : Page
         finally
         {
             _isSaving = false;
+            if (!_isReturningToMainPage && !_isUnloaded)
+            {
+                SetSettingsInteractionEnabled(true);
+            }
         }
+    }
+
+    private void SetSettingsInteractionEnabled(bool enabled)
+    {
+        MainScrollViewer.IsEnabled = enabled;
+        BackButton.IsEnabled = enabled;
+        SaveButton.IsEnabled = enabled;
     }
 
     /// <summary>

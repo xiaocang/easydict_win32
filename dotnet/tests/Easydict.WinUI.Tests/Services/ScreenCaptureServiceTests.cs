@@ -109,6 +109,29 @@ public class ScreenCaptureServiceTests
     }
 
     [Fact]
+    public void NativeSnippingSession_AcceptsSystemProxyOnlyForSequenceObservedDuringSnippingForeground()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse();
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 10, sequenceAfterRead: 10, isSystemClipboardProxy: true)
+            .Should().BeFalse("a system host must not be trusted without a capture session");
+
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardSequence(11, isSnippingForeground: true).Should().BeTrue();
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 11, sequenceAfterRead: 11, isSystemClipboardProxy: true)
+            .Should().BeTrue("the brokered clipboard update was observed while this session's snipping UI was foreground");
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 11, sequenceAfterRead: 12, isSystemClipboardProxy: true)
+            .Should().BeFalse("the clipboard must remain stable during decoding");
+
+        tracker.ObserveForegroundProcess(processId: 303, isSnippingProcess: false);
+        var unrelatedSequenceChanged = tracker.ObserveClipboardSequence(12, isSnippingForeground: false);
+        tracker.ShouldCancelForClipboardChange(unrelatedSequenceChanged, ownerProcessId: 202, isSystemClipboardProxy: true)
+            .Should().BeTrue("a later system-host write after the snipping UI closes is unrelated");
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 12, sequenceAfterRead: 12, isSystemClipboardProxy: true)
+            .Should().BeFalse();
+    }
+
+    [Fact]
     public void NativeSnippingSession_RejectsOtherAppBitmapWhileSessionIsOpen()
     {
         var tracker = new NativeSnippingSessionTracker();

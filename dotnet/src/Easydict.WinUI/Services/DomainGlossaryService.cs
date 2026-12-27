@@ -17,6 +17,11 @@ public static class DomainGlossaryService
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 
+    private static readonly Regex EmailAddressRegex = new(
+        @"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(?![A-Za-z0-9-])",
+        RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
+
     private static readonly Regex ReferenceDefinitionRegex = new(
         @"(?m)^\s{0,3}\[(?<id>(?:\\.|[^\]\r\n])+)\]:",
         RegexOptions.Compiled,
@@ -141,6 +146,8 @@ public static class DomainGlossaryService
     {
         var protectedRanges = new List<(int Start, int End)>();
         protectedRanges.AddRange(ProtectedTextRegex.Matches(text)
+            .Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(EmailAddressRegex.Matches(text)
             .Select(match => (match.Index, match.Index + match.Length)));
         protectedRanges.AddRange(MarkdownResultRenderer.FindCodeRanges(text)
             .Select(range => (range.Start, Math.Min(text.Length, range.End + 1))));

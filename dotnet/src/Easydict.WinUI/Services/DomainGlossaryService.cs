@@ -277,7 +277,7 @@ public static class DomainGlossaryService
             if (pair.Key.All(c => c < 128))
             {
                 var words = pair.Key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape);
-                var pattern = @"(?<![A-Za-z0-9])" + string.Join(@"\s+", words) + @"(?![A-Za-z0-9])";
+                var pattern = @"(?<![A-Za-z0-9_])" + string.Join(@"\s+", words) + @"(?![A-Za-z0-9_])";
                 text = Regex.Replace(text, pattern, _ => pair.Value, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200));
             }
             else

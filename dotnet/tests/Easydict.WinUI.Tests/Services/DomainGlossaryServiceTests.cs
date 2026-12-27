@@ -135,6 +135,45 @@ public sealed class DomainGlossaryServiceTests
     }
 
     [Fact]
+    public void ApplyTerms_PreservesGlossaryTermsInsideUnderscoreIdentifiers()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率",
+            ["recall"] = "召回率"
+        };
+
+        DomainGlossaryService.ReplaceTerms("precision_score recall_at_k", terms)
+            .Should().Be("precision_score recall_at_k");
+    }
+
+    [Fact]
+    public void ApplyTerms_StillRewritesGlossaryTermsInOrdinaryProse()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率",
+            ["recall"] = "召回率"
+        };
+
+        DomainGlossaryService.ReplaceTerms("precision and recall", terms)
+            .Should().Be("精确率 and 召回率");
+    }
+
+    [Fact]
+    public void ApplyTerms_RewritesExplicitWholeUnderscoreTerm()
+    {
+        var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["precision"] = "精确率",
+            ["precision_score"] = "精确率分数"
+        };
+
+        DomainGlossaryService.ReplaceTerms("precision_score precision", terms)
+            .Should().Be("精确率分数 精确率");
+    }
+
+    [Fact]
     public void ApplyTerms_RewritesCurrencySurroundingProseButPreservesDollarMath()
     {
         var terms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

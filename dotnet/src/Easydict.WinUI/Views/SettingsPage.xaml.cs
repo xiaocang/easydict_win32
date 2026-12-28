@@ -243,6 +243,7 @@ public sealed partial class SettingsPage : Page
     private readonly Dictionary<PasswordBox, bool> _visiblePasswordBoxes = new();
     private readonly Dictionary<PasswordBox, PasswordTailHint> _passwordTailHints = new();
     private ContentDialog? _currentDialog; // Track open dialog to prevent COMException
+    internal bool HasOpenDialog => _currentDialog is not null;
     private readonly CancellationTokenSource _lifetimeCts = new();
 
     // Service selection collections for each window (populated from TranslationManager.Services)

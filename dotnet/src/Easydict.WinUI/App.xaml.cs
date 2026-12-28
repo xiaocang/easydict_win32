@@ -1336,6 +1336,12 @@ namespace Easydict.WinUI
             if (Current is not App app || app._window is null) return;
             app._window.DispatcherQueue.TryEnqueue(async () =>
             {
+                if (app._window.Content is Frame { Content: SettingsPage { HasOpenDialog: true } })
+                {
+                    CrashDiagnostics.Log("[Hotkey] Input navigation deferred while a Settings dialog is open.");
+                    return;
+                }
+
                 app.ShowAndActivateWindow();
                 if (app._window.Content is Frame { Content: SettingsPage settingsPage } &&
                     !await settingsPage.ReturnToMainPageForHotkeyAsync())

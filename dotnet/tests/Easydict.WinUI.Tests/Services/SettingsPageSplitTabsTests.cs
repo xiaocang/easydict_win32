@@ -1093,19 +1093,26 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
     {
         var codeBehind = File.ReadAllText(SettingsPageCodeBehindPath);
         var onBackClick = GetMethodBody(codeBehind, "OnBackClick");
+        var guardedReturn = GetMethodBody(codeBehind, "ReturnToMainPageForHotkeyAsync");
+        var returnToMain = GetMethodBody(codeBehind, "ReturnToMainPageCoreAsync");
 
-        onBackClick.Should().NotContain("ShowNavigationLoadingOverlayAsync");
-        onBackClick.Should().Contain("SlideNavigationTransitionInfo");
-        onBackClick.Should().Contain("SlideNavigationTransitionEffect.FromLeft",
+        onBackClick.Should().Contain("ReturnToMainPageForHotkeyAsync");
+        guardedReturn.Should().Contain("if (_isReturningToMainPage || _isSaving)",
+            "repeat hotkeys and an independent in-flight save must not replace an active dialog");
+        guardedReturn.Should().Contain("_isReturningToMainPage = true;");
+        guardedReturn.Should().Contain("finally");
+        returnToMain.Should().NotContain("ShowNavigationLoadingOverlayAsync");
+        returnToMain.Should().Contain("SlideNavigationTransitionInfo");
+        returnToMain.Should().Contain("SlideNavigationTransitionEffect.FromLeft",
             "returning to MainPage should reverse the slide direction");
-        onBackClick.Should().Contain("HideNavigationLoadingOverlay()");
-        onBackClick.Should().Contain("frame.Navigate(typeof(MainPage), null, transition)");
-        onBackClick.Should().Contain("var frame = Frame;");
-        onBackClick.Should().Contain("frame.BackStack.Clear();");
-        onBackClick.Should().Contain("frame.ForwardStack.Clear();");
-        onBackClick.Should().NotContain("_releaseVisualTreeImmediatelyOnUnload");
-        onBackClick.Should().Contain("navigated = frame.Navigate(typeof(MainPage), null, transition);");
-        onBackClick.Should().MatchRegex(
+        returnToMain.Should().Contain("HideNavigationLoadingOverlay()");
+        returnToMain.Should().Contain("frame.Navigate(typeof(MainPage), null, transition)");
+        returnToMain.Should().Contain("var frame = Frame;");
+        returnToMain.Should().Contain("frame.BackStack.Clear();");
+        returnToMain.Should().Contain("frame.ForwardStack.Clear();");
+        returnToMain.Should().NotContain("_releaseVisualTreeImmediatelyOnUnload");
+        returnToMain.Should().Contain("navigated = frame.Navigate(typeof(MainPage), null, transition);");
+        returnToMain.Should().MatchRegex(
             @"if \(navigated\)[\s\S]*QueueTeardownOnUnload\(deferVisualTreeRelease: true\);[\s\S]*frame\.BackStack\.Clear\(\);[\s\S]*frame\.ForwardStack\.Clear\(\);",
             "SettingsPage must stay visible through its slide-out and then leave the navigation stack");
         codeBehind.Should().NotContain("ShowNavigationLoadingOverlayAsync");
@@ -1205,6 +1212,7 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
             "private async Task<IReadOnlyList<ModelCatalogEntry>>",
             "private static async Task<IReadOnlyList<ModelCatalogEntry>>",
             "private async Task<bool>",
+            "internal async Task<bool>",
             "protected override void"
         };
         var start = prefixes

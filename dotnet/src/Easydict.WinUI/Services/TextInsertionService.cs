@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace Easydict.WinUI.Services;
 
@@ -121,9 +120,7 @@ public static class TextInsertionService
                 {
                     // Intentionally overwrite clipboard without save/restore:
                     // the user expects the translated text to remain on the clipboard after insertion.
-                    var dataPackage = new DataPackage();
-                    dataPackage.SetText(text);
-                    Clipboard.SetContent(dataPackage);
+                    ClipboardService.SetText(text);
                     tcs.TrySetResult(true);
                 }
                 catch (Exception ex)

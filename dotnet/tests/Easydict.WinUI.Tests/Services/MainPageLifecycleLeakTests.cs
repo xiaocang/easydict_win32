@@ -1,3 +1,5 @@
+using Easydict.TranslationService.Models;
+using Easydict.WinUI.Views;
 using FluentAssertions;
 using Xunit;
 
@@ -12,6 +14,8 @@ public class MainPageLifecycleLeakTests
     private static readonly string ProjectRoot = FindProjectRoot();
     private static readonly string MainPageXamlPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml");
     private static readonly string MainPagePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs");
+    private static readonly string AppPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "App.xaml.cs");
+    private static readonly string OcrTranslateServicePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "OcrTranslateService.cs");
     private static readonly string PhiSilicaPromptServicePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "PhiSilicaModelPreparationPromptService.cs");
     private static readonly string PhiSilicaPreparationCoordinatorPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Services", "PhiSilicaModelPreparationCoordinator.cs");
     private static readonly string ServiceResultViewHostPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "Controls", "ServiceResultViewHost.cs");
@@ -73,8 +77,9 @@ public class MainPageLifecycleLeakTests
 
         content.Should().Contain("var translatingStatus = loc.GetString(\"StatusTranslating\");",
             "SetLoading should use the localized translating status");
-        content.Should().Contain("UpdateStatus(null, translatingStatus);",
-            "the header status should show translating while a query is active");
+        content.Should().Contain("var busyStatus = activeOcrOperationToken != 0")
+            .And.Contain(": translatingStatus;")
+            .And.Contain("UpdateStatus(null, busyStatus);");
         content.Should().Contain("PrepareServiceResultsForQueryStart();",
             "service rows should also enter their loading state before language detection can block");
         content.Should().Contain("serviceResult.IsLoading = true;",
@@ -90,6 +95,278 @@ public class MainPageLifecycleLeakTests
             "clicking Translate or pressing Enter should enter the querying UI before language detection can block");
         rowLoadingIndex.Should().BeLessThan(detectionIndex,
             "service rows should show Translating before language detection can block");
+    }
+
+    [Fact]
+    public void MainPage_SupersededQueryCannotClearCurrentUiState()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var startQuery = GetMethodBody(content, "StartQueryAsync");
+        var finallyIndex = startQuery.LastIndexOf("finally", StringComparison.Ordinal);
+        var ownershipCheck = startQuery.IndexOf(
+            "var ownsCurrentQuery = _queryCallbackOwnership.TryComplete(currentCts)",
+            finallyIndex,
+            StringComparison.Ordinal);
+
+        content.Should().Contain("private bool IsCurrentQuery(CancellationTokenSource queryCts)");
+        content.Should().Contain("_queryCallbackOwnership.IsCurrent(queryCts)");
+        startQuery.Should().Contain("_queryCallbackOwnership.Begin(currentCts)",
+            "a replacement must invalidate queued callbacks from its predecessor before it starts work");
+        startQuery.Should().Contain("!IsCurrentQuery(currentCts)",
+            "queued result, error, and terminal callbacks from an older request must not mutate active UI state");
+        finallyIndex.Should().BeGreaterOrEqualTo(0);
+        ownershipCheck.Should().BeGreaterThan(finallyIndex);
+        startQuery.IndexOf("if (ownsCurrentQuery && !_isClosing) SetLoading(false);", ownershipCheck, StringComparison.Ordinal)
+            .Should().BeGreaterThan(ownershipCheck);
+    }
+
+    [Fact]
+    public void MainQuickQueryHotkeyReturnsFromLongDocumentBeforeFocusingInput()
+    {
+        var app = File.ReadAllText(AppPath);
+        var mainPage = File.ReadAllText(MainPagePath);
+        var returnToQuickTranslation = app.IndexOf("ReturnToQuickTranslationForHotkeyAsync()", StringComparison.Ordinal);
+        var focusInput = app.IndexOf("FocusMainWindowInputForTyping();", returnToQuickTranslation, StringComparison.Ordinal);
+
+        returnToQuickTranslation.Should().BeGreaterOrEqualTo(0);
+        focusInput.Should().BeGreaterThan(returnToQuickTranslation,
+            "empty-selection hotkeys must leave Long Document mode before focusing the quick input");
+        mainPage.Should().Contain("internal async Task<bool> ReturnToQuickTranslationForHotkeyAsync()")
+            .And.Contain("await loaded.Task;")
+            .And.Contain("QueueInputFocusAndSelectAll();");
+    }
+
+    [Fact]
+    public void MainPage_DisablingFocusedProviderStopsTheExplicitQuery()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var startQuery = GetMethodBody(content, "StartQueryAsync");
+        var disabledIndex = startQuery.IndexOf(
+            "if (phiSilicaPromptResult == PhiSilicaModelPreparationPromptResult.Disabled)",
+            StringComparison.Ordinal);
+        var focusedProviderGuardIndex = startQuery.IndexOf(
+            "if (!string.IsNullOrWhiteSpace(focusedServiceId))",
+            disabledIndex,
+            StringComparison.Ordinal);
+        var grammarFallbackIndex = startQuery.IndexOf(
+            "if (resolution.EffectiveMode == QueryMode.GrammarCorrection &&",
+            focusedProviderGuardIndex,
+            StringComparison.Ordinal);
+
+        disabledIndex.Should().BeGreaterOrEqualTo(0);
+        focusedProviderGuardIndex.Should().BeGreaterThan(disabledIndex,
+            "disabling the provider selected by RunService must stop that focused request after rows are rebuilt");
+        startQuery.IndexOf("ResetAllServiceResultsLoadingState();", focusedProviderGuardIndex, StringComparison.Ordinal)
+            .Should().BeGreaterThan(focusedProviderGuardIndex);
+        startQuery.IndexOf("return;", focusedProviderGuardIndex, StringComparison.Ordinal)
+            .Should().BeGreaterThan(focusedProviderGuardIndex);
+        grammarFallbackIndex.Should().BeGreaterThan(focusedProviderGuardIndex,
+            "the focused-provider stop must happen before any configured-provider fallback");
+    }
+
+    [Fact]
+    public void MainPage_EnteringLongDocumentClearsQuickQueryAutoHide()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var applyModeState = GetMethodBody(content, "ApplyModeState");
+        var longDocIndex = applyModeState.IndexOf(
+            "var isLongDoc = _currentMode == QueryMode.LongDocument;",
+            StringComparison.Ordinal);
+        var cancelAutoHideIndex = applyModeState.IndexOf("App.CancelHideMainWindowOnDeactivate();", StringComparison.Ordinal);
+
+        longDocIndex.Should().BeGreaterOrEqualTo(0);
+        cancelAutoHideIndex.Should().BeGreaterThan(longDocIndex,
+            "the deactivation auto-hide flag from a quick query must be cleared when Long Document becomes active");
+    }
+
+    [Fact]
+    public void MainPage_CancelButtonCancelsExternalOcrRecognition()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var app = File.ReadAllText(AppPath);
+        var ocrService = File.ReadAllText(OcrTranslateServicePath);
+        var translateHandler = GetMethodBody(content, "OnTranslateClicked");
+        var ocrOperationChanged = GetMethodBody(app, "OnMainOcrOperationActiveChanged");
+
+        translateHandler.Should().Contain("CancelCurrentQuery();")
+            .And.Contain("App.CancelOcrTranslate();");
+        app.Should().Contain("app._ocrTranslateService?.CancelCurrentOcrTranslate();")
+            .And.Contain("_ocrTranslateService.MainOcrOperationActiveChanged += OnMainOcrOperationActiveChanged;")
+            .And.Contain("mainPage.SyncOcrOperationState(operationToken);");
+        ocrOperationChanged.Should().Contain("var currentOperationToken = _ocrTranslateService?.ActiveMainOcrOperationToken ?? 0;")
+            .And.Contain("mainPage.SyncOcrOperationState(currentOperationToken);")
+            .And.NotContain("mainPage.SetOcrOperationActive(operationToken, active);");
+        content.Should().Contain("var isLoading = IsLoadingState(")
+            .And.Contain("internal void SyncOcrOperationState(int operationToken)")
+            .And.Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
+            .And.Contain("internal void SetOcrOperationActive(int operationToken, bool active)")
+            .And.Contain("Interlocked.CompareExchange(ref _activeOcrOperationToken, 0, operationToken)");
+        ocrService.Should().Contain("\"OcrTranslate\", showBusyStatus: true, cancelFromMainButton: true")
+            .And.Contain("RunOcrPipelineAsync(\"SilentOcr\")")
+            .And.Contain("MainOcrOperationActiveChanged?.Invoke(busyToken, true);")
+            .And.Contain("MainOcrOperationActiveChanged?.Invoke(busyToken, false);")
+            .And.Contain("_translateCancellationTarget.Set(cts);")
+            .And.Contain("_translateCancellationTarget.Clear(cts);")
+            .And.Contain("recognizedText={recognizedText is not null}");
+        var clearTargetIndex = ocrService.IndexOf("_translateCancellationTarget.Clear(cts);", StringComparison.Ordinal);
+        var clearTokenIndex = ocrService.IndexOf("SetActiveMainOcrOperationToken(busyToken, active: false);", StringComparison.Ordinal);
+        var notifyInactiveIndex = ocrService.IndexOf("MainOcrOperationActiveChanged?.Invoke(busyToken, false);", StringComparison.Ordinal);
+        var completedLogIndex = ocrService.IndexOf("UIA operation completed: {label}", StringComparison.Ordinal);
+        clearTargetIndex.Should().BeGreaterOrEqualTo(0);
+        clearTokenIndex.Should().BeGreaterThan(clearTargetIndex);
+        notifyInactiveIndex.Should().BeGreaterThan(clearTokenIndex);
+        completedLogIndex.Should().BeGreaterThan(notifyInactiveIndex,
+            "the test completion marker must not race ahead of token cleanup and UI notification");
+    }
+
+    [Fact]
+    public void MainPage_ExternalBusyCleanupPreservesTranslationOwnership()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var clearExternalBusy = GetMethodBody(content, "ClearExternalBusy");
+        var externalQuery = GetMethodBody(content, "SetTextAndTranslateWhenReady");
+        var syncOcrOperation = GetMethodBody(content, "SyncOcrOperationState");
+
+        content.Should().Contain("private bool _isExternalOperationLoading;");
+        syncOcrOperation.Should().Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
+            .And.NotContain("_isExternalOperationLoading =")
+            .And.Contain("RefreshLoadingState();");
+        content.Should().Contain("IsLoadingState(")
+            .And.Contain("translationQueryLoading || externalOperationLoading || activeOcrOperationToken != 0;");
+        clearExternalBusy.Should().Contain("SetExternalLoading(false);")
+            .And.NotContain("SetLoading(false);");
+        var clearExternal = externalQuery.IndexOf("SetExternalLoading(false);", StringComparison.Ordinal);
+        var startQuery = externalQuery.IndexOf(
+            "_ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);",
+            StringComparison.Ordinal);
+        clearExternal.Should().BeGreaterOrEqualTo(0);
+        startQuery.Should().BeGreaterThan(clearExternal,
+            "the external OCR busy owner must hand off to the query without leaving Cancel stuck");
+    }
+
+    [Fact]
+    public void MainPage_ReturningDuringNativeSelectionAndCancellingRestoresTranslate()
+    {
+        var content = File.ReadAllText(MainPagePath);
+        var syncOcrOperation = GetMethodBody(content, "SyncOcrOperationState");
+        var setOcrOperationActive = GetMethodBody(content, "SetOcrOperationActive");
+
+        syncOcrOperation.Should().Contain("Interlocked.Exchange(ref _activeOcrOperationToken, operationToken);")
+            .And.NotContain("_isExternalOperationLoading =");
+        setOcrOperationActive.Should().Contain("Interlocked.CompareExchange(ref _activeOcrOperationToken, 0, operationToken)")
+            .And.Contain("SetLoading(_isTranslationQueryLoading);");
+
+        MainPage.IsLoadingState(translationQueryLoading: false, externalOperationLoading: false, activeOcrOperationToken: 41)
+            .Should().BeTrue("the active native selection keeps Translate in Cancel after Main reloads");
+        MainPage.IsLoadingState(translationQueryLoading: false, externalOperationLoading: false, activeOcrOperationToken: 0)
+            .Should().BeFalse("canceling before recognition must clear the only OCR busy owner");
+    }
+
+    [Fact]
+    public void MainPage_ClearsCachedOcrBusyAfterNavigationWithoutClearingNewerOcr()
+    {
+        var app = File.ReadAllText(AppPath);
+        var mainPage = File.ReadAllText(MainPagePath);
+        var clearBusy = GetMethodBody(app, "ClearMainWindowBusy");
+        var clearExternalBusy = GetMethodBody(mainPage, "ClearExternalBusy");
+
+        app.Should().Contain("private MainPage? _cachedMainPage;")
+            .And.Contain("internal static void RegisterMainPage(MainPage mainPage)");
+        mainPage.Should().Contain("App.RegisterMainPage(this);");
+        clearBusy.Should().Contain("app._cachedMainPage?.ClearExternalBusy(statusText, operationToken)",
+            "OCR can finish while Settings or Saved Items is current, so cleanup must target the cached Main page");
+        clearExternalBusy.Should().Contain("TryClearExternalBusyOperation(ref _externalBusyOperationToken, operationToken)")
+            .And.Contain("SetExternalLoading(false);");
+
+        var activeToken = 82;
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 81).Should().BeFalse(
+            "a late completion from a previous OCR must not clear the next OCR busy state");
+        activeToken.Should().Be(82);
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 82).Should().BeTrue(
+            "returning to cached Main should clear the busy state owned by the completed OCR");
+        activeToken.Should().Be(0);
+    }
+
+    [Fact]
+    public void OcrSuccess_ClearsItsBusyTokenBeforeQueuedQueryCanBeCancelled()
+    {
+        var ocrService = File.ReadAllText(OcrTranslateServicePath);
+        var runPipeline = GetMethodBody(ocrService, "RunOcrPipelineAsync");
+        var clearBusy = GetMethodBody(ocrService, "ClearBusyStatus");
+
+        runPipeline.Should().Contain("ClearBusyStatus(busyToken, messageKey: null);")
+            .And.NotContain("ReleaseBusyStatus(busyToken);",
+                "a recognized result may be discarded while the Saved Items leave prompt is open");
+        clearBusy.Should().Contain("Interlocked.CompareExchange(ref _busyStatusOwner, 0, busyToken) != busyToken")
+            .And.Contain("MiniWindowService.Instance.ClearBusy(")
+            .And.Contain("busyToken));");
+
+        var activeToken = 82;
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 81).Should().BeFalse(
+            "late cleanup from an older OCR must not clear a newer OCR busy state");
+        activeToken.Should().Be(82);
+        MainPage.TryClearExternalBusyOperation(ref activeToken, operationToken: 82).Should().BeTrue();
+        activeToken.Should().Be(0);
+    }
+
+    [Fact]
+    public void App_ClosingToTrayInvalidatesPendingSharedWindowCaptures()
+    {
+        var app = File.ReadAllText(AppPath);
+        var onWindowClosing = GetMethodBody(app, "OnWindowClosing");
+        var minimizeToTrayBlock = onWindowClosing.IndexOf("if (minimizeToTray && !_isSystemShutdownRequested)", StringComparison.Ordinal);
+        var invalidate = onWindowClosing.IndexOf("InvalidateSharedMainWindowShowRequests();", minimizeToTrayBlock, StringComparison.Ordinal);
+        var hide = onWindowClosing.IndexOf("HideWindow();", minimizeToTrayBlock, StringComparison.Ordinal);
+
+        minimizeToTrayBlock.Should().BeGreaterOrEqualTo(0);
+        invalidate.Should().BeGreaterThan(minimizeToTrayBlock,
+            "a pending mini or fixed selection must be invalidated when the user closes to tray");
+        hide.Should().BeGreaterThan(invalidate,
+            "the shared window should hide only after pending capture requests are invalidated");
+        app.Should().Contain("MiniWindowService.Instance.ShowRequests.Invalidate();")
+            .And.Contain("FixedWindowService.Instance.ShowRequests.Invalidate();");
+    }
+
+    [Fact]
+    public void MainPage_TextActionsUseCurrentInputAndSuccessfulTranslation()
+    {
+        var xaml = File.ReadAllText(MainPageXamlPath);
+        var content = File.ReadAllText(MainPagePath);
+
+        xaml.Should().Contain("x:Name=\"TextActionsButton\"")
+            .And.Contain("x:Name=\"TextActionsFlyout\" Opening=\"OnTextActionsFlyoutOpening\"");
+        content.Should().Contain("TextActionFlyoutBuilder.Populate(TextActionsFlyout, BuildTextActionContext);")
+            .And.Contain("var text = InputTextBox.Text?.Trim();")
+            .And.Contain("string.Equals(serviceResult.Result?.OriginalText?.Trim(), text, StringComparison.Ordinal)")
+            .And.Contain("CreateTextActionContext(")
+            .And.Contain("result?.OriginalText, result?.TranslatedText, GetSourceLanguage(), GetTargetLanguage()");
+    }
+
+    [Fact]
+    public void MainPage_TextActionContextUsesCurrentSourceAndTranslation()
+    {
+        var context = MainPage.CreateTextActionContext(
+            "  current source text  ", "current source text", "current translation",
+            Language.English, Language.SimplifiedChinese);
+        var staleContext = MainPage.CreateTextActionContext(
+            "current source text", "previous source text", "previous translation",
+            Language.English, Language.SimplifiedChinese);
+
+        context.Should().NotBeNull();
+        context!.Text.Should().Be("current source text");
+        context.Translation.Should().Be("current translation");
+        context.From.Should().Be(Language.English);
+        context.To.Should().Be(Language.SimplifiedChinese);
+        staleContext!.Translation.Should().BeNull("an action must not pair edited input with a previous query's result");
+    }
+
+    [Fact]
+    public void MainPage_ExternalQueryStopsWaitingWhenUnloaded()
+    {
+        var content = File.ReadAllText(MainPagePath);
+
+        content.Should().Contain("while (_isLoaded && !_isClosing && _externalTranslationRequests.IsCurrent(requestVersion))")
+            .And.Contain("if (!_isLoaded || _isClosing)");
     }
 
     [Fact]
@@ -353,8 +630,13 @@ public class MainPageLifecycleLeakTests
         var prefixes = new[]
         {
             "private void",
+            "public void",
+            "internal void",
+            "public static void",
+            "internal static void",
             "private async void",
             "private async Task",
+            "private async Task<string?>",
             "protected override void"
         };
         var start = prefixes

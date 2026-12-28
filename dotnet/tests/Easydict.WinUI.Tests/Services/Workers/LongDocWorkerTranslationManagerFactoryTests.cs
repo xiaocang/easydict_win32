@@ -5,6 +5,7 @@ using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
+using Easydict.WinUI.Services;
 using FluentAssertions;
 using Xunit;
 using WorkerTranslationManagerFactory = LongDocWorker::Easydict.Workers.LongDoc.Infrastructure.WorkerTranslationManagerFactory;
@@ -14,6 +15,106 @@ namespace Easydict.WinUI.Tests.Services.Workers;
 [Trait("Category", "Worker")]
 public sealed class LongDocWorkerTranslationManagerFactoryTests
 {
+    [Fact]
+    public void Build_AppliesGlossaryTermsAndPreservesFormulaPlaceholders()
+    {
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = true,
+            CustomGlossaryTerms = "cache phrase => 缓存术语\nprecision => 精度"
+        });
+        var request = new TranslationRequest
+        {
+            Text = "cache phrase {v0} precision",
+            ToLanguage = Language.SimplifiedChinese
+        };
+        var result = new TranslationResult
+        {
+            OriginalText = request.Text,
+            TranslatedText = "cache phrase {v0} precision",
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        var processed = manager.InstanceResultPostProcessor!(request, result);
+
+        processed.TranslatedText.Should().Be("缓存术语 {v0} 精度");
+        result.TranslatedText.Should().Be("cache phrase {v0} precision");
+    }
+
+    [Fact]
+    public void Build_UsesSameGlossaryProtectionAsInProcessForMoneyFormulaUrlEmailAndMarkdown()
+    {
+        const string text = "Fee $5 and precision costs $8; formula $\\alpha + precision$; inline \\(precision + \\alpha\\); display \\[precision = \\frac{a}{b}\\]; escaped \\\\(precision + precision\\\\); URL https://example.com/search?q=(outer(precision)); mail precision@example.com; precision; `precision`; [precision](https://example.com/precision)\r\n```text\r\nprecision\r\n```\r\n> ```text\r\n> precision\r\n> ```\r\n\r\n    precision\r\n\r\nprecision after";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = true,
+            CustomGlossaryTerms = "precision => 精度"
+        });
+        var request = new TranslationRequest { Text = text, ToLanguage = Language.SimplifiedChinese };
+        var result = new TranslationResult
+        {
+            OriginalText = text,
+            TranslatedText = text,
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        var worker = manager.InstanceResultPostProcessor!(request, result);
+        var inProcess = DomainGlossaryService.ApplyTerms(result, terms);
+
+        worker.Should().BeEquivalentTo(inProcess);
+        worker.TranslatedText.Should().Be(
+            "Fee $5 and 精度 costs $8; formula $\\alpha + precision$; inline \\(precision + \\alpha\\); display \\[precision = \\frac{a}{b}\\]; escaped \\\\(精度 + 精度\\\\); URL https://example.com/search?q=(outer(precision)); mail precision@example.com; 精度; `precision`; [精度](https://example.com/precision)\r\n```text\r\nprecision\r\n```\r\n> ```text\r\n> precision\r\n> ```\r\n\r\n    precision\r\n\r\n精度 after");
+    }
+
+    [Fact]
+    public void Build_SkipsGlossaryReplacementInsideExactEquationSoftSpanOnly()
+    {
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = true,
+            CustomGlossaryTerms = "x1 => 错误"
+        });
+        var request = new TranslationRequest
+        {
+            Text = "x1 outside; [[EQ_SOFT]](x1, ..., xn)[[/EQ_SOFT]]",
+            ToLanguage = Language.SimplifiedChinese
+        };
+        var result = new TranslationResult
+        {
+            OriginalText = request.Text,
+            TranslatedText = "x1 outside; (x1, ..., xn)",
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        var processed = manager.InstanceResultPostProcessor!(request, result);
+
+        processed.TranslatedText.Should().Be("错误 outside; (x1, ..., xn)");
+    }
+
+    [Fact]
+    public void Build_DisabledGlossaryLeavesResultUnchanged()
+    {
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = false,
+            CustomGlossaryTerms = "precision => 精度"
+        });
+        var request = new TranslationRequest { Text = "precision", ToLanguage = Language.SimplifiedChinese };
+        var result = new TranslationResult
+        {
+            OriginalText = "precision",
+            TranslatedText = "precision",
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        manager.InstanceResultPostProcessor!(request, result).Should().BeSameAs(result);
+    }
+
     [Fact]
     public void Build_RegistersWindowsLocalAiProxyService()
     {

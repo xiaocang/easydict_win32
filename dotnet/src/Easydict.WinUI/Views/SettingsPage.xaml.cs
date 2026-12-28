@@ -207,6 +207,7 @@ public sealed partial class SettingsPage : Page
     private readonly PpOcrV6ModelStore _ppOcrV6ModelStore = new();
     private bool _isLoading = true; // Prevent change detection during initial load
     private bool _isSaving; // Serializes SaveSettingsAsync: an in-flight save owns every dialog/OS effect
+    private bool _isReturningToMainPage;
     private bool _launchAtStartupUserEdited;
     private StartupRefusal _startupRefusal;
     private bool _isInitialized;
@@ -242,6 +243,7 @@ public sealed partial class SettingsPage : Page
     private readonly Dictionary<PasswordBox, bool> _visiblePasswordBoxes = new();
     private readonly Dictionary<PasswordBox, PasswordTailHint> _passwordTailHints = new();
     private ContentDialog? _currentDialog; // Track open dialog to prevent COMException
+    internal bool HasOpenDialog => _currentDialog is not null;
     private readonly CancellationTokenSource _lifetimeCts = new();
 
     // Service selection collections for each window (populated from TranslationManager.Services)
@@ -8270,8 +8272,37 @@ public sealed partial class SettingsPage : Page
 
     private async void OnBackClick(object sender, RoutedEventArgs e)
     {
-        if (_isSaving || _isBackNavigationInProgress) return;
+        await ReturnToMainPageForHotkeyAsync();
+    }
 
+    internal async Task<bool> ReturnToMainPageForHotkeyAsync()
+    {
+        // Ignore re-entrant hotkeys while a dialog or save is already in flight.
+        // ShowDialogAsync replaces the active dialog, so a second request must not reach it.
+        if (_isReturningToMainPage || _isSaving)
+            return false;
+
+        _isReturningToMainPage = true;
+        App.SetSettingsReturnInProgress(true);
+        var returnedToMainPage = false;
+        try
+        {
+            returnedToMainPage = await ReturnToMainPageCoreAsync();
+            return returnedToMainPage;
+        }
+        finally
+        {
+            _isReturningToMainPage = false;
+            App.SetSettingsReturnInProgress(false);
+            if (!returnedToMainPage && !_isUnloaded)
+            {
+                SetSettingsInteractionEnabled(true);
+            }
+        }
+    }
+
+    private async Task<bool> ReturnToMainPageCoreAsync()
+    {
         // Deferred native TextChanged events can arrive after a tab has loaded.
         // Decide from the current editors, rather than a transient dirty flag.
         _hasUnsavedChanges = HasAnyTrackedSettingChanges();
@@ -8293,17 +8324,11 @@ public sealed partial class SettingsPage : Page
 
             if (result == ContentDialogResult.Primary)
             {
-                // Save and then go back
-                _isBackNavigationInProgress = true;
-                SaveButton.IsEnabled = false;
-                BackButton.IsEnabled = false;
-                MainScrollViewer.IsEnabled = false;
                 var saved = await SaveSettingsAsync();
                 if (!saved)
                 {
-                    _isBackNavigationInProgress = false;
                     HideNavigationLoadingOverlay();
-                    return; // Validation failed, stay on page
+                    return false;
                 }
 
                 if (_startupRefusal != StartupRefusal.None)
@@ -8319,51 +8344,46 @@ public sealed partial class SettingsPage : Page
             }
             else
             {
-                // Cancel - stay on settings page
-                return;
+                return false;
             }
         }
-        if (Frame is not null)
-        {
-            var frame = Frame;
 
-            bool navigated;
-            try
-            {
-                var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
-                {
-                    Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromLeft
-                };
-                navigated = frame.Navigate(typeof(MainPage), null, transition);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
-                _isBackNavigationInProgress = false;
-                HideNavigationLoadingOverlay();
-                return;
-            }
-
-            if (navigated)
-            {
-                // Settings owns a large, lazily-inflated tree for service/window controls.
-                // Keep the outgoing visual tree alive through the slide-out; tearing
-                // it down on Unloaded makes the reverse transition visibly flicker.
-                QueueTeardownOnUnload(deferVisualTreeRelease: true);
-                frame.BackStack.Clear();
-                frame.ForwardStack.Clear();
-            }
-            else
-            {
-                _isBackNavigationInProgress = false;
-                HideNavigationLoadingOverlay();
-            }
-        }
-        else
+        if (Frame is null)
         {
-            _isBackNavigationInProgress = false;
             HideNavigationLoadingOverlay();
+            return false;
         }
+
+        var frame = Frame;
+        bool navigated;
+        try
+        {
+            var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
+            {
+                Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromLeft
+            };
+            navigated = frame.Navigate(typeof(MainPage), null, transition);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SettingsPage] Failed to navigate back to MainPage: {ex.Message}");
+            HideNavigationLoadingOverlay();
+            return false;
+        }
+
+        if (navigated)
+        {
+            // Settings owns a large, lazily-inflated tree for service/window controls.
+            // Keep the outgoing visual tree alive through the slide-out; tearing
+            // it down on Unloaded makes the reverse transition visibly flicker.
+            QueueTeardownOnUnload(deferVisualTreeRelease: true);
+            frame.BackStack.Clear();
+            frame.ForwardStack.Clear();
+            return true;
+        }
+
+        HideNavigationLoadingOverlay();
+        return false;
     }
 
     private void HideNavigationLoadingOverlay()
@@ -8379,8 +8399,6 @@ public sealed partial class SettingsPage : Page
         SaveButton.IsEnabled = true;
         MainScrollViewer.IsEnabled = true;
     }
-
-    private bool _isBackNavigationInProgress;
 
     private async Task SyncLaunchAtStartupToggleFromSystemAsync()
     {
@@ -8469,6 +8487,7 @@ public sealed partial class SettingsPage : Page
     {
         if (_isSaving) return false;
         _isSaving = true;
+        SetSettingsInteractionEnabled(false);
         try
         {
             return await SaveSettingsCoreAsync();
@@ -8476,7 +8495,18 @@ public sealed partial class SettingsPage : Page
         finally
         {
             _isSaving = false;
+            if (!_isReturningToMainPage && !_isUnloaded)
+            {
+                SetSettingsInteractionEnabled(true);
+            }
         }
+    }
+
+    private void SetSettingsInteractionEnabled(bool enabled)
+    {
+        MainScrollViewer.IsEnabled = enabled;
+        BackButton.IsEnabled = enabled;
+        SaveButton.IsEnabled = enabled;
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Easydict.WinUI.Services;
 using Microsoft.UI.Xaml.Automation;
+using Windows.System;
 
 namespace Easydict.WinUI.Views;
 
@@ -101,5 +102,25 @@ public sealed partial class MainPage
             }
             else QuickTranslateContent.ChangeView(null, _stackedScrollOffset, null, true);
         });
+    }
+
+    private bool TryScrollQuickResults(VirtualKey key)
+    {
+        if (key is not (VirtualKey.PageUp or VirtualKey.PageDown)) return false;
+
+        var scrollViewer = _quickWideLayout ? QuickResultsScrollViewer : QuickTranslateContent;
+        if (scrollViewer?.XamlRoot is null) return false;
+
+        var delta = key == VirtualKey.PageDown
+            ? scrollViewer.ViewportHeight
+            : -scrollViewer.ViewportHeight;
+        if (delta == 0) return false;
+
+        var newOffset = Math.Clamp(
+            scrollViewer.VerticalOffset + delta,
+            0,
+            scrollViewer.ScrollableHeight);
+        scrollViewer.ChangeView(null, newOffset, null);
+        return true;
     }
 }

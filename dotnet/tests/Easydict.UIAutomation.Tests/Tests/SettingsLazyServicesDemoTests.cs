@@ -71,7 +71,10 @@ public sealed class SettingsLazyServicesDemoTests
                 ?? throw new InvalidOperationException("Services tab content was not found after opening the tab");
             international.Patterns.Toggle.Pattern.ToggleState.Value.Should().Be(ToggleState.On,
                 "the tab has to show the configured value on first open, not the control default");
-            ScreenshotHelper.CaptureWindow(window, "lazy-services-tab-opened");
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("EASYDICT_DEMO_HANDSHAKE_DIR")))
+            {
+                ScreenshotHelper.CaptureWindow(window, "lazy-services-tab-opened");
+            }
 
             // 2) Leave the tab untouched and leave Settings: no unsaved-changes prompt may appear.
             PauseForRecording(800);

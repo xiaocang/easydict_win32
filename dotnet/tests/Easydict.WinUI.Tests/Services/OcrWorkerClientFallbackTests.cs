@@ -168,6 +168,47 @@ public sealed class OcrWorkerClientFallbackTests
     }
 
     [Fact]
+    public void MapResult_PreservesOptionAndListMarkerSpaces_AndJoinsCompounds()
+    {
+        var dto = new OcrResultDto
+        {
+            Lines =
+            [
+                new OcrLineDto { Words = ["git", "--help"] },
+                new OcrLineDto { Words = ["-", "item"] },
+                new OcrLineDto { Words = ["Open", "-", "vocabulary"] },
+            ],
+        };
+
+        var result = OcrWorkerClient.MapResult(dto);
+
+        result.Text.Should().Be($"git --help{Environment.NewLine}- item{Environment.NewLine}Open-vocabulary");
+    }
+
+    [Fact]
+    public void MapResult_PreservesSpacesBeforeDotPrefixedWordsAndStandalonePunctuation()
+    {
+        var dto = new OcrResultDto
+        {
+            Lines =
+            [
+                new OcrLineDto { Words = ["Use", ".NET"] },
+                new OcrLineDto { Words = ["the", ".git"] },
+                new OcrLineDto { Words = ["echo", "%PATH%"] },
+                new OcrLineDto { Words = ["echo", "!VAR!"] },
+                new OcrLineDto { Words = ["call", ":label"] },
+                new OcrLineDto { Words = ["sentence", "."] },
+                new OcrLineDto { Words = ["Wait", "..."] },
+                new OcrLineDto { Words = ["Really", "?!"] },
+                new OcrLineDto { Words = ["end", ")."] },
+            ],
+        };
+
+        OcrWorkerClient.MapResult(dto).Text
+            .Should().Be($"Use .NET{Environment.NewLine}the .git{Environment.NewLine}echo %PATH%{Environment.NewLine}echo !VAR!{Environment.NewLine}call :label{Environment.NewLine}sentence.{Environment.NewLine}Wait...{Environment.NewLine}Really?!{Environment.NewLine}end).");
+    }
+
+    [Fact]
     public void MapResult_FallsBackToWorkerText_WhenNoWordData()
     {
         var dto = new OcrResultDto

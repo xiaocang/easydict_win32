@@ -42,6 +42,12 @@ public class TranslationManagerOptions
 /// </summary>
 public sealed class TranslationManager : IDisposable
 {
+    /// <summary>Optional host post-processor, e.g. domain terminology replacement.</summary>
+    public static Func<TranslationRequest, TranslationResult, TranslationResult>? ResultPostProcessor { get; set; }
+
+    /// <summary>Optional manager-scoped post-processor for isolated worker settings.</summary>
+    public Func<TranslationRequest, TranslationResult, TranslationResult>? InstanceResultPostProcessor { get; set; }
+
     private const long TranslationCacheLimitKb = 8 * 1024;
     private const long PhoneticCacheLimitKb = 512;
 
@@ -318,7 +324,10 @@ public sealed class TranslationManager : IDisposable
         if (cacheKey is not null
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
-            return cached with { FromCache = true };
+            var cachedResult = cached with { FromCache = true };
+            return request.SkipResultPostProcessing
+                ? cachedResult
+                : ProcessResult(request, cachedResult);
         }
 
         // Perform translation with retry (a conservative policy gets exactly one attempt)
@@ -333,7 +342,7 @@ public sealed class TranslationManager : IDisposable
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
         cancellationToken.ThrowIfCancellationRequested();
-        onTranslationReady?.Invoke(result);
+        onTranslationReady?.Invoke(request.SkipResultPostProcessing ? result : ProcessResult(request, result));
 
         // Enrich phonetics if missing (word queries with an English side, either direction)
         if (policy.AllowPhoneticEnrichment)
@@ -348,8 +357,16 @@ public sealed class TranslationManager : IDisposable
             _cache.Set(cacheKey, result, CreateTranslationCacheOptions(cacheKey, request, result));
         }
 
-        return result;
+        // Cache the raw provider result; glossary edits must also update cache hits.
+        return request.SkipResultPostProcessing
+            ? result
+            : ProcessResult(request, result);
     }
+
+    private TranslationResult ProcessResult(TranslationRequest request, TranslationResult result)
+        => InstanceResultPostProcessor?.Invoke(request, result)
+            ?? ResultPostProcessor?.Invoke(request, result)
+            ?? result;
 
     /// <summary>
     /// Enrich a translation result with an English pronunciation from Youdao when it has none.
@@ -759,7 +776,9 @@ public sealed class TranslationManager : IDisposable
         if (cacheKey is not null
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
-            yield return new TranslationStreamUpdate.Completed(cached with { FromCache = true });
+            var cachedResult = cached with { FromCache = true };
+            yield return new TranslationStreamUpdate.Completed(
+                ProcessResult(request, cachedResult));
             yield break;
         }
 
@@ -816,7 +835,8 @@ public sealed class TranslationManager : IDisposable
                             // Auto on the automatic-direction path. Resolve it before it reaches
                             // language-dependent consumers such as text-to-speech.
                             completed = done.Result.ResolveTargetLanguage(request);
-                            update = new TranslationStreamUpdate.Completed(completed);
+                            var completedForCaller = ProcessResult(request, completed);
+                            update = new TranslationStreamUpdate.Completed(completedForCaller);
                         }
 
                         yield return update;
@@ -1011,4 +1031,3 @@ public sealed class TranslationManager : IDisposable
         _httpHandler.Dispose();
     }
 }
-

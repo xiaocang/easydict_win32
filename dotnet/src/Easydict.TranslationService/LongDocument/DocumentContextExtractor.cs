@@ -164,6 +164,7 @@ public sealed class DocumentContextExtractor
             TimeoutMs = options.RequestTimeoutMs,
             BypassCache = true,
             CustomPrompt = MapPagePrompt,
+            SkipResultPostProcessing = true,
         };
 
         var result = await _translateWithService(request, options.ServiceId, cancellationToken).ConfigureAwait(false);
@@ -334,6 +335,7 @@ public sealed class DocumentContextExtractor
             TimeoutMs = options.RequestTimeoutMs,
             BypassCache = true,
             CustomPrompt = ReduceSummaryPrompt,
+            SkipResultPostProcessing = true,
         };
 
         try

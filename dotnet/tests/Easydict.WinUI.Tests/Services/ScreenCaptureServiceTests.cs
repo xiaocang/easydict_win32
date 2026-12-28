@@ -12,6 +12,206 @@ public class ScreenCaptureServiceTests
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public async Task TrackCaptureLifecycleAsync_TracksCompletionAndExceptions()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var captureTask = ScreenCaptureService.TrackCaptureLifecycleAsync(async () =>
+        {
+            await Task.Run(() => gate.Wait(TestTimeout));
+            return 42;
+        });
+
+        try
+        {
+            ScreenCaptureService.IsCaptureInProgress.Should().BeTrue();
+            gate.Set();
+            (await captureTask.WaitAsync(TestTimeout)).Should().Be(42);
+            ScreenCaptureService.IsCaptureInProgress.Should().BeFalse();
+
+            var failure = new InvalidOperationException("Injected native snipping failure");
+            var exception = await Record.ExceptionAsync(
+                () => ScreenCaptureService.TrackCaptureLifecycleAsync<int>(
+                    () => Task.FromException<int>(failure)));
+
+            exception.Should().BeSameAs(failure);
+            ScreenCaptureService.IsCaptureInProgress.Should().BeFalse();
+        }
+        finally
+        {
+            gate.Set();
+            await captureTask.WaitAsync(TestTimeout);
+        }
+    }
+
+    [Fact]
+    public void NativeSnippingSession_ReturnToOriginalAppRejectsItsLaterUnrelatedBitmap()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveForegroundProcess(processId: 42, isSnippingProcess: false);
+
+        tracker.IsClosed.Should().BeTrue("returning to the original foreground app means the snipping UI was dismissed");
+        tracker.ShouldCancelForClipboardChange(sequenceChangedSinceLastObservation: true, ownerProcessId: 42)
+            .Should().BeTrue("the original app is not the screenshot clipboard owner");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_ReturnToAnotherAppRejectsItsLaterUnrelatedBitmap()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
+
+        tracker.IsClosed.Should().BeTrue("leaving the snipping process ends the native capture session");
+        tracker.ShouldCancelForClipboardChange(sequenceChangedSinceLastObservation: true, ownerProcessId: 202)
+            .Should().BeTrue("another foreground app must not be registered as a screenshot writer");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_AcceptsSlightlyDelayedBitmapFromSnippingOwner()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
+
+        tracker.ShouldCancelForClipboardChange(sequenceChangedSinceLastObservation: true, ownerProcessId: 101)
+            .Should().BeFalse("the snipping process can publish its screenshot just after the UI closes");
+        tracker.IsSnippingClipboardOwner(processId: 101).Should().BeTrue();
+    }
+
+    [Fact]
+    public void NativeSnippingSession_ContinuesAfterForeignClipboardWriteBeforeCloseUntilSnippingBitmapArrives()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse("the initial sequence establishes the baseline");
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardOwner(processId: 202, isSnippingProcess: false);
+
+        var sequenceChanged = tracker.ObserveClipboardSequence(11);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 202)
+            .Should().BeFalse("an external sequence observed while the snipping UI is open is not a post-close write");
+
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
+        sequenceChanged = tracker.ObserveClipboardSequence(11);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 202)
+            .Should().BeFalse("the same external sequence at closure must not end the delayed screenshot wait");
+
+        tracker.ObserveClipboardOwner(processId: 101, isSnippingProcess: true);
+        sequenceChanged = tracker.ObserveClipboardSequence(12);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 101)
+            .Should().BeFalse("the native snipping process can publish a later clipboard sequence");
+        tracker.CanAcceptBitmap(ownerProcessId: 101, sequenceBeforeRead: 12, sequenceAfterRead: 12)
+            .Should().BeTrue();
+
+        sequenceChanged = tracker.ObserveClipboardSequence(13);
+        tracker.ShouldCancelForClipboardChange(sequenceChanged, ownerProcessId: 202)
+            .Should().BeTrue("a new unrelated write after closure still cancels the wait");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_AcceptsSystemProxyOnlyForSequenceObservedDuringSnippingForeground()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse();
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 10, sequenceAfterRead: 10, isSystemClipboardProxy: true)
+            .Should().BeFalse("a system host must not be trusted without a capture session");
+
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardSequence(11, isSnippingForeground: true).Should().BeTrue();
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 11, sequenceAfterRead: 11, isSystemClipboardProxy: true)
+            .Should().BeTrue("the brokered clipboard update was observed while this session's snipping UI was foreground");
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 11, sequenceAfterRead: 12, isSystemClipboardProxy: true)
+            .Should().BeFalse("the clipboard must remain stable during decoding");
+
+        tracker.ObserveForegroundProcess(processId: 303, isSnippingProcess: false);
+        tracker.ObserveClipboardSequence(11, isSnippingForeground: false)
+            .Should().BeFalse("a no-change poll consumes the immediate-close allowance");
+        var unrelatedSequenceChanged = tracker.ObserveClipboardSequence(12, isSnippingForeground: false);
+        tracker.ShouldCancelForClipboardChange(unrelatedSequenceChanged, ownerProcessId: 202, isSystemClipboardProxy: true)
+            .Should().BeTrue("a later system-host write after the snipping UI closes is unrelated");
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 12, sequenceAfterRead: 12, isSystemClipboardProxy: true)
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public void NativeSnippingSession_AcceptsProxyWriteObservedInSamePollAsSnippingClose()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+
+        tracker.ObserveForegroundProcess(processId: 202, isSnippingProcess: false);
+        var sequenceChanged = tracker.ObserveClipboardSequence(11, isSnippingForeground: false);
+
+        tracker.ShouldCancelForClipboardChange(
+                sequenceChanged,
+                ownerProcessId: 202,
+                isSystemClipboardProxy: true)
+            .Should().BeFalse("a proxy write observed in the close poll can still be the screenshot");
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 11,
+                sequenceAfterRead: 11,
+                isSystemClipboardProxy: true)
+            .Should().BeTrue();
+
+        tracker.ObserveClipboardSequence(12, isSnippingForeground: false).Should().BeTrue();
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 12,
+                sequenceAfterRead: 12,
+                isSystemClipboardProxy: true)
+            .Should().BeFalse("only the sequence from the immediate close observation is eligible");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_RejectsProxyBitmapReplacedAfterSessionSequenceSample()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveClipboardSequence(10).Should().BeFalse();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardSequence(11, isSnippingForeground: true).Should().BeTrue();
+
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 11,
+                sequenceAfterRead: 11,
+                isSystemClipboardProxy: true)
+            .Should().BeTrue("the sequence sampled during the snipping session is eligible");
+        tracker.CanAcceptBitmap(
+                ownerProcessId: 202,
+                sequenceBeforeRead: 12,
+                sequenceAfterRead: 12,
+                isSystemClipboardProxy: true)
+            .Should().BeFalse("a proxy cannot replace the eligible image between the session sample and owner read");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_RejectsOtherAppBitmapWhileSessionIsOpen()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardOwner(processId: 202, isSnippingProcess: false);
+
+        tracker.IsClosed.Should().BeFalse("the snipping overlay is still active");
+        tracker.CanAcceptBitmap(ownerProcessId: 202, sequenceBeforeRead: 10, sequenceAfterRead: 10)
+            .Should().BeFalse("only a recognized native snipping process may provide the screenshot");
+    }
+
+    [Fact]
+    public void NativeSnippingSession_RejectsBitmapWhenClipboardChangesDuringRead()
+    {
+        var tracker = new NativeSnippingSessionTracker();
+        tracker.ObserveForegroundProcess(processId: 101, isSnippingProcess: true);
+        tracker.ObserveClipboardOwner(processId: 101, isSnippingProcess: true);
+
+        tracker.CanAcceptBitmap(ownerProcessId: 101, sequenceBeforeRead: 10, sequenceAfterRead: 11)
+            .Should().BeFalse("an external clipboard write replaced the screenshot during decoding");
+        tracker.CanAcceptBitmap(ownerProcessId: 101, sequenceBeforeRead: 11, sequenceAfterRead: 11)
+            .Should().BeTrue("an unchanged sequence binds the bitmap to its observed snipping owner");
+    }
+
+    [Fact]
     public void CancelCurrentCapture_DoesNotThrow_WhenIdle()
     {
         var service = new ScreenCaptureService();

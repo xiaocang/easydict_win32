@@ -184,12 +184,20 @@ public sealed class LanguageDetectionService : IDisposable
 
         try
         {
-            return _cache.TryGetValue(GetCacheKey(text), out Language cached) ? cached : null;
+            if (_cache.TryGetValue(GetCacheKey(text), out Language cached))
+            {
+                return cached;
+            }
         }
         catch (ObjectDisposedException)
         {
             return null;
         }
+
+        // Latin text is shared by English and many other languages. Even when English is
+        // one of the configured languages, leave it to the detector unless a cached result
+        // or script-specific signal already identifies the language.
+        return null;
     }
 
     private static async Task<Language> DetectWithSharedServicesAsync(

@@ -12,6 +12,7 @@ public sealed class TranslationRequest
         Text = Text, FromLanguage = FromLanguage, ToLanguage = ToLanguage,
         TimeoutMs = TimeoutMs, BypassCache = BypassCache, CustomPrompt = CustomPrompt,
         OriginalText = OriginalText, DetectedFromLanguage = DetectedFromLanguage,
+        SkipResultPostProcessing = SkipResultPostProcessing,
         AutomaticDirection = AutomaticDirection, Diagnostics = diagnostics
     };
 
@@ -49,6 +50,9 @@ public sealed class TranslationRequest
     /// Has no effect on non-LLM services (Google, DeepL, etc.).
     /// </summary>
     public string? CustomPrompt { get; init; }
+
+    /// <summary>Skip host result post-processing for structured model output.</summary>
+    public bool SkipResultPostProcessing { get; init; }
 
     /// <summary>
     /// The text exactly as captured from the user (before any host preprocessing such as

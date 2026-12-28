@@ -690,7 +690,8 @@ public sealed class LongDocumentTranslationService : IDisposable
                     Text = sourceText,
                     FromLanguage = Language.English,
                     ToLanguage = targetLanguage,
-                    CustomPrompt = prompt
+                    CustomPrompt = prompt,
+                    SkipResultPostProcessing = true
                 };
 
                 var result = await TranslationManagerService.Instance.Manager

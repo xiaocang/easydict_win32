@@ -45,6 +45,26 @@ public class TextInsertionServiceTests
     }
 
     [Fact]
+    public void ReplaceClipboardWrite_DoesNotRepublishTranslationAsAnotherQuery()
+    {
+        const uint sourceSequence = 0xE2940101;
+        const uint replacementSequence = 0xE2940102;
+        var currentSequence = sourceSequence;
+        using var clipboardService = new ClipboardService();
+        var queriedTexts = new List<string>();
+        clipboardService.OnClipboardTextChanged += queriedTexts.Add;
+
+        clipboardService.TryPublishClipboardText(sourceSequence, "source text").Should().BeTrue();
+        ClipboardService.SetContentAndMarkAppOwnedSequence(
+            () => currentSequence = replacementSequence,
+            () => currentSequence);
+        clipboardService.TryPublishClipboardText(replacementSequence, "translated text").Should().BeFalse(
+            "Replace's paste clipboard write is app-owned and must not start another query");
+
+        queriedTexts.Should().Equal("source text");
+    }
+
+    [Fact]
     public async Task InsertTextAsync_ReturnsFalse_ForEmptyText()
     {
         var result = await TextInsertionService.InsertTextAsync("");

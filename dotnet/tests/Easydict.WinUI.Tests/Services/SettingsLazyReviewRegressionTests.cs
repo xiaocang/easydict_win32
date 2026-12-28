@@ -186,12 +186,18 @@ public class SettingsLazyReviewRegressionTests
     [Fact]
     public void BackNavigationFailure_ClearsTheInProgressGuard()
     {
-        var method = Extract(Page, "private async void OnBackClick");
-        method.Should().MatchRegex(
-            @"catch \(Exception ex\)[\s\S]*?_isBackNavigationInProgress = false;[\s\S]*?HideNavigationLoadingOverlay\(\);");
-        method.Should().MatchRegex(
-            @"else\s*\{\s*_isBackNavigationInProgress = false;\s*HideNavigationLoadingOverlay\(\);\s*\}",
-            "a false Navigate result must leave Settings usable for another Back attempt");
+        var guardedReturn = Extract(Page, "internal async Task<bool> ReturnToMainPageForHotkeyAsync");
+        guardedReturn.Should().MatchRegex(
+            @"finally\s*\{\s*_isReturningToMainPage = false;\s*App\.SetSettingsReturnInProgress\(false\);");
+        guardedReturn.Should().MatchRegex(
+            @"if \(!returnedToMainPage && !_isUnloaded\)\s*\{\s*SetSettingsInteractionEnabled\(true\);",
+            "a failed return must leave Settings usable for another Back attempt");
+
+        var navigation = Extract(Page, "private async Task<bool> ReturnToMainPageCoreAsync");
+        navigation.Should().MatchRegex(
+            @"catch \(Exception ex\)[\s\S]*?HideNavigationLoadingOverlay\(\);\s*return false;");
+        navigation.Should().MatchRegex(
+            @"return true;\s*\}\s*HideNavigationLoadingOverlay\(\);\s*return false;");
     }
 
     [Fact]

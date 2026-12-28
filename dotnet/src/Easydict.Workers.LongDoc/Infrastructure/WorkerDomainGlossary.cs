@@ -11,6 +11,13 @@ internal static class WorkerDomainGlossary
         @"\[\[EQ_SOFT\]\](?<content>[\s\S]*?)\[\[/EQ_SOFT\]\]",
         RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
+    // Synthetic single-dollar wrappers produced by formula preservation. Respect
+    // escaped currency dollars and $$ display delimiters while collecting the
+    // exact inner text, because a provider may restore the tuple without dollars.
+    private static readonly Regex ExactDollarWrappedSpanRegex = new(
+        @"(?<!\\)(?<!\$)\$(?!\$)(?<content>(?:\\.|[^$\\])+?)\$(?!\$)",
+        RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
 
     public static TranslationResult Apply(SettingsSnapshot snapshot, TranslationRequest request, TranslationResult result)
     {
@@ -26,7 +33,10 @@ internal static class WorkerDomainGlossary
         catch { /* The optional glossary file must not fail document translation. */ }
 
         var exactProtectedSegments = ExactEquationSoftSpanRegex.Matches(request.Text)
+            .Concat(ExactDollarWrappedSpanRegex.Matches(request.Text))
             .Select(match => match.Groups["content"].Value)
+            .Where(content => !string.IsNullOrWhiteSpace(content))
+            .Distinct(StringComparer.Ordinal)
             .ToArray();
 
         return DomainGlossaryProcessor.ApplyTerms(

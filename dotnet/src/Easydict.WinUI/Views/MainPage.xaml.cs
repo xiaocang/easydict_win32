@@ -1412,6 +1412,7 @@ namespace Easydict.WinUI.Views
 
             // Toggle main content areas
             var isLongDoc = _currentMode == QueryMode.LongDocument;
+            UpdateLongDocOcrProgressChrome(Volatile.Read(ref _activeOcrOperationToken));
             if (isLongDoc)
             {
                 App.CancelHideMainWindowOnDeactivate();
@@ -2578,6 +2579,7 @@ namespace Easydict.WinUI.Views
             if (_isClosing) return;
 
             var activeOcrOperationToken = Volatile.Read(ref _activeOcrOperationToken);
+            UpdateLongDocOcrProgressChrome(activeOcrOperationToken);
             var isLoading = IsLoadingState(
                 _isTranslationQueryLoading,
                 _isExternalOperationLoading,
@@ -2618,6 +2620,19 @@ namespace Easydict.WinUI.Views
             LoadingRing.Visibility = Visibility.Collapsed;
 
             ApplyTranslateButtonsChrome();
+        }
+
+        private void UpdateLongDocOcrProgressChrome(int operationToken)
+        {
+            var isVisible = _currentMode == QueryMode.LongDocument && operationToken != 0;
+            LongDocOcrProgressPanel.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+            if (!isVisible) return;
+
+            var loc = LocalizationService.Instance;
+            LongDocOcrStatusText.Text = loc.GetString("StatusRecognizingText");
+            var cancelText = loc.GetString("Cancel");
+            LongDocOcrCancelButton.Content = cancelText;
+            AutomationProperties.SetName(LongDocOcrCancelButton, $"{cancelText} OCR");
         }
 
         internal void SyncOcrOperationState(int operationToken)
@@ -4702,6 +4717,15 @@ namespace Easydict.WinUI.Views
             catch (Exception ex)
             {
                 Debug.WriteLine($"[MainPage] Folder picker error: {ex.Message}");
+            }
+        }
+
+        private void OnLongDocOcrCancelClicked(object sender, RoutedEventArgs e)
+        {
+            if (_currentMode == QueryMode.LongDocument &&
+                Volatile.Read(ref _activeOcrOperationToken) != 0)
+            {
+                App.CancelOcrTranslate();
             }
         }
 

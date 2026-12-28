@@ -16,7 +16,7 @@ public static class DomainGlossaryProcessor
         .Build();
 
     private static readonly Regex ProtectedTextRegex = new(
-        @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|\{v\d+\}|\[\[EQ_SOFT\]\][\s\S]*?\[\[/EQ_SOFT\]\]|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
+        @"(?m)^\s{0,3}(?:```|~~~)[^\r\n]*(?:\r?\n|$)[\s\S]*?^\s{0,3}(?:```|~~~)[ \t]*$|``[^`\r\n]*``|`[^`\r\n]*`|\{v\d+\}|\[\[EQ_SOFT\]\][\s\S]*?\[\[/EQ_SOFT\]\]|^\s{0,3}\[[^\]\r\n]+\]:\s*(?:<[^>\r\n]*>|[^\s]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(200));
 
@@ -227,40 +227,86 @@ public static class DomainGlossaryProcessor
         return DollarDelimitedTextRegex.Matches(scanText).Cast<Match>();
     }
 
-    private static IEnumerable<(int Start, int End)> FindMarkdownLinkDestinationRanges(string text)
+    private static List<(int Start, int End)> FindMarkdownLinkDestinationRanges(string text)
     {
-        for (var index = 0; index + 1 < text.Length; index++)
+        var ranges = new List<(int Start, int End)>();
+        MarkdownDocument document;
+        try
         {
-            if (text[index] != ']' || text[index + 1] != '(')
-            {
-                continue;
-            }
+            document = Markdown.Parse(text, CodeRangePipeline);
+        }
+        catch
+        {
+            return ranges;
+        }
 
-            var depth = 1;
-            var end = index + 2;
-            while (end < text.Length && depth > 0)
-            {
-                if (text[end] == '\\' && end + 1 < text.Length)
+        CollectMarkdownLinkDestinationRanges(document, text, ranges);
+        return ranges;
+    }
+
+    private static void CollectMarkdownLinkDestinationRanges(
+        MarkdownObject node,
+        string text,
+        List<(int Start, int End)> ranges)
+    {
+        switch (node)
+        {
+            case LeafBlock leaf when leaf.Inline is { } inline:
+                CollectInlineLinkDestinationRanges(inline, text, ranges);
+                return;
+            case ContainerBlock container:
+                foreach (var child in container)
                 {
-                    end += 2;
-                    continue;
+                    CollectMarkdownLinkDestinationRanges(child, text, ranges);
                 }
+                return;
+        }
+    }
 
-                if (text[end] == '(') depth++;
-                else if (text[end] == ')') depth--;
-                end++;
-            }
-
-            if (depth != 0)
+    private static void CollectInlineLinkDestinationRanges(
+        ContainerInline container,
+        string text,
+        List<(int Start, int End)> ranges)
+    {
+        foreach (var inline in container)
+        {
+            if (inline is LinkInline link && !link.Span.IsEmpty)
             {
-                // An unmatched destination opener makes the rest ambiguous. Preserve it
-                // conservatively and stop instead of rescanning a large malformed suffix.
-                yield return (index + 1, text.Length);
-                yield break;
-            }
+                var spanStart = Math.Max(0, link.Span.Start);
+                var spanEnd = Math.Min(text.Length, link.Span.End + 1);
+                for (var index = spanStart; index + 1 < spanEnd; index++)
+                {
+                    if (text[index] != ']' || text[index + 1] != '(')
+                    {
+                        continue;
+                    }
 
-            yield return (index + 1, end);
-            index = end - 1;
+                    var depth = 1;
+                    var end = index + 2;
+                    while (end < spanEnd && depth > 0)
+                    {
+                        if (text[end] == '\\' && end + 1 < spanEnd)
+                        {
+                            end += 2;
+                            continue;
+                        }
+
+                        if (text[end] == '(') depth++;
+                        else if (text[end] == ')') depth--;
+                        end++;
+                    }
+
+                    if (depth == 0)
+                    {
+                        ranges.Add((index + 1, end));
+                    }
+                    break;
+                }
+            }
+            else if (inline is ContainerInline nested)
+            {
+                CollectInlineLinkDestinationRanges(nested, text, ranges);
+            }
         }
     }
 

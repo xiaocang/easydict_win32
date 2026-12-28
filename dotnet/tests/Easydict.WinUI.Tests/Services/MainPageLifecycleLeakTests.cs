@@ -77,8 +77,9 @@ public class MainPageLifecycleLeakTests
 
         content.Should().Contain("var translatingStatus = loc.GetString(\"StatusTranslating\");",
             "SetLoading should use the localized translating status");
-        content.Should().Contain("UpdateStatus(null, translatingStatus);",
-            "the header status should show translating while a query is active");
+        content.Should().Contain("var busyStatus = activeOcrOperationToken != 0")
+            .And.Contain(": translatingStatus;")
+            .And.Contain("UpdateStatus(null, busyStatus);");
         content.Should().Contain("PrepareServiceResultsForQueryStart();",
             "service rows should also enter their loading state before language detection can block");
         content.Should().Contain("serviceResult.IsLoading = true;",

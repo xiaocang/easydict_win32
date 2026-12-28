@@ -11,6 +11,7 @@ public sealed class MainPageLifecycleRegressionTests
     private static readonly string ProjectRoot = FindProjectRoot();
     private static readonly string AppPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "App.xaml.cs");
     private static readonly string MainPagePath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs");
+    private static readonly string MainPageXamlPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "MainPage.xaml");
 
     [Fact]
     public void CompletedStaleQueries_PersistResultsWithoutUpdatingCurrentQueryFavoriteUi()
@@ -87,6 +88,30 @@ public sealed class MainPageLifecycleRegressionTests
         cancelQuery.Should().BeGreaterThan(cancelOcr);
         cancel[..cancelQuery].Should().NotContain("CancelCurrentQuery();",
             "Main Cancel should stop OCR only while OCR owns the button");
+    }
+
+    [Fact]
+    public void LongDocumentMode_ExposesIndependentOcrProgressAndCancel()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var xaml = File.ReadAllText(MainPageXamlPath);
+        xaml.Should().Contain("x:Name=\"LongDocOcrProgressPanel\"")
+            .And.Contain("x:Name=\"LongDocOcrStatusText\"")
+            .And.Contain("x:Name=\"LongDocOcrCancelButton\"")
+            .And.Contain("Click=\"OnLongDocOcrCancelClicked\"");
+
+        mainPage.Should().Contain("var isVisible = _currentMode == QueryMode.LongDocument && operationToken != 0;")
+            .And.Contain("LongDocOcrProgressPanel.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;")
+            .And.Contain("LongDocOcrStatusText.Text = loc.GetString(\"StatusRecognizingText\");");
+
+        var cancelStart = mainPage.IndexOf("private void OnLongDocOcrCancelClicked", StringComparison.Ordinal);
+        var cancelEnd = mainPage.IndexOf("private async void OnLongDocTranslateClicked", cancelStart, StringComparison.Ordinal);
+        cancelStart.Should().BeGreaterOrEqualTo(0);
+        cancelEnd.Should().BeGreaterThan(cancelStart);
+        var cancel = mainPage[cancelStart..cancelEnd];
+        cancel.Should().Contain("App.CancelOcrTranslate();")
+            .And.NotContain("_longDocSingleTaskCts")
+            .And.NotContain("_longDocQueueCts");
     }
 
     [Fact]

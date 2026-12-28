@@ -1008,15 +1008,45 @@
                     </Grid>
                 </Border>
 
-                <!-- Row 3: Status text -->
-                <TextBlock
-                    x:Name="LongDocStatusText"
-                    Grid.Row="3"
-                    Text="Idle"
-                    FontSize="12"
-                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                    TextWrapping="Wrap"
-                    Margin="0,4,0,0"/>
+                <!-- Row 3: Long document status and independent OCR progress/cancel -->
+                <StackPanel Grid.Row="3"
+                            Spacing="4"
+                            Margin="0,4,0,0">
+                    <TextBlock
+                        x:Name="LongDocStatusText"
+                        Text="Idle"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        TextWrapping="Wrap"/>
+                    <Grid x:Name="LongDocOcrProgressPanel"
+                          Visibility="Collapsed"
+                          AutomationProperties.AutomationId="LongDocOcrProgressPanel">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ProgressRing Grid.Column="0"
+                                      Width="16"
+                                      Height="16"
+                                      IsActive="True"
+                                      VerticalAlignment="Center"
+                                      Margin="0,0,8,0"/>
+                        <TextBlock x:Name="LongDocOcrStatusText"
+                                   Grid.Column="1"
+                                   Text="Recognizing text…"
+                                   VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   AutomationProperties.AutomationId="LongDocOcrStatusText"/>
+                        <Button x:Name="LongDocOcrCancelButton"
+                                Grid.Column="2"
+                                Content="Cancel"
+                                Click="OnLongDocOcrCancelClicked"
+                                Margin="8,0,0,0"
+                                AutomationProperties.Name="Cancel OCR"
+                                AutomationProperties.AutomationId="LongDocOcrCancelButton"/>
+                    </Grid>
+                </StackPanel>
 
                 <!-- Row 4: History Panel -->
                 <Expander

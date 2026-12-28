@@ -10,7 +10,7 @@ namespace Easydict.TranslationService;
 /// <summary>Shared glossary parsing and protected-text replacement for host and worker results.</summary>
 public static class DomainGlossaryProcessor
 {
-    private static readonly MarkdownPipeline CodeRangePipeline = new MarkdownPipelineBuilder()
+    private static readonly MarkdownPipeline CodeRangePipeline = new MarkdownPipelineBuilder { TrackTrivia = true }
         .UsePreciseSourceLocation()
         .DisableHtml()
         .Build();
@@ -272,35 +272,10 @@ public static class DomainGlossaryProcessor
         {
             if (inline is LinkInline link && !link.Span.IsEmpty)
             {
-                var spanStart = Math.Max(0, link.Span.Start);
-                var spanEnd = Math.Min(text.Length, link.Span.End + 1);
-                for (var index = spanStart; index + 1 < spanEnd; index++)
+                var destination = link.UnescapedUrl;
+                if (!destination.IsEmpty && TryMapMarkdownDestinationToSource(text, link, destination, out var range))
                 {
-                    if (text[index] != ']' || text[index + 1] != '(')
-                    {
-                        continue;
-                    }
-
-                    var depth = 1;
-                    var end = index + 2;
-                    while (end < spanEnd && depth > 0)
-                    {
-                        if (text[end] == '\\' && end + 1 < spanEnd)
-                        {
-                            end += 2;
-                            continue;
-                        }
-
-                        if (text[end] == '(') depth++;
-                        else if (text[end] == ')') depth--;
-                        end++;
-                    }
-
-                    if (depth == 0)
-                    {
-                        ranges.Add((index + 1, end));
-                    }
-                    break;
+                    ranges.Add(range);
                 }
             }
             else if (inline is ContainerInline nested)
@@ -308,6 +283,49 @@ public static class DomainGlossaryProcessor
                 CollectInlineLinkDestinationRanges(nested, text, ranges);
             }
         }
+    }
+
+    private static bool TryMapMarkdownDestinationToSource(
+        string text,
+        LinkInline link,
+        Markdig.Helpers.StringSlice destination,
+        out (int Start, int End) range)
+    {
+        range = default;
+        var rawDestination = destination.ToString();
+        if (rawDestination.Length == 0) return false;
+
+        var spanStart = Math.Clamp(link.Span.Start, 0, text.Length);
+        var spanEnd = Math.Clamp(link.Span.End + 1, spanStart, text.Length);
+        var destinationOpener = -1;
+        for (var index = spanStart; index + 1 < spanEnd; index++)
+        {
+            if (text[index] != ']' || text[index + 1] != '(') continue;
+
+            var backslashCount = 0;
+            for (var preceding = index - 1; preceding >= spanStart && text[preceding] == '\\'; preceding--)
+            {
+                backslashCount++;
+            }
+
+            if (backslashCount % 2 == 0)
+            {
+                destinationOpener = index;
+                break;
+            }
+        }
+
+        if (destinationOpener < 0) return false;
+
+        var searchStart = destinationOpener + 2;
+        while (searchStart < spanEnd && char.IsWhiteSpace(text[searchStart])) searchStart++;
+        if (searchStart < spanEnd && text[searchStart] == '<') searchStart++;
+
+        var destinationStart = text.IndexOf(rawDestination, searchStart, StringComparison.Ordinal);
+        if (destinationStart < 0 || destinationStart + rawDestination.Length > spanEnd) return false;
+
+        range = (destinationStart, destinationStart + rawDestination.Length);
+        return true;
     }
 
     private static IEnumerable<(int Start, int End)> FindUrlRanges(string text)

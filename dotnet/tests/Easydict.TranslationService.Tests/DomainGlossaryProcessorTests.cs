@@ -29,6 +29,36 @@ public sealed class DomainGlossaryProcessorTests
     }
 
     [Fact]
+    public void ReplaceTerms_PreservesAngleBracketDestinationWithUnbalancedParenthesis()
+    {
+        const string text = "[precision](<docs/(precision>)";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("[精度](<docs/(precision>)");
+    }
+
+    [Fact]
+    public void ReplaceTerms_EscapedBracketInLinkLabelDoesNotShiftDestinationRange()
+    {
+        const string text = "[literal \\](precision)](docs/precision)";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("[literal \\](精度)](docs/precision)");
+    }
+
+    [Fact]
+    public void ReplaceTerms_MapsQuotedMultilineDestinationBackToOriginalSource()
+    {
+        const string text = "> [a\r\n> b](docs/precision)\r\n\r\nprecision";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("> [a\r\n> b](docs/precision)\r\n\r\n精度");
+    }
+
+    [Fact]
     public void ReplaceTerms_UnclosedLinkDestinationDoesNotProtectFollowingParagraph()
     {
         const string text = "[precision](unfinished\n\nThen precision.";

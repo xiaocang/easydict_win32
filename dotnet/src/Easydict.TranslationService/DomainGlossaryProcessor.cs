@@ -270,13 +270,9 @@ public static class DomainGlossaryProcessor
     {
         foreach (var inline in container)
         {
-            if (inline is LinkInline link && !link.Span.IsEmpty)
+            if (inline is LinkInline link && TryGetMarkdownDestinationRange(text, link, out var range))
             {
-                var destination = link.UnescapedUrl;
-                if (!destination.IsEmpty && TryMapMarkdownDestinationToSource(text, link, destination, out var range))
-                {
-                    ranges.Add(range);
-                }
+                ranges.Add(range);
             }
 
             if (inline is ContainerInline nested)
@@ -286,55 +282,19 @@ public static class DomainGlossaryProcessor
         }
     }
 
-    private static bool TryMapMarkdownDestinationToSource(
+    private static bool TryGetMarkdownDestinationRange(
         string text,
         LinkInline link,
-        Markdig.Helpers.StringSlice destination,
         out (int Start, int End) range)
     {
-        range = default;
-        var rawDestination = destination.ToString();
-        if (rawDestination.Length == 0) return false;
-
-        var destinationStart = destination.Start;
-        if (string.Equals(destination.Text, text, StringComparison.Ordinal) &&
-            destinationStart >= 0 && destinationStart <= text.Length - rawDestination.Length &&
-            string.CompareOrdinal(text, destinationStart, rawDestination, 0, rawDestination.Length) == 0)
+        var urlSpan = link.UrlSpan;
+        if (urlSpan.IsEmpty || urlSpan.Start < 0 || urlSpan.End < urlSpan.Start || urlSpan.End >= text.Length)
         {
-            range = (destinationStart, destinationStart + rawDestination.Length);
-            return true;
+            range = default;
+            return false;
         }
 
-        var spanStart = Math.Clamp(link.Span.Start, 0, text.Length);
-        var spanEnd = Math.Clamp(link.Span.End + 1, spanStart, text.Length);
-        var destinationOpener = -1;
-        for (var index = spanStart; index + 1 < spanEnd; index++)
-        {
-            if (text[index] != ']' || text[index + 1] != '(') continue;
-
-            var backslashCount = 0;
-            for (var preceding = index - 1; preceding >= spanStart && text[preceding] == '\\'; preceding--)
-            {
-                backslashCount++;
-            }
-
-            if (backslashCount % 2 == 0)
-            {
-                destinationOpener = index;
-                break;
-            }
-        }
-
-        if (destinationOpener < 0) return false;
-
-        var searchStart = destinationOpener + 2;
-        while (searchStart < spanEnd && char.IsWhiteSpace(text[searchStart])) searchStart++;
-        if (searchStart < spanEnd && text[searchStart] == '<') searchStart++;
-
-        var mappedStart = text.IndexOf(rawDestination, searchStart, StringComparison.Ordinal);
-        if (mappedStart < 0 || mappedStart + rawDestination.Length > spanEnd) return false;
-
-        range = (mappedStart, mappedStart + rawDestination.Length);
+        range = (urlSpan.Start, urlSpan.End + 1);
         return true;
     }
 

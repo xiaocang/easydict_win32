@@ -49,6 +49,36 @@ public sealed class DomainGlossaryProcessorTests
     }
 
     [Fact]
+    public void ReplaceTerms_MapsRepeatedNestedDestinationsInQuotedMultilineLink()
+    {
+        const string text = "> [a\r\n> ![precision](docs/precision)](docs/precision)";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("> [a\r\n> ![精度](docs/precision)](docs/precision)");
+    }
+
+    [Fact]
+    public void ReplaceTerms_MapsRepeatedNestedDestinationsInMultilineListLink()
+    {
+        const string text = "- [a\r\n  ![precision](docs/precision)](docs/precision)";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("- [a\r\n  ![精度](docs/precision)](docs/precision)");
+    }
+
+    [Fact]
+    public void ReplaceTerms_MapsRepeatedNestedDestinationsAfterCodeInLinkLabel()
+    {
+        const string text = "> [`docs/precision`\r\n> ![precision](docs/precision)](docs/precision)";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("> [`docs/precision`\r\n> ![精度](docs/precision)](docs/precision)");
+    }
+
+    [Fact]
     public void ReplaceTerms_PreservesRepeatedDestinationForNestedImageAndLink()
     {
         const string text = "[![precision](docs/precision)](docs/precision)";

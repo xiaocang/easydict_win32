@@ -30,6 +30,16 @@ public sealed class DomainGlossaryProcessorTests
     }
 
     [Fact]
+    public void ReplaceTerms_PreservesEmailAtSentenceEndAndRewritesIncompleteAddress()
+    {
+        const string text = "Contact precision@example.com.; 请联系 precision@例子.中国。; Pattern precision@; Email precision@example.com. Thanks.";
+        var terms = DomainGlossaryProcessor.CreateTerms(null);
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("Contact precision@example.com.; 请联系 precision@例子.中国。; Pattern 精确率@; Email precision@example.com. Thanks.");
+    }
+
+    [Fact]
     public void ReplaceTerms_RewritesLinkTextButPreservesNestedParenthesisDestination()
     {
         const string text = "[precision](docs/(a/(precision)))";

@@ -342,8 +342,10 @@ public static class DomainGlossaryProcessor
                 domainEnd = nextLabelEnd;
             }
 
+            var hasTrailingSeparator = domainEnd < text.Length && IsIdnDomainSeparator(text[domainEnd]) &&
+                !IsIdnLabelStartAt(text, domainEnd + 1);
             if (domainEnd == domainStart ||
-                (domainEnd < text.Length && IsIdnDomainCharacterAt(text, domainEnd)))
+                (domainEnd < text.Length && IsIdnDomainCharacterAt(text, domainEnd) && !hasTrailingSeparator))
             {
                 continue;
             }
@@ -369,7 +371,11 @@ public static class DomainGlossaryProcessor
 
     private static bool TryReadIdnLabel(string text, ref int index)
     {
-        if (!Rune.TryGetRuneAt(text, index, out var rune) || !IsIdnLabelStartRune(rune)) return false;
+        if (index < 0 || index >= text.Length ||
+            !Rune.TryGetRuneAt(text, index, out var rune) || !IsIdnLabelStartRune(rune))
+        {
+            return false;
+        }
 
         var endsWithHyphen = false;
         index += rune.Utf16SequenceLength;
@@ -396,6 +402,9 @@ public static class DomainGlossaryProcessor
             '^' or '_' or '`' or '{' or '|' or '}' or '~' or '-';
 
     private static bool IsIdnDomainSeparator(char character) => character is '.' or '\u3002' or '\uFF0E' or '\uFF61';
+
+    private static bool IsIdnLabelStartAt(string text, int index) =>
+        index >= 0 && index < text.Length && Rune.TryGetRuneAt(text, index, out var rune) && IsIdnLabelStartRune(rune);
 
     private static bool IsIdnDomainCharacterAt(string text, int index)
     {

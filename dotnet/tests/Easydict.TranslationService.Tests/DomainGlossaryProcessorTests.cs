@@ -1,3 +1,4 @@
+using System.Globalization;
 using Easydict.TranslationService.Models;
 using FluentAssertions;
 using Xunit;
@@ -125,6 +126,24 @@ public sealed class DomainGlossaryProcessorTests
 
         DomainGlossaryProcessor.ReplaceTerms(text, terms)
             .Should().Be("[精度](unfinished\n\nThen 精度.");
+    }
+
+    [Fact]
+    public void ReplaceTerms_AsciiMatchingIsCultureInvariantUnderTurkishCulture()
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+            var terms = DomainGlossaryProcessor.CreateTerms("precision inference => 精度推理");
+
+            DomainGlossaryProcessor.ReplaceTerms("PRECISION INFERENCE precision inference", terms)
+                .Should().Be("精度推理 精度推理");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
     }
 
     [Fact]

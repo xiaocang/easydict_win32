@@ -388,7 +388,12 @@ public static class DomainGlossaryProcessor
             {
                 var words = pair.Key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape);
                 var pattern = @"(?<![A-Za-z0-9_])" + string.Join(@"\s+", words) + @"(?![A-Za-z0-9_])";
-                text = Regex.Replace(text, pattern, _ => pair.Value, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200));
+                text = Regex.Replace(
+                    text,
+                    pattern,
+                    _ => pair.Value,
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                    TimeSpan.FromMilliseconds(200));
             }
             else text = text.Replace(pair.Key, pair.Value, StringComparison.OrdinalIgnoreCase);
         }

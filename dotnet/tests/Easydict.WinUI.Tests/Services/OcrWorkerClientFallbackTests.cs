@@ -195,11 +195,14 @@ public sealed class OcrWorkerClientFallbackTests
                 new OcrLineDto { Words = ["Use", ".NET"] },
                 new OcrLineDto { Words = ["the", ".git"] },
                 new OcrLineDto { Words = ["sentence", "."] },
+                new OcrLineDto { Words = ["Wait", "..."] },
+                new OcrLineDto { Words = ["Really", "?!"] },
+                new OcrLineDto { Words = ["end", ")."] },
             ],
         };
 
         OcrWorkerClient.MapResult(dto).Text
-            .Should().Be($"Use .NET{Environment.NewLine}the .git{Environment.NewLine}sentence.");
+            .Should().Be($"Use .NET{Environment.NewLine}the .git{Environment.NewLine}sentence.{Environment.NewLine}Wait...{Environment.NewLine}Really?!{Environment.NewLine}end).");
     }
 
     [Fact]

@@ -46,6 +46,9 @@ public class OcrTextMergerTests
         OcrTextMerger.MergeWords(["Use", ".NET"]).Should().Be("Use .NET");
         OcrTextMerger.MergeWords(["the", ".git"]).Should().Be("the .git");
         OcrTextMerger.MergeWords(["sentence", "."]).Should().Be("sentence.");
+        OcrTextMerger.MergeWords(["Wait", "..."]).Should().Be("Wait...");
+        OcrTextMerger.MergeWords(["Really", "?!"]).Should().Be("Really?!");
+        OcrTextMerger.MergeWords(["end", ")."]).Should().Be("end).");
     }
 
     [Fact]
@@ -165,6 +168,24 @@ public class OcrTextMergerTests
 
         OcrTextMerger.MergeWordsWithGeometry(commaWords).Should().Be("example,");
         OcrTextMerger.MergeWordsWithGeometry(periodWords).Should().Be("sentence.");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_PreservesMultiCharacterPunctuationGroupsAcrossFivePixelGap()
+    {
+        var questionWords = new[]
+        {
+            new OcrWord { Text = "Really", BoundingRect = new OcrRect(0, 0, 35, 10) },
+            new OcrWord { Text = "?!", BoundingRect = new OcrRect(40, 0, 10, 10) },
+        };
+        var closingWords = new[]
+        {
+            new OcrWord { Text = "end", BoundingRect = new OcrRect(0, 20, 20, 10) },
+            new OcrWord { Text = ").", BoundingRect = new OcrRect(25, 20, 5, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(questionWords).Should().Be("Really?!");
+        OcrTextMerger.MergeWordsWithGeometry(closingWords).Should().Be("end).");
     }
 
     [Fact]

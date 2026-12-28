@@ -92,7 +92,7 @@ public sealed class IconRefreshRestartTests
     }
 
     [Fact]
-    public void AppIconChange_ExitsOldProcessAfterHiddenFloatingWindows()
+    public void AppIconChange_ExitsOldProcessAfterSharedWindowHotkeyToggles()
     {
         using var dpi = new PerMonitorDpiScope();
         using var settings = new SettingsFixture();
@@ -106,10 +106,9 @@ public sealed class IconRefreshRestartTests
 
         try
         {
-            mainWindow.SetForeground();
-            ShowAndHideWindow("Mini", VirtualKeyShort.KEY_M);
-            ShowAndHideWindow("Fixed", VirtualKeyShort.KEY_F);
             var mainWindowHandle = mainWindow.Properties.NativeWindowHandle.Value;
+            HideAndRestoreSharedWindow("Mini", VirtualKeyShort.KEY_M, mainWindowHandle);
+            HideAndRestoreSharedWindow("Fixed", VirtualKeyShort.KEY_F, mainWindowHandle);
             GetWindowRect(mainWindowHandle, out var initialBounds).Should().BeTrue();
             GetMonitorWorkArea(mainWindowHandle, out var workArea).Should().BeTrue();
             var windowDpi = GetDpiForWindow(mainWindowHandle);
@@ -219,31 +218,29 @@ public sealed class IconRefreshRestartTests
             }
         }
 
-        void ShowAndHideWindow(string name, VirtualKeyShort key)
+        void HideAndRestoreSharedWindow(string name, VirtualKeyShort key, nint hwnd)
         {
-            UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, key);
-            var candidate = Retry.WhileNull(
-                    () => UITestHelper.FindSecondaryWindow(
-                        launcher.Application, launcher.Automation, name, _output),
-                    TimeSpan.FromSeconds(5),
-                    TimeSpan.FromMilliseconds(100))
-                .Result;
-            candidate.Should().NotBeNull($"the {name} window should open through its registered hotkey");
-            candidate!.SetForeground();
+            mainWindow.SetForeground();
             Retry.WhileFalse(
-                    () => IsWindowVisible(candidate.Properties.NativeWindowHandle.Value),
+                    () => GetForegroundWindow() == hwnd,
                     TimeSpan.FromSeconds(5),
                     TimeSpan.FromMilliseconds(100))
-                .Result.Should().BeTrue($"the {name} window should be visible before hiding it");
+                .Result.Should().BeTrue("the shared window must be foreground before toggling it");
 
             UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, key);
-            var hwnd = candidate.Properties.NativeWindowHandle.Value;
             Retry.WhileTrue(
                     () => IsWindowVisible(hwnd),
                     TimeSpan.FromSeconds(5),
                     TimeSpan.FromMilliseconds(100))
-                .Result.Should().BeTrue($"the {name} window should be hidden before restart");
-            IsWindow(hwnd).Should().BeTrue($"the {name} window should remain created while hidden");
+                .Result.Should().BeTrue($"the {name} shortcut should hide the foreground shared window");
+            IsWindow(hwnd).Should().BeTrue($"the shared window should remain created after the {name} shortcut");
+
+            UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, key);
+            Retry.WhileFalse(
+                    () => IsWindowVisible(hwnd) && GetForegroundWindow() == hwnd,
+                    TimeSpan.FromSeconds(5),
+                    TimeSpan.FromMilliseconds(100))
+                .Result.Should().BeTrue($"the {name} shortcut should restore the same shared window");
         }
     }
 
@@ -384,6 +381,9 @@ public sealed class IconRefreshRestartTests
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

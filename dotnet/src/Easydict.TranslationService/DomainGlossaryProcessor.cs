@@ -25,7 +25,7 @@ public static class DomainGlossaryProcessor
     private static readonly Regex DollarDelimitedTextRegex = new(
         @"\$\$(?:\\.|[^$\\])+\$\$|\$(?:\\.|[^$\\])+\$", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
     private static readonly Regex EmailAddressRegex = new(
-        @"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(?![A-Za-z0-9-])",
+        @"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[A-Za-z0-9\p{L}\p{M}\p{N}](?:[A-Za-z0-9\p{L}\p{M}\p{N}-]{0,61}[A-Za-z0-9\p{L}\p{M}\p{N}])?)(?:\.(?:[A-Za-z0-9\p{L}\p{M}\p{N}](?:[A-Za-z0-9\p{L}\p{M}\p{N}-]{0,61}[A-Za-z0-9\p{L}\p{M}\p{N}])?))*(?![A-Za-z0-9\p{L}\p{M}\p{N}-])",
         RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
     private static readonly Regex ReferenceDefinitionRegex = new(
         @"(?m)^\s{0,3}\[(?<id>(?:\\.|[^\]\r\n])+)\]:", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));

@@ -27,6 +27,12 @@ namespace Easydict.WinUI
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool IsIconic(IntPtr hWnd);
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        private const int SwRestore = 9;
+
         private const uint WM_QUERYENDSESSION = 0x0011;
         private const uint WM_ENDSESSION = 0x0016;
         private const uint WM_SETTINGCHANGE = 0x001A;
@@ -1251,6 +1257,12 @@ namespace Easydict.WinUI
 
             EnsureMainPageContent();
 
+            var mainHwnd = WindowNative.GetWindowHandle(_window);
+            if (mainHwnd != IntPtr.Zero && IsIconic(mainHwnd))
+            {
+                ShowWindow(mainHwnd, SwRestore);
+            }
+
             // Show the window
             _appWindow?.Show();
 
@@ -1364,7 +1376,10 @@ namespace Easydict.WinUI
             });
         }
 
-        /// <summary>Visibility-toggle shortcuts: visible shared window hides, hidden one shows.</summary>
+        internal static bool ShouldHideMainWindowForVisibilityToggle(bool isVisible, bool isMinimized) =>
+            isVisible && !isMinimized;
+
+        /// <summary>Visibility-toggle shortcuts: a normal visible window hides; hidden or minimized shows.</summary>
         public static void ToggleMainWindow()
         {
             if (Current is not App app || app._window is null)
@@ -1374,11 +1389,14 @@ namespace Easydict.WinUI
 
             app._window.DispatcherQueue.TryEnqueue(() =>
             {
-                if (app._appWindow?.IsVisible == true)
+                var mainHwnd = WindowNative.GetWindowHandle(app._window);
+                var isVisible = app._appWindow?.IsVisible == true;
+                var isMinimized = mainHwnd != IntPtr.Zero && IsIconic(mainHwnd);
+                if (ShouldHideMainWindowForVisibilityToggle(isVisible, isMinimized))
                 {
                     InvalidateSharedMainWindowShowRequests();
                     TextToSpeechService.StopIfInitialized();
-                    app._appWindow.Hide();
+                    app._appWindow?.Hide();
                 }
                 else
                 {

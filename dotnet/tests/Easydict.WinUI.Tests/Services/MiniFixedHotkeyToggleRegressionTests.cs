@@ -1,3 +1,4 @@
+using Easydict.WinUI;
 using FluentAssertions;
 using Xunit;
 
@@ -40,6 +41,15 @@ public class MiniFixedHotkeyToggleRegressionTests
             .And.Contain("iconic={IsIconic(mainHwnd)}");
     }
 
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    public void VisibilityToggle_HidesOnlyWhenVisibleAndNotMinimized(bool isVisible, bool isMinimized, bool shouldHide)
+    {
+        App.ShouldHideMainWindowForVisibilityToggle(isVisible, isMinimized).Should().Be(shouldHide);
+    }
+
     [Fact]
     public void ShiftToggleHide_InvalidatesBothPendingRequestsBeforeHidingMain()
     {
@@ -50,12 +60,18 @@ public class MiniFixedHotkeyToggleRegressionTests
         toggleEnd.Should().BeGreaterThan(toggleStart);
         var toggle = app[toggleStart..toggleEnd];
 
-        var visibilityCheckIndex = toggle.IndexOf("if (app._appWindow?.IsVisible == true)", StringComparison.Ordinal);
+        var minimizedCheckIndex = toggle.IndexOf("var isMinimized = mainHwnd != IntPtr.Zero && IsIconic(mainHwnd);", StringComparison.Ordinal);
+        var visibilityDecisionIndex = toggle.IndexOf("ShouldHideMainWindowForVisibilityToggle(isVisible, isMinimized)", StringComparison.Ordinal);
         var invalidateIndex = toggle.IndexOf("InvalidateSharedMainWindowShowRequests();", StringComparison.Ordinal);
-        var hideIndex = toggle.IndexOf("app._appWindow.Hide();", StringComparison.Ordinal);
-        visibilityCheckIndex.Should().BeGreaterOrEqualTo(0);
-        invalidateIndex.Should().BeGreaterThan(visibilityCheckIndex);
+        var hideIndex = toggle.IndexOf("app._appWindow?.Hide();", StringComparison.Ordinal);
+        minimizedCheckIndex.Should().BeGreaterOrEqualTo(0);
+        visibilityDecisionIndex.Should().BeGreaterThan(minimizedCheckIndex);
+        invalidateIndex.Should().BeGreaterThan(visibilityDecisionIndex);
         hideIndex.Should().BeGreaterThan(invalidateIndex);
+
+        var restoreIndex = app.IndexOf("ShowWindow(mainHwnd, SwRestore);", StringComparison.Ordinal);
+        restoreIndex.Should().BeGreaterOrEqualTo(0,
+            "the show path must restore a minimized HWND before activating it");
 
         var helperStart = app.IndexOf("private static void InvalidateSharedMainWindowShowRequests()", StringComparison.Ordinal);
         var helperEnd = app.IndexOf("private static void HideSharedMainWindowForHotkey()", helperStart, StringComparison.Ordinal);

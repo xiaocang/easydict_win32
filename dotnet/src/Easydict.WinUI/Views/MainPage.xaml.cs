@@ -410,7 +410,7 @@ namespace Easydict.WinUI.Views
             // opening the input. StartQueryAsync rebuilds rows when the user submits.
         }
 
-        private void ResetServiceProfileForClipboardQuery()
+        private void ResetServiceProfileForExternalQuery()
         {
             _serviceProfile = ServiceProfile.Main;
             _activeFocusedServiceId = null;
@@ -1701,7 +1701,7 @@ namespace Easydict.WinUI.Views
                             return;
                         }
 
-                        ResetServiceProfileForClipboardQuery();
+                        ResetServiceProfileForExternalQuery();
                         InputTextBox.Text = text;
                         _ = StartQueryTrackedAsync(QuerySourceKind.Clipboard);
                     });
@@ -5258,6 +5258,7 @@ namespace Easydict.WinUI.Views
         /// </summary>
         public void SetTextAndTranslate(string text, QuerySourceKind sourceKind = QuerySourceKind.Manual, string? focusedServiceId = null)
         {
+            ResetServiceProfileForExternalQuery();
             var version = _externalTranslationRequests.Begin();
             SetExternalLoading(false);
             _ = SetTextAndTranslateAsync(text, sourceKind, focusedServiceId, version);

@@ -125,7 +125,7 @@ public sealed class MainPageLifecycleRegressionTests
         var handler = mainPage[handlerStart..handlerEnd];
 
         var latestRequestIndex = handler.IndexOf("RunLatestAsync(", StringComparison.Ordinal);
-        var resetProfileIndex = handler.IndexOf("ResetServiceProfileForClipboardQuery();", StringComparison.Ordinal);
+        var resetProfileIndex = handler.IndexOf("ResetServiceProfileForExternalQuery();", StringComparison.Ordinal);
         var textSetIndex = handler.IndexOf("InputTextBox.Text = text;", StringComparison.Ordinal);
         var queryStartIndex = handler.IndexOf("StartQueryTrackedAsync(QuerySourceKind.Clipboard)", StringComparison.Ordinal);
         latestRequestIndex.Should().BeGreaterOrEqualTo(0);
@@ -134,7 +134,7 @@ public sealed class MainPageLifecycleRegressionTests
         textSetIndex.Should().BeGreaterThan(resetProfileIndex);
         queryStartIndex.Should().BeGreaterThan(textSetIndex);
 
-        var resetStart = mainPage.IndexOf("private void ResetServiceProfileForClipboardQuery()", StringComparison.Ordinal);
+        var resetStart = mainPage.IndexOf("private void ResetServiceProfileForExternalQuery()", StringComparison.Ordinal);
         var resetEnd = mainPage.IndexOf("private void QueueApplyThemeChrome", resetStart, StringComparison.Ordinal);
         resetStart.Should().BeGreaterOrEqualTo(0);
         resetEnd.Should().BeGreaterThan(resetStart);
@@ -153,6 +153,37 @@ public sealed class MainPageLifecycleRegressionTests
         var app = File.ReadAllText(AppPath);
         app.Should().Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Mini);")
             .And.Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Fixed);");
+    }
+
+    [Fact]
+    public void DirectExternalQueries_ResetToMainWhileRoutedManualQueriesKeepMiniAndFixed()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var externalStart = mainPage.IndexOf("public void SetTextAndTranslate(string text", StringComparison.Ordinal);
+        var externalEnd = mainPage.IndexOf("public void SetTextAndTranslateWhenReady", externalStart, StringComparison.Ordinal);
+        externalStart.Should().BeGreaterOrEqualTo(0);
+        externalEnd.Should().BeGreaterThan(externalStart);
+        var externalQuery = mainPage[externalStart..externalEnd];
+        externalQuery.IndexOf("ResetServiceProfileForExternalQuery();", StringComparison.Ordinal)
+            .Should().BeLessThan(externalQuery.IndexOf("_externalTranslationRequests.Begin();", StringComparison.Ordinal),
+                "tray clipboard and global selection enter through this direct Main query path");
+
+        var app = File.ReadAllText(AppPath);
+        app.Should().Contain("mainPage.SetTextAndTranslate(text, QuerySourceKind.Selection);")
+            .And.Contain("mainPage.SetTextAndTranslate(text, QuerySourceKind.Clipboard);");
+
+        var routeStart = mainPage.IndexOf("internal void SetServiceProfileForRoutedInput(ServiceProfile profile)", StringComparison.Ordinal);
+        var routeEnd = mainPage.IndexOf("private void ResetServiceProfileForExternalQuery()", routeStart, StringComparison.Ordinal);
+        var route = mainPage[routeStart..routeEnd];
+        route.Should().Contain("_serviceProfile = profile;")
+            .And.Contain("_preserveServiceProfileForNextQuery = true;");
+
+        var queryStart = mainPage.IndexOf("private async Task StartQueryAsync(", StringComparison.Ordinal);
+        var preserveIndex = mainPage.IndexOf("if (_preserveServiceProfileForNextQuery)", queryStart, StringComparison.Ordinal);
+        var mainFallbackIndex = mainPage.IndexOf("_serviceProfile = ServiceProfile.Main;", preserveIndex, StringComparison.Ordinal);
+        preserveIndex.Should().BeGreaterThan(queryStart);
+        mainFallbackIndex.Should().BeGreaterThan(preserveIndex,
+            "the first manual Mini/Fixed submission consumes the preserved routed profile; later queries default to Main");
     }
 
     [Fact]

@@ -70,6 +70,32 @@ public sealed class LongDocWorkerTranslationManagerFactoryTests
     }
 
     [Fact]
+    public void Build_SkipsGlossaryReplacementInsideExactEquationSoftSpanOnly()
+    {
+        using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot
+        {
+            DomainGlossaryEnabled = true,
+            CustomGlossaryTerms = "x1 => 错误"
+        });
+        var request = new TranslationRequest
+        {
+            Text = "x1 outside; [[EQ_SOFT]](x1, ..., xn)[[/EQ_SOFT]]",
+            ToLanguage = Language.SimplifiedChinese
+        };
+        var result = new TranslationResult
+        {
+            OriginalText = request.Text,
+            TranslatedText = "x1 outside; (x1, ..., xn)",
+            TargetLanguage = Language.SimplifiedChinese,
+            ServiceName = "test"
+        };
+
+        var processed = manager.InstanceResultPostProcessor!(request, result);
+
+        processed.TranslatedText.Should().Be("错误 outside; (x1, ..., xn)");
+    }
+
+    [Fact]
     public void Build_DisabledGlossaryLeavesResultUnchanged()
     {
         using var manager = WorkerTranslationManagerFactory.Build(new SettingsSnapshot

@@ -69,10 +69,16 @@ public static class DomainGlossaryProcessor
         return terms;
     }
 
-    public static TranslationResult ApplyTerms(TranslationResult result, IReadOnlyDictionary<string, string> terms)
+    public static TranslationResult ApplyTerms(TranslationResult result, IReadOnlyDictionary<string, string> terms) =>
+        ApplyTerms(result, terms, Array.Empty<string>());
+
+    public static TranslationResult ApplyTerms(
+        TranslationResult result,
+        IReadOnlyDictionary<string, string> terms,
+        IReadOnlyCollection<string> exactProtectedSegments)
     {
         if (!string.IsNullOrEmpty(result.RawHtml)) return result;
-        var text = ReplaceTerms(result.TranslatedText, terms);
+        var text = ReplaceTerms(result.TranslatedText, terms, exactProtectedSegments);
         var definitions = result.WordResult?.Definitions;
         var rewrittenDefinitions = definitions?.Select(definition =>
         {
@@ -100,10 +106,17 @@ public static class DomainGlossaryProcessor
         return result with { TranslatedText = text, WordResult = wordResult };
     }
 
-    public static string ReplaceTerms(string text, IReadOnlyDictionary<string, string> terms)
+    public static string ReplaceTerms(string text, IReadOnlyDictionary<string, string> terms) =>
+        ReplaceTerms(text, terms, Array.Empty<string>());
+
+    public static string ReplaceTerms(
+        string text,
+        IReadOnlyDictionary<string, string> terms,
+        IReadOnlyCollection<string> exactProtectedSegments)
     {
         var protectedRanges = new List<(int Start, int End)>();
         protectedRanges.AddRange(ProtectedTextRegex.Matches(text).Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(FindExactProtectedRanges(text, exactProtectedSegments));
         protectedRanges.AddRange(FindMarkdownLinkDestinationRanges(text));
         protectedRanges.AddRange(FindCodeRanges(text).Select(range =>
             (range.Start, Math.Min(text.Length, range.End + 1))));
@@ -146,6 +159,24 @@ public static class DomainGlossaryProcessor
         }
         rewritten.Append(ReplaceUnprotectedTerms(text[cursor..], terms));
         return rewritten.ToString();
+    }
+
+    private static IEnumerable<(int Start, int End)> FindExactProtectedRanges(
+        string text,
+        IEnumerable<string> exactProtectedSegments)
+    {
+        foreach (var segment in exactProtectedSegments.Where(segment => !string.IsNullOrEmpty(segment)).Distinct(StringComparer.Ordinal))
+        {
+            var searchStart = 0;
+            while (searchStart < text.Length)
+            {
+                var start = text.IndexOf(segment, searchStart, StringComparison.Ordinal);
+                if (start < 0) break;
+                var end = start + segment.Length;
+                yield return (start, end);
+                searchStart = end;
+            }
+        }
     }
 
     public static IReadOnlyList<(int Start, int End)> FindCodeRanges(string text)

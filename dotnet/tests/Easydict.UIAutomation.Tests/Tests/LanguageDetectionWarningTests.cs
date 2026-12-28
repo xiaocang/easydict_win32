@@ -58,7 +58,7 @@ public sealed class LanguageDetectionWarningTests(ITestOutputHelper output)
             }
 
             Wait(window, "InputTextBox").AsTextBox().Text = "She go to school yesterday.";
-            Invoke(Wait(window, "TranslateButton"));
+            Invoke(Wait(window, surface == "Main" ? "MainTranslateButton" : "TranslateButton"));
             var expected = scenario == "rate-limited-recovered"
                 ? "The backup detector identified" : "Select it manually";
             Retry.WhileFalse(() => WarningText(window).Contains(expected), TimeSpan.FromSeconds(10))

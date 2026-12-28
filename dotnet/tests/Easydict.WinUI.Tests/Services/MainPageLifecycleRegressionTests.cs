@@ -29,6 +29,36 @@ public sealed class MainPageLifecycleRegressionTests
     }
 
     [Fact]
+    public void CachedPageLoad_RestoresFocusedSelectionWithoutResettingCompletedResults()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        mainPage.Should().Contain(
+            "ApplyFocusedServiceSelection(_activeFocusedServiceId, prepareResultsForQueryStart: false)",
+            "cached navigation restores focused service selection without starting a query");
+        var conditionalReset = mainPage.IndexOf("if (prepareResultsForQueryStart)", StringComparison.Ordinal);
+        var resetCall = mainPage.IndexOf("PrepareServiceResultsForQueryStart();", conditionalReset, StringComparison.Ordinal);
+        conditionalReset.Should().BeGreaterOrEqualTo(0);
+        resetCall.Should().BeGreaterThan(conditionalReset,
+            "only a real query start may reset completed results and set loading state");
+    }
+
+    [Fact]
+    public void SharedQuery_PublishesCompletedTranslationBeforeOptionalEnrichmentReturns()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var translateCall = mainPage.IndexOf("manager.TranslateAsync(request, ct, serviceResult.ServiceId,", StringComparison.Ordinal);
+        var publishCallback = mainPage.IndexOf("onTranslationReady: preliminary => DispatcherQueue.TryEnqueue", translateCall, StringComparison.Ordinal);
+        var completedResult = mainPage.IndexOf("serviceResult.Result = preliminary;", publishCallback, StringComparison.Ordinal);
+        var finalCompletion = mainPage.IndexOf("snapshotDraft.TryAddTranslation(", completedResult, StringComparison.Ordinal);
+
+        translateCall.Should().BeGreaterOrEqualTo(0);
+        publishCallback.Should().BeGreaterThan(translateCall);
+        completedResult.Should().BeGreaterThan(publishCallback);
+        finalCompletion.Should().BeGreaterThan(completedResult,
+            "the shared Main query must render the usable result while optional enrichment is still running");
+    }
+
+    [Fact]
     public void MemoryGateRootRelease_DropsCachedMainPageAndBusyClearRemainsSafe()
     {
         var app = File.ReadAllText(AppPath);

@@ -317,7 +317,7 @@ namespace Easydict.WinUI.Views
             InitializeServiceResults(skipRebuildWhenDebugFlagSet: true, reason: "OnPageLoaded");
             if (!string.IsNullOrWhiteSpace(_activeFocusedServiceId))
             {
-                ApplyFocusedServiceSelection(_activeFocusedServiceId);
+                ApplyFocusedServiceSelection(_activeFocusedServiceId, prepareResultsForQueryStart: false);
             }
 
             // Re-apply result font size to any reused result controls (issue #172)
@@ -3088,7 +3088,17 @@ namespace Easydict.WinUI.Views
                             // Run on thread pool to avoid blocking UI thread with
                             // HTTP response processing, JSON parsing, and retry logic
                             var result = await Task.Run(
-                                () => manager.TranslateAsync(request, ct, serviceResult.ServiceId));
+                                () => manager.TranslateAsync(request, ct, serviceResult.ServiceId,
+                                    onTranslationReady: preliminary => DispatcherQueue.TryEnqueue(() =>
+                                    {
+                                        if (_isClosing || !IsCurrentQuery(currentCts)) return;
+                                        serviceResult.Result = preliminary;
+                                        serviceResult.IsLoading = false;
+                                        serviceResult.ApplyAutoCollapseLogic();
+                                        UpdatePhoneticDeduplication();
+                                        ReorderResultsPanel();
+                                        RefreshServiceResultView(serviceResult);
+                                    })));
                             snapshotDraft.TryAddTranslation(
                                 serviceResult.ServiceId,
                                 serviceResult.ServiceDisplayName,
@@ -3286,7 +3296,7 @@ namespace Easydict.WinUI.Views
         /// Main window's configured rows. Build that row transiently, then enforce
         /// single-service selection after any mode-driven rebuild.
         /// </summary>
-        private void ApplyFocusedServiceSelection(string? focusedServiceId)
+        private void ApplyFocusedServiceSelection(string? focusedServiceId, bool prepareResultsForQueryStart = true)
         {
             if (string.IsNullOrWhiteSpace(focusedServiceId))
             {
@@ -3306,8 +3316,12 @@ namespace Easydict.WinUI.Views
                 row.IsExpanded = row.EnabledQuery;
             }
 
-            // Recompute loading/collapse state now that the final selection is known.
-            PrepareServiceResultsForQueryStart();
+            // Only a newly starting query should reset results and show loading. Cached
+            // navigation restores the focused row selection while preserving its completed result.
+            if (prepareResultsForQueryStart)
+            {
+                PrepareServiceResultsForQueryStart();
+            }
         }
 
         private bool IsCurrentQuery(CancellationTokenSource queryCts) =>

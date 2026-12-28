@@ -2905,7 +2905,7 @@ namespace Easydict.WinUI
                     return;
                 }
 
-                if (frame.Content is MainPage mainPage && _pendingExternalQueryText is { Length: > 0 } queued)
+                if (frame.Content is MainPage queryPage && _pendingExternalQueryText is { Length: > 0 } queued)
                 {
                     var kind = _pendingExternalQuerySource;
                     var service = _pendingExternalQueryServiceId;
@@ -2924,9 +2924,9 @@ namespace Easydict.WinUI
                         }
 
                         _hideMainWindowOnDeactivate = true;
-                        mainPage.SetServiceProfileForRoutedInput(profile);
-                        mainPage.SetTextAndTranslateWhenReady(queued, kind, service);
-                        mainPage.QueueInputFocusAndSelectAll();
+                        queryPage.SetServiceProfileForRoutedInput(profile);
+                        queryPage.SetTextAndTranslateWhenReady(queued, kind, service);
+                        queryPage.QueueInputFocusAndSelectAll();
                     });
                 }
             }

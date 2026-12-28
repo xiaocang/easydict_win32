@@ -41,6 +41,14 @@ public class OcrTextMergerTests
     }
 
     [Fact]
+    public void MergeWords_PreservesSpacesBeforeDotPrefixedWordsAndAttachesStandalonePeriod()
+    {
+        OcrTextMerger.MergeWords(["Use", ".NET"]).Should().Be("Use .NET");
+        OcrTextMerger.MergeWords(["the", ".git"]).Should().Be("the .git");
+        OcrTextMerger.MergeWords(["sentence", "."]).Should().Be("sentence.");
+    }
+
+    [Fact]
     public void MergeWords_StillJoinsTightHyphenatedCompounds()
     {
         OcrTextMerger.MergeWords(["Open", "-", "vocabulary"]).Should().Be("Open-vocabulary");

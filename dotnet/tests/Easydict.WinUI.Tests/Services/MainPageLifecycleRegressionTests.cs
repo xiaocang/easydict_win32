@@ -115,6 +115,47 @@ public sealed class MainPageLifecycleRegressionTests
     }
 
     [Fact]
+    public void ClipboardWinner_ResetsPendingRoutedProfileToMainBeforeQueryStarts()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var handlerStart = mainPage.IndexOf("private void OnClipboardTextReceived(string text)", StringComparison.Ordinal);
+        var handlerEnd = mainPage.IndexOf("private void InitializeTranslationServices()", handlerStart, StringComparison.Ordinal);
+        handlerStart.Should().BeGreaterOrEqualTo(0);
+        handlerEnd.Should().BeGreaterThan(handlerStart);
+        var handler = mainPage[handlerStart..handlerEnd];
+
+        var latestRequestIndex = handler.IndexOf("RunLatestAsync(", StringComparison.Ordinal);
+        var resetProfileIndex = handler.IndexOf("ResetServiceProfileForClipboardQuery();", StringComparison.Ordinal);
+        var textSetIndex = handler.IndexOf("InputTextBox.Text = text;", StringComparison.Ordinal);
+        var queryStartIndex = handler.IndexOf("StartQueryTrackedAsync(QuerySourceKind.Clipboard)", StringComparison.Ordinal);
+        latestRequestIndex.Should().BeGreaterOrEqualTo(0);
+        resetProfileIndex.Should().BeGreaterThan(latestRequestIndex,
+            "only the still-winning clipboard request may replace a pending Mini/Fixed profile");
+        textSetIndex.Should().BeGreaterThan(resetProfileIndex);
+        queryStartIndex.Should().BeGreaterThan(textSetIndex);
+
+        var resetStart = mainPage.IndexOf("private void ResetServiceProfileForClipboardQuery()", StringComparison.Ordinal);
+        var resetEnd = mainPage.IndexOf("private void QueueApplyThemeChrome", resetStart, StringComparison.Ordinal);
+        resetStart.Should().BeGreaterOrEqualTo(0);
+        resetEnd.Should().BeGreaterThan(resetStart);
+        var reset = mainPage[resetStart..resetEnd];
+        reset.Should().Contain("_serviceProfile = ServiceProfile.Main;")
+            .And.Contain("_preserveServiceProfileForNextQuery = false;");
+
+        var selected = MainPageServiceRoutingPolicy.Select(
+            MainPage.ServiceProfile.Main,
+            ["main-auto", "main-manual"], new Dictionary<string, bool> { ["main-auto"] = true, ["main-manual"] = false },
+            ["mini-auto", "mini-manual"], new Dictionary<string, bool> { ["mini-auto"] = true, ["mini-manual"] = false },
+            ["fixed-auto", "fixed-manual"], new Dictionary<string, bool> { ["fixed-auto"] = true, ["fixed-manual"] = false });
+        selected.EnabledServices.Should().Contain("main-auto").And.NotContain("mini-auto").And.NotContain("fixed-auto");
+        ServiceQuerySelection.IsEnabled("main-auto", ServiceOrigin.BuiltIn, selected.EnabledQuerySettings).Should().BeTrue();
+
+        var app = File.ReadAllText(AppPath);
+        app.Should().Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Mini);")
+            .And.Contain("ShowMainWindowWithTextForProfile(text, QuerySourceKind.Selection, MainPage.ServiceProfile.Fixed);");
+    }
+
+    [Fact]
     public void RoutedEmptySelection_PreservesCompletedRowsUntilNextQueryStarts()
     {
         var mainPage = File.ReadAllText(MainPagePath);

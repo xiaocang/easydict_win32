@@ -410,6 +410,13 @@ namespace Easydict.WinUI.Views
             // opening the input. StartQueryAsync rebuilds rows when the user submits.
         }
 
+        private void ResetServiceProfileForClipboardQuery()
+        {
+            _serviceProfile = ServiceProfile.Main;
+            _activeFocusedServiceId = null;
+            _preserveServiceProfileForNextQuery = false;
+        }
+
         private void QueueApplyThemeChrome(
             Microsoft.UI.Dispatching.DispatcherQueuePriority priority =
                 Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal)
@@ -1694,6 +1701,7 @@ namespace Easydict.WinUI.Views
                             return;
                         }
 
+                        ResetServiceProfileForClipboardQuery();
                         InputTextBox.Text = text;
                         _ = StartQueryTrackedAsync(QuerySourceKind.Clipboard);
                     });

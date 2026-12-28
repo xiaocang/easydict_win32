@@ -186,6 +186,23 @@ public sealed class OcrWorkerClientFallbackTests
     }
 
     [Fact]
+    public void MapResult_PreservesSpacesBeforeDotPrefixedWordsAndStandalonePunctuation()
+    {
+        var dto = new OcrResultDto
+        {
+            Lines =
+            [
+                new OcrLineDto { Words = ["Use", ".NET"] },
+                new OcrLineDto { Words = ["the", ".git"] },
+                new OcrLineDto { Words = ["sentence", "."] },
+            ],
+        };
+
+        OcrWorkerClient.MapResult(dto).Text
+            .Should().Be($"Use .NET{Environment.NewLine}the .git{Environment.NewLine}sentence.");
+    }
+
+    [Fact]
     public void MapResult_FallsBackToWorkerText_WhenNoWordData()
     {
         var dto = new OcrResultDto

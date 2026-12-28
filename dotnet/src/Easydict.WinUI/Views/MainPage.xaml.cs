@@ -3092,6 +3092,11 @@ namespace Easydict.WinUI.Views
                                     onTranslationReady: preliminary => DispatcherQueue.TryEnqueue(() =>
                                     {
                                         if (_isClosing || !IsCurrentQuery(currentCts)) return;
+                                        snapshotDraft.TryAddTranslation(
+                                            serviceResult.ServiceId,
+                                            serviceResult.ServiceDisplayName,
+                                            _serviceResults.IndexOf(serviceResult),
+                                            preliminary);
                                         serviceResult.Result = preliminary;
                                         serviceResult.IsLoading = false;
                                         serviceResult.ApplyAutoCollapseLogic();

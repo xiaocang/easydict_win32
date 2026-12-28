@@ -1276,20 +1276,30 @@ public sealed partial class SavedItemsPage : Page
         if (_selectedFavoriteId is not { } favoriteId)
             return;
 
-        if (!await ConfirmAsync(
-                L("SavedItemsRemoveFavorite", "Remove favorite"),
-                L("SavedItemsRemoveFavoriteConfirm", "Remove this favorite?"),
-                L("SavedItemsRemoveFavorite", "Remove favorite")))
+        var dialogCompletion = BeginSavedItemsDialog();
+        if (dialogCompletion is null)
             return;
-
         try
         {
-            await SavedItemsService.Instance.RemoveFavoriteAsync(favoriteId);
-            await LoadAsync();
+            if (!await ConfirmAsync(
+                    L("SavedItemsRemoveFavorite", "Remove favorite"),
+                    L("SavedItemsRemoveFavoriteConfirm", "Remove this favorite?"),
+                    L("SavedItemsRemoveFavorite", "Remove favorite")))
+                return;
+
+            try
+            {
+                await SavedItemsService.Instance.RemoveFavoriteAsync(favoriteId);
+                await LoadAsync();
+            }
+            catch (Exception exception)
+            {
+                ShowError(exception.Message);
+            }
         }
-        catch (Exception exception)
+        finally
         {
-            ShowError(exception.Message);
+            CompleteSavedItemsDialog(dialogCompletion, canLeave: true);
         }
     }
 
@@ -1298,20 +1308,30 @@ public sealed partial class SavedItemsPage : Page
         if (SavedItemsList.SelectedItem is not SavedItemsRow row)
             return;
 
-        if (!await ConfirmAsync(
-                L("SavedItemsDeleteHistory", "Delete from history"),
-                L("SavedItemsDeleteHistoryConfirm", "Delete this query from history? Favorites will not be deleted."),
-                L("SavedItemsDeleteHistory", "Delete from history")))
+        var dialogCompletion = BeginSavedItemsDialog();
+        if (dialogCompletion is null)
             return;
-
         try
         {
-            await SavedItemsService.Instance.DeleteHistoryAsync(row.QueryId);
-            await LoadAsync();
+            if (!await ConfirmAsync(
+                    L("SavedItemsDeleteHistory", "Delete from history"),
+                    L("SavedItemsDeleteHistoryConfirm", "Delete this query from history? Favorites will not be deleted."),
+                    L("SavedItemsDeleteHistory", "Delete from history")))
+                return;
+
+            try
+            {
+                await SavedItemsService.Instance.DeleteHistoryAsync(row.QueryId);
+                await LoadAsync();
+            }
+            catch (Exception exception)
+            {
+                ShowError(exception.Message);
+            }
         }
-        catch (Exception exception)
+        finally
         {
-            ShowError(exception.Message);
+            CompleteSavedItemsDialog(dialogCompletion, canLeave: true);
         }
     }
 

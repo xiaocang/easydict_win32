@@ -304,13 +304,17 @@ public class TranslationManagerTests : IDisposable
             FromLanguage = Language.English,
             ToLanguage = Language.SimplifiedChinese
         };
+        _manager.InstanceResultPostProcessor = (_, result) => result with
+        {
+            TranslatedText = result.TranslatedText.Replace("hello", "你好", StringComparison.Ordinal)
+        };
         var published = new TaskCompletionSource<TranslationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = _manager.TranslateAsync(request, serviceId: "progressive",
             onTranslationReady: result => published.TrySetResult(result));
         try
         {
             var preliminary = await published.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            preliminary.TranslatedText.Should().Be("Translated: hello");
+            preliminary.TranslatedText.Should().Be("Translated: 你好");
             await lookup.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
             task.IsCompleted.Should().BeFalse("phonetic lookup is still pending");
         }
@@ -322,8 +326,18 @@ public class TranslationManagerTests : IDisposable
         // The ordering assertion above is the responsiveness check. Allow the
         // released lookup continuation to complete on a loaded CI runner.
         var final = await task.WaitAsync(TimeSpan.FromSeconds(15));
-        final.TranslatedText.Should().Be("Translated: hello");
+        final.TranslatedText.Should().Be("Translated: 你好");
         final.WordResult!.Phonetics.Should().ContainSingle();
+        var rawCached = await _manager.TranslateAsync(new TranslationRequest
+        {
+            Text = request.Text,
+            FromLanguage = request.FromLanguage,
+            ToLanguage = request.ToLanguage,
+            SkipResultPostProcessing = true
+        }, serviceId: "progressive");
+        rawCached.FromCache.Should().BeTrue();
+        rawCached.TranslatedText.Should().Be("Translated: hello", "the callback and final display use processed copies while cache stays raw");
+        translationService.TranslationCallCount.Should().Be(1);
         translationService.LastTranslationResult.Should().NotBeNull();
         var providerFingerprint = FingerprintTranslation(translationService.LastTranslationResult!.TranslatedText);
         var pipelineFingerprint = FingerprintTranslation(final.TranslatedText);

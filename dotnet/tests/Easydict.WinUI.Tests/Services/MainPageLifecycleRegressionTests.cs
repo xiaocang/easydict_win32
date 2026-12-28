@@ -48,14 +48,17 @@ public sealed class MainPageLifecycleRegressionTests
         var mainPage = File.ReadAllText(MainPagePath);
         var translateCall = mainPage.IndexOf("manager.TranslateAsync(request, ct, serviceResult.ServiceId,", StringComparison.Ordinal);
         var publishCallback = mainPage.IndexOf("onTranslationReady: preliminary => DispatcherQueue.TryEnqueue", translateCall, StringComparison.Ordinal);
-        var completedResult = mainPage.IndexOf("serviceResult.Result = preliminary;", publishCallback, StringComparison.Ordinal);
+        var preliminaryRegistration = mainPage.IndexOf("snapshotDraft.TryAddTranslation(", publishCallback, StringComparison.Ordinal);
+        var completedResult = mainPage.IndexOf("serviceResult.Result = preliminary;", preliminaryRegistration, StringComparison.Ordinal);
         var finalCompletion = mainPage.IndexOf("snapshotDraft.TryAddTranslation(", completedResult, StringComparison.Ordinal);
 
         translateCall.Should().BeGreaterOrEqualTo(0);
         publishCallback.Should().BeGreaterThan(translateCall);
-        completedResult.Should().BeGreaterThan(publishCallback);
+        preliminaryRegistration.Should().BeGreaterThan(publishCallback,
+            "the favorite result must exist before its action becomes available");
+        completedResult.Should().BeGreaterThan(preliminaryRegistration);
         finalCompletion.Should().BeGreaterThan(completedResult,
-            "the shared Main query must render the usable result while optional enrichment is still running");
+            "the final enriched result replaces the preliminary snapshot without blocking its display");
     }
 
     [Fact]

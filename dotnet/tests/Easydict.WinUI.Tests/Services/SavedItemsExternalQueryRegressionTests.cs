@@ -21,12 +21,41 @@ public class SavedItemsExternalQueryRegressionTests
         var savedItems = File.ReadAllText(SavedItemsInteractionPath);
 
         app.Should().Contain("QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration, fromSavedItems: true);")
-            .And.Contain("if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)")
-            .And.Contain("savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();")
+            .And.Contain("if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsSavedItemsDialogOpen)")
+            .And.Contain("savedItemsPage.RoutePendingExternalQueryAfterSavedItemsDialogAsync();")
             .And.Contain("_pendingExternalQuerySource = sourceKind;")
             .And.Contain("_pendingExternalQueryServiceId = focusedServiceId;");
-        savedItems.Should().Contain("internal bool IsLeaveDialogOpen => _leaveDialogOpen;")
-            .And.Contain("if (leavePrompt is not null && !await leavePrompt)");
+        savedItems.Should().Contain("internal bool IsSavedItemsDialogOpen => _savedItemsDialogOpen;")
+            .And.Contain("if (dialogCompletion is not null && !await dialogCompletion)");
+    }
+
+    [Fact]
+    public void RemoveAndDeleteDialogs_DeferExternalQueriesUntilTheirActionsFinish()
+    {
+        var page = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "SavedItemsPage.xaml.cs"));
+        var interaction = File.ReadAllText(SavedItemsInteractionPath);
+        var removeStart = page.IndexOf("private async void OnRemoveFavoriteClicked", StringComparison.Ordinal);
+        var deleteStart = page.IndexOf("private async void OnDeleteHistoryClicked", removeStart, StringComparison.Ordinal);
+        var confirmStart = page.IndexOf("private async Task<bool> ConfirmAsync", deleteStart, StringComparison.Ordinal);
+        removeStart.Should().BeGreaterOrEqualTo(0);
+        deleteStart.Should().BeGreaterThan(removeStart);
+        confirmStart.Should().BeGreaterThan(deleteStart);
+        var remove = page[removeStart..deleteStart];
+        var delete = page[deleteStart..confirmStart];
+
+        foreach (var handler in new[] { remove, delete })
+        {
+            handler.Should().Contain("var dialogCompletion = BeginSavedItemsDialog();")
+                .And.Contain("finally")
+                .And.Contain("CompleteSavedItemsDialog(dialogCompletion, canLeave: true);");
+            handler.IndexOf("CompleteSavedItemsDialog(dialogCompletion, canLeave: true);", StringComparison.Ordinal)
+                .Should().BeGreaterThan(handler.IndexOf("await LoadAsync();", StringComparison.Ordinal));
+        }
+
+        interaction.Should().Contain("private TaskCompletionSource<bool>? BeginSavedItemsDialog()")
+            .And.Contain("private void CompleteSavedItemsDialog(TaskCompletionSource<bool> completion, bool canLeave)")
+            .And.Contain("_savedItemsDialogOpen = false;")
+            .And.Contain("completion.TrySetResult(canLeave);");
     }
 
     [Fact]

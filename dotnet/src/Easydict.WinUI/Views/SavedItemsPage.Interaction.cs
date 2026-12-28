@@ -181,30 +181,46 @@ public sealed partial class SavedItemsPage
          !string.IsNullOrWhiteSpace(FavoriteTagsBox.Text) ||
          !_favoriteTags.SequenceEqual(_savedFavoriteTags));
 
-    private bool _leaveDialogOpen;
+    private bool _savedItemsDialogOpen;
     private bool _savingFavoriteMetadata;
-    private TaskCompletionSource<bool>? _leavePromptCompletion;
-    internal bool IsLeaveDialogOpen => _leaveDialogOpen;
+    private TaskCompletionSource<bool>? _savedItemsDialogCompletion;
+    internal bool IsSavedItemsDialogOpen => _savedItemsDialogOpen;
 
-    internal async Task RoutePendingExternalQueryAfterLeavePromptAsync()
+    internal async Task RoutePendingExternalQueryAfterSavedItemsDialogAsync()
     {
-        var leavePrompt = _leavePromptCompletion?.Task;
-        if (leavePrompt is not null && !await leavePrompt)
+        var dialogCompletion = _savedItemsDialogCompletion?.Task;
+        if (dialogCompletion is not null && !await dialogCompletion)
             return;
 
         if (App.HasPendingExternalQueryFromSavedItems && ReferenceEquals(Frame?.Content, this))
             NavigateToMainPage();
     }
 
+    private TaskCompletionSource<bool>? BeginSavedItemsDialog()
+    {
+        if (_savedItemsDialogOpen)
+            return null;
+
+        _savedItemsDialogOpen = true;
+        return _savedItemsDialogCompletion = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private void CompleteSavedItemsDialog(TaskCompletionSource<bool> completion, bool canLeave)
+    {
+        _savedItemsDialogOpen = false;
+        completion.TrySetResult(canLeave);
+        if (ReferenceEquals(_savedItemsDialogCompletion, completion))
+            _savedItemsDialogCompletion = null;
+    }
+
     private async Task<bool> ConfirmLeaveFavoriteAsync()
     {
         if (!HasUnsavedFavoriteChanges)
             return true;
-        if (_leaveDialogOpen)
+        var dialogCompletion = BeginSavedItemsDialog();
+        if (dialogCompletion is null)
             return false;
-        _leaveDialogOpen = true;
-        var leavePromptCompletion = _leavePromptCompletion = new TaskCompletionSource<bool>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
         var canLeave = false;
         try
         {
@@ -236,10 +252,7 @@ public sealed partial class SavedItemsPage
         }
         finally
         {
-            _leaveDialogOpen = false;
-            leavePromptCompletion.TrySetResult(canLeave);
-            if (ReferenceEquals(_leavePromptCompletion, leavePromptCompletion))
-                _leavePromptCompletion = null;
+            CompleteSavedItemsDialog(dialogCompletion, canLeave);
         }
     }
 

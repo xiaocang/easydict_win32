@@ -342,7 +342,7 @@ public sealed class TranslationManager : IDisposable
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
         cancellationToken.ThrowIfCancellationRequested();
-        onTranslationReady?.Invoke(result);
+        onTranslationReady?.Invoke(request.SkipResultPostProcessing ? result : ProcessResult(request, result));
 
         // Enrich phonetics if missing (word queries with an English side, either direction)
         if (policy.AllowPhoneticEnrichment)

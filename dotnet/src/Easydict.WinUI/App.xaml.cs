@@ -1518,11 +1518,11 @@ namespace Easydict.WinUI
                     QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration);
                     return;
                 }
-                if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsLeaveDialogOpen)
+                if (frame.Content is Views.SavedItemsPage savedItemsPage && savedItemsPage.IsSavedItemsDialogOpen)
                 {
-                    // Keep the newest external input while the one leave prompt is open.
+                    // Keep the newest external input until the active Saved Items dialog flow completes.
                     QueueExternalQuery(text, sourceKind, focusedServiceId, profile, requestGeneration, fromSavedItems: true);
-                    _ = savedItemsPage.RoutePendingExternalQueryAfterLeavePromptAsync();
+                    _ = savedItemsPage.RoutePendingExternalQueryAfterSavedItemsDialogAsync();
                     return;
                 }
                 if (frame.Content is Views.SavedItemsPage)

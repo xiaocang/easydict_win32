@@ -157,7 +157,8 @@ public static class OcrTextMerger
         if (first is ')' or ']' or '}' or ',' or '.' or ';' or ':' or '!' or '?' or '%' or '”' or '’')
         {
             return IsPunctuationOnly(current)
-                && (!requireTightGap || current.Length == 1 || first != '.' || attachAfterStandaloneJoiner);
+                ? !requireTightGap || current.Length == 1 || first != '.' || attachAfterStandaloneJoiner
+                : requireTightGap && attachAfterStandaloneJoiner;
         }
         if (last is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
         {

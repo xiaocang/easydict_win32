@@ -185,6 +185,36 @@ public class OcrTextMergerTests
     }
 
     [Fact]
+    public void MergeWordsWithGeometry_RejoinsTightUrlAndTimeFragmentsButPreservesTwelvePixelGaps()
+    {
+        var tightUrl = new[]
+        {
+            new OcrWord { Text = "https", BoundingRect = new OcrRect(0, 0, 30, 10) },
+            new OcrWord { Text = "://example.com", BoundingRect = new OcrRect(30, 0, 84, 10) },
+        };
+        var spacedUrl = new[]
+        {
+            new OcrWord { Text = "https", BoundingRect = new OcrRect(0, 20, 30, 10) },
+            new OcrWord { Text = "://example.com", BoundingRect = new OcrRect(42, 20, 84, 10) },
+        };
+        var tightTime = new[]
+        {
+            new OcrWord { Text = "10", BoundingRect = new OcrRect(0, 40, 12, 10) },
+            new OcrWord { Text = ":30", BoundingRect = new OcrRect(12, 40, 18, 10) },
+        };
+        var spacedTime = new[]
+        {
+            new OcrWord { Text = "10", BoundingRect = new OcrRect(0, 60, 12, 10) },
+            new OcrWord { Text = ":30", BoundingRect = new OcrRect(24, 60, 18, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(tightUrl).Should().Be("https://example.com");
+        OcrTextMerger.MergeWordsWithGeometry(spacedUrl).Should().Be("https ://example.com");
+        OcrTextMerger.MergeWordsWithGeometry(tightTime).Should().Be("10:30");
+        OcrTextMerger.MergeWordsWithGeometry(spacedTime).Should().Be("10 :30");
+    }
+
+    [Fact]
     public void MergeWordsWithGeometry_AttachesStandalonePunctuationAcrossSmallBoxGap()
     {
         var commaWords = new[]

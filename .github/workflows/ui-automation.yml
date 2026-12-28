@@ -220,7 +220,7 @@ jobs:
             filter: "Category=UIAutomation & (FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.MiniWindowLongTextTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.PhoneticTranscriptionTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.DictionaryWebViewRenderingTests.)"
             suffix: "mini-phonetic-dictionary"
           - name: "Core & Settings"
-            filter: "Category=UIAutomation & (FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.MainWindowTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.TranslationTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.WindowLifecycleTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.WindowShowLatencyTests. | FullyQualifiedName=Easydict.UIAutomation.Tests.Tests.MiniWindowFocusTests.MiniWindow_EmptySelection_AcceptsTypingWithoutFocusAssistanceOnOpenAndReopen | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.SettingsPageTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.SettingsPageScrollTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.DarkModeTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.HoverLookupSettingsTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.HoverLookupLayoutTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.OpenAIModelRefreshTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.QuickResultJitterDemoTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.MarkdownRenderingDemoTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.AiRefinementInteractionTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.IconRefreshRestartTests.)"
+            filter: "Category=UIAutomation & (FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.MainWindowTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.TranslationTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.WindowLifecycleTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.WindowShowLatencyTests. | FullyQualifiedName=Easydict.UIAutomation.Tests.Tests.MiniWindowFocusTests.MiniWindow_EmptySelection_AcceptsTypingWithoutFocusAssistanceOnOpenAndReopen | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.SettingsPageTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.SettingsPageScrollTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.DarkModeTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.HoverLookupSettingsTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.HoverLookupLayoutTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.OpenAIModelRefreshTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.QuickResultJitterDemoTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.MarkdownRenderingDemoTests. | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.AiRefinementInteractionTests. | FullyQualifiedName=Easydict.UIAutomation.Tests.Tests.FluentWindowLayoutTests.Main_InputPageKeysScrollResultsInStackedAndTwoColumnLayouts | FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.IconRefreshRestartTests.)"
             suffix: "core-settings-darkmode"
           - name: "Theme Contrast"
             filter: "Category=UIAutomation & FullyQualifiedName~Easydict.UIAutomation.Tests.Tests.ThemeContrastTests."
@@ -309,6 +309,7 @@ jobs:
         if: matrix.shard.name == 'Core & Settings'
         shell: pwsh
         run: |
+          dotnet/scripts/ci/Set-UiTestDisplayResolution.ps1 -Width 1920 -Height 1080
           # Hover fixtures require their temporary settings directory to reach the app.
           # Explorer/MSIX activation does not inherit the test process environment.
           $testExe = (Resolve-Path 'dotnet/msix/extracted/Easydict.WinUI.exe').Path
@@ -321,6 +322,15 @@ jobs:
           dotnet/scripts/ci/Set-UiTestDisplayResolution.ps1 -Width 1920 -Height 1080
           # Launch the registered package's executable directly so each fixture's
           # EASYDICT_SETTINGS_DIR reaches the app. Explorer activation loses it.
+          $testExe = (Resolve-Path 'dotnet/msix/extracted/Easydict.WinUI.exe').Path
+          "EASYDICT_EXE_PATH=$testExe" >> $env:GITHUB_ENV
+
+      - name: Configure isolated OCR test launch
+        if: matrix.shard.name == 'OCR'
+        shell: pwsh
+        run: |
+          # The OCR fixture supplies EASYDICT_SETTINGS_DIR and fixture environment variables.
+          # Launch directly so the app inherits them instead of using Explorer/MSIX activation.
           $testExe = (Resolve-Path 'dotnet/msix/extracted/Easydict.WinUI.exe').Path
           "EASYDICT_EXE_PATH=$testExe" >> $env:GITHUB_ENV
 

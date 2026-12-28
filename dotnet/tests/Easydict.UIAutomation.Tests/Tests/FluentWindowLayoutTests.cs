@@ -254,6 +254,182 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
         finally { Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previous); }
     }
 
+    [Fact]
+    public void Main_InputPageKeysScrollResultsInStackedAndTwoColumnLayouts()
+    {
+        var previousSettingsDir = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var directory = Path.Combine(Path.GetTempPath(), "Easydict.MainInputPaging", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var reply = string.Concat(Enumerable.Repeat(
+            "这是足够长的本地翻译结果，用来验证输入框保持焦点时 PageUp 和 PageDown 会滚动结果区域。", 80));
+        var sourceText = string.Join(Environment.NewLine, Enumerable.Range(1, 120)
+            .Select(line => $"Source line {line:000}: Shift+PageUp and Shift+PageDown must keep editing this source text."));
+        using var server = new LocalOpenAiTranslationServer(reply);
+        const string serviceId = "ai-profile:uia-main-paging";
+        const string fixtureModel = "uia-main-paging-fixture";
+        File.WriteAllText(Path.Combine(directory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Light", EnableInternationalServices = true,
+            SelectedLanguages = new[] { "en", "zh" }, FirstLanguage = "en", SecondLanguage = "zh",
+            MainWindowEnabledServices = new[] { serviceId },
+            MainWindowServiceEnabledQuery = new Dictionary<string, bool> { [serviceId] = true },
+            AiServiceProfilesSchemaVersion = 1,
+            AiServiceProfiles = new[] { new
+            {
+                ProfileId = "uia-main-paging", ServiceId = serviceId, ProviderType = "custom-openai",
+                Name = "Main input paging fixture", IsEnabled = true, IsAutoConnected = false, ConfigurationRevision = 0,
+                Configuration = new Dictionary<string, string>
+                {
+                    ["endpoint"] = server.Endpoint,
+                    ["model"] = fixtureModel
+                }
+            } },
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableShowMiniWindowHotkey = false, EnableShowFixedWindowHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, HoverWordLookupEnabled = false, MouseSelectionTranslate = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", directory);
+
+        try
+        {
+            using var dpi = new PerMonitorDpiScope();
+            using var launcher = new AppLauncher();
+            launcher.LaunchAuto(TimeSpan.FromSeconds(45));
+            var window = launcher.GetMainWindow();
+            var desktop = ScreenshotHelper.GetVirtualScreenPhysicalBounds();
+            var dpiScale = ScreenshotHelper.GetWindowDpiScale(window);
+            var windowBounds = window.BoundingRectangle;
+            var availablePageWidth = (int)Math.Floor((desktop.Right - windowBounds.Left) / dpiScale) - 100;
+            var widePageWidth = Math.Min(1100, availablePageWidth);
+            output.WriteLine($"Main paging desktop={desktop.Width}x{desktop.Height} physical; windowLeft={windowBounds.Left}; dpiScale={dpiScale:F2}; availablePageWidth={availablePageWidth} DIP; requestedWidePageWidth={widePageWidth} DIP");
+            widePageWidth.Should().BeGreaterThanOrEqualTo(960,
+                "the runner desktop must leave enough client width to exercise the two-column layout");
+            ResizeMain(window, widePageWidth);
+            var wideLayout = WaitForMainLayout(window, expectedWide: true);
+            output.WriteLine($"Main paging wide layout: {wideLayout}");
+            var input = Wait(window, "InputTextBox").AsTextBox();
+            input.Patterns.Value.Pattern.SetValue(sourceText);
+            input.Focus();
+            Thread.Sleep(500);
+            server.RequestStarted.IsCompleted.Should().BeFalse("the source-editing check runs before any translation results exist");
+            AssertModifiedPageKeysSelectSource(input, "before results");
+            input.Patterns.Value.Pattern.SetValue(sourceText);
+            input.Focus();
+            FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.ENTER);
+            FlaUI.Core.Tools.Retry.WhileFalse(() => server.RequestStarted.IsCompleted,
+                TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the query must reach the local translation fixture");
+            server.RequestModel.Should().Be(fixtureModel);
+
+            FlaUI.Core.Tools.Retry.WhileFalse(
+                () => window.FindAllDescendants(cf => cf.ByAutomationId("ResultText"))
+                    .Any(candidate => !candidate.IsOffscreen && candidate.Name.Contains(reply[..40], StringComparison.Ordinal)),
+                TimeSpan.FromSeconds(20)).Result.Should().BeTrue("the local long translation result must be rendered");
+            var wideResults = Wait(window, "QuickResultsScrollViewer");
+            FlaUI.Core.Tools.Retry.WhileFalse(
+                () => wideResults.Patterns.Scroll.Pattern.VerticallyScrollable.Value,
+                TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the long result must overflow the wide results viewport");
+
+            AssertModifiedPageKeysSelectSource(input, "two-column results", wideResults);
+            AssertInputPaging(input, wideResults, "two-column");
+
+            ResizeMain(window, 640);
+            var stackedLayout = WaitForMainLayout(window, expectedWide: false);
+            output.WriteLine($"Main paging stacked layout: {stackedLayout}");
+            var stackedResults = Wait(window, "QuickTranslateContent");
+            FlaUI.Core.Tools.Retry.WhileFalse(
+                () => stackedResults.Patterns.Scroll.Pattern.VerticallyScrollable.Value,
+                TimeSpan.FromSeconds(10)).Result.Should().BeTrue("the long result must overflow the stacked page");
+            ScrollHelper.ScrollToPercent(stackedResults, 0);
+            AssertModifiedPageKeysSelectSource(input, "stacked results", stackedResults);
+            AssertInputPaging(input, stackedResults, "stacked");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", previousSettingsDir);
+        }
+    }
+
+    private static void AssertModifiedPageKeysSelectSource(
+        TextBox input,
+        string scenario,
+        AutomationElement? results = null)
+    {
+        input.Patterns.Text.IsSupported.Should().BeTrue("the source selection must be observable through UI Automation");
+        input.Focus();
+        FlaUI.Core.Tools.Retry.WhileFalse(() => input.Properties.HasKeyboardFocus.ValueOrDefault,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue();
+        var resultScrollBefore = results?.Patterns.Scroll.Pattern.VerticalScrollPercent.Value;
+
+        CollapseSourceSelection(input, FlaUI.Core.WindowsAPI.VirtualKeyShort.HOME,
+            "Ctrl+Home should collapse any previous selection");
+        using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.SHIFT))
+            FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x22);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => GetSelectedSourceText(input).Length > 0,
+            TimeSpan.FromSeconds(3),
+            TimeSpan.FromMilliseconds(100)).Result.Should().BeTrue(
+                $"Shift+PageDown should select source text {scenario}");
+        if (results is not null)
+        {
+            Math.Abs(results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value - resultScrollBefore!.Value)
+                .Should().BeLessThan(0.1, $"Shift+PageDown should leave the {scenario} results offset unchanged");
+        }
+
+        CollapseSourceSelection(input, FlaUI.Core.WindowsAPI.VirtualKeyShort.END,
+            "Ctrl+End should collapse the source selection");
+        using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.SHIFT))
+            FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x21);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => GetSelectedSourceText(input).Length > 0,
+            TimeSpan.FromSeconds(3),
+            TimeSpan.FromMilliseconds(100)).Result.Should().BeTrue(
+                $"Shift+PageUp should select source text {scenario}");
+
+        if (results is not null)
+        {
+            Math.Abs(results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value - resultScrollBefore!.Value)
+                .Should().BeLessThan(0.1, $"modified page keys should leave the {scenario} results offset unchanged");
+        }
+    }
+
+    private static void CollapseSourceSelection(
+        TextBox input,
+        FlaUI.Core.WindowsAPI.VirtualKeyShort caretKey,
+        string reason)
+    {
+        using (FlaUI.Core.Input.Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL))
+            FlaUI.Core.Input.Keyboard.Type(caretKey);
+
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => GetSelectedSourceText(input).Length == 0,
+            TimeSpan.FromSeconds(3),
+            TimeSpan.FromMilliseconds(100)).Result.Should().BeTrue(reason);
+    }
+
+    private static string GetSelectedSourceText(TextBox input) =>
+        string.Concat(input.Patterns.Text.Pattern.GetSelection().Select(range => range.GetText(-1)))
+            .TrimEnd('\r', '\n');
+
+    private static void AssertInputPaging(TextBox input, AutomationElement results, string layout)
+    {
+        input.Focus();
+        FlaUI.Core.Tools.Retry.WhileFalse(() => input.Properties.HasKeyboardFocus.ValueOrDefault,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue();
+        var top = results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value;
+        FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x22);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value > top + 1,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue($"PageDown from the focused input scrolls {layout} results");
+        input.Properties.HasKeyboardFocus.ValueOrDefault.Should().BeTrue("paging results must keep input focus");
+
+        FlaUI.Core.Input.Keyboard.Type((FlaUI.Core.WindowsAPI.VirtualKeyShort)0x21);
+        FlaUI.Core.Tools.Retry.WhileFalse(
+            () => results.Patterns.Scroll.Pattern.VerticalScrollPercent.Value <= top + 1,
+            TimeSpan.FromSeconds(3)).Result.Should().BeTrue($"PageUp from the focused input returns toward the {layout} results top");
+        input.Properties.HasKeyboardFocus.ValueOrDefault.Should().BeTrue("paging results must keep input focus");
+    }
+
     [Theory]
     [InlineData("Light")]
     [InlineData("Dark")]
@@ -333,10 +509,11 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
     private static void ResizeMain(Window window, int width)
     {
         Resize(window, width);
+        var lastMetrics = "";
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            var metrics = Wait(window, "ModeMenuButton").Properties.ItemStatus.ValueOrDefault ?? "";
-            var match = Regex.Match(metrics, @"PageWidth=([0-9.]+)");
+            lastMetrics = Wait(window, "ModeMenuButton").Properties.ItemStatus.ValueOrDefault ?? "";
+            var match = Regex.Match(lastMetrics, @"PageWidth=([0-9.]+)");
             match.Success.Should().BeTrue();
             var actual = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
             if (Math.Abs(actual - width) < 0.5) return;
@@ -345,7 +522,24 @@ public sealed class FluentWindowLayoutTests(ITestOutputHelper output)
             ScreenshotHelper.TrySetWindowPhysicalBounds(window, bounds).Should().BeTrue();
             Thread.Sleep(300);
         }
-        throw new InvalidOperationException($"Cannot reach Main width {width} DIP");
+        var desktop = ScreenshotHelper.GetVirtualScreenPhysicalBounds();
+        var windowBounds = window.BoundingRectangle;
+        throw new InvalidOperationException(
+            $"Cannot reach Main width {width} DIP; last ItemStatus='{lastMetrics}'; " +
+            $"windowBounds={windowBounds}; desktop={desktop}; dpiScale={ScreenshotHelper.GetWindowDpiScale(window):F2}");
+    }
+
+    private static string WaitForMainLayout(Window window, bool expectedWide)
+    {
+        var expectedStatus = expectedWide ? "Wide=True" : "Wide=False";
+        var metrics = "";
+        FlaUI.Core.Tools.Retry.WhileFalse(() =>
+        {
+            metrics = Wait(window, "ModeMenuButton").Properties.ItemStatus.ValueOrDefault ?? "";
+            return metrics.Contains(expectedStatus, StringComparison.Ordinal);
+        }, TimeSpan.FromSeconds(3)).Result.Should().BeTrue(
+            $"Main layout should report {expectedStatus}; last ItemStatus='{metrics}'");
+        return metrics;
     }
 
     [Theory]

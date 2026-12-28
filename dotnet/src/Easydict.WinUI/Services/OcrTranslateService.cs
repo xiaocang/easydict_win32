@@ -16,6 +16,26 @@ internal enum OcrFailureReason
     Failed
 }
 
+/// <summary>Tracks only the OCR translation that the Main Cancel button can stop.</summary>
+internal sealed class OcrTranslateCancellationTarget
+{
+    private CancellationTokenSource? _currentCts;
+
+    internal void Set(CancellationTokenSource cts) => Volatile.Write(ref _currentCts, cts);
+
+    internal void Clear(CancellationTokenSource cts) =>
+        Interlocked.CompareExchange(ref _currentCts, null, cts);
+
+    internal void Cancel()
+    {
+        var cts = Volatile.Read(ref _currentCts);
+#if WINUI_TEST
+        CrashDiagnostics.Log($"[UIA] OCR cancellation target invoked; active={cts is not null}");
+#endif
+        OcrTranslateService.CancelPreviousOperation(cts);
+    }
+}
+
 /// <summary>
 /// Orchestrates the OCR translation flow: Screenshot → OCR → Translate.
 /// All operations are asynchronous and non-blocking to the UI thread.
@@ -26,6 +46,7 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
     private readonly ScreenCaptureService _captureService = new();
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly Action<OcrFailureReason>? _failureReporter;
+    internal event Action<int, bool>? MainOcrOperationActiveChanged;
     private OcrWorkerClient? _ppOcrV6Client;
     private PpOcrV6ClientKey? _ppOcrV6ClientKey;
     private readonly SemaphoreSlim _ocrPipelineLock = new(1, 1);
@@ -33,6 +54,10 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
     // Owned by RunOcrPipelineAsync — only that method creates and disposes.
     // Other code may Cancel() but must NOT Dispose().
     private CancellationTokenSource? _currentCts;
+    private readonly OcrTranslateCancellationTarget _translateCancellationTarget = new();
+    private int _activeMainOcrOperationToken;
+
+    internal int ActiveMainOcrOperationToken => Volatile.Read(ref _activeMainOcrOperationToken);
 
     public OcrTranslateService(DispatcherQueue dispatcherQueue)
         : this(dispatcherQueue, failureReporter: null)
@@ -57,7 +82,8 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
 
         // Recognition can take seconds (a cloud engine, a cold local model). Put the window
         // on screen as soon as the region is captured so the flow is never silent (issue #216).
-        var text = await RunOcrPipelineAsync("OcrTranslate", showBusyStatus: true)
+        var text = await RunOcrPipelineAsync(
+            "OcrTranslate", showBusyStatus: true, cancelFromMainButton: true)
             .ConfigureAwait(false);
         if (text is null) return;
 
@@ -68,6 +94,12 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         {
             Debug.WriteLine("[OcrTranslate] Failed to enqueue MiniWindow show — dispatcher shut down?");
         }
+    }
+
+    /// <summary>Cancel the OCR translate operation shown by the Main Cancel button.</summary>
+    public void CancelCurrentOcrTranslate()
+    {
+        _translateCancellationTarget.Cancel();
     }
 
     /// <summary>
@@ -100,19 +132,31 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         }
     }
 
-    private async Task<string?> RunOcrPipelineAsync(string label, bool showBusyStatus = false)
+    private async Task<string?> RunOcrPipelineAsync(
+        string label,
+        bool showBusyStatus = false,
+        bool cancelFromMainButton = false)
     {
         using var cts = new CancellationTokenSource();
         var previousCts = Interlocked.Exchange(ref _currentCts, cts);
+        if (cancelFromMainButton)
+        {
+            _translateCancellationTarget.Set(cts);
+        }
         var pipelineLockAcquired = false;
         string? recognizedText = null;
         // Identifies this invocation's ownership of the busy status, so a cancelled pipeline
         // unwinding late cannot clear the status a newer one has already put on screen.
         var busyToken = Interlocked.Increment(ref _nextBusyStatusToken);
+        if (cancelFromMainButton)
+        {
+            SetActiveMainOcrOperationToken(busyToken, active: true);
+            MainOcrOperationActiveChanged?.Invoke(busyToken, true);
+        }
         try
         {
             CancelPreviousOperation(previousCts);
-            var capture = await _captureService.CaptureRegionAsync(cts.Token).ConfigureAwait(false);
+            var capture = await _captureService.CaptureRegionWithWindowsSnippingAsync(cts.Token).ConfigureAwait(false);
             if (capture is null) return null;
 
             cts.Token.ThrowIfCancellationRequested();
@@ -120,6 +164,15 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
             {
                 ShowRecognizingStatus(busyToken);
             }
+            // Lets UIA cover cancellation while recognition is pending without relying on network timing.
+#if WINUI_TEST
+            if (int.TryParse(Environment.GetEnvironmentVariable("EASYDICT_UIA_OCR_RECOGNITION_DELAY_MS"), out var testDelayMs) &&
+                testDelayMs is > 0 and <= 30_000)
+            {
+                CrashDiagnostics.Log($"[OcrTranslate] UIA recognition delay started: {testDelayMs}ms");
+                await Task.Delay(testDelayMs, cts.Token).ConfigureAwait(false);
+            }
+#endif
             await _ocrPipelineLock.WaitAsync(cts.Token).ConfigureAwait(false);
             pipelineLockAcquired = true;
 
@@ -176,6 +229,9 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         catch (OperationCanceledException) when (cts.Token.IsCancellationRequested)
         {
             Debug.WriteLine($"[OcrTranslate] {label} cancelled");
+#if WINUI_TEST
+            CrashDiagnostics.Log($"[OcrTranslate] UIA recognition delay cancelled: {label}");
+#endif
             return null;
         }
         catch (OperationCanceledException ex)
@@ -203,16 +259,42 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
             }
             else
             {
-                // The query takes the status line from here and shows "translating" on its own:
-                // drop ownership without touching the UI.
-                ReleaseBusyStatus(busyToken);
+                // The query takes over after this method returns. Clear this token first so a
+                // queued query cancelled by a Saved Items leave prompt cannot strand Main as busy.
+                ClearBusyStatus(busyToken, messageKey: null);
             }
             if (pipelineLockAcquired)
             {
                 _ocrPipelineLock.Release();
             }
             Interlocked.CompareExchange(ref _currentCts, null, cts);
+            if (cancelFromMainButton)
+            {
+                _translateCancellationTarget.Clear(cts);
+                SetActiveMainOcrOperationToken(busyToken, active: false);
+                MainOcrOperationActiveChanged?.Invoke(busyToken, false);
+#if WINUI_TEST
+                CrashDiagnostics.Log(
+                    $"[OcrTranslate] UIA operation completed: {label}; token={busyToken}; " +
+                    $"recognizedText={recognizedText is not null}; activeToken={ActiveMainOcrOperationToken}");
+#endif
+            }
         }
+    }
+
+    private void SetActiveMainOcrOperationToken(int operationToken, bool active)
+    {
+        if (active)
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _activeMainOcrOperationToken);
+                if (operationToken <= current) return;
+                if (Interlocked.CompareExchange(ref _activeMainOcrOperationToken, operationToken, current) == current) return;
+            }
+        }
+
+        Interlocked.CompareExchange(ref _activeMainOcrOperationToken, 0, operationToken);
     }
 
     /// <summary>Hands each pipeline invocation its own busy-status token.</summary>
@@ -232,7 +314,8 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         if (!_dispatcherQueue.TryEnqueue(() =>
         {
             MiniWindowService.Instance.ShowBusy(
-                LocalizationService.Instance.GetString("StatusRecognizingText"));
+                LocalizationService.Instance.GetString("StatusRecognizingText"),
+                busyToken);
         }))
         {
             ReleaseBusyStatus(busyToken);
@@ -255,7 +338,8 @@ public sealed class OcrTranslateService : IDisposable, IAsyncDisposable
         if (Interlocked.CompareExchange(ref _busyStatusOwner, 0, busyToken) != busyToken) return;
 
         _dispatcherQueue.TryEnqueue(() => MiniWindowService.Instance.ClearBusy(
-            messageKey is null ? null : LocalizationService.Instance.GetString(messageKey)));
+            messageKey is null ? null : LocalizationService.Instance.GetString(messageKey),
+            busyToken));
     }
 
     private async Task<(IOcrService Engine, bool OwnedByCaller)> GetOcrEngineAsync(OcrServiceOptions options)

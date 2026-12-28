@@ -93,7 +93,7 @@ public class MainWindowTests : IDisposable
 
         // Find translate button
         var translateButton = Retry.WhileNull(
-            () => UITestHelper.FindByAutomationIdOrName(window, "TranslateButton"),
+            () => UITestHelper.FindByAutomationIdOrName(window, "MainTranslateButton"),
             TimeSpan.FromSeconds(5)).Result;
 
         var path = ScreenshotHelper.CaptureWindow(window, "02_main_window_controls");

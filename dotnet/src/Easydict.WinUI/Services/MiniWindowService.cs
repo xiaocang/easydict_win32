@@ -85,14 +85,7 @@ public sealed class MiniWindowService : IDisposable
     /// </summary>
     public void Toggle()
     {
-        if (IsVisible)
-        {
-            Hide();
-        }
-        else
-        {
-            Show();
-        }
+        App.ToggleMainWindow();
     }
 
     /// <summary>Ensure a hidden window instance exists.</summary>
@@ -101,13 +94,7 @@ public sealed class MiniWindowService : IDisposable
     /// <summary>Show promptly while preserving focus in the selection source.</summary>
     internal void ShowWithoutActivation()
     {
-        var stopwatch = Stopwatch.StartNew();
-        var created = _miniWindow == null;
-        EnsureWindowCreated();
-        CrashDiagnostics.Log($"[WindowShow] Mini: creation={stopwatch.ElapsedMilliseconds}ms, new={created}");
-        _miniWindow?.SetSelectionCapturePending(ShowRequests.IsPending);
-        _miniWindow?.ShowWithoutActivation();
-        CrashDiagnostics.Log($"[WindowShow] Mini: show requested={stopwatch.ElapsedMilliseconds}ms");
+        App.ShowMainWindowWithoutActivation();
     }
 
     /// <summary>
@@ -116,8 +103,7 @@ public sealed class MiniWindowService : IDisposable
     public void Show()
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowForInput();
     }
 
     /// <summary>
@@ -126,8 +112,11 @@ public sealed class MiniWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        _miniWindow?.HideWindow();
+        HideLegacyWindowIfInitialized();
+        App.HideMainWindow();
     }
+
+    internal static void HideLegacyWindowIfInitialized() => _instance?._miniWindow?.HideWindow();
 
     /// <summary>
     /// Show the mini window with text to translate.
@@ -135,9 +124,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowWithText(string text, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.SetTextAndTranslate(text, sourceKind);
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Mini);
     }
 
     /// <summary>Runs an in-app practice selection and observes only its own real translation result.</summary>
@@ -157,9 +144,7 @@ public sealed class MiniWindowService : IDisposable
     public void ShowWithTextForService(string text, string serviceId, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.SetTextAndQueryService(text, serviceId, sourceKind);
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Mini, serviceId);
     }
 
     /// <summary>
@@ -167,21 +152,19 @@ public sealed class MiniWindowService : IDisposable
     /// OCR recognition, which used to run with nothing on screen at all (issue #216).
     /// The status is replaced as soon as <see cref="ShowWithText"/> starts the query.
     /// </summary>
-    public void ShowBusy(string statusText)
+    public void ShowBusy(string statusText, int operationToken = 0)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _miniWindow?.SetBusyStatus(statusText);
-        _miniWindow?.ShowAndActivate();
+        App.ShowMainWindowBusy(statusText, operationToken);
     }
 
     /// <summary>
     /// End a <see cref="ShowBusy"/> phase that will not produce a query, leaving
     /// <paramref name="message"/> in the status line (null clears it).
     /// </summary>
-    public void ClearBusy(string? message = null)
+    public void ClearBusy(string? message = null, int operationToken = 0)
     {
-        _miniWindow?.SetBusyStatus(message, showSpinner: false);
+        App.ClearMainWindowBusy(message, operationToken);
     }
 
     /// <summary>

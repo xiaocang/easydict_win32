@@ -128,6 +128,10 @@ public static class TextSelectionService
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly UIA3Automation _automation = new();
+    private static int _activeCaptureCount;
+    /// <summary>True while Ctrl+C/clipboard restoration belongs to selection capture.</summary>
+    internal static bool IsCapturingSelection => Volatile.Read(ref _activeCaptureCount) > 0;
+    internal static event Action? SelectionCaptureCompleted;
     private static readonly SemaphoreSlim _automationSemaphore = new(1, 1);
 #if WINUI_TEST
     internal static int TestCaptureDelayMs { get; set; }
@@ -276,6 +280,9 @@ public static class TextSelectionService
         var session = new SelectionCaptureSession(sourceWindow, GetForegroundWindow, cancellationToken, sourceStillValid);
         return SelectionCaptureGate.Shared.RunAsync(async () =>
         {
+            Interlocked.Increment(ref _activeCaptureCount);
+            try
+            {
             session.ThrowIfInvalid();
 #if WINUI_TEST
             // Deterministic desktop coverage of a slow source; absent from production builds.
@@ -288,6 +295,12 @@ public static class TextSelectionService
             var text = await GetSelectedTextCoreAsync(session, automaticMouse);
             session.ThrowIfInvalid();
             return text;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeCaptureCount);
+                SelectionCaptureCompleted?.Invoke();
+            }
         }, cancellationToken);
     }
 
@@ -580,6 +593,7 @@ public static class TextSelectionService
 
             var baselineSequence = GetClipboardSequenceNumber();
             var ctrlCSent = false;
+            uint? capturedClipboardSequence = null;
             string? selectedText = null;
             var outcome = await SelectionCaptureSession.WithCleanupAsync(async () =>
             {
@@ -600,32 +614,29 @@ public static class TextSelectionService
                 // Ctrl+C may be processed asynchronously by the source. Even after
                 // dismissal, wait for its bounded outcome before restoring and letting
                 // another capture use the clipboard; otherwise a late copy can leak.
-                return await WaitForClipboardTextAsync(
+                var waitResult = await WaitForClipboardTextAsync(
                     dispatcherQueue, timeoutMs, pollIntervalMs, baselineSequence);
+                capturedClipboardSequence = waitResult.Sequence;
+                selectedText = waitResult.Text;
+                return waitResult.Outcome;
             }, async () =>
             {
                 if (!ctrlCSent) return;
-                // Cleanup must finish even if capture was cancelled by typing/hiding.
-                try
+                // Cleanup must finish even if capture was cancelled by typing/hiding. Only
+                // restore while the sequence returned with the captured Ctrl+C text is current.
+                if (capturedClipboardSequence is not { } copiedSequence ||
+                    GetClipboardSequenceNumber() != copiedSequence)
                 {
-                    selectedText = await RunOnDispatcherAsync<string?>(dispatcherQueue, async () =>
-                    {
-                        var content = Clipboard.GetContent();
-                        return content.Contains(StandardDataFormats.Text) ? await content.GetTextAsync() : null;
-                    });
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[TextSelectionService] Clipboard cleanup read failed: {ex.GetType().Name}");
+                    return;
                 }
 
-                var clipboardChanged = GetClipboardSequenceNumber() != baselineSequence;
+                var clipboardChanged = copiedSequence != baselineSequence;
                 var (restoreAction, textToRestore) = ResolveClipboardRestore(
                     snapshot.Text, snapshot.AvailableFormatCount == 0, clipboardChanged, selectedText);
                 switch (restoreAction)
                 {
                     case ClipboardRestoreAction.RestoreText:
-                        await RunClipboardWriteWithRetryAsync(dispatcherQueue, () =>
+                        await RunClipboardWriteWithRetryAsync(dispatcherQueue, copiedSequence, () =>
                         {
                             var dataPackage = new DataPackage();
                             dataPackage.SetText(textToRestore!);
@@ -633,7 +644,8 @@ public static class TextSelectionService
                         }, "Clipboard restore");
                         break;
                     case ClipboardRestoreAction.ClearToEmpty:
-                        await RunClipboardWriteWithRetryAsync(dispatcherQueue, Clipboard.Clear, "Clipboard clear-to-empty");
+                        await RunClipboardWriteWithRetryAsync(
+                            dispatcherQueue, copiedSequence, Clipboard.Clear, "Clipboard clear-to-empty");
                         break;
                 }
             });
@@ -726,7 +738,8 @@ public static class TextSelectionService
     /// ride out transient locks held by other apps (e.g. Office holding the clipboard
     /// open). Best-effort: never throws.
     /// </summary>
-    private static async Task RunClipboardWriteWithRetryAsync(DispatcherQueue dispatcherQueue, Action clipboardOp, string opName)
+    private static async Task<uint?> RunClipboardWriteWithRetryAsync(
+        DispatcherQueue dispatcherQueue, uint expectedSequence, Action clipboardOp, string opName)
     {
         const int maxAttempts = 3;
         const int retryDelayMs = 50;
@@ -735,8 +748,15 @@ public static class TextSelectionService
         {
             try
             {
-                await RunOnDispatcherAsync(dispatcherQueue, clipboardOp);
-                return;
+                var write = await RunOnDispatcherAsync<ClipboardWriteAttempt>(dispatcherQueue, () =>
+                {
+                    var didWrite = TryWriteClipboardIfSequenceUnchanged(
+                        expectedSequence, GetClipboardSequenceNumber, clipboardOp, GetClipboardSequenceNumber,
+                        out var resultingSequence);
+                    return new ClipboardWriteAttempt(didWrite, resultingSequence);
+                });
+                if (write is null || !write.SequenceMatched) return null;
+                return write.Sequence;
             }
             catch (Exception ex)
             {
@@ -750,7 +770,23 @@ public static class TextSelectionService
         }
 
         Debug.WriteLine($"[TextSelectionService] {opName} gave up after retries");
+        return null;
     }
+
+    internal static bool TryWriteClipboardIfSequenceUnchanged(
+        uint expectedSequence, Func<uint> getSequence, Action writeClipboard, Func<uint> getSequenceAfterWrite,
+        out uint resultingSequence)
+    {
+        resultingSequence = 0;
+        if (getSequence() != expectedSequence) return false;
+
+        writeClipboard();
+        resultingSequence = getSequenceAfterWrite();
+        ClipboardService.MarkAppOwnedSequence(resultingSequence);
+        return true;
+    }
+
+    private sealed record ClipboardWriteAttempt(bool SequenceMatched, uint Sequence);
 
     /// <summary>
     /// Polls the clipboard for text availability after Ctrl+C with timeout.
@@ -765,10 +801,11 @@ public static class TextSelectionService
     ///   observations to avoid racing apps that stage text after an image.
     /// - Timeout: timeout elapsed without a conclusive payload
     /// </summary>
-    private static async Task<ClipWaitResult> WaitForClipboardTextAsync(DispatcherQueue dispatcherQueue, int timeoutMs, int pollIntervalMs, uint baselineSequence, CancellationToken cancellationToken = default)
+    private static async Task<ClipboardTextWaitResult> WaitForClipboardTextAsync(DispatcherQueue dispatcherQueue, int timeoutMs, int pollIntervalMs, uint baselineSequence, CancellationToken cancellationToken = default)
     {
         var startTime = Environment.TickCount64;
         int consecutiveNonTextTicks = 0;
+        var clipboardWaitTracker = new ClipboardWaitTracker();
 
         while (Environment.TickCount64 - startTime < timeoutMs)
         {
@@ -778,10 +815,17 @@ public static class TextSelectionService
             // Clipboard changed from baseline - check if it has text
             if (currentSequence != baselineSequence)
             {
+                if (clipboardWaitTracker.IsSupersededBy(currentSequence))
+                {
+                    var stableSequence = clipboardWaitTracker.StableEmptyTextSequence!.Value;
+                    Debug.WriteLine($"[TextSelectionService] ClipWait: Clipboard changed again from {stableSequence} to {currentSequence}; preserving the first stable copy for guarded cleanup");
+                    return new ClipboardTextWaitResult(ClipWaitResult.Timeout, null, stableSequence);
+                }
+
                 Debug.WriteLine($"[TextSelectionService] ClipWait: Sequence changed from {baselineSequence} to {currentSequence}");
                 try
                 {
-                    var probe = await RunOnDispatcherAsync<ClipboardProbe?>(dispatcherQueue, async () =>
+                    var probeResult = await RunOnDispatcherAsync<ClipboardProbeResult?>(dispatcherQueue, async () =>
                     {
                         var content = Clipboard.GetContent();
                         var formats = content.AvailableFormats;
@@ -791,34 +835,42 @@ public static class TextSelectionService
                         {
                             text = await content.GetTextAsync();
                         }
-                        return new ClipboardProbe(hasText, text, formats?.Count ?? 0);
+
+                        var probe = new ClipboardProbe(hasText, text, formats?.Count ?? 0);
+                        return new ClipboardProbeResult(probe, GetClipboardSequenceNumber());
                     }, cancellationToken);
 
-                    if (probe is null)
+                    if (probeResult is null)
                     {
                         // Couldn't read clipboard this tick; keep polling.
                         consecutiveNonTextTicks = 0;
                     }
-                    else if (probe.HasText && !string.IsNullOrWhiteSpace(probe.Text))
-                    {
-                        Debug.WriteLine($"[TextSelectionService] ClipWait: Clipboard ready after {Environment.TickCount64 - startTime}ms with {probe.Text!.Length} chars");
-                        return ClipWaitResult.Success;
-                    }
-                    else if (!probe.HasText && probe.AvailableFormatCount > 0)
-                    {
-                        consecutiveNonTextTicks++;
-                        Debug.WriteLine($"[TextSelectionService] ClipWait: Non-text payload detected ({probe.AvailableFormatCount} formats, tick {consecutiveNonTextTicks}/{2})");
-                        if (consecutiveNonTextTicks >= 2)
-                        {
-                            Debug.WriteLine($"[TextSelectionService] ClipWait: Fast-failing after {Environment.TickCount64 - startTime}ms — non-text clipboard payload confirmed");
-                            return ClipWaitResult.NonTextPayload;
-                        }
-                    }
                     else
                     {
-                        // Text format present but empty, or no formats at all — keep polling.
-                        Debug.WriteLine("[TextSelectionService] ClipWait: Sequence changed but no usable text yet, continuing...");
-                        consecutiveNonTextTicks = 0;
+                        var acceptedCapture = clipboardWaitTracker.ObserveProbe(
+                            currentSequence, probeResult.ConfirmedSequence, probeResult.Probe);
+                        if (acceptedCapture is not null)
+                        {
+                            Debug.WriteLine($"[TextSelectionService] ClipWait: Clipboard ready after {Environment.TickCount64 - startTime}ms with {acceptedCapture.Text!.Length} chars");
+                            return acceptedCapture;
+                        }
+
+                        if (!probeResult.Probe.HasText && probeResult.Probe.AvailableFormatCount > 0)
+                        {
+                            consecutiveNonTextTicks++;
+                            Debug.WriteLine($"[TextSelectionService] ClipWait: Non-text payload detected ({probeResult.Probe.AvailableFormatCount} formats, tick {consecutiveNonTextTicks}/{2})");
+                            if (consecutiveNonTextTicks >= 2)
+                            {
+                                Debug.WriteLine($"[TextSelectionService] ClipWait: Fast-failing after {Environment.TickCount64 - startTime}ms — non-text clipboard payload confirmed");
+                                return CreateNonTextPayloadWaitResult(currentSequence);
+                            }
+                        }
+                        else
+                        {
+                            // Text format present but empty, or no formats at all — keep polling.
+                            Debug.WriteLine("[TextSelectionService] ClipWait: Sequence changed but no usable text yet, continuing...");
+                            consecutiveNonTextTicks = 0;
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -833,10 +885,47 @@ public static class TextSelectionService
         }
 
         Debug.WriteLine($"[TextSelectionService] ClipWait: Timed out after {timeoutMs}ms (final sequence: {GetClipboardSequenceNumber()}, baseline: {baselineSequence})");
-        return ClipWaitResult.Timeout;
+        return new ClipboardTextWaitResult(
+            ClipWaitResult.Timeout, null, clipboardWaitTracker.StableEmptyTextSequence);
     }
 
-    private sealed record ClipboardProbe(bool HasText, string? Text, int AvailableFormatCount);
+    internal static ClipboardTextWaitResult CreateNonTextPayloadWaitResult(uint sequence) =>
+        new(ClipWaitResult.NonTextPayload, null, sequence);
+
+    internal static ClipboardTextWaitResult? TryAcceptClipboardTextProbe(
+        uint observedSequence, uint confirmedSequence, ClipboardProbe probe)
+    {
+        if (observedSequence != confirmedSequence || !probe.HasText || string.IsNullOrWhiteSpace(probe.Text))
+            return null;
+
+        ClipboardService.MarkAppOwnedSequence(observedSequence);
+        return new ClipboardTextWaitResult(ClipWaitResult.Success, probe.Text, observedSequence);
+    }
+
+    internal sealed class ClipboardWaitTracker
+    {
+        public uint? StableEmptyTextSequence { get; private set; }
+
+        public bool IsSupersededBy(uint sequence) =>
+            StableEmptyTextSequence is { } stableSequence && sequence != stableSequence;
+
+        public ClipboardTextWaitResult? ObserveProbe(
+            uint observedSequence, uint confirmedSequence, ClipboardProbe probe)
+        {
+            var capture = TryAcceptClipboardTextProbe(observedSequence, confirmedSequence, probe);
+            if (capture is null && StableEmptyTextSequence is null &&
+                observedSequence == confirmedSequence && probe.HasText && string.IsNullOrWhiteSpace(probe.Text))
+            {
+                StableEmptyTextSequence = observedSequence;
+            }
+
+            return capture;
+        }
+    }
+
+    internal sealed record ClipboardProbe(bool HasText, string? Text, int AvailableFormatCount);
+    private sealed record ClipboardProbeResult(ClipboardProbe Probe, uint ConfirmedSequence);
+    internal sealed record ClipboardTextWaitResult(ClipWaitResult Outcome, string? Text, uint? Sequence);
 
     /// <summary>
     /// Sends Ctrl+C keystrokes while preserving the physical state of every modifier side.

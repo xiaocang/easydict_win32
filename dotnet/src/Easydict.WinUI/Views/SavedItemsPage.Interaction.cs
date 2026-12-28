@@ -181,16 +181,47 @@ public sealed partial class SavedItemsPage
          !string.IsNullOrWhiteSpace(FavoriteTagsBox.Text) ||
          !_favoriteTags.SequenceEqual(_savedFavoriteTags));
 
-    private bool _leaveDialogOpen;
+    private bool _savedItemsDialogOpen;
     private bool _savingFavoriteMetadata;
+    private TaskCompletionSource<bool>? _savedItemsDialogCompletion;
+    internal bool IsSavedItemsDialogOpen => _savedItemsDialogOpen;
+
+    internal async Task RoutePendingExternalQueryAfterSavedItemsDialogAsync()
+    {
+        var dialogCompletion = _savedItemsDialogCompletion?.Task;
+        if (dialogCompletion is not null && !await dialogCompletion)
+            return;
+
+        if (App.HasPendingExternalQueryFromSavedItems && ReferenceEquals(Frame?.Content, this))
+            NavigateToMainPage();
+    }
+
+    private TaskCompletionSource<bool>? BeginSavedItemsDialog()
+    {
+        if (_savedItemsDialogOpen)
+            return null;
+
+        _savedItemsDialogOpen = true;
+        return _savedItemsDialogCompletion = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private void CompleteSavedItemsDialog(TaskCompletionSource<bool> completion, bool canLeave)
+    {
+        _savedItemsDialogOpen = false;
+        completion.TrySetResult(canLeave);
+        if (ReferenceEquals(_savedItemsDialogCompletion, completion))
+            _savedItemsDialogCompletion = null;
+    }
 
     private async Task<bool> ConfirmLeaveFavoriteAsync()
     {
         if (!HasUnsavedFavoriteChanges)
             return true;
-        if (_leaveDialogOpen)
+        var dialogCompletion = BeginSavedItemsDialog();
+        if (dialogCompletion is null)
             return false;
-        _leaveDialogOpen = true;
+        var canLeave = false;
         try
         {
             var dialog = new ContentDialog
@@ -206,15 +237,23 @@ public sealed partial class SavedItemsPage
             };
             var result = await dialog.ShowAsync();
             if (result == ContentDialogResult.Primary)
-                return await SaveFavoriteChangesAsync();
+            {
+                canLeave = await SaveFavoriteChangesAsync();
+                return canLeave;
+            }
             if (result == ContentDialogResult.Secondary)
             {
                 OnCancelFavoriteMetadataClicked(this, new RoutedEventArgs());
+                canLeave = true;
                 return true;
             }
+            App.CancelPendingExternalQuery();
             return false;
         }
-        finally { _leaveDialogOpen = false; }
+        finally
+        {
+            CompleteSavedItemsDialog(dialogCompletion, canLeave);
+        }
     }
 
     private async Task<bool> SaveFavoriteChangesAsync()

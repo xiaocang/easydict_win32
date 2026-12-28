@@ -16,6 +16,43 @@ namespace Easydict.TranslationService.Tests;
 public class TranslationManagerTests : IDisposable
 {
     [Fact]
+    public async Task TranslateAsync_ReprocessesCachedResultsWithCurrentInstanceProcessorAndHonorsSkipFlag()
+    {
+        var service = new TestTranslationService("glossary-cache", "Test");
+        _manager.RegisterService(service);
+        var request = new TranslationRequest
+        {
+            Text = "precision",
+            FromLanguage = Language.English,
+            ToLanguage = Language.SimplifiedChinese
+        };
+        var term = "精度甲";
+        _manager.InstanceResultPostProcessor = (_, result) => result with
+        {
+            TranslatedText = result.TranslatedText.Replace("precision", term, StringComparison.Ordinal)
+        };
+
+        var first = await _manager.TranslateAsync(request, serviceId: service.ServiceId);
+        term = "精度乙";
+        var cached = await _manager.TranslateAsync(request, serviceId: service.ServiceId);
+        var contextOnly = await _manager.TranslateAsync(
+            new TranslationRequest
+            {
+                Text = request.Text,
+                FromLanguage = request.FromLanguage,
+                ToLanguage = request.ToLanguage,
+                SkipResultPostProcessing = true
+            },
+            serviceId: service.ServiceId);
+
+        first.TranslatedText.Should().Be("Translated: 精度甲");
+        cached.FromCache.Should().BeTrue();
+        cached.TranslatedText.Should().Be("Translated: 精度乙");
+        contextOnly.TranslatedText.Should().Be("Translated: precision");
+        service.TranslationCallCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task AutomaticDirection_ChangingPreferencesDoesNotReuseOldTranslation()
     {
         var service = new TestTranslationService("direction-cache", "Test");
@@ -300,6 +337,53 @@ public class TranslationManagerTests : IDisposable
             "translation.pipeline_result",
             "translated_text_fingerprint",
             pipelineFingerprint);
+    }
+
+    [Fact]
+    public async Task TranslateAsync_PublishesProcessedPreviewBeforeEnrichmentAndKeepsRawCache()
+    {
+        var lookup = new DelayedPhoneticService();
+        _manager.RegisterService(lookup);
+        var translationService = new TestTranslationService("processed-progressive", "Processed Progressive");
+        _manager.RegisterService(translationService);
+        var request = new TranslationRequest
+        {
+            Text = "hello",
+            FromLanguage = Language.English,
+            ToLanguage = Language.SimplifiedChinese
+        };
+        _manager.InstanceResultPostProcessor = (_, result) => result with
+        {
+            TranslatedText = result.TranslatedText.Replace("hello", "你好", StringComparison.Ordinal)
+        };
+        var published = new TaskCompletionSource<TranslationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var task = _manager.TranslateAsync(request, serviceId: translationService.ServiceId,
+            onTranslationReady: result => published.TrySetResult(result));
+        try
+        {
+            var preview = await published.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            preview.TranslatedText.Should().Be("Translated: 你好");
+            await lookup.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            task.IsCompleted.Should().BeFalse("phonetic lookup is still pending");
+        }
+        finally
+        {
+            lookup.Release.TrySetResult(true);
+        }
+
+        var completed = await task.WaitAsync(TimeSpan.FromSeconds(15));
+        completed.TranslatedText.Should().Be("Translated: 你好");
+        completed.WordResult!.Phonetics.Should().ContainSingle();
+        var rawCached = await _manager.TranslateAsync(new TranslationRequest
+        {
+            Text = request.Text,
+            FromLanguage = request.FromLanguage,
+            ToLanguage = request.ToLanguage,
+            SkipResultPostProcessing = true
+        }, serviceId: translationService.ServiceId);
+        rawCached.FromCache.Should().BeTrue();
+        rawCached.TranslatedText.Should().Be("Translated: hello");
+        translationService.TranslationCallCount.Should().Be(1);
     }
 
     private static string FingerprintTranslation(string value) => Convert.ToHexString(

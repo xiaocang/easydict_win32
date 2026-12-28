@@ -2,6 +2,7 @@ using Easydict.UIAutomation.Tests.Infrastructure;
 using FlaUI.Core.AutomationElements;
 using FluentAssertions;
 using FlaUI.Core.Tools;
+using System.Runtime.InteropServices;
 using FlaUI.Core.WindowsAPI;
 using Xunit;
 using Xunit.Abstractions;
@@ -165,39 +166,38 @@ public sealed class SavedItemsTests : IDisposable
     }
 
     [Fact]
-    public void MiniOpensSavedItemsInMainWindowAndFixedHasNoSavedItemsNavigation()
+    public void MiniAndFixedHotkeysUseSharedMainWindowForSavedItemsNavigation()
     {
         var mainWindow = _launcher.GetMainWindow();
-        mainWindow.SetForeground();
+        var mainHandle = mainWindow.Properties.NativeWindowHandle.Value;
+        var transform = mainWindow.Patterns.Transform.PatternOrDefault;
+        transform.Should().NotBeNull("the shared Main window must support wide-layout verification");
+        transform!.Resize(1000, 700);
+        ShowWindowAsync(mainHandle, 6).Should().BeTrue("the Mini shortcut must start from a minimized Main window");
+        Retry.WhileFalse(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5)).Result.Should().BeTrue();
 
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_M);
-        Thread.Sleep(2000);
-        var miniWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application,
-            _launcher.Automation,
-            "Mini",
-            _output);
-        miniWindow.Should().NotBeNull();
-        UITestHelper.FindByAutomationIdOrName(miniWindow!, "HistoryButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(miniWindow!, "FavoritesButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(miniWindow!, "SavedItemsList").Should().BeNull();
-        var miniMore = Retry.WhileNull(
-            () => UITestHelper.FindByAutomationIdOrName(miniWindow!, "SavedItemsMoreButton"),
-            TimeSpan.FromSeconds(10)).Result;
-        miniMore.Should().NotBeNull("Mini exposes saved-items navigation through its More menu");
-        if (miniMore!.Patterns.Invoke.PatternOrDefault is { } miniMoreInvoke)
-            miniMoreInvoke.Invoke();
-        else
-            miniMore.Click();
+        Retry.WhileFalse(() => !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("Mini restores the shared Main window when it is minimized");
+        var miniWindow = _launcher.GetMainWindow();
+        miniWindow.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
+            "Mini hotkeys use the shared Main HWND in single-window mode");
+        miniWindow.SetForeground();
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(miniWindow, "HistoryButton"),
+            TimeSpan.FromSeconds(10)).Result.Should().NotBeNull(
+                "shared Main exposes its direct History entry at wide width");
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(miniWindow, "FavoritesButton"),
+            TimeSpan.FromSeconds(10)).Result.Should().NotBeNull(
+                "shared Main exposes its direct Favorites entry at wide width");
+        UITestHelper.FindByAutomationIdOrName(miniWindow, "SavedItemsList").Should().BeNull();
 
-        var miniHistory = Retry.WhileNull(
-            () => UITestHelper.FindByAutomationIdOrName(miniWindow!, "MiniHistoryMenuItem"),
-            TimeSpan.FromSeconds(5)).Result;
-        miniHistory.Should().NotBeNull("Mini's More menu contains History");
-        if (miniHistory!.Patterns.Invoke.PatternOrDefault is { } miniHistoryInvoke)
-            miniHistoryInvoke.Invoke();
+        var historyButton = UITestHelper.FindByAutomationIdOrName(miniWindow, "HistoryButton");
+        if (historyButton!.Patterns.Invoke.PatternOrDefault is { } historyInvoke)
+            historyInvoke.Invoke();
         else
-            miniHistory.Click();
+            historyButton.Click();
         Retry.WhileNull(
             () =>
             {
@@ -205,20 +205,42 @@ public sealed class SavedItemsTests : IDisposable
                 return title?.Properties.HelpText.ValueOrDefault == "SavedItemsSection:History" ? title : null;
             },
             TimeSpan.FromSeconds(15)).Result.Should().NotBeNull(
-                "Mini history restores and activates the main window's History section");
+                "the shared Main history entry opens the History section");
+
+        var returnToTranslation = Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(mainWindow, "SavedItemsReturnToTranslationButton"),
+            TimeSpan.FromSeconds(10)).Result;
+        returnToTranslation.Should().NotBeNull("the Fixed restoration check starts from the Main translation page");
+        if (returnToTranslation!.Patterns.Invoke.PatternOrDefault is { } returnInvoke)
+            returnInvoke.Invoke();
+        else
+            returnToTranslation.Click();
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(mainWindow, "InputTextBox"),
+            TimeSpan.FromSeconds(15)).Result.Should().NotBeNull("returning restores Main translation controls");
 
         mainWindow.SetForeground();
         UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
-        Thread.Sleep(2000);
-        var fixedWindow = UITestHelper.FindSecondaryWindow(
-            _launcher.Application,
-            _launcher.Automation,
-            "Fixed",
-            _output);
-        fixedWindow.Should().NotBeNull();
-        UITestHelper.FindByAutomationIdOrName(fixedWindow!, "HistoryButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(fixedWindow!, "FavoritesButton").Should().BeNull();
-        UITestHelper.FindByAutomationIdOrName(fixedWindow!, "SavedItemsList").Should().BeNull();
+        Retry.WhileTrue(() => IsWindowVisible(mainHandle), TimeSpan.FromSeconds(5)).Result
+            .Should().BeTrue("Fixed toggles the visible shared Main window off");
+        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
+        Retry.WhileFalse(() => IsWindowVisible(mainHandle) && !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the next Fixed shortcut restores the shared Main window");
+        var fixedWindow = _launcher.GetMainWindow();
+        fixedWindow.Properties.NativeWindowHandle.Value.Should().Be(mainHandle,
+            "Fixed hotkeys use the same Main HWND in single-window mode");
+        var pageAtRestore = UITestHelper.FindByAutomationIdOrName(fixedWindow, "SavedItemsPageTitle") is not null
+            ? "SavedItems"
+            : UITestHelper.FindByAutomationIdOrName(fixedWindow, "InputTextBox") is not null ? "Main" : "unknown";
+        _output.WriteLine($"Fixed restore state: page={pageAtRestore}, foregroundHwnd=0x{GetForegroundWindow().ToInt64():X}, width={fixedWindow.BoundingRectangle.Width:F0}");
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(fixedWindow, "InputTextBox"),
+            TimeSpan.FromSeconds(15)).Result.Should().NotBeNull("Fixed restore returns to an interactive Main translation page");
+        Retry.WhileNull(
+            () => UITestHelper.FindByAutomationIdOrName(fixedWindow, "HistoryButton"),
+            TimeSpan.FromSeconds(15)).Result.Should().NotBeNull("the wide Main History entry appears after the page is interactive");
+        UITestHelper.FindByAutomationIdOrName(fixedWindow, "FavoritesButton").Should().NotBeNull();
+        UITestHelper.FindByAutomationIdOrName(fixedWindow, "SavedItemsList").Should().BeNull();
     }
 
     [Theory]
@@ -344,5 +366,20 @@ public sealed class SavedItemsTests : IDisposable
         AutomationElement Retention,
         AutomationElement Clear,
         AutomationElement ScrollViewer);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
     public void Dispose() => _launcher.Dispose();
 }

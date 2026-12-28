@@ -85,7 +85,7 @@ public sealed class QuickResultJitterDemoTests
 
             input.Patterns.Value.Pattern.SetValue(SourceText);
             PauseForRecording(300);
-            Invoke(Wait(window, "TranslateButton"));
+            Invoke(Wait(window, "MainTranslateButton"));
 
             var titleHeights = new List<int>();
             var itemHeights = new List<int>();

@@ -34,6 +34,38 @@ public class OcrTextMergerTests
     }
 
     [Fact]
+    public void MergeWords_PreservesSpacesBeforeOptionsAndListMarkers()
+    {
+        OcrTextMerger.MergeWords(["git", "--help"]).Should().Be("git --help");
+        OcrTextMerger.MergeWords(["-", "item"]).Should().Be("- item");
+    }
+
+    [Fact]
+    public void MergeWords_PreservesSpacesBeforeDotPrefixedWordsAndAttachesStandalonePeriod()
+    {
+        OcrTextMerger.MergeWords(["Use", ".NET"]).Should().Be("Use .NET");
+        OcrTextMerger.MergeWords(["the", ".git"]).Should().Be("the .git");
+        OcrTextMerger.MergeWords(["sentence", "."]).Should().Be("sentence.");
+        OcrTextMerger.MergeWords(["Wait", "..."]).Should().Be("Wait...");
+        OcrTextMerger.MergeWords(["Really", "?!"]).Should().Be("Really?!");
+        OcrTextMerger.MergeWords(["end", ")."]).Should().Be("end).");
+    }
+
+    [Fact]
+    public void MergeWords_PreservesSpacesBeforePunctuationPrefixedWords()
+    {
+        OcrTextMerger.MergeWords(["echo", "%PATH%"]).Should().Be("echo %PATH%");
+        OcrTextMerger.MergeWords(["echo", "!VAR!"]).Should().Be("echo !VAR!");
+        OcrTextMerger.MergeWords(["call", ":label"]).Should().Be("call :label");
+    }
+
+    [Fact]
+    public void MergeWords_StillJoinsTightHyphenatedCompounds()
+    {
+        OcrTextMerger.MergeWords(["Open", "-", "vocabulary"]).Should().Be("Open-vocabulary");
+    }
+
+    [Fact]
     public void MergeWords_CjkCharacters_NoSpacesBetween()
     {
         var words = new[] { "你", "好", "世", "界" };
@@ -105,6 +137,139 @@ public class OcrTextMergerTests
         // CJK Symbols and Punctuation range (3000-303F) includes 。and 、
         var words = new[] { "你好", "。", "世界" };
         OcrTextMerger.MergeWords(words).Should().Be("你好。世界");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_UsesGapForLeadingPeriodAndKeepsTightExtension()
+    {
+        var words = new[]
+        {
+            new OcrWord { Text = "Use", BoundingRect = new OcrRect(0, 0, 25, 10) },
+            new OcrWord { Text = ".NET", BoundingRect = new OcrRect(37, 0, 30, 10) },
+            new OcrWord { Text = "the", BoundingRect = new OcrRect(0, 20, 20, 10) },
+            new OcrWord { Text = ".git", BoundingRect = new OcrRect(32, 20, 24, 10) },
+            new OcrWord { Text = "file", BoundingRect = new OcrRect(0, 40, 24, 10) },
+            new OcrWord { Text = ".txt", BoundingRect = new OcrRect(24, 40, 22, 10) },
+            new OcrWord { Text = "sentence", BoundingRect = new OcrRect(0, 60, 45, 10) },
+            new OcrWord { Text = ".", BoundingRect = new OcrRect(45, 60, 2, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(words.Take(2).ToArray()).Should().Be("Use .NET");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(2).Take(2).ToArray()).Should().Be("the .git");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(4).Take(2).ToArray()).Should().Be("file.txt");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(6).ToArray()).Should().Be("sentence.");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_PreservesSpacesBeforePunctuationPrefixedWordsAcrossTwelvePixelGaps()
+    {
+        var pathWords = new[]
+        {
+            new OcrWord { Text = "echo", BoundingRect = new OcrRect(0, 0, 24, 10) },
+            new OcrWord { Text = "%PATH%", BoundingRect = new OcrRect(36, 0, 36, 10) },
+        };
+        var variableWords = new[]
+        {
+            new OcrWord { Text = "echo", BoundingRect = new OcrRect(0, 20, 24, 10) },
+            new OcrWord { Text = "!VAR!", BoundingRect = new OcrRect(36, 20, 30, 10) },
+        };
+        var labelWords = new[]
+        {
+            new OcrWord { Text = "call", BoundingRect = new OcrRect(0, 40, 24, 10) },
+            new OcrWord { Text = ":label", BoundingRect = new OcrRect(36, 40, 36, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(pathWords).Should().Be("echo %PATH%");
+        OcrTextMerger.MergeWordsWithGeometry(variableWords).Should().Be("echo !VAR!");
+        OcrTextMerger.MergeWordsWithGeometry(labelWords).Should().Be("call :label");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_RejoinsTightUrlAndTimeFragmentsButPreservesTwelvePixelGaps()
+    {
+        var tightUrl = new[]
+        {
+            new OcrWord { Text = "https", BoundingRect = new OcrRect(0, 0, 30, 10) },
+            new OcrWord { Text = "://example.com", BoundingRect = new OcrRect(30, 0, 84, 10) },
+        };
+        var spacedUrl = new[]
+        {
+            new OcrWord { Text = "https", BoundingRect = new OcrRect(0, 20, 30, 10) },
+            new OcrWord { Text = "://example.com", BoundingRect = new OcrRect(42, 20, 84, 10) },
+        };
+        var tightTime = new[]
+        {
+            new OcrWord { Text = "10", BoundingRect = new OcrRect(0, 40, 12, 10) },
+            new OcrWord { Text = ":30", BoundingRect = new OcrRect(12, 40, 18, 10) },
+        };
+        var spacedTime = new[]
+        {
+            new OcrWord { Text = "10", BoundingRect = new OcrRect(0, 60, 12, 10) },
+            new OcrWord { Text = ":30", BoundingRect = new OcrRect(24, 60, 18, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(tightUrl).Should().Be("https://example.com");
+        OcrTextMerger.MergeWordsWithGeometry(spacedUrl).Should().Be("https ://example.com");
+        OcrTextMerger.MergeWordsWithGeometry(tightTime).Should().Be("10:30");
+        OcrTextMerger.MergeWordsWithGeometry(spacedTime).Should().Be("10 :30");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_AttachesStandalonePunctuationAcrossSmallBoxGap()
+    {
+        var commaWords = new[]
+        {
+            new OcrWord { Text = "example", BoundingRect = new OcrRect(0, 0, 40, 10) },
+            new OcrWord { Text = ",", BoundingRect = new OcrRect(45, 0, 3, 10) },
+        };
+        var periodWords = new[]
+        {
+            new OcrWord { Text = "sentence", BoundingRect = new OcrRect(0, 20, 45, 10) },
+            new OcrWord { Text = ".", BoundingRect = new OcrRect(50, 20, 2, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(commaWords).Should().Be("example,");
+        OcrTextMerger.MergeWordsWithGeometry(periodWords).Should().Be("sentence.");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_PreservesMultiCharacterPunctuationGroupsAcrossFivePixelGap()
+    {
+        var questionWords = new[]
+        {
+            new OcrWord { Text = "Really", BoundingRect = new OcrRect(0, 0, 35, 10) },
+            new OcrWord { Text = "?!", BoundingRect = new OcrRect(40, 0, 10, 10) },
+        };
+        var closingWords = new[]
+        {
+            new OcrWord { Text = "end", BoundingRect = new OcrRect(0, 20, 20, 10) },
+            new OcrWord { Text = ").", BoundingRect = new OcrRect(25, 20, 5, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(questionWords).Should().Be("Really?!");
+        OcrTextMerger.MergeWordsWithGeometry(closingWords).Should().Be("end).");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_UsesGapsAroundDashAndSlash()
+    {
+        var words = new[]
+        {
+            new OcrWord { Text = "git", BoundingRect = new OcrRect(0, 0, 20, 10) },
+            new OcrWord { Text = "--help", BoundingRect = new OcrRect(35, 0, 50, 10) },
+            new OcrWord { Text = "-", BoundingRect = new OcrRect(0, 20, 5, 10) },
+            new OcrWord { Text = "item", BoundingRect = new OcrRect(18, 20, 20, 10) },
+            new OcrWord { Text = "Open", BoundingRect = new OcrRect(0, 40, 25, 10) },
+            new OcrWord { Text = "-", BoundingRect = new OcrRect(25, 40, 4, 10) },
+            new OcrWord { Text = "vocabulary", BoundingRect = new OcrRect(29, 40, 60, 10) },
+            new OcrWord { Text = "Open", BoundingRect = new OcrRect(0, 60, 25, 10) },
+            new OcrWord { Text = "-vocabulary", BoundingRect = new OcrRect(25, 60, 70, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(words.Take(2).ToArray()).Should().Be("git --help");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(2).Take(2).ToArray()).Should().Be("- item");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(4).Take(3).ToArray()).Should().Be("Open-vocabulary");
+        OcrTextMerger.MergeWordsWithGeometry(words.Skip(7).ToArray()).Should().Be("Open-vocabulary");
     }
 
     #endregion

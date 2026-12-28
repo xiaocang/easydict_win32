@@ -227,7 +227,12 @@ public sealed partial class MouseHookService : IDisposable
     /// </summary>
     public event Action<POINT>? OnDragSelectionEnd;
 
-    public readonly record struct SelectionGesture(POINT Point, IntPtr SourceWindow, int SettleWaitMs, long ForegroundGeneration);
+    public readonly record struct SelectionGesture(
+        POINT Point,
+        IntPtr SourceWindow,
+        int SettleWaitMs,
+        long ForegroundGeneration,
+        POINT? DragStart = null);
 
     internal bool IsGestureSourceCurrent(SelectionGesture gesture)
         => gesture.SourceWindow != IntPtr.Zero && gesture.SourceWindow == ForegroundWindowProvider()
@@ -473,6 +478,7 @@ public sealed partial class MouseHookService : IDisposable
 
             case WM_LBUTTONUP:
                 var result = Detector.OnLeftButtonUp(pt);
+                var dragStartPoint = result.IsDragSelection ? Detector.StartPoint : (POINT?)null;
                 var sourceWindow = _gestureWindow;
                 var sourceGeneration = _gestureGeneration;
                 var sourceStillForeground = IsGestureSourceCurrent(new SelectionGesture(pt, sourceWindow, 0, sourceGeneration));
@@ -490,7 +496,7 @@ public sealed partial class MouseHookService : IDisposable
                             OnDragSelectionEnd,
                             pt);
                         if (sourceStillForeground)
-                            NativeCallbackGuard.Invoke("MouseHookService.OnSelectionGesture", OnSelectionGesture, new SelectionGesture(pt, sourceWindow, 0, sourceGeneration));
+                            NativeCallbackGuard.Invoke("MouseHookService.OnSelectionGesture", OnSelectionGesture, new SelectionGesture(pt, sourceWindow, 0, sourceGeneration, dragStartPoint));
                     }
                 }
                 else
@@ -629,6 +635,7 @@ public sealed partial class MouseHookService : IDisposable
 
         public bool IsLeftButtonDown => _isLeftButtonDown;
         public bool IsDragging => _isDragging;
+        public POINT StartPoint => _startPoint;
 
         public void OnLeftButtonDown(POINT pt)
         {
@@ -658,7 +665,7 @@ public sealed partial class MouseHookService : IDisposable
             var wasDragging = _isDragging;
             _isLeftButtonDown = false;
             _isDragging = false;
-            return new DragResult(wasDragging, pt);
+            return new DragResult(wasDragging, pt, _startPoint);
         }
 
         public void Reset()
@@ -668,7 +675,7 @@ public sealed partial class MouseHookService : IDisposable
         }
     }
 
-    public readonly record struct DragResult(bool IsDragSelection, POINT EndPoint);
+    public readonly record struct DragResult(bool IsDragSelection, POINT EndPoint, POINT StartPoint);
 
     /// <summary>
     /// Detects multi-click gestures (double-click, triple-click) by tracking

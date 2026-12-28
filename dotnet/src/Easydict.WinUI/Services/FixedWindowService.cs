@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Easydict.WinUI.Models;
+using Easydict.WinUI.Views;
 using Microsoft.UI.Dispatching;
 
 namespace Easydict.WinUI.Services;
@@ -64,14 +65,7 @@ public sealed class FixedWindowService : IDisposable
     /// </summary>
     public void Toggle()
     {
-        if (IsVisible)
-        {
-            Hide();
-        }
-        else
-        {
-            Show();
-        }
+        App.ToggleMainWindow();
     }
 
     /// <summary>Ensure a hidden window instance exists.</summary>
@@ -80,13 +74,7 @@ public sealed class FixedWindowService : IDisposable
     /// <summary>Show promptly while preserving focus in the selection source.</summary>
     internal void ShowWithoutActivation()
     {
-        var stopwatch = Stopwatch.StartNew();
-        var created = _fixedWindow == null;
-        EnsureWindowCreated();
-        CrashDiagnostics.Log($"[WindowShow] Fixed: creation={stopwatch.ElapsedMilliseconds}ms, new={created}");
-        _fixedWindow?.SetSelectionCapturePending(ShowRequests.IsPending);
-        _fixedWindow?.ShowWithoutActivation();
-        CrashDiagnostics.Log($"[WindowShow] Fixed: show requested={stopwatch.ElapsedMilliseconds}ms");
+        App.ShowMainWindowWithoutActivation();
     }
 
     /// <summary>
@@ -95,8 +83,7 @@ public sealed class FixedWindowService : IDisposable
     public void Show()
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _fixedWindow?.ShowAndActivate();
+        App.ShowMainWindowForInput();
     }
 
     /// <summary>
@@ -105,8 +92,11 @@ public sealed class FixedWindowService : IDisposable
     public void Hide()
     {
         ShowRequests.Invalidate();
-        _fixedWindow?.HideWindow();
+        HideLegacyWindowIfInitialized();
+        App.HideMainWindow();
     }
+
+    internal static void HideLegacyWindowIfInitialized() => _instance?._fixedWindow?.HideWindow();
 
     /// <summary>
     /// Show the fixed window with text to translate.
@@ -114,9 +104,7 @@ public sealed class FixedWindowService : IDisposable
     public void ShowWithText(string text, QuerySourceKind sourceKind)
     {
         ShowRequests.Invalidate();
-        EnsureWindowCreated();
-        _fixedWindow?.SetTextAndTranslate(text, sourceKind);
-        _fixedWindow?.ShowAndActivate();
+        App.ShowMainWindowWithTextForProfile(text, sourceKind, MainPage.ServiceProfile.Fixed);
     }
 
     /// <summary>

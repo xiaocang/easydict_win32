@@ -56,8 +56,10 @@ public static class OcrTextMerger
                 var lastChar = prev[^1];
                 var firstChar = curr[0];
 
-                // If both characters are CJK, no space needed
-                if (IsCjkChar(lastChar) && IsCjkChar(firstChar))
+                // If both characters are CJK, no space needed. Dash and slash
+                // tokens need context so a leading option/list marker keeps its space.
+                if ((IsCjkChar(lastChar) && IsCjkChar(firstChar))
+                    || AttachesToAdjacentWord(prev, curr, i > 1 && IsStandaloneJoiner(words[i - 1])))
                 {
                     sb.Append(curr);
                 }
@@ -75,6 +77,109 @@ public static class OcrTextMerger
 
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Merge words with their OCR geometry. Windows OCR occasionally splits one
+    /// tightly-spaced word into two words (for example "ta b"). A gap much narrower
+    /// than a character cell is not a real word space, so rejoin those fragments.
+    /// </summary>
+    public static string MergeWordsWithGeometry(IReadOnlyList<OcrWord> words)
+    {
+        if (words.Count == 0) return string.Empty;
+        if (words.Count == 1) return words[0].Text;
+
+        var sb = new System.Text.StringBuilder(words.Sum(w => w.Text.Length) + words.Count);
+        sb.Append(words[0].Text);
+        for (var i = 1; i < words.Count; i++)
+        {
+            var previous = words[i - 1];
+            var current = words[i];
+            var prevText = previous.Text;
+            var currText = current.Text;
+            if (prevText.Length == 0 || currText.Length == 0)
+            {
+                sb.Append(currText);
+                continue;
+            }
+
+            if (IsCjkChar(prevText[^1]) && IsCjkChar(currText[0]))
+            {
+                sb.Append(currText);
+                continue;
+            }
+
+            var gap = current.BoundingRect.X - (previous.BoundingRect.X + previous.BoundingRect.Width);
+            var averageCharWidth =
+                (previous.BoundingRect.Width + current.BoundingRect.Width) /
+                Math.Max(1, prevText.Length + currText.Length);
+            var isTightGap = averageCharWidth > 0 && gap <= averageCharWidth * 0.3;
+            var letterBoundary = IsAsciiLetter(prevText[^1]) && IsAsciiLetter(currText[0]);
+            if ((letterBoundary && isTightGap) || AttachesToAdjacentWord(
+                    prevText,
+                    currText,
+                    attachAfterStandaloneJoiner: isTightGap,
+                    requireTightGap: true))
+            {
+                sb.Append(currText);
+            }
+            else
+            {
+                sb.Append(' ');
+                sb.Append(currText);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool IsAsciiLetter(char c) =>
+        c is >= 'A' and <= 'Z' or >= 'a' and <= 'z';
+
+    /// <summary>
+    /// OCR tokenizes hyphenated compounds ("Open-vocabulary") and punctuation
+    /// separately. Reattach them without inventing spaces around the punctuation.
+    /// </summary>
+    private static bool AttachesToAdjacentWord(
+        string previous,
+        string current,
+        bool attachAfterStandaloneJoiner = false,
+        bool requireTightGap = false)
+    {
+        var last = previous[^1];
+        var first = current[0];
+        if (last is '(' or '[' or '{' or '“' or '‘') return true;
+        if (first == '.' && current.Length > 1)
+        {
+            return IsPunctuationOnly(current)
+                ? !requireTightGap || attachAfterStandaloneJoiner
+                : attachAfterStandaloneJoiner;
+        }
+        if (first is ')' or ']' or '}' or ',' or '.' or ';' or ':' or '!' or '?' or '%' or '”' or '’')
+        {
+            return IsPunctuationOnly(current)
+                ? !requireTightGap || current.Length == 1 || first != '.' || attachAfterStandaloneJoiner
+                : requireTightGap && attachAfterStandaloneJoiner;
+        }
+        if (last is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
+        {
+            var mayAttach = previous.Length != 1 || last != '-' || attachAfterStandaloneJoiner;
+            return mayAttach && (!requireTightGap || attachAfterStandaloneJoiner);
+        }
+        if (first is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
+        {
+            return requireTightGap
+                ? attachAfterStandaloneJoiner
+                : current.Length == 1;
+        }
+        return false;
+    }
+
+    private static bool IsPunctuationOnly(string text) =>
+        text.All(character => character is ')' or ']' or '}' or ',' or '.' or ';' or ':' or '!' or '?' or '%'
+            or '”' or '’');
+
+    private static bool IsStandaloneJoiner(string word) =>
+        word.Length == 1 && word[0] is '-' or '/' or '\\';
 
     /// <summary>
     /// Merge recognized OCR lines into final text.

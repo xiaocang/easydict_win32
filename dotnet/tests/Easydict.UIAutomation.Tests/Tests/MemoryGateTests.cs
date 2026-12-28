@@ -550,14 +550,23 @@ public sealed class MemoryGateTests : IDisposable
             WritePhaseMarker($"{inputPhase}-skipped");
         }
 
-        var closeButton = FindByAutomationIdOrName(floatingWindow, "CloseButton");
-        if (closeButton != null)
+        var isSharedMainWindow = floatingWindow.Properties.NativeWindowHandle.Value ==
+                                 mainWindow.Properties.NativeWindowHandle.Value;
+        if (isSharedMainWindow)
         {
-            InvokeOrClick(closeButton);
+            _output.WriteLine($"[MemoryGate] {windowType} uses the shared main window; leaving it open.");
         }
         else
         {
-            floatingWindow.Close();
+            var closeButton = FindByAutomationIdOrName(floatingWindow, "CloseButton");
+            if (closeButton != null)
+            {
+                InvokeOrClick(closeButton);
+            }
+            else
+            {
+                floatingWindow.Close();
+            }
         }
 
         Thread.Sleep(1000);
@@ -582,7 +591,8 @@ public sealed class MemoryGateTests : IDisposable
                    ?? windows
                        .Where(w => !string.Equals(w.Title, mainWindow.Title, StringComparison.Ordinal))
                        .OrderBy(w => w.BoundingRectangle.Width * w.BoundingRectangle.Height)
-                       .FirstOrDefault();
+                       .FirstOrDefault()
+                   ?? mainWindow;
         }
         catch (Exception ex)
         {

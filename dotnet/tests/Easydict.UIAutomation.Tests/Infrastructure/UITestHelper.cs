@@ -59,9 +59,19 @@ public static class UITestHelper
                 $"offscreen={SafeIsOffscreen(w)} bounds={bounds}");
         }
 
-        if (allWindows.Length <= 1)
+        if (allWindows.Length == 1)
         {
-            output.WriteLine($"{windowType} window did not open - only main window found");
+            var sharedWindow = allWindows[0];
+            if (IsUsableTopLevelWindow(sharedWindow))
+            {
+                output.WriteLine($"{windowType} uses the shared main window in single-window mode");
+                return sharedWindow;
+            }
+            return null;
+        }
+        if (allWindows.Length == 0)
+        {
+            output.WriteLine($"{windowType} window did not open - no top-level window found");
             return null;
         }
 

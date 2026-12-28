@@ -278,7 +278,8 @@ public static class DomainGlossaryProcessor
                     ranges.Add(range);
                 }
             }
-            else if (inline is ContainerInline nested)
+
+            if (inline is ContainerInline nested)
             {
                 CollectInlineLinkDestinationRanges(nested, text, ranges);
             }
@@ -294,6 +295,15 @@ public static class DomainGlossaryProcessor
         range = default;
         var rawDestination = destination.ToString();
         if (rawDestination.Length == 0) return false;
+
+        var destinationStart = destination.Start;
+        if (string.Equals(destination.Text, text, StringComparison.Ordinal) &&
+            destinationStart >= 0 && destinationStart <= text.Length - rawDestination.Length &&
+            string.CompareOrdinal(text, destinationStart, rawDestination, 0, rawDestination.Length) == 0)
+        {
+            range = (destinationStart, destinationStart + rawDestination.Length);
+            return true;
+        }
 
         var spanStart = Math.Clamp(link.Span.Start, 0, text.Length);
         var spanEnd = Math.Clamp(link.Span.End + 1, spanStart, text.Length);
@@ -321,10 +331,10 @@ public static class DomainGlossaryProcessor
         while (searchStart < spanEnd && char.IsWhiteSpace(text[searchStart])) searchStart++;
         if (searchStart < spanEnd && text[searchStart] == '<') searchStart++;
 
-        var destinationStart = text.IndexOf(rawDestination, searchStart, StringComparison.Ordinal);
-        if (destinationStart < 0 || destinationStart + rawDestination.Length > spanEnd) return false;
+        var mappedStart = text.IndexOf(rawDestination, searchStart, StringComparison.Ordinal);
+        if (mappedStart < 0 || mappedStart + rawDestination.Length > spanEnd) return false;
 
-        range = (destinationStart, destinationStart + rawDestination.Length);
+        range = (mappedStart, mappedStart + rawDestination.Length);
         return true;
     }
 

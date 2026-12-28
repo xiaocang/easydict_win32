@@ -1,7 +1,9 @@
+extern alias LongDocWorker;
+
 using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService.Models;
-using Easydict.Workers.LongDoc.Infrastructure;
 using FluentAssertions;
+using WorkerDomainGlossary = LongDocWorker::Easydict.Workers.LongDoc.Infrastructure.WorkerDomainGlossary;
 using Xunit;
 
 namespace Easydict.WinUI.Tests.Services.Workers;

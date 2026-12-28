@@ -150,12 +150,15 @@ public static class OcrTextMerger
         if (last is '(' or '[' or '{' or '“' or '‘') return true;
         if (first == '.' && current.Length > 1)
         {
-            return current.All(character => character == '.')
+            return IsPunctuationOnly(current)
                 ? !requireTightGap || attachAfterStandaloneJoiner
                 : attachAfterStandaloneJoiner;
         }
         if (first is ')' or ']' or '}' or ',' or '.' or ';' or ':' or '!' or '?' or '%' or '”' or '’')
-            return !requireTightGap || current.Length == 1 || first != '.' || attachAfterStandaloneJoiner;
+        {
+            return IsPunctuationOnly(current)
+                && (!requireTightGap || current.Length == 1 || first != '.' || attachAfterStandaloneJoiner);
+        }
         if (last is '-' or '‐' or '‑' or '‒' or '–' or '—' or '/' or '\\')
         {
             var mayAttach = previous.Length != 1 || last != '-' || attachAfterStandaloneJoiner;
@@ -169,6 +172,10 @@ public static class OcrTextMerger
         }
         return false;
     }
+
+    private static bool IsPunctuationOnly(string text) =>
+        text.All(character => character is ')' or ']' or '}' or ',' or '.' or ';' or ':' or '!' or '?' or '%'
+            or '”' or '’');
 
     private static bool IsStandaloneJoiner(string word) =>
         word.Length == 1 && word[0] is '-' or '/' or '\\';

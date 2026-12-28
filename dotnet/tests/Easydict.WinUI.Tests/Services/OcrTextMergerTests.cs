@@ -52,6 +52,14 @@ public class OcrTextMergerTests
     }
 
     [Fact]
+    public void MergeWords_PreservesSpacesBeforePunctuationPrefixedWords()
+    {
+        OcrTextMerger.MergeWords(["echo", "%PATH%"]).Should().Be("echo %PATH%");
+        OcrTextMerger.MergeWords(["echo", "!VAR!"]).Should().Be("echo !VAR!");
+        OcrTextMerger.MergeWords(["call", ":label"]).Should().Be("call :label");
+    }
+
+    [Fact]
     public void MergeWords_StillJoinsTightHyphenatedCompounds()
     {
         OcrTextMerger.MergeWords(["Open", "-", "vocabulary"]).Should().Be("Open-vocabulary");
@@ -150,6 +158,30 @@ public class OcrTextMergerTests
         OcrTextMerger.MergeWordsWithGeometry(words.Skip(2).Take(2).ToArray()).Should().Be("the .git");
         OcrTextMerger.MergeWordsWithGeometry(words.Skip(4).Take(2).ToArray()).Should().Be("file.txt");
         OcrTextMerger.MergeWordsWithGeometry(words.Skip(6).ToArray()).Should().Be("sentence.");
+    }
+
+    [Fact]
+    public void MergeWordsWithGeometry_PreservesSpacesBeforePunctuationPrefixedWordsAcrossTwelvePixelGaps()
+    {
+        var pathWords = new[]
+        {
+            new OcrWord { Text = "echo", BoundingRect = new OcrRect(0, 0, 24, 10) },
+            new OcrWord { Text = "%PATH%", BoundingRect = new OcrRect(36, 0, 36, 10) },
+        };
+        var variableWords = new[]
+        {
+            new OcrWord { Text = "echo", BoundingRect = new OcrRect(0, 20, 24, 10) },
+            new OcrWord { Text = "!VAR!", BoundingRect = new OcrRect(36, 20, 30, 10) },
+        };
+        var labelWords = new[]
+        {
+            new OcrWord { Text = "call", BoundingRect = new OcrRect(0, 40, 24, 10) },
+            new OcrWord { Text = ":label", BoundingRect = new OcrRect(36, 40, 36, 10) },
+        };
+
+        OcrTextMerger.MergeWordsWithGeometry(pathWords).Should().Be("echo %PATH%");
+        OcrTextMerger.MergeWordsWithGeometry(variableWords).Should().Be("echo !VAR!");
+        OcrTextMerger.MergeWordsWithGeometry(labelWords).Should().Be("call :label");
     }
 
     [Fact]

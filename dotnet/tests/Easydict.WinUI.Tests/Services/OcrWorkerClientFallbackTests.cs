@@ -194,6 +194,9 @@ public sealed class OcrWorkerClientFallbackTests
             [
                 new OcrLineDto { Words = ["Use", ".NET"] },
                 new OcrLineDto { Words = ["the", ".git"] },
+                new OcrLineDto { Words = ["echo", "%PATH%"] },
+                new OcrLineDto { Words = ["echo", "!VAR!"] },
+                new OcrLineDto { Words = ["call", ":label"] },
                 new OcrLineDto { Words = ["sentence", "."] },
                 new OcrLineDto { Words = ["Wait", "..."] },
                 new OcrLineDto { Words = ["Really", "?!"] },
@@ -202,7 +205,7 @@ public sealed class OcrWorkerClientFallbackTests
         };
 
         OcrWorkerClient.MapResult(dto).Text
-            .Should().Be($"Use .NET{Environment.NewLine}the .git{Environment.NewLine}sentence.{Environment.NewLine}Wait...{Environment.NewLine}Really?!{Environment.NewLine}end).");
+            .Should().Be($"Use .NET{Environment.NewLine}the .git{Environment.NewLine}echo %PATH%{Environment.NewLine}echo !VAR!{Environment.NewLine}call :label{Environment.NewLine}sentence.{Environment.NewLine}Wait...{Environment.NewLine}Really?!{Environment.NewLine}end).");
     }
 
     [Fact]

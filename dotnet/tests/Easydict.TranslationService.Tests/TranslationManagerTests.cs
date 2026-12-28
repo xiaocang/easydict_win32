@@ -304,17 +304,13 @@ public class TranslationManagerTests : IDisposable
             FromLanguage = Language.English,
             ToLanguage = Language.SimplifiedChinese
         };
-        _manager.InstanceResultPostProcessor = (_, result) => result with
-        {
-            TranslatedText = result.TranslatedText.Replace("hello", "你好", StringComparison.Ordinal)
-        };
         var published = new TaskCompletionSource<TranslationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = _manager.TranslateAsync(request, serviceId: "progressive",
             onTranslationReady: result => published.TrySetResult(result));
         try
         {
             var preliminary = await published.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            preliminary.TranslatedText.Should().Be("Translated: 你好");
+            preliminary.TranslatedText.Should().Be("Translated: hello");
             await lookup.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
             task.IsCompleted.Should().BeFalse("phonetic lookup is still pending");
         }
@@ -326,18 +322,8 @@ public class TranslationManagerTests : IDisposable
         // The ordering assertion above is the responsiveness check. Allow the
         // released lookup continuation to complete on a loaded CI runner.
         var final = await task.WaitAsync(TimeSpan.FromSeconds(15));
-        final.TranslatedText.Should().Be("Translated: 你好");
+        final.TranslatedText.Should().Be("Translated: hello");
         final.WordResult!.Phonetics.Should().ContainSingle();
-        var rawCached = await _manager.TranslateAsync(new TranslationRequest
-        {
-            Text = request.Text,
-            FromLanguage = request.FromLanguage,
-            ToLanguage = request.ToLanguage,
-            SkipResultPostProcessing = true
-        }, serviceId: "progressive");
-        rawCached.FromCache.Should().BeTrue();
-        rawCached.TranslatedText.Should().Be("Translated: hello", "the callback and final display use processed copies while cache stays raw");
-        translationService.TranslationCallCount.Should().Be(1);
         translationService.LastTranslationResult.Should().NotBeNull();
         var providerFingerprint = FingerprintTranslation(translationService.LastTranslationResult!.TranslatedText);
         var pipelineFingerprint = FingerprintTranslation(final.TranslatedText);
@@ -351,6 +337,53 @@ public class TranslationManagerTests : IDisposable
             "translation.pipeline_result",
             "translated_text_fingerprint",
             pipelineFingerprint);
+    }
+
+    [Fact]
+    public async Task TranslateAsync_PublishesProcessedPreviewBeforeEnrichmentAndKeepsRawCache()
+    {
+        var lookup = new DelayedPhoneticService();
+        _manager.RegisterService(lookup);
+        var translationService = new TestTranslationService("processed-progressive", "Processed Progressive");
+        _manager.RegisterService(translationService);
+        var request = new TranslationRequest
+        {
+            Text = "hello",
+            FromLanguage = Language.English,
+            ToLanguage = Language.SimplifiedChinese
+        };
+        _manager.InstanceResultPostProcessor = (_, result) => result with
+        {
+            TranslatedText = result.TranslatedText.Replace("hello", "你好", StringComparison.Ordinal)
+        };
+        var published = new TaskCompletionSource<TranslationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var task = _manager.TranslateAsync(request, serviceId: translationService.ServiceId,
+            onTranslationReady: result => published.TrySetResult(result));
+        try
+        {
+            var preview = await published.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            preview.TranslatedText.Should().Be("Translated: 你好");
+            await lookup.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            task.IsCompleted.Should().BeFalse("phonetic lookup is still pending");
+        }
+        finally
+        {
+            lookup.Release.TrySetResult(true);
+        }
+
+        var completed = await task.WaitAsync(TimeSpan.FromSeconds(15));
+        completed.TranslatedText.Should().Be("Translated: 你好");
+        completed.WordResult!.Phonetics.Should().ContainSingle();
+        var rawCached = await _manager.TranslateAsync(new TranslationRequest
+        {
+            Text = request.Text,
+            FromLanguage = request.FromLanguage,
+            ToLanguage = request.ToLanguage,
+            SkipResultPostProcessing = true
+        }, serviceId: translationService.ServiceId);
+        rawCached.FromCache.Should().BeTrue();
+        rawCached.TranslatedText.Should().Be("Translated: hello");
+        translationService.TranslationCallCount.Should().Be(1);
     }
 
     private static string FingerprintTranslation(string value) => Convert.ToHexString(

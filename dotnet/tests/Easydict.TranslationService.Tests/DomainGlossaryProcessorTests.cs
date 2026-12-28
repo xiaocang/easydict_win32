@@ -19,6 +19,16 @@ public sealed class DomainGlossaryProcessorTests
     }
 
     [Fact]
+    public void ReplaceTerms_RewritesLinkTextButPreservesNestedParenthesisDestination()
+    {
+        const string text = "[precision](docs/(a/(precision)))";
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        DomainGlossaryProcessor.ReplaceTerms(text, terms)
+            .Should().Be("[精度](docs/(a/(precision)))");
+    }
+
+    [Fact]
     public void ReplaceTerms_EscapedCurrencyDollarDoesNotConsumeFollowingFormula()
     {
         const string text = @"Cost \$5; formula $\alpha+1$";

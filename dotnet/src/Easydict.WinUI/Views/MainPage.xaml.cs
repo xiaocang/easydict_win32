@@ -406,7 +406,8 @@ namespace Easydict.WinUI.Views
             _serviceProfile = profile;
             _activeFocusedServiceId = null;
             _preserveServiceProfileForNextQuery = true;
-            InitializeServiceResults(reason: $"RoutedProfile:{profile}");
+            // Keep completed Main results visible while the routed window is merely
+            // opening the input. StartQueryAsync rebuilds rows when the user submits.
         }
 
         private void QueueApplyThemeChrome(
@@ -1591,7 +1592,10 @@ namespace Easydict.WinUI.Views
                 return;
             }
 
-            InitializeServiceResults(reason: "ApplyModeState");
+            if (!_preserveServiceProfileForNextQuery)
+            {
+                InitializeServiceResults(reason: "ApplyModeState");
+            }
 
             await YieldToDispatcherAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
             if (_isClosing || _currentMode != expectedMode)
@@ -2588,11 +2592,15 @@ namespace Easydict.WinUI.Views
 
             var loc = LocalizationService.Instance;
             var translatingStatus = loc.GetString("StatusTranslating");
+            var busyStatus = activeOcrOperationToken != 0
+                ? loc.GetString("StatusRecognizingText")
+                : translatingStatus;
             if (isLoading)
             {
-                UpdateStatus(null, translatingStatus);
+                UpdateStatus(null, busyStatus);
             }
-            else if (string.Equals(_lastStatusText, translatingStatus, StringComparison.Ordinal))
+            else if (string.Equals(_lastStatusText, translatingStatus, StringComparison.Ordinal) ||
+                     string.Equals(_lastStatusText, loc.GetString("StatusRecognizingText"), StringComparison.Ordinal))
             {
                 UpdateStatus(true, loc.GetString("StatusReady"));
             }
@@ -2646,11 +2654,20 @@ namespace Easydict.WinUI.Views
         {
             if (_isQuerying)
             {
+                var activeOcrOperationToken = Volatile.Read(ref _activeOcrOperationToken);
 #if WINUI_TEST
-                CrashDiagnostics.Log($"[UIA] Main Cancel clicked; ocrToken={Volatile.Read(ref _activeOcrOperationToken)}");
+                CrashDiagnostics.Log($"[UIA] Main Cancel clicked; ocrToken={activeOcrOperationToken}");
 #endif
-                CancelCurrentQuery();
-                App.CancelOcrTranslate();
+                if (activeOcrOperationToken != 0)
+                {
+                    // OCR owns this Cancel action while recognition is active. Do not also
+                    // cancel a separate translation/long-document operation.
+                    App.CancelOcrTranslate();
+                }
+                else
+                {
+                    CancelCurrentQuery();
+                }
                 return;
             }
 

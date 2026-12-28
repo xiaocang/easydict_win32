@@ -105,6 +105,7 @@ public static class DomainGlossaryProcessor
     {
         var protectedRanges = new List<(int Start, int End)>();
         protectedRanges.AddRange(ProtectedTextRegex.Matches(text).Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(FindMarkdownLinkDestinationRanges(text));
         protectedRanges.AddRange(FindCodeRanges(text).Select(range =>
             (range.Start, Math.Min(text.Length, range.End + 1))));
         protectedRanges.AddRange(FindUrlRanges(text));
@@ -224,6 +225,43 @@ public static class DomainGlossaryProcessor
 
         var scanText = scanCharacters is null ? text : new string(scanCharacters);
         return DollarDelimitedTextRegex.Matches(scanText).Cast<Match>();
+    }
+
+    private static IEnumerable<(int Start, int End)> FindMarkdownLinkDestinationRanges(string text)
+    {
+        for (var index = 0; index + 1 < text.Length; index++)
+        {
+            if (text[index] != ']' || text[index + 1] != '(')
+            {
+                continue;
+            }
+
+            var depth = 1;
+            var end = index + 2;
+            while (end < text.Length && depth > 0)
+            {
+                if (text[end] == '\\' && end + 1 < text.Length)
+                {
+                    end += 2;
+                    continue;
+                }
+
+                if (text[end] == '(') depth++;
+                else if (text[end] == ')') depth--;
+                end++;
+            }
+
+            if (depth != 0)
+            {
+                // An unmatched destination opener makes the rest ambiguous. Preserve it
+                // conservatively and stop instead of rescanning a large malformed suffix.
+                yield return (index + 1, text.Length);
+                yield break;
+            }
+
+            yield return (index + 1, end);
+            index = end - 1;
+        }
     }
 
     private static IEnumerable<(int Start, int End)> FindUrlRanges(string text)

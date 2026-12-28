@@ -62,6 +62,64 @@ public sealed class MainPageLifecycleRegressionTests
     }
 
     [Fact]
+    public void ActiveOcr_ReportsRecognitionAndCancelDoesNotStopAnotherQuery()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var refreshStart = mainPage.IndexOf("private void RefreshLoadingState()", StringComparison.Ordinal);
+        var refreshEnd = mainPage.IndexOf("internal void SyncOcrOperationState", refreshStart, StringComparison.Ordinal);
+        refreshStart.Should().BeGreaterOrEqualTo(0);
+        refreshEnd.Should().BeGreaterThan(refreshStart);
+        var refresh = mainPage[refreshStart..refreshEnd];
+        refresh.Should().Contain("activeOcrOperationToken != 0")
+            .And.Contain("loc.GetString(\"StatusRecognizingText\")")
+            .And.Contain("UpdateStatus(null, busyStatus);");
+
+        var cancelStart = mainPage.IndexOf("private async void OnTranslateClicked", refreshEnd, StringComparison.Ordinal);
+        var cancelEnd = mainPage.IndexOf("private void OnSourcePlayClicked", cancelStart, StringComparison.Ordinal);
+        cancelStart.Should().BeGreaterOrEqualTo(0);
+        cancelEnd.Should().BeGreaterThan(cancelStart);
+        var cancel = mainPage[cancelStart..cancelEnd];
+        var ocrBranch = cancel.IndexOf("if (activeOcrOperationToken != 0)", StringComparison.Ordinal);
+        var cancelOcr = cancel.IndexOf("App.CancelOcrTranslate();", ocrBranch, StringComparison.Ordinal);
+        var cancelQuery = cancel.IndexOf("CancelCurrentQuery();", ocrBranch, StringComparison.Ordinal);
+        ocrBranch.Should().BeGreaterOrEqualTo(0);
+        cancelOcr.Should().BeGreaterThan(ocrBranch);
+        cancelQuery.Should().BeGreaterThan(cancelOcr);
+        cancel[..cancelQuery].Should().NotContain("CancelCurrentQuery();",
+            "Main Cancel should stop OCR only while OCR owns the button");
+    }
+
+    [Fact]
+    public void RoutedEmptySelection_PreservesCompletedRowsUntilNextQueryStarts()
+    {
+        var mainPage = File.ReadAllText(MainPagePath);
+        var routeStart = mainPage.IndexOf("internal void SetServiceProfileForRoutedInput(ServiceProfile profile)", StringComparison.Ordinal);
+        var routeEnd = mainPage.IndexOf("private void QueueApplyThemeChrome", routeStart, StringComparison.Ordinal);
+        routeStart.Should().BeGreaterOrEqualTo(0);
+        routeEnd.Should().BeGreaterThan(routeStart);
+        var route = mainPage[routeStart..routeEnd];
+        route.Should().Contain("_serviceProfile = profile;")
+            .And.Contain("_preserveServiceProfileForNextQuery = true;")
+            .And.NotContain("InitializeServiceResults(");
+
+        var queryStart = mainPage.IndexOf("private async Task StartQueryAsync(", StringComparison.Ordinal);
+        var prepareStart = mainPage.IndexOf("PrepareServiceResultsForQueryStart();", queryStart, StringComparison.Ordinal);
+        var restoreConfiguredServices = mainPage.IndexOf("InitializeServiceResults(reason: \"StartQueryRestoreConfiguredServices\")", prepareStart, StringComparison.Ordinal);
+        queryStart.Should().BeGreaterOrEqualTo(0);
+        prepareStart.Should().BeGreaterThan(queryStart);
+        restoreConfiguredServices.Should().BeGreaterThan(prepareStart,
+            "the routed Mini/Fixed profile should rebuild service rows only when the next query is submitted");
+
+        var modeSwitchStart = mainPage.IndexOf("private async Task ApplyModeStateForModeSwitchAsync", StringComparison.Ordinal);
+        var modeSwitchEnd = mainPage.IndexOf("private Task YieldToDispatcherAsync", modeSwitchStart, StringComparison.Ordinal);
+        modeSwitchStart.Should().BeGreaterOrEqualTo(0);
+        modeSwitchEnd.Should().BeGreaterThan(modeSwitchStart);
+        var modeSwitch = mainPage[modeSwitchStart..modeSwitchEnd];
+        modeSwitch.Should().Contain("if (!_preserveServiceProfileForNextQuery)")
+            .And.Contain("InitializeServiceResults(reason: \"ApplyModeState\");");
+    }
+
+    [Fact]
     public void MemoryGateRootRelease_DropsCachedMainPageAndBusyClearRemainsSafe()
     {
         var app = File.ReadAllText(AppPath);

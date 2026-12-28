@@ -29,6 +29,21 @@ public class OcrTranslateServiceTests
     }
 
     [Fact]
+    public void ClearedOcrTarget_DoesNotCancelLaterLongDocumentWork()
+    {
+        var target = new OcrTranslateCancellationTarget();
+        using var completedOcrCts = new CancellationTokenSource();
+        using var longDocumentCts = new CancellationTokenSource();
+        target.Set(completedOcrCts);
+        target.Clear(completedOcrCts);
+
+        target.Cancel();
+
+        completedOcrCts.IsCancellationRequested.Should().BeFalse();
+        longDocumentCts.IsCancellationRequested.Should().BeFalse();
+    }
+
+    [Fact]
     public void CancelCurrentOcrTranslate_DoesNotCancelSilentOcr()
     {
         var target = new OcrTranslateCancellationTarget();

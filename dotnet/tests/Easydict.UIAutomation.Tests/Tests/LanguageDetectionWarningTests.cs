@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Easydict.UIAutomation.Tests.Infrastructure;
 using FlaUI.Core.AutomationElements;
@@ -50,15 +51,16 @@ public sealed class LanguageDetectionWarningTests(ITestOutputHelper output)
             var window = launcher.GetMainWindow();
             if (surface != "Main")
             {
-                UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT,
+                window = ShowSharedMainFromMinimized(launcher,
                     surface == "Mini" ? VirtualKeyShort.F10 : VirtualKeyShort.F11);
-                window = Retry.WhileNull(() => UITestHelper.FindSecondaryWindow(
-                    launcher.Application, launcher.Automation, surface, output), TimeSpan.FromSeconds(10)).Result!;
-                window.Should().NotBeNull();
             }
 
+            // Auto target uses only local detection. A concrete Chinese target exercises
+            // the injected shared detector while keeping the source language automatic.
+            Wait(window, "TargetLangCombo").AsComboBox().Select(1);
+            Wait(window, "SourceLangCombo").AsComboBox().Select(0);
             Wait(window, "InputTextBox").AsTextBox().Text = "She go to school yesterday.";
-            Invoke(Wait(window, surface == "Main" ? "MainTranslateButton" : "TranslateButton"));
+            Invoke(Wait(window, "MainTranslateButton"));
             var expected = scenario == "rate-limited-recovered"
                 ? "The backup detector identified" : "Select it manually";
             Retry.WhileFalse(() => WarningText(window).Contains(expected), TimeSpan.FromSeconds(10))
@@ -79,6 +81,28 @@ public sealed class LanguageDetectionWarningTests(ITestOutputHelper output)
             Environment.SetEnvironmentVariable("EASYDICT_TEST_DETECTION", previousScenario);
         }
     }
+
+    private static Window ShowSharedMainFromMinimized(AppLauncher launcher, VirtualKeyShort hotkey)
+    {
+        var mainWindow = launcher.GetMainWindow();
+        var mainHandle = mainWindow.Properties.NativeWindowHandle.Value;
+        ShowWindowAsync(mainHandle, 6).Should().BeTrue("the shortcut must start from a minimized Main window");
+        Retry.WhileFalse(() => IsIconic(mainHandle), TimeSpan.FromSeconds(5)).Result.Should().BeTrue();
+        UITestHelper.SendHotkey(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, hotkey);
+        Retry.WhileFalse(() => !IsIconic(mainHandle), TimeSpan.FromSeconds(10)).Result
+            .Should().BeTrue("the Mini/Fixed shortcut must restore the shared Main window");
+        mainWindow.Properties.NativeWindowHandle.Value.Should().Be(mainHandle);
+        mainWindow.SetForeground();
+        return mainWindow;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     private static string WarningText(Window window)
     {

@@ -22,11 +22,11 @@ public sealed class DomainGlossaryProcessorTests
     [Fact]
     public void ReplaceTerms_ProtectsInternationalizedEmailDomainsAndRewritesOutsideTerm()
     {
-        const string text = "precision@例子.中国; precision@example.com; precision@xn--fsqu00a.xn--fiqs8s; precision";
+        const string text = "precision@例子.中国; precision@例子。precision.cn; precision@例子．precision.cn; precision@例子｡precision.cn; precision@𠮷.中国; precision@example.com; precision@xn--fsqu00a.xn--fiqs8s; precision";
         var terms = DomainGlossaryProcessor.CreateTerms(null);
 
         DomainGlossaryProcessor.ReplaceTerms(text, terms)
-            .Should().Be("precision@例子.中国; precision@example.com; precision@xn--fsqu00a.xn--fiqs8s; 精确率");
+            .Should().Be("precision@例子.中国; precision@例子。precision.cn; precision@例子．precision.cn; precision@例子｡precision.cn; precision@𠮷.中国; precision@example.com; precision@xn--fsqu00a.xn--fiqs8s; 精确率");
     }
 
     [Fact]

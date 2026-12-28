@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Easydict.TranslationService.Models;
@@ -24,9 +25,7 @@ public static class DomainGlossaryProcessor
         @"https?://|www\.", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
     private static readonly Regex DollarDelimitedTextRegex = new(
         @"\$\$(?:\\.|[^$\\])+\$\$|\$(?:\\.|[^$\\])+\$", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
-    private static readonly Regex EmailAddressRegex = new(
-        @"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[A-Za-z0-9\p{L}\p{M}\p{N}](?:[A-Za-z0-9\p{L}\p{M}\p{N}-]{0,61}[A-Za-z0-9\p{L}\p{M}\p{N}])?)(?:\.(?:[A-Za-z0-9\p{L}\p{M}\p{N}](?:[A-Za-z0-9\p{L}\p{M}\p{N}-]{0,61}[A-Za-z0-9\p{L}\p{M}\p{N}])?))*(?![A-Za-z0-9\p{L}\p{M}\p{N}-])",
-        RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
+    private static readonly IdnMapping EmailDomainIdnMapping = new();
     private static readonly Regex ReferenceDefinitionRegex = new(
         @"(?m)^\s{0,3}\[(?<id>(?:\\.|[^\]\r\n])+)\]:", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
     private static readonly Regex ReferenceLinkRegex = new(
@@ -113,7 +112,7 @@ public static class DomainGlossaryProcessor
             .Where(match => IsFormulaLikeDollarSpan(text.Substring(match.Index, match.Length)))
             .Select(match => (match.Index, match.Index + match.Length)));
         protectedRanges.AddRange(FindBackslashDelimitedFormulaRanges(text));
-        protectedRanges.AddRange(EmailAddressRegex.Matches(text).Select(match => (match.Index, match.Index + match.Length)));
+        protectedRanges.AddRange(FindEmailAddressRanges(text));
         var referenceIds = ReferenceDefinitionRegex.Matches(text)
             .Select(match => NormalizeReferenceId(match.Groups["id"].Value))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -318,6 +317,104 @@ public static class DomainGlossaryProcessor
             }
             if (end > match.Index) yield return (match.Index, end);
         }
+    }
+
+    private static IEnumerable<(int Start, int End)> FindEmailAddressRanges(string text)
+    {
+        for (var atIndex = 1; atIndex < text.Length; atIndex++)
+        {
+            if (text[atIndex] != '@') continue;
+
+            var localStart = atIndex - 1;
+            while (localStart >= 0 && IsEmailLocalCharacter(text[localStart])) localStart--;
+            localStart++;
+            if (localStart == atIndex) continue;
+
+            var domainStart = atIndex + 1;
+            var domainEnd = domainStart;
+            if (!TryReadIdnLabel(text, ref domainEnd)) continue;
+
+            while (domainEnd < text.Length && IsIdnDomainSeparator(text[domainEnd]))
+            {
+                var nextLabelStart = domainEnd + 1;
+                var nextLabelEnd = nextLabelStart;
+                if (!TryReadIdnLabel(text, ref nextLabelEnd)) break;
+                domainEnd = nextLabelEnd;
+            }
+
+            if (domainEnd == domainStart ||
+                (domainEnd < text.Length && IsIdnDomainCharacterAt(text, domainEnd)))
+            {
+                continue;
+            }
+
+            var domain = text[domainStart..domainEnd];
+            string asciiDomain;
+            try
+            {
+                asciiDomain = EmailDomainIdnMapping.GetAscii(domain);
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+
+            var labels = asciiDomain.Split('.');
+            if (labels.Any(label => label.Length is 0 or > 63) || asciiDomain.Length > 253) continue;
+
+            yield return (localStart, domainEnd);
+            atIndex = domainEnd - 1;
+        }
+    }
+
+    private static bool TryReadIdnLabel(string text, ref int index)
+    {
+        if (!Rune.TryGetRuneAt(text, index, out var rune) || !IsIdnLabelStartRune(rune)) return false;
+
+        var endsWithHyphen = false;
+        index += rune.Utf16SequenceLength;
+        while (index < text.Length)
+        {
+            if (text[index] == '-')
+            {
+                endsWithHyphen = true;
+                index++;
+                continue;
+            }
+
+            if (!Rune.TryGetRuneAt(text, index, out rune) || !IsIdnLabelRune(rune)) break;
+            endsWithHyphen = false;
+            index += rune.Utf16SequenceLength;
+        }
+
+        return !endsWithHyphen;
+    }
+
+    private static bool IsEmailLocalCharacter(char character) =>
+        character is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or
+            '.' or '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '/' or '=' or '?' or
+            '^' or '_' or '`' or '{' or '|' or '}' or '~' or '-';
+
+    private static bool IsIdnDomainSeparator(char character) => character is '.' or '\u3002' or '\uFF0E' or '\uFF61';
+
+    private static bool IsIdnDomainCharacterAt(string text, int index)
+    {
+        if (IsIdnDomainSeparator(text[index]) || text[index] == '-') return true;
+        return Rune.TryGetRuneAt(text, index, out var rune) && IsIdnLabelRune(rune);
+    }
+
+    private static bool IsIdnLabelStartRune(Rune rune)
+    {
+        var category = Rune.GetUnicodeCategory(rune);
+        return Rune.IsLetter(rune) || category is UnicodeCategory.DecimalDigitNumber or
+            UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber;
+    }
+
+    private static bool IsIdnLabelRune(Rune rune)
+    {
+        var category = Rune.GetUnicodeCategory(rune);
+        return IsIdnLabelStartRune(rune) || category is UnicodeCategory.NonSpacingMark or
+            UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
     }
 
     private static IEnumerable<(int Start, int End)> FindBackslashDelimitedFormulaRanges(string text)

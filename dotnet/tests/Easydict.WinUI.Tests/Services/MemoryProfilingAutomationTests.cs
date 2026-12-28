@@ -338,7 +338,7 @@ public sealed class MemoryProfilingAutomationTests
             "App.xaml.cs"));
         var app = File.ReadAllText(appPath);
 
-        app.Should().Contain("_mainPage = new WeakReference<MainPage>(mainPage);");
+        app.Should().Contain("_mainPage = new WeakReference<MainPage>(trackedPage);");
         app.Should().Contain("rootFrame.Navigated += OnRootFrameNavigated;");
         app.Should().Contain("app._mainPage?.TryGetTarget(out var page) == true");
         app.Should().Contain("page.HasActiveLongDocumentWork");

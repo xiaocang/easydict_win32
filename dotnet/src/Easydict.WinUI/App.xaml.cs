@@ -2885,9 +2885,9 @@ namespace Easydict.WinUI
         {
             if (sender is Frame frame)
             {
-                if (frame.Content is MainPage mainPage)
+                if (frame.Content is MainPage trackedPage)
                 {
-                    _mainPage = new WeakReference<MainPage>(mainPage);
+                    _mainPage = new WeakReference<MainPage>(trackedPage);
                 }
 
                 var deferContentChrome = e.NavigationMode == NavigationMode.Back && frame.Content is MainPage;
@@ -2905,7 +2905,7 @@ namespace Easydict.WinUI
                     return;
                 }
 
-                if (frame.Content is MainPage queryPage && _pendingExternalQueryText is { Length: > 0 } queued)
+                if (frame.Content is MainPage mainPage && _pendingExternalQueryText is { Length: > 0 } queued)
                 {
                     var kind = _pendingExternalQuerySource;
                     var service = _pendingExternalQueryServiceId;
@@ -2924,9 +2924,9 @@ namespace Easydict.WinUI
                         }
 
                         _hideMainWindowOnDeactivate = true;
-                        queryPage.SetServiceProfileForRoutedInput(profile);
-                        queryPage.SetTextAndTranslateWhenReady(queued, kind, service);
-                        queryPage.QueueInputFocusAndSelectAll();
+                        mainPage.SetServiceProfileForRoutedInput(profile);
+                        mainPage.SetTextAndTranslateWhenReady(queued, kind, service);
+                        mainPage.QueueInputFocusAndSelectAll();
                     });
                 }
             }

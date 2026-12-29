@@ -225,6 +225,28 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
+    public void GeneralSettings_TracksCloseToBackgroundAndAppIconChanges()
+    {
+        var changedControl = Extract(Page, "private bool DoesChangedControlDifferFromSettings");
+        changedControl.Should().Contain("ReferenceEquals(sender, CloseToBackgroundToggle)");
+        changedControl.Should().Contain("CloseToBackgroundToggle.IsOn != _settings.CloseToBackground");
+
+        var general = Extract(Page, "private bool GeneralTabSettingsDifferFromSettings");
+        general.Should().Contain("CloseToBackgroundToggle.IsOn != _settings.CloseToBackground");
+        general.Should().Contain("GetSelectedTag(AppIconCombo)");
+
+        var tracked = Extract(Page, "private bool HasAnyTrackedSettingChanges");
+        tracked.Should().Contain("IsSettingsTabInitialized(SettingsTabId.General) && GeneralTabSettingsDifferFromSettings()");
+
+        var load = Extract(Page, "private void LoadSettings(");
+        Regex.Matches(load, @"SelectComboByTag\(AppIconCombo,").Count.Should().Be(1,
+            "the icon is a General setting and loading Labs must not overwrite its draft");
+        var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        save.Should().Contain("_settings.AppIconId =");
+        save.Should().Contain("_settings.CloseToBackground = CloseToBackgroundToggle.IsOn;");
+    }
+
+    [Fact]
     public void NullDirtyTrackSender_FromDeferredControls_IsIgnored()
     {
         var method = Extract(Page, "private bool DoesChangedControlDifferFromSettings");

@@ -4305,6 +4305,8 @@ namespace Easydict.WinUI.Views
                    || _longDocQueueTask is { IsCompleted: false };
         }
 
+        public bool HasActiveLongDocumentWork => IsLongDocTaskRunning();
+
         private CancellationToken PrepareLongDocSingleTaskCancellationToken()
         {
             var previous = Interlocked.Exchange(ref _longDocSingleTaskCts, null);

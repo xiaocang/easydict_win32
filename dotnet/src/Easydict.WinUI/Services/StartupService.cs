@@ -35,6 +35,7 @@ public static class StartupService
     // Internal (not const) so Easydict.WinUI.Tests can write under its own value name.
     internal static string ValueName = "Easydict";
     internal const string RegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    internal const string StartupArgument = "--startup";
 
     /// <summary>
     /// Whether Windows will launch the app at logon. Does not enable, disable, or write settings.
@@ -46,7 +47,15 @@ public static class StartupService
         {
             if (!EasydictConditions.IsPackaged)
             {
-                return ReadPendingRunValue();
+                var pending = ReadPendingRunValue();
+                if (pending)
+                {
+                    // Migrate only this executable's pre-flag Run entry. Another
+                    // installation may own the same value name and must keep its path.
+                    try { MigrateCurrentRunEntry(); }
+                    catch (Exception ex) { CrashDiagnostics.Log($"[StartupService] Run-key migration failed: {ex.Message}"); }
+                }
+                return pending;
             }
 
             var task = await StartupTask.GetAsync(TaskId);
@@ -189,7 +198,7 @@ public static class StartupService
         }
 
         // SettingsPage applies this on every save; rewrite only when the path changed.
-        var value = $"\"{exePath}\"";
+        var value = $"\"{exePath}\" {StartupArgument}";
         if (!string.Equals(key.GetValue(ValueName) as string, value, StringComparison.Ordinal))
         {
             key.SetValue(ValueName, value);
@@ -203,6 +212,85 @@ public static class StartupService
     {
         using var key = Registry.CurrentUser.OpenSubKey(RegistryPath, writable: false);
         return !string.IsNullOrEmpty(key?.GetValue(ValueName) as string);
+    }
+
+    private static void MigrateCurrentRunEntry()
+    {
+        var executablePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(executablePath))
+        {
+            return;
+        }
+
+        using var key = Registry.CurrentUser.OpenSubKey(RegistryPath, writable: true);
+        var currentValue = key?.GetValue(ValueName) as string;
+        if (key is null || !TryGetArgumentsForExecutable(currentValue, executablePath, out var arguments))
+        {
+            return;
+        }
+
+        if (arguments.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)
+            .Contains(StartupArgument, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var updatedValue = $"\"{executablePath}\"";
+        if (!string.IsNullOrWhiteSpace(arguments))
+        {
+            updatedValue += $" {arguments}";
+        }
+
+        key.SetValue(ValueName, $"{updatedValue} {StartupArgument}");
+    }
+
+    private static bool TryGetArgumentsForExecutable(
+        string? runValue,
+        string currentExecutablePath,
+        out string arguments)
+    {
+        arguments = string.Empty;
+        if (string.IsNullOrWhiteSpace(runValue))
+        {
+            return false;
+        }
+
+        string registeredExecutablePath;
+        if (runValue[0] == '"')
+        {
+            var closingQuote = runValue.IndexOf('"', 1);
+            if (closingQuote < 0)
+            {
+                return false;
+            }
+
+            registeredExecutablePath = runValue[1..closingQuote];
+            arguments = runValue[(closingQuote + 1)..].Trim();
+        }
+        else
+        {
+            if (!runValue.StartsWith(currentExecutablePath, StringComparison.OrdinalIgnoreCase)
+                || runValue.Length > currentExecutablePath.Length
+                && !char.IsWhiteSpace(runValue[currentExecutablePath.Length]))
+            {
+                return false;
+            }
+
+            registeredExecutablePath = currentExecutablePath;
+            arguments = runValue[currentExecutablePath.Length..].Trim();
+        }
+
+        try
+        {
+            return string.Equals(
+                Path.GetFullPath(registeredExecutablePath),
+                Path.GetFullPath(currentExecutablePath),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // MSIX virtualizes HKCU writes into this package's private hive, so this delete can

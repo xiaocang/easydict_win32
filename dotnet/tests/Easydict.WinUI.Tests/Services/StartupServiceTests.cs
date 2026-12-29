@@ -1,6 +1,8 @@
 using Easydict.WinUI.Services;
 using FluentAssertions;
+using Microsoft.Windows.AppLifecycle;
 using Microsoft.Win32;
+using Windows.ApplicationModel.Activation;
 using Xunit;
 
 namespace Easydict.WinUI.Tests.Services;
@@ -37,7 +39,7 @@ public sealed class StartupServiceTests : IDisposable
     [Fact]
     public async Task Enable_WritesQuotedPathOfTestHostExe()
     {
-        var expected = $"\"{Environment.ProcessPath}\"";
+        var expected = $"\"{Environment.ProcessPath}\" {StartupService.StartupArgument}";
 
         var result = await StartupService.SetEnabledAsync(true);
 
@@ -90,6 +92,30 @@ public sealed class StartupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadEffectiveEnabled_WithRunEntryForAnotherInstall_PreservesPathAndArguments()
+    {
+        const string value = "\"C:\\Program Files\\Easydict\\Easydict.WinUI.exe\" --profile installed --startup";
+        WriteValue(value);
+
+        (await StartupService.ReadEffectiveEnabledAsync()).Should().BeTrue();
+
+        ReadValue().Should().Be(value);
+    }
+
+    [Fact]
+    public async Task ReadEffectiveEnabled_WithCurrentPathLegacyEntry_AppendsStartupAndPreservesArguments()
+    {
+        var executablePath = Environment.ProcessPath
+            ?? throw new InvalidOperationException("The test host process path is unavailable.");
+        var value = $"\"{executablePath}\" --profile portable";
+        WriteValue(value);
+
+        (await StartupService.ReadEffectiveEnabledAsync()).Should().BeTrue();
+
+        ReadValue().Should().Be($"{value} {StartupService.StartupArgument}");
+    }
+
+    [Fact]
     public async Task Enable_WithStalePathValue_RewritesToCurrentExe()
     {
         // Migration case: the Run value points at an old portable install.
@@ -101,7 +127,7 @@ public sealed class StartupServiceTests : IDisposable
 
         await StartupService.SetEnabledAsync(true);
 
-        ReadValue().Should().Be($"\"{Environment.ProcessPath}\"");
+        ReadValue().Should().Be($"\"{Environment.ProcessPath}\" {StartupService.StartupArgument}");
     }
 
     [Fact]
@@ -118,10 +144,41 @@ public sealed class StartupServiceTests : IDisposable
         StartupService.ReadPendingRunValue().Should().BeTrue();
     }
 
+    [Fact]
+    public void StartupLaunch_IsDetectedFromProcessArgumentWhenXamlArgumentsAreEmpty()
+    {
+        Program.IsStartupLaunch(new[] { "--startup" }, null).Should().BeTrue();
+    }
+
+    [Fact]
+    public void StartupLaunch_IsDetectedFromMsixStartupTask()
+    {
+        Program.IsStartupLaunch(Array.Empty<string>(), ExtendedActivationKind.StartupTask).Should().BeTrue();
+    }
+
+    [Fact]
+    public void StartupLaunch_IsNotDetectedForNormalLaunch()
+    {
+        Program.IsStartupLaunch(Array.Empty<string>(), ExtendedActivationKind.Launch).Should().BeFalse();
+    }
+
+    [Fact]
+    public void StartupLaunch_RequiresCompleteProcessArgument()
+    {
+        Program.IsStartupLaunch(new[] { "--startupish" }, ExtendedActivationKind.Launch).Should().BeFalse();
+    }
+
     private static string? ReadValue()
     {
         using var key = Registry.CurrentUser.OpenSubKey(StartupService.RegistryPath, writable: false);
         return key?.GetValue(TestValueName) as string;
+    }
+
+    private static void WriteValue(string value)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(StartupService.RegistryPath, writable: true);
+        key.Should().NotBeNull();
+        key?.SetValue(TestValueName, value);
     }
 
     private static void DisposeValue()

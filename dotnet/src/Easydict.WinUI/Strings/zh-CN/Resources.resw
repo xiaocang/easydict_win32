@@ -2050,4 +2050,6 @@
   <data name="DuplicateHotkeyMessage" xml:space="preserve">
     <value>These hotkeys are already used by another action. Two actions cannot share one combination. Give one of them a different key:</value>
   </data>
-</root>
+  <data name="AppIconLabel" xml:space="preserve"><value>主窗口与任务栏图标</value></data>
+  <data name="AppIconDescription" xml:space="preserve"><value>选择主窗口和任务栏使用的图标；系统托盘图标在下方单独设置。</value></data>
+  <data name="CloseToBackground" xml:space="preserve"><value>关闭窗口后继续在后台运行</value></data></root>

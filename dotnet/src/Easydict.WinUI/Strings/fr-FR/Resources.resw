@@ -2050,4 +2050,6 @@
   <data name="DuplicateHotkeyMessage" xml:space="preserve">
     <value>These hotkeys are already used by another action. Two actions cannot share one combination. Give one of them a different key:</value>
   </data>
-</root>
+  <data name="AppIconLabel" xml:space="preserve"><value>App window and taskbar icon</value></data>
+  <data name="AppIconDescription" xml:space="preserve"><value>Choose the main window and taskbar icon. The tray icon is configured separately.</value></data>
+  <data name="CloseToBackground" xml:space="preserve"><value>Keep running in background when closing the window</value></data></root>

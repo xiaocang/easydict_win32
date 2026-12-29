@@ -5186,6 +5186,11 @@ public sealed partial class SettingsPage : Page
         MarkdownResultRenderingToggle.Header = loc.GetString("MarkdownResultRenderingEnabled");
         EnableLocalDictionarySuggestionsLabelText.Text = loc.GetString("EnableLocalDictionarySuggestions");
         AutomationProperties.SetName(EnableLocalDictionarySuggestionsToggle, loc.GetString("EnableLocalDictionarySuggestions"));
+        AppIconLabelText.Text = loc.GetString("AppIconLabel");
+        AppIconDescriptionText.Text = loc.GetString("AppIconDescription");
+        AutomationProperties.SetName(AppIconCombo, AppIconLabelText.Text);
+        CloseToBackgroundLabelText.Text = loc.GetString("CloseToBackground");
+        AutomationProperties.SetName(CloseToBackgroundToggle, CloseToBackgroundLabelText.Text);
         if (LabsTabContent is not null)
         {
         AnkiEnabledToggle.Header = loc.GetStringOrDefault("AnkiEnabled", "AnkiConnect");
@@ -5907,6 +5912,7 @@ public sealed partial class SettingsPage : Page
 
         // ToggleSwitch changes
         AttachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        AttachToggled(CloseToBackgroundToggle, OnSettingChanged);
         AttachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
         AttachToggled(ClipboardMonitorToggle, OnSettingChanged);
         AttachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
@@ -6041,6 +6047,7 @@ public sealed partial class SettingsPage : Page
 
 
         DetachToggled(MinimizeToTrayToggle, OnSettingChanged);
+        DetachToggled(CloseToBackgroundToggle, OnSettingChanged);
         DetachToggled(MinimizeToTrayOnStartupToggle, OnSettingChanged);
         DetachToggled(ClipboardMonitorToggle, OnSettingChanged);
         DetachToggled(MouseSelectionTranslateToggle, OnSettingChanged);
@@ -6713,6 +6720,12 @@ public sealed partial class SettingsPage : Page
             return !SameSetting(SelectedTrayIconId, TrayIconCatalog.Normalize(_settings.TrayIconId));
         }
 
+        if (ReferenceEquals(sender, AppIconCombo))
+        {
+            return !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId,
+                TrayIconCatalog.Normalize(_settings.AppIconId));
+        }
+
         if (ReferenceEquals(sender, HoverWordLookupModifierCombo))
         {
             return !SameSetting(GetTagComboValue(HoverWordLookupModifierCombo, "Ctrl"), _settings.HoverWordLookupModifier);
@@ -6746,6 +6759,11 @@ public sealed partial class SettingsPage : Page
         if (ReferenceEquals(sender, AutoSelectTargetToggle))
         {
             return AutoSelectTargetToggle.IsOn != _settings.AutoSelectTargetLanguage;
+        }
+
+        if (ReferenceEquals(sender, CloseToBackgroundToggle))
+        {
+            return CloseToBackgroundToggle.IsOn != _settings.CloseToBackground;
         }
 
         if (ReferenceEquals(sender, FoundryLocalEndpointBox))
@@ -6851,6 +6869,8 @@ public sealed partial class SettingsPage : Page
         return !SameSetting(GetSelectedTag(AppThemeCombo) ?? "System", _settings.AppTheme)
             || MinimizeToTrayToggle.IsOn != _settings.MinimizeToTray
             || MinimizeToTrayOnStartupToggle.IsOn != _settings.MinimizeToTrayOnStartup
+            || CloseToBackgroundToggle.IsOn != _settings.CloseToBackground
+            || !SameSetting(GetSelectedTag(AppIconCombo) ?? TrayIconCatalog.DefaultId, TrayIconCatalog.Normalize(_settings.AppIconId))
             || ClipboardMonitorToggle.IsOn != _settings.ClipboardMonitoring
             || MouseSelectionTranslateToggle.IsOn != _settings.MouseSelectionTranslate
             || !SameSequence(GetCommaSeparatedValues(MouseSelectionExcludedAppsBox.Text), _settings.MouseSelectionExcludedApps)
@@ -7200,6 +7220,8 @@ public sealed partial class SettingsPage : Page
             SelectComboByTag(AppThemeCombo, _settings.AppTheme);
 
             MinimizeToTrayToggle.IsOn = _settings.MinimizeToTray;
+            CloseToBackgroundToggle.IsOn = _settings.CloseToBackground;
+            SelectComboByTag(AppIconCombo, TrayIconCatalog.Normalize(_settings.AppIconId));
             MinimizeToTrayOnStartupToggle.IsOn = _settings.MinimizeToTrayOnStartup;
             ClipboardMonitorToggle.IsOn = _settings.ClipboardMonitoring;
             MouseSelectionTranslateToggle.IsOn = _settings.MouseSelectionTranslate;
@@ -8473,7 +8495,7 @@ public sealed partial class SettingsPage : Page
     private async void OnSaveClick(object sender, RoutedEventArgs e)
     {
         var saved = await SaveSettingsAsync();
-        if (!saved) return;
+        if (!saved || App.IsIconRefreshRestartPending) return;
 
         await ShowSaveResultDialogAsync();
     }
@@ -8525,6 +8547,7 @@ public sealed partial class SettingsPage : Page
         var originalProxyUri = _settings.ProxyUri;
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
+        var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
         // OS-override notice is shown only when the user newly selects it.
@@ -8850,6 +8873,7 @@ public sealed partial class SettingsPage : Page
 
         // Save behavior settings
         _settings.MinimizeToTray = MinimizeToTrayToggle.IsOn;
+        _settings.CloseToBackground = CloseToBackgroundToggle.IsOn;
         _settings.MinimizeToTrayOnStartup = MinimizeToTrayOnStartupToggle.IsOn;
         _settings.ClipboardMonitoring = ClipboardMonitorToggle.IsOn;
         _settings.MouseSelectionTranslate = MouseSelectionTranslateToggle.IsOn;
@@ -8860,6 +8884,9 @@ public sealed partial class SettingsPage : Page
         _settings.MouseSelectionGameExcludedApps = GetCommaSeparatedValues(MouseSelectionGameExcludedAppsBox.Text).ToList();
         _settings.MouseSelectionCopyAllowedApps = GetCommaSeparatedValues(MouseSelectionCopyAllowedAppsBox.Text).ToList();
         _settings.TrayIconId = SelectedTrayIconId;
+        _settings.AppIconId = GetSelectedTag(AppIconCombo) is { Length: > 0 } appIconId
+            ? TrayIconCatalog.Normalize(appIconId)
+            : TrayIconCatalog.DefaultId;
         _settings.AiContextLabEnabled = AiContextLabToggle.IsOn;
         _settings.AiWordRefinementLabEnabled = AiWordRefinementLabToggle.IsOn;
         _settings.AnkiEnabled = AnkiEnabledToggle.IsOn;
@@ -9062,6 +9089,25 @@ public sealed partial class SettingsPage : Page
                 XamlRoot = this.XamlRoot
             };
             await ShowDialogAsync(winSpaceDialog);
+        }
+
+        if (!string.Equals(originalAppIconId, TrayIconCatalog.Normalize(_settings.AppIconId), StringComparison.Ordinal))
+        {
+            var restart = true;
+            if (App.HasActiveLongDocumentWork)
+            {
+                var restartDialog = new ContentDialog
+                {
+                    Title = "Restart to update the app icon?",
+                    Content = "A long-document translation or export is still running. Restarting now will stop it. Choose Later to keep the current icon until you restart manually.",
+                    PrimaryButtonText = "Restart now",
+                    CloseButtonText = "Later",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.XamlRoot
+                };
+                restart = await ShowDialogAsync(restartDialog) == ContentDialogResult.Primary;
+            }
+            if (restart) App.RestartForIconRefresh();
         }
 
         return true;
@@ -10176,6 +10222,11 @@ public sealed partial class SettingsPage : Page
     private void OnTrayIconOptionChecked(object sender, RoutedEventArgs e)
     {
         UpdateTrayIconOptions();
+        OnSettingChanged(sender, e);
+    }
+
+    private void OnAppIconSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
         OnSettingChanged(sender, e);
     }
 

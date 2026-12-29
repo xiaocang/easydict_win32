@@ -78,6 +78,7 @@ namespace Easydict.WinUI
         private HoverWordLookupService? _hoverWordLookupService;
         private OcrTranslateService? _ocrTranslateService;
         private AppWindow? _appWindow;
+        private WeakReference<MainPage>? _mainPage;
 
         private bool? _lastSystemDark;
         private int _systemThemeRefreshQueued;
@@ -86,6 +87,7 @@ namespace Easydict.WinUI
         private nint _appWindowSubclassHwnd;
         private SubclassProc? _appWindowSubclassProc;
         private volatile bool _isSystemShutdownRequested;
+        private int _iconRefreshRestartStarted;
         private bool _servicesInitialized;
         private Task? _shutdownCleanupTask;
         private bool _shutdownCleanupCompleted;
@@ -353,7 +355,8 @@ namespace Easydict.WinUI
             // If "minimize to tray on startup" is enabled, hide the window immediately
             // after activation (window must be activated first for services to initialize properly)
             var startupSettings = SettingsService.Instance;
-            if (startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
+            var launchedByStartup = Program.IsStartupLaunch();
+            if (launchedByStartup && startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
             {
                 CrashDiagnostics.Log("[OnLaunched] MinimizeToTrayOnStartup enabled, hiding window");
                 HideWindow();
@@ -1723,7 +1726,7 @@ namespace Easydict.WinUI
             var minimizeToTray = false;
             try
             {
-                minimizeToTray = SettingsService.Instance.MinimizeToTray;
+                minimizeToTray = SettingsService.Instance.CloseToBackground;
             }
             catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
             {
@@ -1780,6 +1783,7 @@ namespace Easydict.WinUI
             finally
             {
                 _shutdownCleanupCompleted = true;
+                CrashDiagnostics.Log($"[WindowClosing] Cleanup completed, pid={Environment.ProcessId}, shutdownRequested={_isSystemShutdownRequested}");
             }
 
             try
@@ -2063,6 +2067,146 @@ namespace Easydict.WinUI
             Instance._trayIconService?.RefreshThemeIcon();
             Instance._popButtonService?.RefreshTrayIcon();
         }
+
+        /// <summary>
+        /// Launch a fresh process after an icon choice changed, then exit this
+        /// instance so the taskbar refreshes the running app's icon.
+        /// </summary>
+        public static void RestartForIconRefresh()
+        {
+            if (Current is not App app || app._window is null ||
+                Interlocked.CompareExchange(ref app._iconRefreshRestartStarted, 1, 0) != 0)
+            {
+                return;
+            }
+
+            CrashDiagnostics.Log($"[IconRefreshRestart] Requested, pid={Environment.ProcessId}");
+            System.Diagnostics.Process? helper = null;
+            try
+            {
+                var exe = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                {
+                    Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                    return;
+                }
+
+                var workDir = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
+                var script = BuildIconRefreshRestartScript(exe, workDir, Environment.ProcessId);
+                var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+                helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}",
+                    WorkingDirectory = workDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                });
+                if (helper is null)
+                {
+                    Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                    CrashDiagnostics.Log("[App] Restart after icon change failed: restart helper did not start");
+                    return;
+                }
+
+                CrashDiagnostics.Log($"[IconRefreshRestart] Helper started, pid={helper.Id}");
+                app._isSystemShutdownRequested = true;
+                if (!app._window.DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        CrashDiagnostics.Log($"[IconRefreshRestart] Close callback running, pid={Environment.ProcessId}");
+                        // Let SaveSettingsAsync return before tearing down services. Explicitly
+                        // dispose hidden floating windows so the process can exit after the icon refresh.
+                        await Task.Delay(200);
+                        try
+                        {
+                            app.SaveWindowDimensions();
+                        }
+                        catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+                        {
+                            CrashDiagnostics.LogException(
+                                "App.IconRefreshRestart.SaveWindowDimensions",
+                                ex,
+                                isTerminating: false,
+                                isHandled: true);
+                        }
+
+                        try
+                        {
+                            await CleanupServicesAsync();
+                        }
+                        catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+                        {
+                            CrashDiagnostics.LogException(
+                                "App.IconRefreshRestart.CleanupServices",
+                                ex,
+                                isTerminating: false,
+                                isHandled: true);
+                        }
+                        finally
+                        {
+                            app._shutdownCleanupCompleted = true;
+                            app._window?.Close();
+                            app.Exit();
+                            CrashDiagnostics.Log($"[IconRefreshRestart] Cleanup complete and app exit requested, pid={Environment.ProcessId}");
+                        }
+                    }))
+                {
+                    app._isSystemShutdownRequested = false;
+                    Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                    try
+                    {
+                        helper.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+                    {
+                        CrashDiagnostics.Log($"[App] Could not stop restart helper after close scheduling failed: {ex.Message}");
+                    }
+
+                    CrashDiagnostics.Log("[App] Restart after icon change failed: window close could not be scheduled");
+                }
+            }
+            catch (Exception ex) when (!CrashDiagnostics.IsProcessFatal(ex))
+            {
+                app._isSystemShutdownRequested = false;
+                Interlocked.Exchange(ref app._iconRefreshRestartStarted, 0);
+                try
+                {
+                    if (helper is { HasExited: false })
+                    {
+                        helper.Kill(entireProcessTree: true);
+                    }
+                }
+                catch (Exception killException) when (!CrashDiagnostics.IsProcessFatal(killException))
+                {
+                    CrashDiagnostics.Log($"[App] Could not stop restart helper after restart setup failed: {killException.Message}");
+                }
+
+                CrashDiagnostics.Log($"[App] Restart after icon change failed: {ex.Message}");
+            }
+            finally
+            {
+                helper?.Dispose();
+            }
+        }
+
+        internal static string BuildIconRefreshRestartScript(string exe, string workDir, int processId)
+        {
+            var quotedExe = exe.Replace("'", "''");
+            var quotedWorkDir = workDir.Replace("'", "''");
+            return
+                $"Wait-Process -Id {processId} -Timeout 30 -ErrorAction SilentlyContinue; " +
+                $"if (Get-Process -Id {processId} -ErrorAction SilentlyContinue) {{ exit 1 }}; " +
+                $"Start-Process -FilePath '{quotedExe}' -WorkingDirectory '{quotedWorkDir}'";
+        }
+
+        public static bool IsIconRefreshRestartPending =>
+            Current is App app && Volatile.Read(ref app._iconRefreshRestartStarted) != 0;
+
+        public static bool HasActiveLongDocumentWork =>
+            Current is App app &&
+            app._mainPage?.TryGetTarget(out var page) == true &&
+            page.HasActiveLongDocumentWork;
 
         /// <summary>
         /// Apply app theme setting to all windows.
@@ -2741,6 +2885,11 @@ namespace Easydict.WinUI
         {
             if (sender is Frame frame)
             {
+                if (frame.Content is MainPage trackedPage)
+                {
+                    _mainPage = new WeakReference<MainPage>(trackedPage);
+                }
+
                 var deferContentChrome = e.NavigationMode == NavigationMode.Back && frame.Content is MainPage;
                 ApplyFrameTheme(
                     frame,

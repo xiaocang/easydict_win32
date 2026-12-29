@@ -102,7 +102,7 @@ Name: "{autodesktop}\{#AppFullName}"; Filename: "{app}\{#AppExeName}"; Tasks: de
 
 [Registry]
 ; Startup entry (optional)
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Easydict"; ValueData: """{app}\{#AppExeName}"""; Flags: uninsdeletevalue; Tasks: startupentry
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Easydict"; ValueData: """{app}\{#AppExeName}"" --startup"; Flags: uninsdeletevalue; Tasks: startupentry
 ; easydict:// protocol handler
 Root: HKCU; Subkey: "Software\Classes\easydict"; ValueType: string; ValueName: ""; ValueData: "URL:Easydict Protocol"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\easydict"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""

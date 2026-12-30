@@ -11,9 +11,11 @@ public sealed class SavedItemCard : ContentControl
 {
     public SavedItemCard()
     {
-        Loaded += (_, _) => UpdateFocusBounds();
-        SizeChanged += (_, _) => UpdateFocusBounds();
+        Loaded += (_, _) => LayoutUpdated += OnLayoutUpdated;
+        Unloaded += (_, _) => LayoutUpdated -= OnLayoutUpdated;
     }
+
+    private void OnLayoutUpdated(object? sender, object e) => UpdateFocusBounds();
 
     private void UpdateFocusBounds()
     {

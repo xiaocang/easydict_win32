@@ -291,6 +291,30 @@ public class OpenVinoTranslationServiceTests : IDisposable
             .Be(" are");
     }
 
+    [Theory]
+    [InlineData(0, 70_000)]
+    [InlineData(65_450, 0)]
+    [InlineData(70_000, 0)]
+    public void ParseAddedTokens_ReadsCompleteRootArrayAcrossBufferBoundaries(int prefixLength, int entryPadding)
+    {
+        var path = Path.Combine(_tempDir, "tokenizer.json");
+        var prefix = new string('p', prefixLength);
+        var padding = new string('p', entryPadding);
+        File.WriteAllText(path,
+            $$$"""
+            {"nested":{"added_tokens":[{"id":100,"content":"wrong"}]},"metadata":"{{{prefix}}}",
+            "added_tokens":[{"id":0,"content":"<s>","metadata":{"padding":"{{{padding}}}","id":12}},
+            {"content":"eng_Latn","id":256047},{"id":256200,"content":"fra_Latn"}]}
+            """, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        var tokens = NllbTokenizer.ParseAddedTokens(path);
+
+        tokens.Should().HaveCount(3);
+        tokens["<s>"].Should().Be(0);
+        tokens["eng_Latn"].Should().Be(256047);
+        tokens["fra_Latn"].Should().Be(256200);
+    }
+
     [Fact]
     public void OpenCompatibleSentencePieceModelStream_RewritesNllbNormalizerName()
     {

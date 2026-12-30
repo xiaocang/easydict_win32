@@ -142,7 +142,21 @@ public sealed class SidecarClient : IDisposable, IAsyncDisposable
                 // Register the route before the worker can emit its first event. Keeping
                 // the write lock here also orders any cancel after this request.
                 onRequestId?.Invoke(requestId);
-                await _stdin!.WriteAsync(json);
+                var process = _process;
+                try
+                {
+                    await _stdin!.WriteAsync(json);
+                }
+                catch (IOException ex)
+                {
+                    var exitCode = TryGetExitCode(process);
+                    if (!IsClosedStdin(ex) && !exitCode.HasValue)
+                    {
+                        throw;
+                    }
+
+                    throw new SidecarProcessExitedException(exitCode, ex);
+                }
             }
             finally
             {
@@ -179,6 +193,26 @@ public sealed class SidecarClient : IDisposable, IAsyncDisposable
             _pendingRequests.TryRemove(requestId, out _);
         }
     }
+
+    private static int? TryGetExitCode(Process? process)
+    {
+        try
+        {
+            return process is { HasExited: true } ? process.ExitCode : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // A concurrent shutdown can release the process handle.
+            return null;
+        }
+    }
+
+    private static bool IsClosedStdin(IOException error) =>
+        // Win32 broken pipe, closing pipe, or disconnected pipe. The process
+        // exit notification may arrive after the pipe has already closed.
+        error.HResult is unchecked((int)0x8007006D)
+            or unchecked((int)0x800700E8)
+            or unchecked((int)0x800700E9);
 
     /// <summary>
     /// Send a request and return the result, throwing on error.

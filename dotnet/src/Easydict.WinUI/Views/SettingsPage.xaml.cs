@@ -4700,6 +4700,7 @@ public sealed partial class SettingsPage : Page
         // Main header
         if (SettingsHeaderText != null)
             SettingsHeaderText.Text = loc.GetString("Settings");
+        SettingsSearchBox.PlaceholderText = loc.GetString("SettingsSearchPlaceholder");
 
         // The Enabled Services / International Services strings live inside the
         // x:Load-deferred Services subtree. Skip them until that subtree exists;

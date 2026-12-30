@@ -476,9 +476,10 @@ public sealed partial class HoverWordLookupService : IDisposable
                 ct,
                 HoverLookupRules.IsNetworkFree);
 
-            await ShowQueryingOnUiThreadAsync(foundWord, generation, ct);
-            ct.ThrowIfCancellationRequested();
-            var result = await translationTask;
+            var result = await HoverLookupTaskCoordinator.AwaitAfterUiReadyAsync(
+                translationTask,
+                () => ShowQueryingOnUiThreadAsync(foundWord, generation, ct),
+                cts);
             ct.ThrowIfCancellationRequested();
 
             if (result is null)

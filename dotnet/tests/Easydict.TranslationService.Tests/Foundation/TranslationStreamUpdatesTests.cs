@@ -11,12 +11,15 @@ public class TranslationStreamUpdatesTests : IDisposable
 {
     private readonly TranslationManager _manager = new();
 
-    private static TranslationRequest Request(bool bypassCache = false) => new()
+    private static TranslationRequest Request(
+        bool bypassCache = false,
+        bool skipResultPostProcessing = false) => new()
     {
         Text = "hello",
         FromLanguage = Language.English,
         ToLanguage = Language.SimplifiedChinese,
-        BypassCache = bypassCache
+        BypassCache = bypassCache,
+        SkipResultPostProcessing = skipResultPostProcessing
     };
 
     private static TranslationResult Completed(string text, TranslationResultKind kind = TranslationResultKind.Success) => new()
@@ -141,6 +144,74 @@ public class TranslationStreamUpdatesTests : IDisposable
     }
 
     [Fact]
+    public async Task EmptyLegacyStream_IsNotCachedAndCanBeRetried()
+    {
+        var service = new SequencedLegacyStreamTestService(
+            "legacy-empty",
+            ServiceExecutionPolicy.Default,
+            new[] { " ", "\t" },
+            new[] { " translated " });
+        _manager.RegisterService(service);
+
+        var first = await CollectAsync("legacy-empty");
+        var second = await CollectAsync("legacy-empty");
+
+        service.CallCount.Should().Be(2);
+        first.OfType<TranslationStreamUpdate.TextDelta>().Select(delta => delta.Text).Should().Equal(" ", "\t");
+        second.OfType<TranslationStreamUpdate.TextDelta>().Select(delta => delta.Text).Should().Equal(" translated ");
+    }
+
+    [Fact]
+    public async Task ColdStream_HotStreamAndOrdinaryQuery_UseTheSameNormalizedText()
+    {
+        var service = new LegacyStreamTestService("legacy-normalize", ServiceExecutionPolicy.Default,
+            "  \" ",
+            " translated ",
+            "\"  ");
+        _manager.RegisterService(service);
+
+        var cold = await CollectAsync("legacy-normalize");
+        var coldText = TranslationTextCleanup.Normalize(string.Concat(
+            cold.OfType<TranslationStreamUpdate.TextDelta>().Select(delta => delta.Text)));
+        var hot = await CollectAsync("legacy-normalize");
+        var hotResult = hot.OfType<TranslationStreamUpdate.Completed>().Single().Result;
+        var ordinary = await _manager.TranslateAsync(Request(bypassCache: true), serviceId: "legacy-normalize");
+
+        coldText.Should().Be("translated");
+        hotResult.TranslatedText.Should().Be(coldText);
+        hotResult.FromCache.Should().BeTrue();
+        ordinary.TranslatedText.Should().Be(coldText);
+        ordinary.FromCache.Should().BeFalse();
+        service.CallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SkipPostProcessing_ReturnsRawTextFromCacheFilledByOrdinaryQuery()
+    {
+        var service = new PolicyTestService("skip-processing")
+        {
+            ResultFactory = request => new TranslationResult
+            {
+                TranslatedText = "  \"  code  \"  ",
+                OriginalText = request.Text,
+                TargetLanguage = request.ToLanguage,
+                ServiceName = "Test"
+            }
+        };
+        _manager.RegisterService(service);
+
+        var ordinary = await _manager.TranslateAsync(Request(), serviceId: "skip-processing");
+        var skipPostProcessing = await _manager.TranslateAsync(
+            Request(skipResultPostProcessing: true),
+            serviceId: "skip-processing");
+
+        ordinary.TranslatedText.Should().Be("code");
+        skipPostProcessing.TranslatedText.Should().Be("  \"  code  \"  ");
+        skipPostProcessing.FromCache.Should().BeTrue();
+        service.CallCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task UnknownService_Throws()
     {
         var act = async () => await CollectAsync("nope");
@@ -210,4 +281,58 @@ public class TranslationStreamUpdatesTests : IDisposable
     }
 
     public void Dispose() => _manager.Dispose();
+
+    private sealed class SequencedLegacyStreamTestService : ITranslationService, IStreamTranslationService, IServiceExecutionPolicyProvider
+    {
+        private readonly string[][] _responses;
+
+        public SequencedLegacyStreamTestService(
+            string serviceId,
+            ServiceExecutionPolicy policy,
+            params string[][] responses)
+        {
+            ServiceId = serviceId;
+            ExecutionPolicy = policy;
+            _responses = responses;
+        }
+
+        public string ServiceId { get; }
+        public string DisplayName => $"Legacy {ServiceId}";
+        public bool RequiresApiKey => false;
+        public bool IsConfigured => true;
+        public IReadOnlyList<Language> SupportedLanguages => new[] { Language.English };
+        public bool IsStreaming => true;
+        public ServiceExecutionPolicy ExecutionPolicy { get; }
+        public int CallCount { get; private set; }
+
+        public bool SupportsLanguagePair(Language from, Language to) => true;
+
+        public Task<TranslationResult> TranslateAsync(
+            TranslationRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new TranslationResult
+            {
+                TranslatedText = string.Concat(_responses[Math.Min(CallCount, _responses.Length - 1)]),
+                OriginalText = request.Text,
+                TargetLanguage = request.ToLanguage,
+                ServiceName = DisplayName
+            });
+
+        public async IAsyncEnumerable<string> TranslateStreamAsync(
+            TranslationRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var responseIndex = Math.Min(CallCount, _responses.Length - 1);
+            CallCount++;
+            foreach (var chunk in _responses[responseIndex])
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await Task.Yield();
+                yield return chunk;
+            }
+        }
+
+        public Task<Language> DetectLanguageAsync(string text, CancellationToken cancellationToken = default)
+            => Task.FromResult(Language.Auto);
+    }
 }

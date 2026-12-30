@@ -3895,18 +3895,7 @@ namespace Easydict.WinUI.Views
         /// Removes common artifacts like surrounding quotes and extra whitespace.
         /// </summary>
         private static string CleanupStreamingResult(string text)
-        {
-            var result = text.Trim();
-
-            // Remove surrounding quotes if present (LLMs sometimes wrap translations in quotes)
-            if (result.Length >= 2 &&
-                result.StartsWith('"') && result.EndsWith('"'))
-            {
-                result = result[1..^1].Trim();
-            }
-
-            return result;
-        }
+            => TranslationTextCleanup.Normalize(text);
 
         /// <summary>Rebuild the Actions menu with the current text each time it opens.</summary>
         private void OnTextActionsFlyoutOpening(object? sender, object e)

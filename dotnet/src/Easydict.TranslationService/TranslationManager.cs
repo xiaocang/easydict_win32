@@ -329,7 +329,10 @@ public sealed class TranslationManager : IDisposable
             var cachedResult = cached with { FromCache = true };
             return request.SkipResultPostProcessing
                 ? cachedResult
-                : ProcessResult(request, cachedResult);
+                : ProcessResult(request, cachedResult with
+                {
+                    TranslatedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText)
+                });
         }
 
         // Perform translation with retry (a conservative policy gets exactly one attempt)
@@ -344,7 +347,12 @@ public sealed class TranslationManager : IDisposable
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
         cancellationToken.ThrowIfCancellationRequested();
-        onTranslationReady?.Invoke(request.SkipResultPostProcessing ? result : ProcessResult(request, result));
+        onTranslationReady?.Invoke(request.SkipResultPostProcessing
+            ? result
+            : ProcessResult(request, result with
+            {
+                TranslatedText = TranslationTextCleanup.Normalize(result.TranslatedText)
+            }));
 
         // Enrich phonetics if missing (word queries with an English side, either direction)
         if (policy.AllowPhoneticEnrichment)
@@ -362,7 +370,10 @@ public sealed class TranslationManager : IDisposable
         // Cache the raw provider result; glossary edits must also update cache hits.
         return request.SkipResultPostProcessing
             ? result
-            : ProcessResult(request, result);
+            : ProcessResult(request, result with
+            {
+                TranslatedText = TranslationTextCleanup.Normalize(result.TranslatedText)
+            });
     }
 
     private TranslationResult ProcessResult(TranslationRequest request, TranslationResult result)
@@ -799,8 +810,12 @@ public sealed class TranslationManager : IDisposable
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
             var cachedResult = cached with { FromCache = true };
-            yield return new TranslationStreamUpdate.Completed(
-                ProcessResult(request, cachedResult));
+            yield return new TranslationStreamUpdate.Completed(request.SkipResultPostProcessing
+                ? cachedResult
+                : ProcessResult(request, cachedResult with
+                {
+                    TranslatedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText)
+                }));
             yield break;
         }
 
@@ -857,7 +872,12 @@ public sealed class TranslationManager : IDisposable
                             // Auto on the automatic-direction path. Resolve it before it reaches
                             // language-dependent consumers such as text-to-speech.
                             completed = done.Result.ResolveTargetLanguage(request);
-                            var completedForCaller = ProcessResult(request, completed);
+                            var completedForCaller = request.SkipResultPostProcessing
+                                ? completed
+                                : ProcessResult(request, completed with
+                                {
+                                    TranslatedText = TranslationTextCleanup.Normalize(completed.TranslatedText)
+                                });
                             update = new TranslationStreamUpdate.Completed(completedForCaller);
                         }
 
@@ -938,7 +958,8 @@ public sealed class TranslationManager : IDisposable
         }
 
         if (cacheKey is not null
-            && completed is { ResultKind: TranslationResultKind.Success, FromCache: false })
+            && completed is { ResultKind: TranslationResultKind.Success, FromCache: false }
+            && !string.IsNullOrWhiteSpace(completed.TranslatedText))
         {
             _cache.Set(cacheKey, completed, CreateTranslationCacheOptions(cacheKey, request, completed));
         }

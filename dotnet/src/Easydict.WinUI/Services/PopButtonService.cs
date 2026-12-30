@@ -113,6 +113,10 @@ public sealed class PopButtonService : IDisposable
         {
             mouseScreenPoint = dragStart;
         }
+        // Double/triple-click selects a whole word/line while the pointer stays
+        // inside it. Move the anchor past the selected glyphs instead of centering
+        // the strip on the click point. CJK glyphs are roughly twice ASCII width.
+        var estimatedWidth = 0;
         var sourceWindow = gesture.SourceWindow;
         var settleWaitMs = gesture.SettleWaitMs;
         var isMultiClick = settleWaitMs > 0;
@@ -160,6 +164,22 @@ public sealed class PopButtonService : IDisposable
             }
 
             _pendingText = text;
+            if (gesture.DragStart is null)
+            {
+                const double asciiGlyphWidth = 7.0;
+                estimatedWidth = (int)Math.Ceiling(text.Sum(c => c > 0x2E7F ? asciiGlyphWidth * 2 : asciiGlyphWidth));
+                try
+                {
+                    var display = Microsoft.UI.Windowing.DisplayArea.GetFromPoint(
+                        new Windows.Graphics.PointInt32(gesture.Point.x, gesture.Point.y),
+                        Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
+                    var work = display.WorkArea;
+                    // Wrapped selections span multiple lines; never let a horizontal
+                    // estimate jump past the display that owns the mouse gesture.
+                    estimatedWidth = Math.Min(estimatedWidth, Math.Max(0, work.X + work.Width - gesture.Point.x - 48));
+                }
+                catch { estimatedWidth = Math.Min(estimatedWidth, 320); }
+            }
             Debug.WriteLine($"[PopButtonService] Selected text: '{text[..Math.Min(50, text.Length)]}...'");
 
             // Show the pop button on the UI thread
@@ -169,7 +189,7 @@ public sealed class PopButtonService : IDisposable
 
                 EnsureWindowCreated();
                 ApplyConfiguredActions();
-                _popWindow!.ShowAt(mouseScreenPoint.x, mouseScreenPoint.y);
+                _popWindow!.ShowAt(mouseScreenPoint.x + estimatedWidth, mouseScreenPoint.y);
 
                 // Start auto-dismiss timer
                 StartAutoDismissTimer();

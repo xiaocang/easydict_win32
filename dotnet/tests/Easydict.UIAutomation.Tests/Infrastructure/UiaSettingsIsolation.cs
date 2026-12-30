@@ -14,7 +14,11 @@ internal static class UiaSettingsIsolation
         {
             startInfo.Environment[SettingsDirectoryEnvironmentVariable] = settingsDirectory;
             var settingsPath = Path.Combine(settingsDirectory, "settings.json");
-            if (!File.Exists(settingsPath))
+            // First-launch automation deliberately supplies an empty directory;
+            // creating settings.json there would make the app treat it as an
+            // existing installation and skip the onboarding tests.
+            var freshOnboardingProfile = Environment.GetEnvironmentVariable("EASYDICT_TEST_ONBOARDING_AUTO") == "1";
+            if (!File.Exists(settingsPath) && !freshOnboardingProfile)
             {
                 // Older UIA suites implicitly depended on all global hotkeys being
                 // enabled. New profiles make them opt-in, so explicitly opt in for

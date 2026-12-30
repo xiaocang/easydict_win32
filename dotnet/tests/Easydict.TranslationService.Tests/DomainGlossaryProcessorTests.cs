@@ -224,6 +224,21 @@ public sealed class DomainGlossaryProcessorTests
         "precision outside\r\n\r\n    precision\r\n\r\nprecision after",
         "精度 outside\r\n\r\n    precision\r\n\r\n精度 after")]
     [InlineData(
+        "precision outside\n\n \tprecision\n\nprecision after",
+        "精度 outside\n\n \tprecision\n\n精度 after")]
+    [InlineData(
+        "precision outside\n\n  \tprecision\n\nprecision after",
+        "精度 outside\n\n  \tprecision\n\n精度 after")]
+    [InlineData(
+        "precision outside\n\n   \tprecision\n\nprecision after",
+        "精度 outside\n\n   \tprecision\n\n精度 after")]
+    [InlineData(
+        "precision outside\r\n\r\n \tprecision\r\n\r\nprecision after",
+        "精度 outside\r\n\r\n \tprecision\r\n\r\n精度 after")]
+    [InlineData(
+        "precision outside\r\n\r\n  \tprecision\r\n\r\nprecision after",
+        "精度 outside\r\n\r\n  \tprecision\r\n\r\n精度 after")]
+    [InlineData(
         ">     precision\r\n> outside",
         ">     precision\r\n> outside")]
     [InlineData(

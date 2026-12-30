@@ -261,8 +261,7 @@ public static class DomainGlossaryProcessor
             var lineEnd = text.IndexOfAny(['\r', '\n'], lineStart);
             if (lineEnd < 0) lineEnd = text.Length;
             var line = text.AsSpan(lineStart, lineEnd - lineStart);
-            if (line.StartsWith("\t", StringComparison.Ordinal) || line.StartsWith("    ", StringComparison.Ordinal))
-                return true;
+            if (HasIndentedCodeBlockPrefix(line)) return true;
 
             var markerStart = 0;
             while (markerStart < line.Length && markerStart < 3 && line[markerStart] == ' ')
@@ -273,6 +272,30 @@ public static class DomainGlossaryProcessor
             if (markerStart < line.Length && line[markerStart] == '>') return true;
             if (ContainsMarkdownListMarker(line[markerStart..])) return true;
             lineStart = lineEnd + 1;
+        }
+
+        return false;
+    }
+
+    private static bool HasIndentedCodeBlockPrefix(ReadOnlySpan<char> line)
+    {
+        var indentationColumns = 0;
+        foreach (var character in line)
+        {
+            if (character == ' ')
+            {
+                indentationColumns++;
+            }
+            else if (character == '\t')
+            {
+                indentationColumns += 4 - indentationColumns % 4;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (indentationColumns >= 4) return true;
         }
 
         return false;

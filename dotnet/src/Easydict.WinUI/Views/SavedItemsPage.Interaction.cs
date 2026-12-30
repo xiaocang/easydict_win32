@@ -65,14 +65,26 @@ public sealed partial class SavedItemsPage
             (ResultSelector.SelectedItems.Count < 2 || ResultSelector.SelectedItems.Contains(choice));
     }
 
-    private static double RequiredSelectorWidth(SelectorBar selector)
+    private string _requiredSelectorWidthKey = string.Empty;
+    private double _requiredSelectorWidth;
+
+    private double RequiredSelectorWidth(SelectorBar selector)
     {
-        return selector.Items.Sum(item =>
+        var key = string.Join('\u001f', selector.Items.Select(item => item.Text));
+        if (key == _requiredSelectorWidthKey)
+        {
+            return _requiredSelectorWidth;
+        }
+
+        var width = selector.Items.Sum(item =>
         {
             var label = new TextBlock { Text = item.Text, FontSize = 14 };
             label.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             return label.DesiredSize.Width + 28;
         }) + 8;
+        _requiredSelectorWidthKey = key;
+        _requiredSelectorWidth = width;
+        return width;
     }
 
     private void UpdateResultsLayout()

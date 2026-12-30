@@ -168,7 +168,6 @@ public sealed partial class SettingsPage : Page
     private const double PasswordTailHintMaxWidth = 72;
     private const double PasswordTailHintTrailingMargin = 44;
     private const string PasswordTailHintPrefix = "...";
-    private const int SettingsTabSwitchIndicatorDelayMs = 50;
     private const int SettingsTabSwitchIndicatorFrameDelayMs = 16;
     private const int DeferredUnloadTeardownDelayMs = 250;
     private const string TtsVoicePreviewText = "This is a text-to-speech preview.";
@@ -4167,14 +4166,7 @@ public sealed partial class SettingsPage : Page
         if (showProgress)
         {
             ShowSettingsTabSwitchProgress();
-            if (RequiresSettingsTabSwitchPreRenderDelay(tabId))
-            {
-                await Task.Delay(SettingsTabSwitchIndicatorDelayMs);
-            }
-            else
-            {
-                await Task.Delay(SettingsTabSwitchIndicatorFrameDelayMs);
-            }
+            await Task.Delay(SettingsTabSwitchIndicatorFrameDelayMs);
 
             if (_isUnloaded || _isTornDown || switchVersion != _settingsTabSwitchVersion)
             {
@@ -4206,11 +4198,6 @@ public sealed partial class SettingsPage : Page
             return false;
         }
 
-        return !IsSettingsTabReadyForImmediateSwitch(tabId);
-    }
-
-    private bool RequiresSettingsTabSwitchPreRenderDelay(SettingsTabId tabId)
-    {
         return !IsSettingsTabReadyForImmediateSwitch(tabId);
     }
 
@@ -4513,7 +4500,7 @@ public sealed partial class SettingsPage : Page
         return !deferLazyTabData || _initializedSettingsTabData.Contains(tabId);
     }
 
-    private void EnsureSettingsTabDataInitialized(SettingsTabId tabId)
+    private void EnsureSettingsTabDataInitialized(SettingsTabId tabId, bool applyLocalization = true)
     {
         if (_initializedSettingsTabData.Contains(tabId))
         {
@@ -4590,7 +4577,8 @@ public sealed partial class SettingsPage : Page
                 // LoadSettingsForTab creates dynamic MDX credential rows; chrome them too.
                 ApplyThemeChromeToSubtree(servicesTab);
             }
-            ApplyLocalization();
+            if (applyLocalization)
+                ApplyLocalization();
 
             if (tabId == SettingsTabId.Views)
             {
@@ -4635,8 +4623,11 @@ public sealed partial class SettingsPage : Page
     {
         foreach (var tabId in Enum.GetValues<SettingsTabId>())
         {
-            EnsureSettingsTabDataInitialized(tabId);
+            EnsureSettingsTabDataInitialized(tabId, applyLocalization: false);
         }
+        // One full-page localization pass after the lazy tabs are inflated, instead of one
+        // pass per tab (which made the pass quadratic in the number of tabs).
+        ApplyLocalization();
     }
 
     private void BindWindowServicePanels()
@@ -9012,7 +9003,6 @@ public sealed partial class SettingsPage : Page
             HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);
         }
 
-        // Refresh window service results to pick up new EnabledQuery settings
         MiniWindowService.Instance.RefreshServiceResults();
         FixedWindowService.Instance.RefreshServiceResults();
 

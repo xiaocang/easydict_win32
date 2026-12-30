@@ -105,12 +105,29 @@ internal static class LocalCredentialProtector
     {
         plaintext = string.Empty;
         return IsProtected(protectedValue) &&
-            TryUnprotectNested(protectedValue, MachineId.Value, out plaintext, out _);
+            TryUnprotectNested(protectedValue, out plaintext, out _);
+    }
+
+    private static bool TryUnprotectNested(
+        string protectedValue,
+        out string plaintext,
+        out bool needsNormalization)
+    {
+        return TryUnprotectNested(protectedValue, static () => MachineId.Value, out plaintext, out needsNormalization);
     }
 
     private static bool TryUnprotectNested(
         string protectedValue,
         string machineId,
+        out string plaintext,
+        out bool needsNormalization)
+    {
+        return TryUnprotectNested(protectedValue, () => machineId, out plaintext, out needsNormalization);
+    }
+
+    private static bool TryUnprotectNested(
+        string protectedValue,
+        Func<string> machineIdProvider,
         out string plaintext,
         out bool needsNormalization)
     {
@@ -120,7 +137,7 @@ internal static class LocalCredentialProtector
 
         for (var depth = 0; depth < MaxNestedProtectedValueDepth; depth++)
         {
-            if (!TryUnprotectSingle(currentValue, machineId, out var unprotectedValue, out var usedLegacyProtection))
+            if (!TryUnprotectSingle(currentValue, machineIdProvider, out var unprotectedValue, out var usedLegacyProtection))
             {
                 return false;
             }
@@ -145,7 +162,7 @@ internal static class LocalCredentialProtector
 
     private static bool TryUnprotectSingle(
         string protectedValue,
-        string machineId,
+        Func<string> machineIdProvider,
         out string plaintext,
         out bool usedLegacyProtection)
     {
@@ -155,8 +172,10 @@ internal static class LocalCredentialProtector
             return true;
         }
 
+        // Legacy machine-scoped values are the only ones that need the persisted machine id;
+        // current per-user DPAPI values must not read or create machine-id at all.
         if (IsLegacyProtected(protectedValue) &&
-            TryUnprotectLegacy(protectedValue, machineId, out plaintext))
+            TryUnprotectLegacy(protectedValue, machineIdProvider(), out plaintext))
         {
             usedLegacyProtection = true;
             return true;
@@ -180,7 +199,7 @@ internal static class LocalCredentialProtector
 
         if (IsProtected(storedValue))
         {
-            if (TryUnprotectNested(storedValue, MachineId.Value, out var plaintext, out needsMigration))
+            if (TryUnprotectNested(storedValue, out var plaintext, out needsMigration))
             {
                 return string.IsNullOrEmpty(plaintext) ? null : plaintext;
             }

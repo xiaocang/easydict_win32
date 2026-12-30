@@ -719,10 +719,12 @@ public sealed partial class SavedItemsPage : Page
         {
             SavedQueryDetail? detail;
             FavoriteDetail? favoriteDetail = null;
+            FavoriteStateMap? favoriteStatesFromDetail = null;
             if (_section == SavedItemsSection.Favorites && row.FavoriteId is { } favoriteId)
             {
                 favoriteDetail = await SavedItemsService.Instance.GetFavoriteDetailAsync(favoriteId);
                 detail = favoriteDetail?.QueryDetail;
+                favoriteStatesFromDetail = favoriteDetail?.States;
             }
             else
             {
@@ -734,7 +736,10 @@ public sealed partial class SavedItemsPage : Page
                 detail is null)
                 return;
 
-            var favoriteStates = await SavedItemsService.Instance.GetFavoriteStatesAsync(row.QueryId);
+            // Favorites detail already carries the favorite states read in the same
+            // connection; only history queries need the separate lookup.
+            var favoriteStates = favoriteStatesFromDetail
+                ?? await SavedItemsService.Instance.GetFavoriteStatesAsync(row.QueryId);
             if (generation != _detailGeneration)
                 return;
 

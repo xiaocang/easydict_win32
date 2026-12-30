@@ -9,6 +9,8 @@ namespace Easydict.WinUI.Views;
 public sealed partial class MainPage
 {
     private bool _quickWideLayout;
+    private bool _fluentLayoutApplied;
+    private bool _fluentCompactChrome;
     private double _stackedScrollOffset;
     private double _inputScrollOffset;
     private double _resultScrollOffset;
@@ -24,21 +26,32 @@ public sealed partial class MainPage
     {
         if (QuickContentGrid is null || ActualWidth <= 0) return;
         var wide = ActualWidth >= 960;
+        var compactChrome = IsCompactChrome;
+        var wideChanged = wide != _quickWideLayout;
+        var modeChanged = !_fluentLayoutApplied || wideChanged || compactChrome != _fluentCompactChrome;
         // Capture before disabling the outer scroller, which can coerce its offset.
-        if (wide && !_quickWideLayout)
-            _stackedScrollOffset = QuickTranslateContent.VerticalOffset;
-        else if (!wide && _quickWideLayout)
+        if (wideChanged)
         {
-            _inputScrollOffset = QuickInputScrollViewer.VerticalOffset;
-            _resultScrollOffset = QuickResultsScrollViewer.VerticalOffset;
+            if (wide)
+                _stackedScrollOffset = QuickTranslateContent.VerticalOffset;
+            else
+            {
+                _inputScrollOffset = QuickInputScrollViewer.VerticalOffset;
+                _resultScrollOffset = QuickResultsScrollViewer.VerticalOffset;
+            }
         }
         AutomationProperties.SetItemStatus(ModeSelectorButton,
             FormattableString.Invariant($"PageWidth={ActualWidth:0.##};Wide={wide}"));
         var margin = wide ? 24 : 16;
-        var gap = IsCompactChrome ? 8 : 16;
-        MainHeader.Margin = new Thickness(margin, 8, margin, 8);
-        QuickTranslateContent.HorizontalContentAlignment = HorizontalAlignment.Left;
+        // Size-dependent values refresh on every resize; static layout properties only
+        // change when the wide/compact mode flips.
         QuickContentGrid.Width = Math.Min(1280, QuickTranslateContent.ActualWidth);
+        var viewportHeight = Math.Max(0, QuickTranslateContent.ActualHeight - margin);
+        QuickInputScrollViewer.Height = wide ? viewportHeight : double.NaN;
+        QuickResultsScrollViewer.Height = wide ? viewportHeight : double.NaN;
+        if (!modeChanged) return;
+
+        var gap = compactChrome ? 8 : 16;
         QuickContentGrid.Padding = new Thickness(margin, 0, margin, margin);
         QuickContentGrid.ColumnSpacing = wide ? 16 : 0;
         QuickContentGrid.RowSpacing = wide ? 0 : gap;
@@ -46,9 +59,6 @@ public sealed partial class MainPage
         QuickResultColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         Grid.SetColumn(QuickResultsScrollViewer, wide ? 1 : 0);
         Grid.SetRow(QuickResultsScrollViewer, wide ? 0 : 1);
-        var viewportHeight = Math.Max(0, QuickTranslateContent.ActualHeight - margin);
-        QuickInputScrollViewer.Height = wide ? viewportHeight : double.NaN;
-        QuickResultsScrollViewer.Height = wide ? viewportHeight : double.NaN;
         QuickInputScrollViewer.VerticalScrollBarVisibility = wide ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         QuickResultsScrollViewer.VerticalScrollBarVisibility = wide ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         QuickTranslateContent.VerticalScrollBarVisibility = wide ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
@@ -59,8 +69,10 @@ public sealed partial class MainPage
         QuickResultsScrollViewer.VerticalScrollMode = wide ? ScrollMode.Auto : ScrollMode.Disabled;
         QuickInputScrollViewer.IsVerticalScrollChainingEnabled = !wide;
         QuickResultsScrollViewer.IsVerticalScrollChainingEnabled = !wide;
+        MainHeader.Margin = new Thickness(margin, 8, margin, 8);
+        QuickTranslateContent.HorizontalContentAlignment = HorizontalAlignment.Left;
         QuickInputCard.Margin = QuickOutputCard.Margin = new Thickness(0);
-        QuickInputCard.Padding = QuickOutputCard.Padding = new Thickness(IsCompactChrome ? 8 : 12);
+        QuickInputCard.Padding = QuickOutputCard.Padding = new Thickness(compactChrome ? 8 : 12);
         QuickInputCardContent.Margin = QuickOutputCardContent.Margin = new Thickness(0);
         QuickInputHeaderRow.Height = GridLength.Auto;
         SourcePlayButton.Width = SourcePlayButton.Height = 32;
@@ -74,7 +86,7 @@ public sealed partial class MainPage
         LongDocContentGrid.Padding = new Thickness(margin, 0, margin, margin);
         LongDocControlBar.RowSpacing = gap;
         LongDocControlBar.Margin = new Thickness(0, gap, 0, gap);
-        LongDocInputCard.Padding = LongDocOutputCard.Padding = new Thickness(IsCompactChrome ? 8 : 12);
+        LongDocInputCard.Padding = LongDocOutputCard.Padding = new Thickness(compactChrome ? 8 : 12);
         LongDocInputTitle.FontSize = LongDocOutputTitle.FontSize = 16;
         LongDocRetryButton.MinHeight = 32;
         LongDocMoreOptions.Header = LocalizationService.Instance.GetString("FluentMoreOptions");
@@ -90,8 +102,10 @@ public sealed partial class MainPage
         Grid.SetRow(LongDocMoreOptions, wide ? 1 : 2);
         Grid.SetRow(LongDocDocumentContextPassCheckBox, wide ? 2 : 3);
         Grid.SetRow(LongDocTranslateButton, wide ? 2 : 3);
-        if (wide == _quickWideLayout) return;
+        _fluentLayoutApplied = true;
+        _fluentCompactChrome = compactChrome;
         _quickWideLayout = wide;
+        if (!wideChanged) return;
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_quickWideLayout)

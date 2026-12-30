@@ -316,7 +316,7 @@ public abstract partial class BaseOpenAIService : BaseTranslationService, IStrea
     /// </summary>
     protected virtual double GetEffectiveTemperature(OpenAIApiFormat format) => Temperature;
 
-    private string? GetReasoningEffort(OpenAIApiFormat format) => ResponsesReasoningEffort;
+    protected virtual string? GetReasoningEffort(OpenAIApiFormat format) => ResponsesReasoningEffort;
 
     /// <summary>
     /// Validate service configuration before making API calls.

@@ -80,6 +80,14 @@ public sealed class OllamaService : BaseOpenAIService, IModelCatalogProvider
     protected override int? GetMaxOutputTokens(string inputText)
         => GetOutputTokenLimit(inputText.Length);
 
+    /// <summary>
+    /// Ollama's OpenAI-compatible chat endpoint supports disabling thinking with
+    /// <c>reasoning_effort: "none"</c>. Its Responses endpoint has a different contract,
+    /// so leave that request unchanged.
+    /// </summary>
+    protected override string? GetReasoningEffort(OpenAIApiFormat format)
+        => format == OpenAIApiFormat.ChatCompletions ? "none" : null;
+
     internal static int GetOutputTokenLimit(int inputLength)
         => (int)Math.Clamp(inputLength * 4L, MinOutputTokens, MaxOutputTokensCeiling);
 

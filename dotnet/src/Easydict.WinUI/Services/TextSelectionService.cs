@@ -127,7 +127,7 @@ public static class TextSelectionService
         @"(?<=\D)\d+$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private static readonly UIA3Automation _automation = new();
+    private static readonly Lazy<UIA3Automation> _automation = new(static () => new UIA3Automation());
     private static int _activeCaptureCount;
     /// <summary>True while Ctrl+C/clipboard restoration belongs to selection capture.</summary>
     internal static bool IsCapturingSelection => Volatile.Read(ref _activeCaptureCount) > 0;
@@ -143,7 +143,7 @@ public static class TextSelectionService
     /// The process-wide UIA client, shared with hover word lookup so both features issue
     /// UIA calls through the same object.
     /// </summary>
-    internal static UIA3Automation Automation => _automation;
+    internal static UIA3Automation Automation => _automation.Value;
 
     /// <summary>
     /// Single-flight gate for UIA calls (Chromium providers can hang; callers race the call
@@ -307,9 +307,9 @@ public static class TextSelectionService
     private static async Task<string?> GetSelectedTextCoreAsync(SelectionCaptureSession session, bool automaticMouse)
     {
         var cancellationToken = session.CancellationToken;
-        // Identify the foreground process once to avoid redundant P/Invoke + Process.GetProcessById
-        // calls. Previously, GetForegroundWindow was called 3+ times and Process.GetProcessById
-        // 2-3 times per selection, each allocating process handles.
+        // Reuse the process name cached by foreground window + PID. The mouse hook's
+        // foreground event invalidates it when focus changes, avoiding a process-table
+        // snapshot in repeated low-level hook and selection paths.
         string? processName = null;
         uint processId = 0;
         try
@@ -317,8 +317,7 @@ public static class TextSelectionService
             var hWnd = session.SourceWindow;
             if (hWnd != IntPtr.Zero && GetWindowThreadProcessId(hWnd, out processId) != 0)
             {
-                using var process = Process.GetProcessById((int)processId);
-                processName = process.ProcessName;
+                processName = ForegroundProcessNameCache.Shared.Get(hWnd, processId);
                 Debug.WriteLine($"[TextSelectionService] Target app: {processName}");
             }
         }
@@ -476,7 +475,7 @@ public static class TextSelectionService
     {
         try
         {
-            var focused = session.ReadIfValid(() => _automation.FocusedElement());
+            var focused = session.ReadIfValid(() => _automation.Value.FocusedElement());
             if (focused == null)
             {
                 Debug.WriteLine("[TextSelectionService] No focused element");

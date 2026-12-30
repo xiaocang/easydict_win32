@@ -30,14 +30,10 @@ internal static class WorkerDomainGlossary
         if (snapshot.DomainGlossaryEnabled != true || targetLanguage != Language.SimplifiedChinese)
             return null;
 
-        var customTerms = snapshot.CustomGlossaryTerms ?? string.Empty;
-        try
-        {
-            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Easydict", "glossary.txt");
-            if (File.Exists(file)) customTerms += "\n" + File.ReadAllText(file);
-        }
-        catch { /* The optional glossary file must not fail document translation. */ }
-
-        return DomainGlossaryProcessor.CreateTerms(customTerms);
+        var glossaryFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Easydict",
+            "glossary.txt");
+        return DomainGlossaryProcessor.GetTermsSnapshot(snapshot.CustomGlossaryTerms, glossaryFile);
     }
 }

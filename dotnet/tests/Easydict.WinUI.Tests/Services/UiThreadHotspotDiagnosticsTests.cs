@@ -53,6 +53,19 @@ public sealed class UiThreadHotspotDiagnosticsTests
     }
 
     [Fact]
+    public void StreamingResultItems_KeepTextChunksOnTheLightweightRenderPath()
+    {
+        var rich = File.ReadAllText(ServiceResultItemPath);
+        var minimal = File.ReadAllText(MinimalServiceResultItemPath);
+
+        rich.Should().Contain("UpdateStreamingTextOnly()");
+        minimal.Should().Contain("UpdateStreamingTextOnly()");
+        minimal.Should().Contain("nameof(ServiceQueryResult.StreamingText)");
+        minimal.Should().Contain("nameof(ServiceQueryResult.ContentVisibility)");
+        minimal.Should().Contain("private bool _streamingFastPathPending");
+    }
+
+    [Fact]
     public void ServiceResultItem_CachesExpensiveRenderedChildrenAndWebViewNavigation()
     {
         var content = File.ReadAllText(ServiceResultItemPath);

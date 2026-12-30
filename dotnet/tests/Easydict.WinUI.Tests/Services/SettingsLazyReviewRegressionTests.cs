@@ -201,6 +201,60 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
+    public void Save_AlwaysRequestsHotkeyReloadSoFailedRegistrationsCanRetry()
+    {
+        var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        var service = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Services", "HotkeyService.cs"));
+        var reload = Extract(service, "public IReadOnlyList<HotkeyRegistrationFailure> ReloadHotkeys");
+
+        save.Should().Contain("var hotkeyFailures = App.HotkeyService?.ReloadHotkeys();");
+        save.Should().NotContain("originalHotkeySignature");
+        reload.Should().Contain("if (signature == _registeredHotkeySignature)");
+        reload.Should().Contain("_registeredHotkeySignature = failures.Count == 0 ? signature : null;");
+    }
+
+    [Fact]
+    public void Save_AlwaysRefreshesLanguageCombosAfterCheckboxEdits()
+    {
+        var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        save.Should().Contain("MiniWindowService.Instance.RefreshLanguageCombos();");
+        save.Should().Contain("FixedWindowService.Instance.RefreshLanguageCombos();");
+        save.Should().NotContain("originalLanguageSignature");
+        save.Should().NotContain("LanguageSignature(");
+    }
+
+    [Fact]
+    public void MainLayoutChrome_InvalidatesFluentLayoutCache()
+    {
+        var layout = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Views", "MainPage.FluentLayout.cs"));
+        var update = Extract(layout, "private void UpdateFluentLayout()");
+        update.Should().Contain("if (!modeChanged) return;");
+
+        var main = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs"));
+        var chrome = Extract(main, "private void ApplyMainLayoutChrome(");
+        var invalidate = chrome.IndexOf("_fluentLayoutApplied = false;", StringComparison.Ordinal);
+        var firstWrite = chrome.IndexOf("MainHeader.Margin =", StringComparison.Ordinal);
+        invalidate.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(firstWrite,
+            "chrome rewrites layout properties, so the cache must be invalidated before those writes");
+    }
+
+    [Fact]
+    public void Save_RefreshesOpenWindowsAfterImmediateServiceListChanges()
+    {
+        var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        save.Should().Contain("MiniWindowService.Instance.RefreshServiceResults();");
+        save.Should().Contain("FixedWindowService.Instance.RefreshServiceResults();");
+        save.Should().NotContain("originalWindowServiceSignature");
+
+        foreach (var window in new[] { "MiniWindow", "FixedWindow" })
+        {
+            var source = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Views", $"{window}.xaml.cs"));
+            var refresh = Extract(source, "public void RefreshServiceResults()");
+            refresh.Should().Contain("ServiceResultsMatchSettings()");
+        }
+    }
+
+    [Fact]
     public void SuccessfulHotkeyReload_ClearsAcknowledgedWarningsOnlyWhenServiceExists()
     {
         var method = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");

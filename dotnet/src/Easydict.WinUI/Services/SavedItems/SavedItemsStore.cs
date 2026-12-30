@@ -10,7 +10,7 @@ namespace Easydict.WinUI.Services.SavedItems;
 /// </summary>
 public sealed class SavedItemsStore
 {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
     private readonly string _dbPath;
     private readonly SemaphoreSlim _initializationGate = new(1, 1);
     private volatile bool _initialized;
@@ -36,14 +36,25 @@ public sealed class SavedItemsStore
                 return;
 
             await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            // WAL is a persistent database property; run it once when the store opens rather
+            // than on every short-lived connection.
+            await ExecuteAsync(connection, null, "PRAGMA journal_mode = WAL;", cancellationToken).ConfigureAwait(false);
             var version = await ExecuteScalarIntAsync(connection, "PRAGMA user_version", cancellationToken).ConfigureAwait(false);
             if (version > SchemaVersion)
                 throw new InvalidOperationException($"saved_items.db schema version {version} is newer than supported version {SchemaVersion}.");
 
-            if (version == 0)
+            if (version < SchemaVersion)
             {
                 await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-                await ExecuteAsync(connection, transaction, Schema, cancellationToken).ConfigureAwait(false);
+                if (version == 0)
+                {
+                    await ExecuteAsync(connection, transaction, Schema, cancellationToken).ConfigureAwait(false);
+                }
+                if (version < 2)
+                {
+                    await ExecuteAsync(connection, transaction, SearchIndexSchema, cancellationToken).ConfigureAwait(false);
+                    await ExecuteAsync(connection, transaction, SearchIndexBackfill, cancellationToken).ConfigureAwait(false);
+                }
                 await ExecuteAsync(connection, transaction, $"PRAGMA user_version = {SchemaVersion}", cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -259,6 +270,14 @@ public sealed class SavedItemsStore
     {
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadFavoriteStatesAsync(connection, queryId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<FavoriteStateMap> ReadFavoriteStatesAsync(
+        SqliteConnection connection,
+        Guid queryId,
+        CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT result_id FROM favorites WHERE query_id = @query";
         command.Parameters.AddWithValue("@query", queryId.ToString());
@@ -286,7 +305,17 @@ public sealed class SavedItemsStore
         var rankOrder = request.BeforeCursor ? "DESC" : "ASC";
         var dateOrder = request.BeforeCursor ? "ASC" : "DESC";
         var sql = new StringBuilder($"""
-            WITH matching_results AS (
+            WITH fts_matches AS MATERIALIZED (
+              SELECT d.kind, d.query_id, d.result_id, d.favorite_id
+              FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
+              WHERE @useFts = 1 AND search_fts MATCH @ftsQuery
+              LIMIT 1001
+            ),
+            search_mode AS MATERIALIZED (
+              SELECT CASE WHEN @useFts = 1 AND COUNT(*) <= 1000 THEN 1 ELSE 0 END AS use_fts
+              FROM fts_matches
+            ),
+            matching_results AS (
               SELECT r.*,
                 ROW_NUMBER() OVER (
                   PARTITION BY r.query_id
@@ -300,7 +329,10 @@ public sealed class SavedItemsStore
                     r.id
                 ) AS match_order
               FROM saved_results r
-              WHERE @search <> '' AND r.search_text LIKE @contains ESCAPE '\'
+              WHERE @search <> '' AND (
+                ((SELECT use_fts FROM search_mode) = 0 AND r.search_text LIKE @contains ESCAPE '\')
+                OR ((SELECT use_fts FROM search_mode) = 1 AND r.id IN (SELECT result_id FROM fts_matches WHERE kind = 'result'))
+              )
             ),
             ranked AS (
               SELECT q.*,
@@ -312,7 +344,10 @@ public sealed class SavedItemsStore
                 END AS relevance_rank
               FROM saved_queries q
               WHERE q.history_visible = 1
-                AND (@search = '' OR q.source_search_text LIKE @contains ESCAPE '\' OR EXISTS (SELECT 1 FROM saved_results r WHERE r.query_id = q.id AND r.search_text LIKE @contains ESCAPE '\'))
+                AND (@search = ''
+                  OR ((SELECT use_fts FROM search_mode) = 0 AND (q.source_search_text LIKE @contains ESCAPE '\' OR EXISTS (SELECT 1 FROM saved_results r WHERE r.query_id = q.id AND r.search_text LIKE @contains ESCAPE '\')))
+                  OR ((SELECT use_fts FROM search_mode) = 1 AND (
+                    q.id IN (SELECT query_id FROM fts_matches WHERE kind IN ('query', 'result')))))
                 AND (@kind = '' OR q.mode = @kind)
                 AND (@provider = '' OR EXISTS (SELECT 1 FROM saved_results r WHERE r.query_id = q.id AND r.provider_id = @provider))
                 AND (@start = '' OR q.created_utc >= @start)
@@ -350,12 +385,21 @@ public sealed class SavedItemsStore
     {
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var detail = await ReadQueryDetailAsync(connection, queryId, cancellationToken).ConfigureAwait(false);
+        return detail.Detail;
+    }
+
+    private static async Task<(SavedQueryDetail? Detail, FavoriteStateMap States)> ReadQueryDetailAsync(
+        SqliteConnection connection,
+        Guid queryId,
+        CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT *, 0 AS relevance_rank FROM saved_queries WHERE id = @id";
         command.Parameters.AddWithValue("@id", queryId.ToString());
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            return null;
+            return (null, new FavoriteStateMap(false, new HashSet<Guid>()));
         var query = ReadQueryListItem(reader);
         await reader.DisposeAsync().ConfigureAwait(false);
 
@@ -366,8 +410,8 @@ public sealed class SavedItemsStore
         await using var resultsReader = await resultsCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await resultsReader.ReadAsync(cancellationToken).ConfigureAwait(false))
             results.Add(ReadResultDetail(resultsReader));
-        var states = await GetFavoriteStatesAsync(queryId, cancellationToken).ConfigureAwait(false);
-        return new SavedQueryDetail(query, results, states.IsQueryFavorited);
+        var states = await ReadFavoriteStatesAsync(connection, queryId, cancellationToken).ConfigureAwait(false);
+        return (new SavedQueryDetail(query, results, states.IsQueryFavorited), states);
     }
 
     public async Task DeleteHistoryAsync(Guid queryId, CancellationToken cancellationToken = default)
@@ -399,6 +443,16 @@ public sealed class SavedItemsStore
         var idComparison = comparison + (request.IncludeCursor ? "=" : "");
         var order = request.BeforeCursor ? "ASC" : "DESC";
         command.CommandText = $"""
+            WITH fts_matches AS MATERIALIZED (
+              SELECT d.kind, d.query_id, d.result_id, d.favorite_id
+              FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
+              WHERE @useFts = 1 AND search_fts MATCH @ftsQuery
+              LIMIT 1001
+            ),
+            search_mode AS MATERIALIZED (
+              SELECT CASE WHEN @useFts = 1 AND COUNT(*) <= 1000 THEN 1 ELSE 0 END AS use_fts
+              FROM fts_matches
+            )
             SELECT f.*,
                    CASE WHEN @sourceLimit > 0 AND length(q.source_text) > @sourceLimit
                         THEN substr(q.source_text, 1, @sourceLimit) || '…' ELSE q.source_text END AS source_text,
@@ -411,15 +465,23 @@ public sealed class SavedItemsStore
             LEFT JOIN saved_results r ON r.id = f.result_id
             WHERE (
                     @search = ''
-                    OR q.source_search_text LIKE @contains ESCAPE '\'
-                    OR (f.result_id IS NULL AND EXISTS (
-                        SELECT 1 FROM saved_results search_result
-                        WHERE search_result.query_id = q.id AND search_result.search_text LIKE @contains ESCAPE '\'))
-                    OR (f.result_id IS NOT NULL AND r.search_text LIKE @contains ESCAPE '\')
-                    OR f.note_search_text LIKE @contains ESCAPE '\'
-                    OR EXISTS (
-                        SELECT 1 FROM favorite_tags search_tag
-                        WHERE search_tag.favorite_id = f.id AND search_tag.tag_search_text LIKE @contains ESCAPE '\')
+                    OR ((SELECT use_fts FROM search_mode) = 0 AND (
+                        q.source_search_text LIKE @contains ESCAPE '\'
+                        OR (f.result_id IS NULL AND EXISTS (
+                            SELECT 1 FROM saved_results search_result
+                            WHERE search_result.query_id = q.id AND search_result.search_text LIKE @contains ESCAPE '\'))
+                        OR (f.result_id IS NOT NULL AND r.search_text LIKE @contains ESCAPE '\')
+                        OR f.note_search_text LIKE @contains ESCAPE '\'
+                        OR EXISTS (
+                            SELECT 1 FROM favorite_tags search_tag
+                            WHERE search_tag.favorite_id = f.id AND search_tag.tag_search_text LIKE @contains ESCAPE '\')
+                    ))
+                    OR ((SELECT use_fts FROM search_mode) = 1 AND (
+                        q.id IN (SELECT query_id FROM fts_matches WHERE kind = 'query')
+                        OR (f.result_id IS NULL AND q.id IN (SELECT query_id FROM fts_matches WHERE kind = 'result'))
+                        OR f.result_id IN (SELECT result_id FROM fts_matches WHERE kind = 'result')
+                        OR f.id IN (SELECT favorite_id FROM fts_matches WHERE kind IN ('favorite', 'tag'))
+                    ))
                   )
               AND (@target = '' OR (@target = 'query' AND f.result_id IS NULL) OR (@target = 'result' AND f.result_id IS NOT NULL))
               AND (@pinned = 0 OR f.pinned = 1)
@@ -435,6 +497,9 @@ public sealed class SavedItemsStore
             """;
         var search = SavedItemsSearch.Normalize(request.SearchText);
         command.Parameters.AddWithValue("@search", search);
+        var useFts = search.EnumerateRunes().Take(3).Count() == 3 ? 1 : 0;
+        command.Parameters.AddWithValue("@useFts", useFts);
+        command.Parameters.AddWithValue("@ftsQuery", useFts == 1 ? BuildFtsQuery(search) : string.Empty);
         command.Parameters.AddWithValue("@contains", $"%{SavedItemsSearch.EscapeLike(search)}%");
         command.Parameters.AddWithValue("@target", request.TargetKind switch { FavoriteTargetKind.Query => "query", FavoriteTargetKind.Result => "result", _ => "" });
         command.Parameters.AddWithValue("@pinned", request.PinnedOnly ? 1 : 0);
@@ -459,8 +524,18 @@ public sealed class SavedItemsStore
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 items.Add(ReadFavoriteListItem(reader));
         }
-        for (var index = 0; index < items.Count; index++)
-            items[index] = items[index] with { Tags = await GetTagsAsync(connection, items[index].Id, cancellationToken).ConfigureAwait(false) };
+        if (items.Count > 0)
+        {
+            var tagsByFavorite = await GetTagsForFavoritesAsync(
+                connection,
+                items.Select(item => item.Id).ToArray(),
+                cancellationToken).ConfigureAwait(false);
+            for (var index = 0; index < items.Count; index++)
+            {
+                if (tagsByFavorite.TryGetValue(items[index].Id, out var itemTags))
+                    items[index] = items[index] with { Tags = itemTags };
+            }
+        }
 
         return Page(items, request.PageSize, request.BeforeCursor);
     }
@@ -489,8 +564,8 @@ public sealed class SavedItemsStore
             item = ReadFavoriteListItem(reader);
         }
         item = item with { Tags = await GetTagsAsync(connection, item.Id, cancellationToken).ConfigureAwait(false) };
-        var detail = await GetQueryDetailAsync(item.QueryId, cancellationToken).ConfigureAwait(false);
-        return detail is null ? null : new FavoriteDetail(item, detail);
+        var (detail, states) = await ReadQueryDetailAsync(connection, item.QueryId, cancellationToken).ConfigureAwait(false);
+        return detail is null ? null : new FavoriteDetail(item, detail, states);
     }
 
     public async Task<SavedItemsFilterOptions> GetFilterOptionsAsync(CancellationToken cancellationToken = default)
@@ -568,7 +643,7 @@ public sealed class SavedItemsStore
         var builder = new SqliteConnectionStringBuilder { DataSource = _dbPath, Pooling = true, Mode = SqliteOpenMode.ReadWriteCreate };
         var connection = new SqliteConnection(builder.ToString());
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await ExecuteAsync(connection, null, "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;", cancellationToken).ConfigureAwait(false);
+        await ExecuteAsync(connection, null, "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;", cancellationToken).ConfigureAwait(false);
         return connection;
     }
 
@@ -628,6 +703,41 @@ public sealed class SavedItemsStore
         return tags;
     }
 
+    private static async Task<Dictionary<Guid, List<string>>> GetTagsForFavoritesAsync(
+        SqliteConnection connection,
+        IReadOnlyList<Guid> favoriteIds,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<Guid, List<string>>();
+        await using var command = connection.CreateCommand();
+        var placeholders = new StringBuilder();
+        for (var index = 0; index < favoriteIds.Count; index++)
+        {
+            if (index > 0) placeholders.Append(", ");
+            placeholders.Append("@id").Append(index);
+            command.Parameters.AddWithValue($"@id{index}", favoriteIds[index].ToString());
+        }
+        command.CommandText = $"SELECT favorite_id, tag FROM favorite_tags WHERE favorite_id IN ({placeholders}) ORDER BY favorite_id, tag";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var favoriteId = Guid.Parse(reader.GetString(0));
+            if (!result.TryGetValue(favoriteId, out var tags))
+            {
+                tags = [];
+                result[favoriteId] = tags;
+            }
+            tags.Add(reader.GetString(1));
+        }
+        // Favorites with no tags still need an empty list, matching GetTagsAsync.
+        foreach (var favoriteId in favoriteIds)
+        {
+            if (!result.ContainsKey(favoriteId))
+                result[favoriteId] = [];
+        }
+        return result;
+    }
+
     private static FavoriteListItem ReadFavoriteListItem(SqliteDataReader reader)
     {
         var favoriteId = Guid.Parse(reader.GetString(reader.GetOrdinal("id")));
@@ -669,6 +779,9 @@ public sealed class SavedItemsStore
     private static void AddHistoryParameters(SqliteCommand command, HistoryListRequest request, string search)
     {
         command.Parameters.AddWithValue("@search", search);
+        var useFts = search.EnumerateRunes().Take(3).Count() == 3 ? 1 : 0;
+        command.Parameters.AddWithValue("@useFts", useFts);
+        command.Parameters.AddWithValue("@ftsQuery", useFts == 1 ? BuildFtsQuery(search) : string.Empty);
         command.Parameters.AddWithValue("@prefix", $"{SavedItemsSearch.EscapeLike(search)}%");
         command.Parameters.AddWithValue("@contains", $"%{SavedItemsSearch.EscapeLike(search)}%");
         command.Parameters.AddWithValue("@kind", request.Kind is { } kind ? ToDb(kind) : string.Empty);
@@ -679,6 +792,9 @@ public sealed class SavedItemsStore
         command.Parameters.AddWithValue("@cursorRank", request.Cursor?.RelevanceRank ?? 0);
         command.Parameters.AddWithValue("@cursorCreated", request.Cursor is { } cursor ? FormatUtc(cursor.CreatedUtc) : string.Empty);
     }
+
+    private static string BuildFtsQuery(string normalizedSearch)
+        => "\"" + normalizedSearch.Replace("\"", "\"\"") + "\"";
 
     private static SavedQueryListItem ReadQueryListItem(SqliteDataReader reader) => new(
         Guid.Parse(reader.GetString(reader.GetOrdinal("id"))), ParseKind(reader.GetString(reader.GetOrdinal("mode"))),
@@ -751,5 +867,109 @@ public sealed class SavedItemsStore
         CREATE INDEX idx_favorite_tags_search ON favorite_tags(tag_search_text, favorite_id);
         CREATE UNIQUE INDEX uq_favorite_query ON favorites(query_id) WHERE result_id IS NULL;
         CREATE UNIQUE INDEX uq_favorite_result ON favorites(result_id) WHERE result_id IS NOT NULL;
+        """;
+
+    /// <summary>
+    /// Full-text substring index over the searchable columns of all saved-items tables.
+    /// Kept in sync by triggers so every existing write path (including cascade deletes)
+    /// stays consistent. The trigram tokenizer matches arbitrary substrings of 3+ characters,
+    /// including CJK text; shorter queries fall back to LIKE.
+    /// </summary>
+    private const string SearchIndexSchema = """
+        CREATE TABLE search_docs (
+            doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            owner_id TEXT NOT NULL,
+            query_id TEXT NULL,
+            favorite_id TEXT NULL,
+            result_id TEXT NULL,
+            UNIQUE (kind, owner_id)
+        );
+        CREATE VIRTUAL TABLE search_fts USING fts5(text, tokenize = 'trigram');
+        CREATE INDEX idx_search_docs_query ON search_docs(kind, query_id);
+        CREATE INDEX idx_search_docs_favorite ON search_docs(kind, favorite_id);
+        CREATE INDEX idx_search_docs_result ON search_docs(kind, result_id);
+
+        CREATE TRIGGER trg_search_query_ai AFTER INSERT ON saved_queries BEGIN
+            INSERT INTO search_docs(kind, owner_id, query_id) VALUES ('query', new.id, new.id);
+            INSERT INTO search_fts(rowid, text) VALUES (last_insert_rowid(), new.source_search_text);
+        END;
+        CREATE TRIGGER trg_search_query_au AFTER UPDATE OF source_search_text ON saved_queries BEGIN
+            UPDATE search_fts SET text = new.source_search_text
+            WHERE rowid = (SELECT doc_id FROM search_docs WHERE kind = 'query' AND owner_id = new.id);
+        END;
+        CREATE TRIGGER trg_search_query_ad AFTER DELETE ON saved_queries BEGIN
+            DELETE FROM search_fts WHERE rowid = (SELECT doc_id FROM search_docs WHERE kind = 'query' AND owner_id = old.id);
+            DELETE FROM search_docs WHERE kind = 'query' AND owner_id = old.id;
+        END;
+
+        CREATE TRIGGER trg_search_result_ai AFTER INSERT ON saved_results BEGIN
+            INSERT INTO search_docs(kind, owner_id, query_id, result_id) VALUES ('result', new.id, new.query_id, new.id);
+            INSERT INTO search_fts(rowid, text) VALUES (last_insert_rowid(), new.search_text);
+        END;
+        CREATE TRIGGER trg_search_result_au AFTER UPDATE OF search_text ON saved_results BEGIN
+            UPDATE search_fts SET text = new.search_text
+            WHERE rowid = (SELECT doc_id FROM search_docs WHERE kind = 'result' AND owner_id = new.id);
+        END;
+        CREATE TRIGGER trg_search_result_ad AFTER DELETE ON saved_results BEGIN
+            DELETE FROM search_fts WHERE rowid = (SELECT doc_id FROM search_docs WHERE kind = 'result' AND owner_id = old.id);
+            DELETE FROM search_docs WHERE kind = 'result' AND owner_id = old.id;
+        END;
+
+        CREATE TRIGGER trg_search_favorite_ai AFTER INSERT ON favorites BEGIN
+            INSERT INTO search_docs(kind, owner_id, query_id, favorite_id) VALUES ('favorite', new.id, new.query_id, new.id);
+            INSERT INTO search_fts(rowid, text) VALUES (last_insert_rowid(), new.note_search_text);
+        END;
+        CREATE TRIGGER trg_search_favorite_au AFTER UPDATE OF note_search_text ON favorites BEGIN
+            UPDATE search_fts SET text = new.note_search_text
+            WHERE rowid = (SELECT doc_id FROM search_docs WHERE kind = 'favorite' AND owner_id = new.id);
+        END;
+        CREATE TRIGGER trg_search_favorite_ad AFTER DELETE ON favorites BEGIN
+            DELETE FROM search_fts WHERE rowid = (SELECT doc_id FROM search_docs WHERE kind = 'favorite' AND owner_id = old.id);
+            DELETE FROM search_docs WHERE kind = 'favorite' AND owner_id = old.id;
+        END;
+
+        CREATE TRIGGER trg_search_tag_ai AFTER INSERT ON favorite_tags BEGIN
+            INSERT INTO search_docs(kind, owner_id, favorite_id)
+                VALUES ('tag', new.favorite_id || char(31) || new.tag_search_text, new.favorite_id);
+            INSERT INTO search_fts(rowid, text) VALUES (last_insert_rowid(), new.tag_search_text);
+        END;
+        CREATE TRIGGER trg_search_tag_au AFTER UPDATE ON favorite_tags BEGIN
+            DELETE FROM search_fts WHERE rowid = (SELECT doc_id FROM search_docs
+                WHERE kind = 'tag' AND owner_id = old.favorite_id || char(31) || old.tag_search_text);
+            DELETE FROM search_docs
+                WHERE kind = 'tag' AND owner_id = old.favorite_id || char(31) || old.tag_search_text;
+            INSERT INTO search_docs(kind, owner_id, favorite_id)
+                VALUES ('tag', new.favorite_id || char(31) || new.tag_search_text, new.favorite_id);
+            INSERT INTO search_fts(rowid, text) VALUES (last_insert_rowid(), new.tag_search_text);
+        END;
+        CREATE TRIGGER trg_search_tag_ad AFTER DELETE ON favorite_tags BEGIN
+            DELETE FROM search_fts WHERE rowid = (SELECT doc_id FROM search_docs
+                WHERE kind = 'tag' AND owner_id = old.favorite_id || char(31) || old.tag_search_text);
+            DELETE FROM search_docs
+                WHERE kind = 'tag' AND owner_id = old.favorite_id || char(31) || old.tag_search_text;
+        END;
+        """;
+
+    private const string SearchIndexBackfill = """
+        INSERT INTO search_docs(kind, owner_id, query_id) SELECT 'query', id, id FROM saved_queries;
+        INSERT INTO search_docs(kind, owner_id, query_id, result_id) SELECT 'result', id, query_id, id FROM saved_results;
+        INSERT INTO search_docs(kind, owner_id, query_id, favorite_id) SELECT 'favorite', id, query_id, id FROM favorites;
+        INSERT INTO search_docs(kind, owner_id, favorite_id)
+            SELECT 'tag', favorite_id || char(31) || tag_search_text, favorite_id FROM favorite_tags;
+        INSERT INTO search_fts(rowid, text)
+            SELECT d.doc_id, q.source_search_text FROM search_docs d
+            JOIN saved_queries q ON q.id = d.owner_id WHERE d.kind = 'query';
+        INSERT INTO search_fts(rowid, text)
+            SELECT d.doc_id, r.search_text FROM search_docs d
+            JOIN saved_results r ON r.id = d.owner_id WHERE d.kind = 'result';
+        INSERT INTO search_fts(rowid, text)
+            SELECT d.doc_id, f.note_search_text FROM search_docs d
+            JOIN favorites f ON f.id = d.owner_id WHERE d.kind = 'favorite';
+        INSERT INTO search_fts(rowid, text)
+            SELECT d.doc_id, t.tag_search_text FROM search_docs d
+            JOIN favorite_tags t ON t.favorite_id = d.favorite_id
+                AND (t.favorite_id || char(31) || t.tag_search_text) = d.owner_id
+            WHERE d.kind = 'tag';
         """;
 }

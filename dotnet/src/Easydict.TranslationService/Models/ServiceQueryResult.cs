@@ -89,10 +89,11 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         get => _result;
         set
         {
+            var wasContentVisible = ContentVisibility;
             if (SetField(ref _result, value))
             {
                 if (value is not null) Diagnostics?.Complete(TranslationDiagnosticStatus.Completed);
-                OnResultStateChanged();
+                OnResultStateChanged(wasContentVisible);
             }
         }
     }
@@ -105,10 +106,11 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         get => _error;
         set
         {
+            var wasContentVisible = ContentVisibility;
             if (SetField(ref _error, value))
             {
                 if (value is not null) Diagnostics?.Complete(TranslationDiagnosticStatus.Failed);
-                OnResultStateChanged();
+                OnResultStateChanged(wasContentVisible);
             }
         }
     }
@@ -124,7 +126,6 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
             if (SetField(ref _isLoading, value))
             {
                 OnPropertyChanged(nameof(StatusText));
-                OnPropertyChanged(nameof(ContentVisibility));
                 OnPropertyChanged(nameof(ShowPendingQueryHint));
             }
         }
@@ -138,11 +139,12 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         get => _isStreaming;
         set
         {
+            var wasContentVisible = ContentVisibility;
             if (SetField(ref _isStreaming, value))
             {
                 OnPropertyChanged(nameof(StatusText));
                 OnPropertyChanged(nameof(DisplayText));
-                OnPropertyChanged(nameof(ContentVisibility));
+                NotifyContentVisibilityIfChanged(wasContentVisible);
             }
         }
     }
@@ -155,10 +157,11 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         get => _streamingText;
         set
         {
+            var wasContentVisible = ContentVisibility;
             if (SetField(ref _streamingText, value))
             {
                 OnPropertyChanged(nameof(DisplayText));
-                OnPropertyChanged(nameof(ContentVisibility));
+                NotifyContentVisibilityIfChanged(wasContentVisible);
             }
         }
     }
@@ -172,10 +175,11 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         get => _isExpanded;
         set
         {
+            var wasContentVisible = ContentVisibility;
             if (SetField(ref _isExpanded, value))
             {
                 OnPropertyChanged(nameof(ArrowGlyph));
-                OnPropertyChanged(nameof(ContentVisibility));
+                NotifyContentVisibilityIfChanged(wasContentVisible);
             }
         }
     }
@@ -253,13 +257,14 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         get => _grammarResult;
         set
         {
+            var wasContentVisible = ContentVisibility;
             if (SetField(ref _grammarResult, value))
             {
                 if (value is not null) Diagnostics?.Complete(TranslationDiagnosticStatus.Completed);
                 OnPropertyChanged(nameof(HasResult));
                 OnPropertyChanged(nameof(DisplayText));
                 OnPropertyChanged(nameof(StatusText));
-                OnPropertyChanged(nameof(ContentVisibility));
+                NotifyContentVisibilityIfChanged(wasContentVisible);
             }
         }
     }
@@ -391,7 +396,7 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         }
     }
 
-    private void OnResultStateChanged()
+    private void OnResultStateChanged(bool wasContentVisible)
     {
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(IsInfoResult));
@@ -401,7 +406,15 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         OnPropertyChanged(nameof(ShowPendingQueryHint));
         OnPropertyChanged(nameof(DisplayText));
         OnPropertyChanged(nameof(StatusText));
-        OnPropertyChanged(nameof(ContentVisibility));
+        NotifyContentVisibilityIfChanged(wasContentVisible);
+    }
+
+    private void NotifyContentVisibilityIfChanged(bool wasContentVisible)
+    {
+        if (wasContentVisible != ContentVisibility)
+        {
+            OnPropertyChanged(nameof(ContentVisibility));
+        }
     }
 
     /// <summary>
@@ -425,7 +438,6 @@ public sealed class ServiceQueryResult : INotifyPropertyChanged
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(DisplayText));
         OnPropertyChanged(nameof(StatusText));
-        OnPropertyChanged(nameof(ContentVisibility));
         OnPropertyChanged(nameof(ShowPendingQueryHint));
     }
 

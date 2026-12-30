@@ -420,6 +420,54 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Search_MoreThanThousandMatchesFallsBackWithoutDroppingLateRows()
+    {
+        await _store.InitializeAsync();
+        await using (var connection = new SqliteConnection($"Data Source={Path.Combine(_directory, "saved_items.db")}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                WITH RECURSIVE numbers(value) AS (
+                    SELECT 1 UNION ALL SELECT value + 1 FROM numbers WHERE value < 1005
+                )
+                INSERT INTO saved_queries
+                    (id, mode, source_text, source_search_text, source_language, target_language, source_kind,
+                     created_utc, history_visible, preview_provider_id, preview_provider_name, preview_text, success_result_count)
+                SELECT printf('%08d-0000-0000-0000-000000000000', value), 'translation', 'common text', 'common text',
+                       'en', 'zh', 'manual', printf('2026-01-01T00:%02d:%02dZ', value / 60, value % 60),
+                       1, 'provider', 'Provider', 'result', 1
+                FROM numbers;
+                INSERT INTO favorites (id, query_id, result_id, note, note_search_text, pinned, created_utc, updated_utc)
+                SELECT printf('%08d-0000-0000-0000-000000000001', 1005), id, NULL, '', '', 1, created_utc, created_utc
+                FROM saved_queries WHERE id = printf('%08d-0000-0000-0000-000000000000', 1005);
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var newestQuery = Guid.Parse("00001005-0000-0000-0000-000000000000");
+        var favorite = Guid.Parse("00001005-0000-0000-0000-000000000001");
+        (await _store.ListHistoryAsync(new HistoryListRequest("common"))).Items
+            .Should().Contain(item => item.Id == newestQuery);
+        (await _store.ListFavoritesAsync(new FavoriteListRequest("common"))).Items
+            .Should().ContainSingle(item => item.Id == favorite);
+    }
+
+    [Fact]
+    public async Task Search_TwoUnicodeCodePointsIncludingSupplementaryCharacterFindsHistoryAndFavorites()
+    {
+        var draft = CreateTranslationDraft("東京都𠮷野町", "provider", "Provider", "result", true);
+        await _store.UpsertTrackedSnapshotAsync(draft.Snapshot(), true);
+        var favorite = await _store.ToggleStoredQueryFavoriteAsync(draft.Id);
+
+        var history = await _store.ListHistoryAsync(new HistoryListRequest("𠮷野"));
+        var favorites = await _store.ListFavoritesAsync(new FavoriteListRequest("𠮷野"));
+
+        history.Items.Should().ContainSingle(item => item.Id == draft.Id);
+        favorites.Items.Should().ContainSingle(item => item.Id == favorite.FavoriteId);
+    }
+
+    [Fact]
     public async Task HistorySearch_TreatsLikeMetacharactersLiterally()
     {
         var draft = new QuerySnapshotDraft(@"C:\100%_complete", "en", "zh-CN", SavedQueryKind.Translation, QuerySourceKind.Manual, true);
@@ -476,6 +524,56 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
 
 
     [Fact]
+    public async Task SchemaRollback_PreservesDataAndAllowsSearchIndexRebuild()
+    {
+        var draft = CreateTranslationDraft("rollback searchable", "provider", "Provider", "result", true);
+        await _store.UpsertTrackedSnapshotAsync(draft.Snapshot(), true);
+        var favorite = await _store.ToggleStoredQueryFavoriteAsync(draft.Id);
+        await _store.UpdateFavoriteMetadataAsync(favorite.FavoriteId, "retained note", ["retained tag"]);
+
+        var databasePath = Path.Combine(_directory, "saved_items.db");
+        await using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                BEGIN IMMEDIATE;
+                DROP TRIGGER trg_search_query_ai;
+                DROP TRIGGER trg_search_query_au;
+                DROP TRIGGER trg_search_query_ad;
+                DROP TRIGGER trg_search_result_ai;
+                DROP TRIGGER trg_search_result_au;
+                DROP TRIGGER trg_search_result_ad;
+                DROP TRIGGER trg_search_favorite_ai;
+                DROP TRIGGER trg_search_favorite_au;
+                DROP TRIGGER trg_search_favorite_ad;
+                DROP TRIGGER trg_search_tag_ai;
+                DROP TRIGGER trg_search_tag_au;
+                DROP TRIGGER trg_search_tag_ad;
+                DROP TABLE search_fts;
+                DROP TABLE search_docs;
+                PRAGMA user_version = 1;
+                COMMIT;
+                """;
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = "PRAGMA integrity_check";
+            (await command.ExecuteScalarAsync()).Should().Be("ok");
+            command.CommandText = "PRAGMA user_version";
+            Convert.ToInt32(await command.ExecuteScalarAsync()).Should().Be(1);
+            command.CommandText = "SELECT COUNT(*) FROM favorite_tags WHERE tag = 'retained tag'";
+            Convert.ToInt32(await command.ExecuteScalarAsync()).Should().Be(1);
+        }
+
+        var reopenedStore = new SavedItemsStore(databasePath);
+        await reopenedStore.InitializeAsync();
+        (await reopenedStore.ListHistoryAsync(new HistoryListRequest("searchable"))).Items
+            .Should().ContainSingle(item => item.Id == draft.Id);
+        (await reopenedStore.ListFavoritesAsync(new FavoriteListRequest("retained tag"))).Items
+            .Should().ContainSingle(item => item.Id == favorite.FavoriteId);
+        (await reopenedStore.GetFavoriteDetailAsync(favorite.FavoriteId))!.Favorite.Note.Should().Be("retained note");
+    }
+
+    [Fact]
     public async Task Initialize_CreatesVersionedSchemaAndRejectsFutureVersion()
     {
         await _store.InitializeAsync();
@@ -486,7 +584,7 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
             await connection.OpenAsync();
             await using var versionCommand = connection.CreateCommand();
             versionCommand.CommandText = "PRAGMA user_version";
-            Convert.ToInt32(await versionCommand.ExecuteScalarAsync()).Should().Be(1);
+            Convert.ToInt32(await versionCommand.ExecuteScalarAsync()).Should().Be(2);
 
             await using var foreignKeyCommand = connection.CreateCommand();
             foreignKeyCommand.CommandText = "PRAGMA foreign_key_list(saved_results)";
@@ -499,7 +597,7 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version = 2";
+            command.CommandText = "PRAGMA user_version = 3";
             await command.ExecuteNonQueryAsync();
         }
 

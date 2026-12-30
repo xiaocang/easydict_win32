@@ -89,6 +89,8 @@ public sealed class TranslationManager : IDisposable
         var handler = new SocketsHttpHandler
         {
             ConnectTimeout = DirectConnectTimeout,
+            AutomaticDecompression = DecompressionMethods.All,
+            EnableMultipleHttp2Connections = true,
             SslOptions = new SslClientAuthenticationOptions
             {
                 EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 |
@@ -122,6 +124,14 @@ public sealed class TranslationManager : IDisposable
                 System.Diagnostics.Debug.WriteLine($"[TranslationManager] Invalid proxy URI: {options.ProxyUri}");
             }
         }
+
+        // Requests are constructed manually throughout the service layer, so
+        // HttpClient.DefaultRequestVersion would not apply to most calls.
+        // RequestVersionOrLower asks for HTTP/2 while retaining HTTP/1.1 fallback.
+        pipeline = new HttpRequestVersionHandler(
+            pipeline,
+            HttpVersion.Version20,
+            HttpVersionPolicy.RequestVersionOrLower);
 
         _httpHandler = pipeline;
         _httpClient = new HttpClient(pipeline, disposeHandler: false)
@@ -374,8 +384,14 @@ public sealed class TranslationManager : IDisposable
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
         cancellationToken.ThrowIfCancellationRequested();
-        onTranslationReady?.Invoke(request.SkipResultPostProcessing ? result : ProcessResult(request, result));
+        TranslationResult? resultForCallback = null;
+        if (onTranslationReady is not null)
+        {
+            resultForCallback = request.SkipResultPostProcessing ? result : ProcessResult(request, result);
+            onTranslationReady(resultForCallback);
+        }
 
+        var resultBeforeEnrichment = result;
         // Enrich phonetics if missing (word queries with an English side, either direction)
         if (policy.AllowPhoneticEnrichment && !request.SkipPhoneticEnrichment)
         {
@@ -390,9 +406,13 @@ public sealed class TranslationManager : IDisposable
         }
 
         // Cache the raw provider result; glossary edits must also update cache hits.
-        return request.SkipResultPostProcessing
-            ? result
-            : ProcessResult(request, result);
+        if (request.SkipResultPostProcessing) return result;
+        if (resultForCallback is not null && ReferenceEquals(result, resultBeforeEnrichment))
+        {
+            return resultForCallback;
+        }
+
+        return ProcessResult(request, result);
     }
 
     private TranslationResult ProcessResult(TranslationRequest request, TranslationResult result)

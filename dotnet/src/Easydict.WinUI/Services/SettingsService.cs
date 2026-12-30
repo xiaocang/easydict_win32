@@ -92,6 +92,14 @@ public sealed class SettingsService
     private Dictionary<string, object?> _settings = new();
     private volatile bool _needsRegionDetection;
     private readonly HashSet<string> _sensitiveSettingsPendingMigration = new(StringComparer.Ordinal);
+    // The last JSON this instance wrote or loaded, plus the file stamp it produced, so a save
+    // that changes nothing can be skipped without re-reading settings.json from disk.
+    private string? _lastSavedJson;
+    private long _lastSavedFileLength = -1;
+    private DateTime _lastSavedFileWriteUtc;
+    // last decrypted plaintext for each protected setting. SaveSensitiveSetting uses it to keep
+    // unchanged ciphertexts without calling DPAPI again (each call is an LSASS RPC).
+    private readonly Dictionary<string, (string Stored, string Plaintext)> _sensitivePlaintextCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, string?>> _aiProfileSecrets = new(StringComparer.Ordinal);
     private readonly HashSet<string> _aiProfileSecretsCouldNotDecrypt = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _legacyAiSettingsBaseline = new(StringComparer.Ordinal);
@@ -102,6 +110,8 @@ public sealed class SettingsService
     private const string AiServiceProfilesSchemaVersionKey = "AiServiceProfilesSchemaVersion";
     private const int CurrentAiServiceProfilesSchemaVersion = 1;
     private const string AiProfileSecretKeyPrefix = "AiProfileSecret:";
+    private static readonly Dictionary<string, Func<SettingsService, string>> LegacyAiSettingGetters = new(StringComparer.Ordinal);
+    private static readonly object LegacyAiSettingGettersGate = new();
 
 
     private SettingsService()
@@ -614,7 +624,7 @@ public sealed class SettingsService
 
     /// <summary>
     /// Maximum concurrent translation requests for long document translation.
-    /// Range: 1-16. Default: 4.
+    /// Range: 1-16. Default: 6.
     /// </summary>
     public int LongDocMaxConcurrency { get; set; } = 6;
 
@@ -914,18 +924,40 @@ public sealed class SettingsService
 
     private void LoadSettings()
     {
+        string? loadedJson = null;
         try
         {
             if (File.Exists(_settingsFilePath))
             {
-                var json = File.ReadAllText(_settingsFilePath);
-                _settings = JsonSerializer.Deserialize<Dictionary<string, object?>>(json) ?? new();
+                loadedJson = File.ReadAllText(_settingsFilePath);
+                _settings = JsonSerializer.Deserialize<Dictionary<string, object?>>(loadedJson) ?? new();
             }
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[SettingsService] Failed to load settings: {ex.Message}");
             _settings = new();
+            loadedJson = null;
+        }
+
+        _lastSavedJson = loadedJson;
+        _lastSavedFileLength = -1;
+        _lastSavedFileWriteUtc = default;
+        if (loadedJson is not null)
+        {
+            try
+            {
+                var fileInfo = new FileInfo(_settingsFilePath);
+                if (fileInfo.Exists)
+                {
+                    _lastSavedFileLength = fileInfo.Length;
+                    _lastSavedFileWriteUtc = fileInfo.LastWriteTimeUtc;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _lastSavedJson = null;
+            }
         }
 
         AiContextLabEnabled = GetValue(nameof(AiContextLabEnabled), false);
@@ -1450,14 +1482,41 @@ public sealed class SettingsService
             return string.Empty;
         }
 
-        var property = GetType().GetProperty(settingName);
-        if (property is null)
+        Func<SettingsService, string>? getter;
+        lock (LegacyAiSettingGettersGate)
         {
-            throw new InvalidOperationException($"Missing legacy AI setting '{settingName}'.");
+            LegacyAiSettingGetters.TryGetValue(settingName, out getter);
         }
 
-        var value = property.GetValue(this);
-        return Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+        if (getter is null)
+        {
+            var property = typeof(SettingsService).GetProperty(
+                settingName,
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            if (property is null)
+            {
+                throw new InvalidOperationException($"Missing legacy AI setting '{settingName}'.");
+            }
+
+            // Compile the property access once instead of doing reflection lookup on every Save.
+            var instance = System.Linq.Expressions.Expression.Parameter(typeof(SettingsService), "settings");
+            var value = System.Linq.Expressions.Expression.Property(instance, property);
+            var toString = System.Linq.Expressions.Expression.Call(
+                typeof(Convert).GetMethod(nameof(Convert.ToString), [typeof(object), typeof(IFormatProvider)])!,
+                System.Linq.Expressions.Expression.Convert(value, typeof(object)),
+                System.Linq.Expressions.Expression.Constant(CultureInfo.InvariantCulture));
+            getter = System.Linq.Expressions.Expression.Lambda<Func<SettingsService, string>>(
+                System.Linq.Expressions.Expression.Coalesce(
+                    toString,
+                    System.Linq.Expressions.Expression.Constant(string.Empty)),
+                instance).Compile();
+            lock (LegacyAiSettingGettersGate)
+            {
+                LegacyAiSettingGetters[settingName] = getter;
+            }
+        }
+
+        return getter(this);
     }
 
     private void SyncLegacyAiProfilesFromSettings()
@@ -2220,6 +2279,24 @@ public sealed class SettingsService
             }
 
             File.WriteAllText(_settingsFilePath, json);
+            _lastSavedJson = json;
+            try
+            {
+                var fileInfo = new FileInfo(_settingsFilePath);
+                if (fileInfo.Exists)
+                {
+                    _lastSavedFileLength = fileInfo.Length;
+                    _lastSavedFileWriteUtc = fileInfo.LastWriteTimeUtc;
+                }
+                else
+                {
+                    _lastSavedFileLength = -1;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _lastSavedJson = null;
+            }
             _sensitiveSettingsPendingMigration.Clear();
             CaptureLegacyAiSettingsBaseline();
 
@@ -2245,6 +2322,26 @@ public sealed class SettingsService
     /// </summary>
     private bool SettingsFileHasSameContent(string json)
     {
+        // Fast path: this instance already knows the exact bytes that produced the current
+        // file. Confirm the file stamp still matches before trusting it, so an external edit
+        // cannot be skipped.
+        if (_lastSavedJson is not null && string.Equals(_lastSavedJson, json, StringComparison.Ordinal))
+        {
+            try
+            {
+                var fileInfo = new FileInfo(_settingsFilePath);
+                if (fileInfo.Exists
+                    && fileInfo.Length == _lastSavedFileLength
+                    && fileInfo.LastWriteTimeUtc == _lastSavedFileWriteUtc)
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
         try
         {
             return File.Exists(_settingsFilePath)
@@ -2733,6 +2830,10 @@ public sealed class SettingsService
         {
             Debug.WriteLine($"[SettingsService] Failed to decrypt protected setting: {key}");
         }
+        else if (!string.IsNullOrEmpty(storedValue) && LocalCredentialProtector.IsProtected(storedValue))
+        {
+            _sensitivePlaintextCache[key] = (storedValue, plaintext ?? string.Empty);
+        }
 
         return plaintext;
     }
@@ -2760,15 +2861,28 @@ public sealed class SettingsService
 
         if (!_sensitiveSettingsPendingMigration.Contains(key)
             && TryGetStoredSensitiveSetting(key, out storedValue)
-            && LocalCredentialProtector.IsProtected(storedValue)
-            && LocalCredentialProtector.TryUnprotect(storedValue, out var storedPlaintext)
-            && string.Equals(storedPlaintext, plaintext ?? string.Empty, StringComparison.Ordinal))
+            && LocalCredentialProtector.IsProtected(storedValue))
         {
-            _settings[key] = storedValue;
-            return;
+            // The decrypted value we loaded earlier (or produced on the previous save) is the
+            // common case: if both ciphertext and plaintext are unchanged, keep the ciphertext
+            // as-is and skip the DPAPI round-trip.
+            var expectedPlaintext = plaintext ?? string.Empty;
+            var unchanged = _sensitivePlaintextCache.TryGetValue(key, out var cached)
+                && string.Equals(cached.Stored, storedValue, StringComparison.Ordinal)
+                && string.Equals(cached.Plaintext, expectedPlaintext, StringComparison.Ordinal);
+            if (unchanged
+                || LocalCredentialProtector.TryUnprotect(storedValue, out var storedPlaintext)
+                   && string.Equals(storedPlaintext, expectedPlaintext, StringComparison.Ordinal))
+            {
+                _settings[key] = storedValue;
+                _sensitivePlaintextCache[key] = (storedValue, expectedPlaintext);
+                return;
+            }
         }
 
-        _settings[key] = ProtectSensitiveSetting(plaintext);
+        var protectedValue = ProtectSensitiveSetting(plaintext);
+        _settings[key] = protectedValue;
+        _sensitivePlaintextCache[key] = (protectedValue, plaintext ?? string.Empty);
     }
 
     private void PersistAiServiceProfiles(bool preserveUnmigratedSensitiveSettings)
@@ -2840,6 +2954,7 @@ public sealed class SettingsService
             .ToList())
         {
             _settings.Remove(staleKey);
+            _sensitivePlaintextCache.Remove(staleKey);
             _sensitiveSettingsPendingMigration.Remove(staleKey);
             _aiProfileSecretsCouldNotDecrypt.Remove(staleKey);
         }
@@ -3107,6 +3222,7 @@ public sealed class SettingsService
         if (string.IsNullOrEmpty(value))
         {
             _settings.Remove(key);
+            _sensitivePlaintextCache.Remove(key);
             _sensitiveSettingsPendingMigration.Remove(key);
             return;
         }
@@ -3125,6 +3241,7 @@ public sealed class SettingsService
         foreach (var key in _settings.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
         {
             _settings.Remove(key);
+            _sensitivePlaintextCache.Remove(key);
             _sensitiveSettingsPendingMigration.Remove(key);
         }
     }

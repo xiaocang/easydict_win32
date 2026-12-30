@@ -46,7 +46,8 @@ public sealed partial class SettingsPage
                 return;
             }
 
-            var plugin = BobPluginInstaller.Install(path, _settings);
+            // Extracting the package and reading its manifest is file I/O; keep it off the UI thread.
+            var plugin = await Task.Run(() => BobPluginInstaller.Install(path, _settings));
 
             if (!TranslationManagerService.Instance.TryRegisterBobPlugin(plugin, out var error))
             {

@@ -130,7 +130,8 @@ public sealed record FavoriteListItem(
 
 public sealed record FavoriteDetail(
     FavoriteListItem Favorite,
-    SavedQueryDetail QueryDetail);
+    SavedQueryDetail QueryDetail,
+    FavoriteStateMap? States = null);
 
 public sealed record FavoriteToggleResult(Guid FavoriteId, bool IsFavorited, FavoriteTargetKind TargetKind);
 

@@ -20,6 +20,16 @@ public class MdxDictionaryTranslationServiceTests
     }
 
     [Fact]
+    public void ToReadableText_ShouldRemoveScriptAndStyleBlocksAndNormalizeLineEndingsInOnePass()
+    {
+        const string html = "<div>One\r\nTwo</div><style>.x { color: red; }</style><p>Three</p>";
+
+        var text = MdxDictionaryTranslationService.ToReadableText(html);
+
+        text.Should().Be("One\nTwo\nThree");
+    }
+
+    [Fact]
     public void ToReadableText_ShouldDropEmptyLinesAfterCleanup()
     {
         var html = "<p>  A  </p><p> </p><div> B </div>";
@@ -106,6 +116,7 @@ public class MdxDictionaryTranslationServiceTests
         service.FilePath.Should().Be("fake.mdx");
         service.IsEncrypted.Should().BeFalse();
         service.RequiresApiKey.Should().BeFalse();
+        service.SupportsAutomaticLanguageDirection.Should().BeFalse();
         service.IsConfigured.Should().BeTrue();
     }
 
@@ -200,6 +211,61 @@ public class MdxDictionaryTranslationServiceTests
         finally
         {
             TryDelete(path);
+        }
+    }
+
+    [Fact]
+    public void LoadMddFiles_AfterDictionaryLoad_DefersMddOpenUntilResourceLookup()
+    {
+        var mddPath = CreateTempFile("not a real mdd file");
+        try
+        {
+            var service = new MdxDictionaryTranslationService(
+                "mdx::lazy-mdd-loaded",
+                "Lazy MDD Dictionary",
+                "fake.mdx",
+                query => (query, "<div>test</div>"));
+
+            service.LoadMddFiles([mddPath]);
+            service.HasAttemptedMddLoad.Should().BeFalse();
+
+            service.LookupResource("/style.css");
+
+            service.HasAttemptedMddLoad.Should().BeTrue();
+        }
+        finally
+        {
+            TryDelete(mddPath);
+        }
+    }
+
+    [Fact]
+    public async Task TranslateAsync_WithRegisteredMddResources_KeepsPlainTextFallbackAndRawHtml()
+    {
+        const string html = "<div><b>rich</b> dictionary content</div>";
+        var mddPath = CreateTempFile("not a real mdd file");
+        try
+        {
+            var service = new MdxDictionaryTranslationService(
+                "mdx::test", "Test", "fake.mdx",
+                query => (query, html));
+            service.LoadMddFiles([mddPath]);
+
+            var result = await service.TranslateAsync(new TranslationRequest
+            {
+                Text = "entry",
+                FromLanguage = Language.English,
+                ToLanguage = Language.SimplifiedChinese
+            });
+
+            result.RawHtml.Should().Be(html);
+            result.TranslatedText.Should().Be("rich dictionary content");
+            result.WordResult!.Definitions!.Single().Meanings.Should().ContainSingle()
+                .Which.Should().Be("rich dictionary content");
+        }
+        finally
+        {
+            TryDelete(mddPath);
         }
     }
 

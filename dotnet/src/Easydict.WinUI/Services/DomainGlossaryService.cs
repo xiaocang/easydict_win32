@@ -17,13 +17,8 @@ public static class DomainGlossaryService
 
     internal static TranslationResult Apply(TranslationRequest request, TranslationResult result)
     {
-        var settings = SettingsService.Instance;
-        if (!settings.DomainGlossaryEnabled || result.TargetLanguage != Language.SimplifiedChinese)
-        {
-            return result;
-        }
-
-        return ApplyTerms(result, DomainGlossaryProcessor.CreateTerms(ReadCustomTerms(settings.CustomGlossaryTerms)));
+        var terms = GetDocumentTerms(result.TargetLanguage);
+        return terms is null ? result : ApplyTerms(result, terms);
     }
 
     internal static TranslationResult ApplyTerms(
@@ -37,19 +32,13 @@ public static class DomainGlossaryService
     internal static IReadOnlyDictionary<string, string>? GetDocumentTerms(Language targetLanguage)
     {
         var settings = SettingsService.Instance;
-        return settings.DomainGlossaryEnabled && targetLanguage == Language.SimplifiedChinese
-            ? DomainGlossaryProcessor.CreateTerms(ReadCustomTerms(settings.CustomGlossaryTerms))
-            : null;
-    }
+        if (!settings.DomainGlossaryEnabled || targetLanguage != Language.SimplifiedChinese)
+            return null;
 
-    private static string ReadCustomTerms(string? customTerms)
-    {
-        try
-        {
-            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Easydict", "glossary.txt");
-            if (File.Exists(file)) return (customTerms ?? string.Empty) + "\n" + File.ReadAllText(file);
-        }
-        catch { /* A locked/missing optional glossary file must never break translation. */ }
-        return customTerms ?? string.Empty;
+        var glossaryFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Easydict",
+            "glossary.txt");
+        return DomainGlossaryProcessor.GetTermsSnapshot(settings.CustomGlossaryTerms, glossaryFile);
     }
 }

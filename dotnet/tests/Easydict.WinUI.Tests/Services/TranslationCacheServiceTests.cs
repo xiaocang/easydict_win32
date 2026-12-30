@@ -1,4 +1,5 @@
 using Easydict.Testing;
+using Easydict.TranslationCache;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services;
 using FluentAssertions;
@@ -136,6 +137,78 @@ public class TranslationCacheServiceTests : IDisposable
         var h2 = TranslationCacheService.ComputeHash("World");
         h1.Should().NotBe(h2);
     }
+
+    [Fact]
+    public async Task ScopedEntries_IsolateModelAndContext_WhileLegacyEntryRemainsReadable()
+    {
+        var source = "Hello";
+        var sourceHash = TranslationCacheService.ComputeHash(source);
+        var modelA = CreateKey(sourceHash, "model-a", "context-a");
+        var modelB = CreateKey(sourceHash, "model-b", "context-a");
+        var contextB = CreateKey(sourceHash, "model-a", "context-b");
+
+        await _service.SetAsync(new TranslationCacheEntry(modelA, source, "模型甲"));
+        await _service.SetAsync(new TranslationCacheEntry(modelB, source, "模型乙"));
+        await _service.SetAsync(new TranslationCacheEntry(contextB, source, "上下文乙"));
+        await _service.SetAsync("google", Language.English, Language.SimplifiedChinese, sourceHash, source, "旧版条目");
+
+        (await _service.TryGetAsync(modelA)).Should().Be("模型甲");
+        (await _service.TryGetAsync(modelB)).Should().Be("模型乙");
+        (await _service.TryGetAsync(contextB)).Should().Be("上下文乙");
+        (await _service.TryGetAsync("google", Language.English, Language.SimplifiedChinese, sourceHash))
+            .Should().Be("旧版条目");
+        (await _service.GetEntryCountAsync()).Should().Be(4);
+    }
+
+    [Fact]
+    public async Task BatchWrite_IsVisibleAcrossCacheInstances()
+    {
+        using var secondService = new TranslationCacheService(_dbPath);
+        var entries = Enumerable.Range(0, 10)
+            .Select(index =>
+            {
+                var source = $"source {index}";
+                var key = CreateKey(TranslationCacheService.ComputeHash(source), "model", "context");
+                return new TranslationCacheEntry(key, source, $"translated {index}");
+            })
+            .ToArray();
+
+        await _service.SetBatchAsync(entries);
+
+        foreach (var entry in entries)
+        {
+            (await secondService.TryGetAsync(entry.Key)).Should().Be(entry.TranslatedText);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentInstances_CanReadAndWriteSameDatabase()
+    {
+        using var secondService = new TranslationCacheService(_dbPath);
+        var entries = Enumerable.Range(0, 40)
+            .Select(index =>
+            {
+                var source = $"concurrent source {index}";
+                return new TranslationCacheEntry(
+                    CreateKey(TranslationCacheService.ComputeHash(source), "model", "context"),
+                    source,
+                    $"translation {index}");
+            })
+            .ToArray();
+
+        await Task.WhenAll(
+            _service.SetBatchAsync(entries.Take(20).ToArray()),
+            secondService.SetBatchAsync(entries.Skip(20).ToArray()));
+
+        (await _service.GetEntryCountAsync()).Should().Be(40);
+        foreach (var entry in entries)
+        {
+            (await secondService.TryGetAsync(entry.Key)).Should().Be(entry.TranslatedText);
+        }
+    }
+
+    private static TranslationCacheKey CreateKey(string sourceHash, string model, string context) =>
+        new("google", "English", "SimplifiedChinese", sourceHash, model, context);
 
     public void Dispose()
     {

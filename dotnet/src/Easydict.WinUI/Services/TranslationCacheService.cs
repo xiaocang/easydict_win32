@@ -1,167 +1,77 @@
-using System.Security.Cryptography;
-using System.Text;
+using Easydict.TranslationCache;
 using Easydict.TranslationService.Models;
-using Microsoft.Data.Sqlite;
 
 namespace Easydict.WinUI.Services;
 
+/// <summary>
+/// WinUI-facing translation cache facade. Existing callers keep the legacy raw-hash
+/// methods; new callers can supply model- and context-scoped cache keys.
+/// </summary>
 public sealed class TranslationCacheService : IDisposable
 {
-    private readonly string _dbPath;
-    private readonly SemaphoreSlim _initLock = new(1, 1);
-    private SqliteConnection? _connection;
-    private bool _initialized;
-    private bool _disposed;
+    private readonly SqliteTranslationCache _cache;
 
     public TranslationCacheService()
-    {
-        var baseDir = Path.Combine(
+        : this(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Easydict");
-        Directory.CreateDirectory(baseDir);
-        _dbPath = Path.Combine(baseDir, "translation_cache.db");
+            "Easydict",
+            "translation_cache.db"))
+    {
     }
 
-    /// <summary>
-    /// Test constructor that accepts a custom database path.
-    /// </summary>
+    /// <summary>Test constructor that accepts a custom database path.</summary>
     internal TranslationCacheService(string dbPath)
     {
-        _dbPath = dbPath;
+        _cache = new SqliteTranslationCache(dbPath);
     }
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        if (_initialized) return;
-
-        _connection = new SqliteConnection($"Data Source={_dbPath}");
-        await _connection.OpenAsync(ct);
-
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            CREATE TABLE IF NOT EXISTS translation_cache (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                service_id TEXT NOT NULL,
-                from_lang TEXT NOT NULL,
-                to_lang TEXT NOT NULL,
-                source_hash TEXT NOT NULL,
-                source_text TEXT NOT NULL,
-                translated_text TEXT NOT NULL,
-                created_utc TEXT NOT NULL,
-                last_used_utc TEXT NOT NULL,
-                hit_count INTEGER DEFAULT 0,
-                UNIQUE(service_id, from_lang, to_lang, source_hash)
-            );
-            CREATE INDEX IF NOT EXISTS idx_cache_lookup
-                ON translation_cache(service_id, from_lang, to_lang, source_hash);
-            """;
-        await cmd.ExecuteNonQueryAsync(ct);
-
-        _initialized = true;
+        await _cache.GetEntryCountAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<string?> TryGetAsync(
-        string serviceId, Language from, Language to, string sourceTextHash, CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        await EnsureInitializedAsync(ct);
+    public Task<string?> TryGetAsync(
+        string serviceId,
+        Language from,
+        Language to,
+        string sourceTextHash,
+        CancellationToken ct = default) =>
+        _cache.TryGetLegacyAsync(serviceId, from.ToString(), to.ToString(), sourceTextHash, ct);
 
-        using var cmd = _connection!.CreateCommand();
-        cmd.CommandText = """
-            UPDATE translation_cache
-            SET hit_count = hit_count + 1, last_used_utc = @now
-            WHERE service_id = @sid AND from_lang = @from AND to_lang = @to AND source_hash = @hash
-            RETURNING translated_text
-            """;
-        cmd.Parameters.AddWithValue("@sid", serviceId);
-        cmd.Parameters.AddWithValue("@from", from.ToString());
-        cmd.Parameters.AddWithValue("@to", to.ToString());
-        cmd.Parameters.AddWithValue("@hash", sourceTextHash);
-        cmd.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
+    public Task SetAsync(
+        string serviceId,
+        Language from,
+        Language to,
+        string sourceTextHash,
+        string sourceText,
+        string translatedText,
+        CancellationToken ct = default) =>
+        _cache.SetLegacyAsync(
+            serviceId,
+            from.ToString(),
+            to.ToString(),
+            sourceTextHash,
+            sourceText,
+            translatedText,
+            ct);
 
-        var result = await cmd.ExecuteScalarAsync(ct);
-        return result as string;
-    }
+    public Task<string?> TryGetAsync(TranslationCacheKey key, CancellationToken ct = default) =>
+        _cache.TryGetAsync(key, ct);
 
-    public async Task SetAsync(
-        string serviceId, Language from, Language to, string sourceTextHash,
-        string sourceText, string translatedText, CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        await EnsureInitializedAsync(ct);
+    public Task SetAsync(TranslationCacheEntry entry, CancellationToken ct = default) =>
+        _cache.SetAsync(entry, ct);
 
-        using var cmd = _connection!.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO translation_cache (service_id, from_lang, to_lang, source_hash, source_text, translated_text, created_utc, last_used_utc, hit_count)
-            VALUES (@sid, @from, @to, @hash, @source, @translated, @now, @now, 0)
-            ON CONFLICT(service_id, from_lang, to_lang, source_hash)
-            DO UPDATE SET translated_text = @translated, last_used_utc = @now, hit_count = hit_count + 1
-            """;
-        cmd.Parameters.AddWithValue("@sid", serviceId);
-        cmd.Parameters.AddWithValue("@from", from.ToString());
-        cmd.Parameters.AddWithValue("@to", to.ToString());
-        cmd.Parameters.AddWithValue("@hash", sourceTextHash);
-        cmd.Parameters.AddWithValue("@source", sourceText);
-        cmd.Parameters.AddWithValue("@translated", translatedText);
-        cmd.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
+    public Task SetBatchAsync(
+        IReadOnlyCollection<TranslationCacheEntry> entries,
+        CancellationToken ct = default) =>
+        _cache.SetBatchAsync(entries, ct);
 
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
+    public Task<long> GetEntryCountAsync(CancellationToken ct = default) =>
+        _cache.GetEntryCountAsync(ct);
 
-    public async Task<long> GetEntryCountAsync(CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        await EnsureInitializedAsync(ct);
+    public Task ClearAsync(CancellationToken ct = default) => _cache.ClearAsync(ct);
 
-        using var cmd = _connection!.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM translation_cache";
-        var result = await cmd.ExecuteScalarAsync(ct);
-        return result is long l ? l : 0;
-    }
+    public static string ComputeHash(string text) => TranslationCacheFingerprint.ComputeSourceHash(text);
 
-    public async Task ClearAsync(CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        await EnsureInitializedAsync(ct);
-
-        using var cmd = _connection!.CreateCommand();
-        cmd.CommandText = "DELETE FROM translation_cache";
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
-    public static string ComputeHash(string text)
-    {
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    }
-
-    private void ThrowIfDisposed()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-    }
-
-    private async Task EnsureInitializedAsync(CancellationToken ct)
-    {
-        if (_initialized) return;
-
-        await _initLock.WaitAsync(ct);
-        try
-        {
-            if (!_initialized)
-            {
-                await InitializeAsync(ct);
-            }
-        }
-        finally
-        {
-            _initLock.Release();
-        }
-    }
-
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        _connection?.Dispose();
-        _initLock.Dispose();
-    }
+    public void Dispose() => _cache.Dispose();
 }

@@ -521,8 +521,7 @@
       <!-- ONNX Runtime managed wrapper only (native binary downloaded on first use) -->
       <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.21.0"
                         Condition="'$(EnableInProcLongDocFallback)' == 'true'" />
-      <!-- SQLite for persistent translation cache -->
-      <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+      <ProjectReference Include="..\Easydict.TranslationCache\Easydict.TranslationCache.csproj" />
       <!-- LexIndex: local DAWG-based key index for autocomplete and wildcard lookup -->
       <ProjectReference Include="..\..\lib\LexIndex\src\LexIndex\LexIndex.csproj" />
       <!-- MDict.CSharp: forked from Jack251970/MDict.CSharp with type-2 encryption support (Salsa20/8) -->

@@ -260,6 +260,15 @@
                                 FontWeight="SemiBold"
                                 VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                     </StackPanel>
+                    <AutoSuggestBox x:Name="SettingsSearchBox"
+                                    Width="300" MinWidth="220"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    PlaceholderText="Search settings…"
+                                    QueryIcon="Find"
+                                    TextChanged="OnSettingsSearchTextChanged"
+                                    SuggestionChosen="OnSettingsSearchSuggestionChosen"
+                                    QuerySubmitted="OnSettingsSearchQuerySubmitted"/>
                 </Grid>
 
                 <!-- Settings Tabs -->

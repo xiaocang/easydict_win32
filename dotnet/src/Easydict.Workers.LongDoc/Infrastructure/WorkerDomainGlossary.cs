@@ -17,13 +17,11 @@ internal static class WorkerDomainGlossary
         if (snapshot.DomainGlossaryEnabled != true || result.TargetLanguage != Language.SimplifiedChinese)
             return result;
 
-        var customTerms = snapshot.CustomGlossaryTerms ?? string.Empty;
-        try
-        {
-            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Easydict", "glossary.txt");
-            if (File.Exists(file)) customTerms += "\n" + File.ReadAllText(file);
-        }
-        catch { /* The optional glossary file must not fail document translation. */ }
+        var glossaryFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Easydict",
+            "glossary.txt");
+        var terms = DomainGlossaryProcessor.GetTermsSnapshot(snapshot.CustomGlossaryTerms, glossaryFile);
 
         var exactProtectedSegments = ExactEquationSoftSpanRegex.Matches(request.Text)
             .Select(match => match.Groups["content"].Value)
@@ -31,7 +29,7 @@ internal static class WorkerDomainGlossary
 
         return DomainGlossaryProcessor.ApplyTerms(
             result,
-            DomainGlossaryProcessor.CreateTerms(customTerms),
+            terms,
             exactProtectedSegments);
     }
 }

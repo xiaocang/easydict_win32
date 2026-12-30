@@ -240,6 +240,8 @@ public sealed partial class MouseHookService : IDisposable
 
     internal void RecordForegroundChange(IntPtr foregroundWindow = default)
     {
+        ForegroundProcessNameCache.Shared.Invalidate();
+
         // A click can activate its target after the low-level mouse hook runs. Its
         // first foreground notification belongs to the gesture, even if queued until
         // after mouse-up or a second click, and must not invalidate the source token.

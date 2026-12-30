@@ -84,6 +84,7 @@
     <ProjectReference Include="..\Easydict.DocumentExport\Easydict.DocumentExport.csproj" />
     <ProjectReference Include="..\Easydict.SidecarClient\Easydict.SidecarClient.csproj" />
     <ProjectReference Include="..\Easydict.TranslationService\Easydict.TranslationService.csproj" />
+    <ProjectReference Include="..\Easydict.TranslationCache\Easydict.TranslationCache.csproj" />
     <ProjectReference Include="..\..\..\lib\PdfPig\src\UglyToad.PdfPig\UglyToad.PdfPig.csproj" />
   </ItemGroup>
 

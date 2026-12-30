@@ -126,6 +126,23 @@ public class TranslationStreamUpdatesTests : IDisposable
     }
 
     [Fact]
+    public async Task RichService_EmptySuccessfulCompletion_IsNotCached()
+    {
+        var service = new RichStreamTestService(
+            "rich-empty-success",
+            new TranslationStreamUpdate[] { new TranslationStreamUpdate.Completed(Completed("")) },
+            ServiceExecutionPolicy.Default);
+        _manager.RegisterService(service);
+
+        var first = await CollectAsync("rich-empty-success");
+        var second = await CollectAsync("rich-empty-success");
+
+        first.OfType<TranslationStreamUpdate.Completed>().Single().Result.TranslatedText.Should().BeEmpty();
+        second.OfType<TranslationStreamUpdate.Completed>().Single().Result.FromCache.Should().BeFalse();
+        service.StreamCallCount.Should().Be(2);
+    }
+
+    [Fact]
     public async Task LegacyStreamingService_CachingPolicyCachesCompletedTextAndHonorsBypass()
     {
         var service = new LegacyStreamTestService("legacy-cache", ServiceExecutionPolicy.Default, "你", "好");
@@ -159,6 +176,24 @@ public class TranslationStreamUpdatesTests : IDisposable
         service.CallCount.Should().Be(2);
         first.OfType<TranslationStreamUpdate.TextDelta>().Select(delta => delta.Text).Should().Equal(" ", "\t");
         second.OfType<TranslationStreamUpdate.TextDelta>().Select(delta => delta.Text).Should().Equal(" translated ");
+    }
+
+    [Fact]
+    public async Task LegacyStreamingService_WithNoDeltas_IsNotCachedAndCanBeRetried()
+    {
+        var service = new SequencedLegacyStreamTestService(
+            "legacy-no-deltas",
+            ServiceExecutionPolicy.Default,
+            Array.Empty<string>(),
+            new[] { "retry translation" });
+        _manager.RegisterService(service);
+
+        var first = await CollectAsync("legacy-no-deltas");
+        var second = await CollectAsync("legacy-no-deltas");
+
+        first.OfType<TranslationStreamUpdate.TextDelta>().Should().BeEmpty();
+        second.OfType<TranslationStreamUpdate.TextDelta>().Select(delta => delta.Text).Should().Equal("retry translation");
+        service.CallCount.Should().Be(2);
     }
 
     [Fact]

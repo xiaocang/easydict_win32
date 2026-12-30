@@ -1767,7 +1767,7 @@ public sealed partial class FixedWindow : Window
             else
             {
                 // Final update with complete result
-                var finalText = sb.ToString().Trim();
+                var finalText = TranslationTextCleanup.Normalize(sb.ToString());
                 if (string.IsNullOrWhiteSpace(finalText))
                 {
                     throw new TranslationException("Streaming service returned an empty response")

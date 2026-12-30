@@ -13,12 +13,11 @@ namespace Easydict.OpenVINO.Inference;
 /// autoregressive decoder subgraphs can trigger OpenVINO EP output-name
 /// mismatches on ORT/OpenVINO 1.21.
 ///
-/// First-pass design notes:
-///  - Batch size 1 only.
-///  - Non-merged decoder (no KV cache) for now — every step re-runs the decoder
-///    on the full prefix. O(N²) tokens-out but minimal plumbing. Switching to
-///    <c>decoder_model_merged_quantized.onnx</c> is a future optimization.
-///  - Greedy argmax sampling. No beam search.
+/// Preference order: <c>decoder_model_merged_quantized.onnx</c> with persistent
+/// KV-cache (first step feeds the 2-token seed with use_cache_branch=false;
+/// later steps feed only the new token with use_cache_branch=true), then the
+/// legacy <c>decoder_model_quantized.onnx</c> full-prefix decoder for already
+/// downloaded bundles. Batch size 1, greedy argmax.
 /// </summary>
 public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
 {
@@ -39,6 +38,12 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
     private readonly string _decoderEncoderAttentionMaskName;
     private readonly string _decoderEncoderHiddenStatesName;
     private readonly string _decoderLogitsOutputName;
+    private readonly bool _useMergedDecoder;
+    private readonly string[] _mergedPastInputNames;
+    private readonly string[] _mergedPresentOutputNames;
+    private readonly string? _decoderUseCacheBranchName;
+    private readonly int _decoderKvHeads;
+    private readonly int _decoderKvHeadDim;
     private readonly object _encoderFallbackLock = new();
     private InferenceSession? _encoderCpuFallbackSession;
     private bool _useEncoderCpuFallback;
@@ -51,7 +56,9 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         string? precisionHint = null)
     {
         var encoderPath = Path.Combine(modelDirectory, "encoder_model_quantized.onnx");
-        var decoderPath = Path.Combine(modelDirectory, "decoder_model_quantized.onnx");
+        var mergedDecoderPath = Path.Combine(modelDirectory, "decoder_model_merged_quantized.onnx");
+        var legacyDecoderPath = Path.Combine(modelDirectory, "decoder_model_quantized.onnx");
+        var decoderPath = File.Exists(mergedDecoderPath) ? mergedDecoderPath : legacyDecoderPath;
 
         if (!File.Exists(encoderPath))
         {
@@ -59,11 +66,18 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         }
         if (!File.Exists(decoderPath))
         {
-            throw new FileNotFoundException($"NLLB decoder not found at '{decoderPath}'", decoderPath);
+            throw new FileNotFoundException(
+                $"NLLB decoder not found at '{mergedDecoderPath}' or legacy '{legacyDecoderPath}'",
+                mergedDecoderPath);
         }
 
-        var encoderSession = CreateEncoderSession(encoderPath, device, precisionHint);
-        var decoderSession = new InferenceSession(decoderPath, BuildCpuSessionOptions());
+        // Encoder and decoder session creation are independent; load in parallel
+        // (model validation, quantization unpacking and EP init are the cold cost).
+        var encoderTask = Task.Run(() => CreateEncoderSession(encoderPath, device, precisionHint));
+        var decoderTask = Task.Run(() => new InferenceSession(decoderPath, BuildDecoderSessionOptions()));
+        Task.WhenAll(encoderTask, decoderTask).GetAwaiter().GetResult();
+        var encoderSession = encoderTask.Result;
+        var decoderSession = decoderTask.Result;
 
         return new NllbInferenceEngine(
             encoderSession,
@@ -92,6 +106,35 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         _decoderEncoderAttentionMaskName = ResolveInputName(_decoderSession, "encoder_attention_mask");
         _decoderEncoderHiddenStatesName  = ResolveInputName(_decoderSession, "encoder_hidden_states");
         _decoderLogitsOutputName        = ResolveOutputName(_decoderSession, "logits");
+
+        _mergedPastInputNames = _decoderSession.InputMetadata.Keys
+            .Where(k => k.StartsWith("past_key_values.", StringComparison.Ordinal))
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToArray();
+        _useMergedDecoder = _mergedPastInputNames.Length > 0;
+        if (_useMergedDecoder)
+        {
+            _mergedPresentOutputNames = _mergedPastInputNames
+                .Select(n => "present." + n["past_key_values.".Length..])
+                .ToArray();
+            for (var i = 0; i < _mergedPresentOutputNames.Length; i++)
+            {
+                if (!_decoderSession.OutputMetadata.ContainsKey(_mergedPresentOutputNames[i]))
+                {
+                    throw new InvalidOperationException(
+                        $"Merged decoder is missing output '{_mergedPresentOutputNames[i]}'.");
+                }
+            }
+
+            _decoderUseCacheBranchName = ResolveInputName(_decoderSession, "use_cache_branch");
+            var dims = _decoderSession.InputMetadata[_mergedPastInputNames[0]].Dimensions;
+            _decoderKvHeads = dims.Length > 1 && dims[1] > 0 ? dims[1] : 16;
+            _decoderKvHeadDim = dims.Length > 3 && dims[3] > 0 ? dims[3] : 64;
+        }
+        else
+        {
+            _mergedPresentOutputNames = [];
+        }
     }
 
     public IAsyncEnumerable<int> GenerateAsync(
@@ -144,6 +187,13 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
             // Encoder forward (once per translation).
             using var encoder = RunEncoder(encoderInputIds);
 
+            if (_useMergedDecoder)
+            {
+                RunDecodeMerged(encoder, forcedBosTokenId, maxNewTokens, writer, cancellationToken);
+                writer.TryComplete();
+                return Task.CompletedTask;
+            }
+
             // Decoder greedy loop. NLLB's decoding convention: prime with
             // [</s>, <tgt_lang>]; the model generates the actual translation
             // after this two-token seed (we don't yield the seed to the caller).
@@ -179,6 +229,128 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         }
 
         return Task.CompletedTask;
+    }
+
+    private void RunDecodeMerged(
+        EncoderRunResult encoder,
+        int forcedBosTokenId,
+        int maxNewTokens,
+        ChannelWriter<int> writer,
+        CancellationToken cancellationToken)
+    {
+        var cache = new Dictionary<string, MergedKv>(_mergedPastInputNames.Length, StringComparer.Ordinal);
+        var nextToken = 0;
+        for (var step = 0; step < maxNewTokens; step++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var firstStep = step == 0;
+            long[] ids = firstStep
+                ? [EosTokenId, forcedBosTokenId]
+                : [nextToken];
+            nextToken = RunMergedDecoderStep(
+                encoder.Hidden,
+                encoder.AttentionMask,
+                ids,
+                firstStep,
+                cache);
+            if (nextToken == EosTokenId || nextToken == PadTokenId)
+            {
+                break;
+            }
+
+            writer.TryWrite(nextToken);
+        }
+    }
+
+    private int RunMergedDecoderStep(
+        DenseTensor<float> encoderHidden,
+        DenseTensor<long> encoderAttentionMask,
+        long[] decoderInputIds,
+        bool firstStep,
+        Dictionary<string, MergedKv> cache)
+    {
+        var tgtLen = decoderInputIds.Length;
+        var idTensor = new DenseTensor<long>(decoderInputIds, new[] { 1, tgtLen });
+        var inputs = new List<NamedOnnxValue>(_mergedPastInputNames.Length + 4)
+        {
+            NamedOnnxValue.CreateFromTensor(_decoderEncoderAttentionMaskName, encoderAttentionMask),
+            NamedOnnxValue.CreateFromTensor(_decoderInputIdsName, idTensor),
+            NamedOnnxValue.CreateFromTensor(_decoderEncoderHiddenStatesName, encoderHidden),
+            NamedOnnxValue.CreateFromTensor(
+                _decoderUseCacheBranchName!,
+                new DenseTensor<bool>(new[] { !firstStep }, new[] { 1 })),
+        };
+
+        for (var i = 0; i < _mergedPastInputNames.Length; i++)
+        {
+            var name = _mergedPastInputNames[i];
+            if (firstStep)
+            {
+                inputs.Add(NamedOnnxValue.CreateFromTensor(
+                    name,
+                    new DenseTensor<float>(
+                        Array.Empty<float>(),
+                        new[] { 1, _decoderKvHeads, 0, _decoderKvHeadDim })));
+            }
+            else
+            {
+                var kv = cache[name];
+                inputs.Add(NamedOnnxValue.CreateFromTensor(
+                    name,
+                    new DenseTensor<float>(kv.Data, kv.Dimensions)));
+            }
+        }
+
+        using var outputs = _decoderSession.Run(inputs);
+        var logits = outputs.First(o => o.Name == _decoderLogitsOutputName).AsTensor<float>();
+        var dense = logits as DenseTensor<float> ?? logits.ToDenseTensor();
+        var buffer = dense.Buffer.Span;
+        var vocabSize = (int)dense.Dimensions[2];
+        var lastPosBase = (tgtLen - 1) * vocabSize;
+        var bestId = ArgMax(buffer.Slice(lastPosBase, vocabSize));
+
+        // Copy the present KV tensors out before disposing the output owner.
+        // decoder.* grows by one position per step; encoder.* is fixed after
+        // the first step. On cache-branch runs the merged graph emits empty
+        // placeholder tensors for encoder KV, so keep the first-step entry
+        // instead of overwriting it with an empty tensor.
+        for (var i = 0; i < _mergedPresentOutputNames.Length; i++)
+        {
+            var present = outputs
+                .First(o => o.Name == _mergedPresentOutputNames[i])
+                .AsTensor<float>();
+            var presentDense = present as DenseTensor<float> ?? present.ToDenseTensor();
+            if (presentDense.Length > 0)
+            {
+                cache[_mergedPastInputNames[i]] = new MergedKv(
+                    presentDense.ToArray(),
+                    presentDense.Dimensions.ToArray());
+            }
+        }
+
+        return bestId;
+    }
+
+    private static int ArgMax(ReadOnlySpan<float> values)
+    {
+        if (values.Length == 0)
+        {
+            return 0;
+        }
+
+        var bestId = 0;
+        var bestValue = values[0];
+        for (var i = 1; i < values.Length; i++)
+        {
+            var value = values[i];
+            if (value > bestValue)
+            {
+                bestValue = value;
+                bestId = i;
+            }
+        }
+
+        return bestId;
     }
 
     private static async IAsyncEnumerable<int> ReadChannelAsync(
@@ -381,6 +553,8 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         public void Dispose() => _hiddenOwner.Dispose();
     }
 
+    private sealed record MergedKv(float[] Data, int[] Dimensions);
+
     // ── Helpers ─────────────────────────────────────────────────────────
 
     private static InferenceSession CreateEncoderSession(
@@ -433,6 +607,21 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
             ovOptions["precision"] = precisionHint;
         }
 
+        // OpenVINO EP 1.21 supports cache_dir (compiled model cache); its
+        // provider DLL does not recognise a performance_mode option.
+        try
+        {
+            var cacheDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Easydict",
+                "openvino-cache");
+            Directory.CreateDirectory(cacheDir);
+            ovOptions["cache_dir"] = cacheDir;
+        }
+        catch
+        {
+        }
+
         try
         {
             options.AppendExecutionProvider("OpenVINO", ovOptions);
@@ -452,6 +641,15 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
     private static SessionOptions BuildCpuSessionOptions()
     {
         return new SessionOptions();
+    }
+
+    private static SessionOptions BuildDecoderSessionOptions()
+    {
+        return new SessionOptions
+        {
+            IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8),
+            InterOpNumThreads = 1,
+        };
     }
 
     internal static bool IsOpenVinoRuntimeFailure(Exception ex)

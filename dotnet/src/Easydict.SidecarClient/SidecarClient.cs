@@ -129,6 +129,9 @@ public sealed class SidecarClient : IDisposable, IAsyncDisposable
 
         var tcs = new TaskCompletionSource<IpcResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingRequests[requestId] = tcs;
+        // Invoke before writing so a subscriber (for example a streaming chunk
+        // router) is registered before the worker can emit its first event.
+        onRequestId?.Invoke(requestId);
 
         try
         {
@@ -144,8 +147,6 @@ public sealed class SidecarClient : IDisposable, IAsyncDisposable
             {
                 _writeLock.Release();
             }
-            onRequestId?.Invoke(requestId);
-
             var timeout = timeoutMs ?? _options.DefaultTimeoutMs;
             // timeout <= 0 means "wait indefinitely" — used by long-running operations
             // like document translation that have their own progress/cancellation channel.

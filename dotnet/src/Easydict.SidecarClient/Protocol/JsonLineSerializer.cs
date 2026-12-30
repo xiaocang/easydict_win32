@@ -8,12 +8,7 @@ namespace Easydict.SidecarClient.Protocol;
 /// </summary>
 public static class JsonLineSerializer
 {
-    private static readonly JsonSerializerOptions s_options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = false,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-    };
+    private static readonly JsonSerializerOptions s_options = WorkerProtocolJson.Options;
 
     /// <summary>
     /// Serialize an object to a JSON line (no trailing newline).
@@ -32,11 +27,24 @@ public static class JsonLineSerializer
     }
 
     /// <summary>
+    /// Serialize an IPC line to UTF-8 bytes, including the trailing newline.
+    /// </summary>
+    public static byte[] SerializeLineUtf8Bytes<T>(T value)
+    {
+        return WorkerProtocolJson.SerializeLineUtf8Bytes(value);
+    }
+
+    /// <summary>
     /// Deserialize a JSON line to an object.
     /// </summary>
     public static T? Deserialize<T>(string json)
     {
         return JsonSerializer.Deserialize<T>(json, s_options);
+    }
+
+    public static T? DeserializeUtf8Bytes<T>(ReadOnlySpan<byte> utf8)
+    {
+        return JsonSerializer.Deserialize<T>(utf8, s_options);
     }
 
     /// <summary>

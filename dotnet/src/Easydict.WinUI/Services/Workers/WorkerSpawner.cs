@@ -332,6 +332,24 @@ internal sealed class WorkerSpawner
         };
     }
 
+    /// <summary>
+    /// Minimal snapshot for the local OCR worker: it never calls cloud
+    /// providers, so cloud API keys and long-doc settings are not shipped over
+    /// the worker pipe. Only network settings that could affect future
+    /// downloads are carried.
+    /// </summary>
+    public static SettingsSnapshot BuildOcrSnapshot(SettingsService settings)
+    {
+        return new SettingsSnapshot
+        {
+            ProxyEnabled = settings.ProxyEnabled,
+            ProxyUri = settings.ProxyUri,
+            ProxyBypassLocal = settings.ProxyBypassLocal,
+            ProxyBypassChina = settings.ProxyBypassChina,
+            ProxyBypassList = ProxyBypassRules.BuildBypassList(settings.ProxyBypassChina),
+        };
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

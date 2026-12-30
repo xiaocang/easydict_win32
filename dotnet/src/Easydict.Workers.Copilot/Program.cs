@@ -49,8 +49,7 @@ while (await reader.ReadLineAsync() is { } line)
                 settingsJson.ValueKind == JsonValueKind.Object)
             {
                 proxy = ProxySettings.FromSnapshot(
-                    settingsJson.Deserialize<SettingsSnapshot>(
-                        new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+                    settingsJson.Deserialize(WorkerProtocolJsonContext.Default.SettingsSnapshot)
                         ?? new SettingsSnapshot());
             }
             result = new { ok = true };
@@ -430,7 +429,7 @@ async Task WriteEventAsync(string eventName, object payload)
     await Console.Out.WriteLineAsync(JsonLineSerializer.SerializeLine(new IpcEvent
     {
         Event = eventName,
-        Data = JsonSerializer.SerializeToElement(payload)
+        Data = WorkerProtocolJson.SerializeToElement(payload)
     }));
     await Console.Out.FlushAsync();
 }
@@ -440,7 +439,7 @@ async Task WriteResponseAsync(string? id, object? result, string? error)
     var response = new IpcResponse
     {
         Id = id,
-        Result = result is null ? null : JsonSerializer.SerializeToElement(result),
+        Result = result is null ? null : WorkerProtocolJson.SerializeToElement(result),
         Error = error is null ? null : new IpcError { Code = "service_error", Message = error }
     };
     await Console.Out.WriteLineAsync(JsonLineSerializer.SerializeLine(response));

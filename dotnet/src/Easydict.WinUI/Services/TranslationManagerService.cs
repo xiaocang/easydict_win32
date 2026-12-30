@@ -122,7 +122,7 @@ public sealed class TranslationManagerService : IDisposable
         FoundryLocalService? service;
         lock (_lock)
         {
-            _foundryLocalService ??= new FoundryLocalService(_translationManager.SharedHttpClient);
+            _foundryLocalService ??= new FoundryLocalService(_translationManager.FoundryHttpClient);
             _foundryLocalService.Configure(_settings.FoundryLocalEndpoint, _settings.FoundryLocalModel);
             service = _foundryLocalService;
         }
@@ -144,7 +144,7 @@ public sealed class TranslationManagerService : IDisposable
         FoundryLocalService? service;
         lock (_lock)
         {
-            _foundryLocalService ??= new FoundryLocalService(_translationManager.SharedHttpClient);
+            _foundryLocalService ??= new FoundryLocalService(_translationManager.FoundryHttpClient);
             _foundryLocalService.Configure(_settings.FoundryLocalEndpoint, _settings.FoundryLocalModel);
             service = _foundryLocalService;
         }
@@ -671,7 +671,7 @@ public sealed class TranslationManagerService : IDisposable
             {
                 lock (_lock)
                 {
-                    _foundryLocalService ??= new FoundryLocalService(_translationManager.SharedHttpClient);
+                    _foundryLocalService ??= new FoundryLocalService(_translationManager.FoundryHttpClient);
                     _foundryLocalService.Configure(_settings.FoundryLocalEndpoint, _settings.FoundryLocalModel);
                     return _foundryLocalService;
                 }

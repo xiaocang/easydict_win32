@@ -2,6 +2,7 @@
 // Processes CharInfo data from ContentStreamInterpreter to build paragraphs
 // with inline formula grouping, matching pdf2zh's receive_layout() Section A.
 
+using System.Text;
 using System.Text.RegularExpressions;
 using Easydict.TranslationService.FormulaProtection;
 
@@ -159,6 +160,7 @@ public static class CharacterParagraphBuilder
         var paragraphs = new List<CharParagraph>();
         var allFormulaGroups = new List<FormulaVariableGroup>();
         var currentParagraph = new CharParagraph();
+        var paragraphText = new StringBuilder();
         var currentFormulaGroup = (FormulaVariableGroup?)null;
         var formulaGroupIndex = 0;
         var totalFormulaChars = 0;
@@ -209,7 +211,7 @@ public static class CharacterParagraphBuilder
                 {
                     currentParagraph.FormulaVariables[currentFormulaGroup.Index] = currentFormulaGroup;
                     allFormulaGroups.Add(currentFormulaGroup);
-                    currentParagraph.Text += $"{{v{currentFormulaGroup.Index}}}";
+                    paragraphText.Append("{v").Append(currentFormulaGroup.Index).Append('}');
                     currentFormulaGroup = null;
                     inFormulaMode = false;
                     bracketDepth = 0;
@@ -218,10 +220,12 @@ public static class CharacterParagraphBuilder
                 // Save current paragraph and start new one
                 if (currentParagraph.Characters.Count > 0 || currentParagraph.FormulaVariables.Count > 0)
                 {
+                    currentParagraph.Text = paragraphText.ToString();
                     currentParagraph.ProtectedText = currentParagraph.Text;
                     paragraphs.Add(currentParagraph);
                 }
                 currentParagraph = new CharParagraph();
+                paragraphText.Clear();
                 formulaGroupIndex = 0;
             }
 
@@ -261,7 +265,7 @@ public static class CharacterParagraphBuilder
                 {
                     currentParagraph.FormulaVariables[currentFormulaGroup.Index] = currentFormulaGroup;
                     allFormulaGroups.Add(currentFormulaGroup);
-                    currentParagraph.Text += $"{{v{currentFormulaGroup.Index}}}";
+                    paragraphText.Append("{v").Append(currentFormulaGroup.Index).Append('}');
                     currentFormulaGroup = null;
                     inFormulaMode = false;
                     bracketDepth = 0;
@@ -269,7 +273,7 @@ public static class CharacterParagraphBuilder
 
                 // Add text character to paragraph
                 currentParagraph.Characters.Add(ch);
-                currentParagraph.Text += ch.Text;
+                paragraphText.Append(ch.Text);
                 currentParagraph.UpdateBounds(ch);
                 currentParagraph.ParentFontSize = ch.PointSize;
             }
@@ -282,12 +286,13 @@ public static class CharacterParagraphBuilder
         {
             currentParagraph.FormulaVariables[currentFormulaGroup.Index] = currentFormulaGroup;
             allFormulaGroups.Add(currentFormulaGroup);
-            currentParagraph.Text += $"{{v{currentFormulaGroup.Index}}}";
+            paragraphText.Append("{v").Append(currentFormulaGroup.Index).Append('}');
         }
 
         // Save last paragraph
         if (currentParagraph.Characters.Count > 0 || currentParagraph.FormulaVariables.Count > 0)
         {
+            currentParagraph.Text = paragraphText.ToString();
             currentParagraph.ProtectedText = currentParagraph.Text;
             paragraphs.Add(currentParagraph);
         }

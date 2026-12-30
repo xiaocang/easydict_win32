@@ -72,58 +72,61 @@ public sealed class DocumentContextExtractor
             IsReducing = false
         });
 
-        // MAP — fan out per-page LLM calls bounded by MaxConcurrency.
-        var maxConcurrency = Math.Max(1, options.MaxConcurrency);
-        using var semaphore = new SemaphoreSlim(maxConcurrency);
-        var partials = new PagePartial[pageGroups.Length];
-        var completedCount = 0;
-
-        var mapTasks = new Task[pageGroups.Length];
-        for (var i = 0; i < pageGroups.Length; i++)
+        // Bound both the number of pages and the amount of input in each request.
+        var batches = new List<PageBatch[]>();
+        var batch = new List<PageBatch>();
+        var characters = 0;
+        foreach (var page in pageGroups)
         {
-            var idx = i;
-            var batch = pageGroups[idx];
-            mapTasks[idx] = Task.Run(async () =>
+            if (batch.Count > 0 && (batch.Count == (options.EnableStructuredRequests ? 6 : 1) ||
+                characters + page.Text.Length > 14_000))
             {
-                await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
+                batches.Add(batch.ToArray());
+                batch.Clear();
+                characters = 0;
+            }
+            batch.Add(page);
+            characters += page.Text.Length;
+        }
+        batches.Add(batch.ToArray());
+
+        using var semaphore = new SemaphoreSlim(Math.Max(1, options.MaxConcurrency));
+        var progressLock = new object();
+        var completedCount = 0;
+        var groups = await Task.WhenAll(batches.Select(MapBatchWithProgressAsync)).ConfigureAwait(false);
+        var partials = groups.SelectMany(group => group).ToArray();
+
+        async Task<PagePartial[]> MapBatchWithProgressAsync(PageBatch[] pages)
+        {
+            await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var mapped = pages.Length > 1
+                    ? await TryMapBatchAsync(pages, options, cancellationToken).ConfigureAwait(false)
+                    : null;
+                if (mapped is null)
                 {
-                    partials[idx] = await MapPageAsync(batch, options, cancellationToken).ConfigureAwait(false);
+                    mapped = new PagePartial[pages.Length];
+                    for (var i = 0; i < pages.Length; i++)
+                        mapped[i] = await MapPageAsync(pages[i], options, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+
+                lock (progressLock)
                 {
-                    // Single-page failure: contribute empty so the rest still flows.
-                    partials[idx] = new PagePartial
+                    completedCount += pages.Length;
+                    progress?.Report(new DocumentContextProgress
                     {
-                        PageNumber = batch.PageNumber,
-                        Summary = string.Empty,
-                        Glossary = new Dictionary<string, string>(),
-                        Hints = Array.Empty<string>(),
-                        Failed = true,
-                    };
+                        MappedPages = completedCount,
+                        TotalPages = pageGroups.Length,
+                        IsReducing = false
+                    });
                 }
-                finally
-                {
-                    semaphore.Release();
-                }
-
-                var completed = Interlocked.Increment(ref completedCount);
-                progress?.Report(new DocumentContextProgress
-                {
-                    MappedPages = completed,
-                    TotalPages = pageGroups.Length,
-                    IsReducing = false
-                });
-            }, cancellationToken);
-        }
-
-        try
-        {
-            await Task.WhenAll(mapTasks).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
+                return mapped;
+            }
+            finally
+            {
+                semaphore.Release();
+            }
         }
 
         // REDUCE — merge glossaries, hints, and summaries.
@@ -145,6 +148,9 @@ public sealed class DocumentContextExtractor
             Summary = summary,
             Glossary = glossary,
             PreservationHints = hints,
+            PreservationHintsByPage = options.EnableStructuredRequests
+                ? partials.Where(p => p.Hints.Count > 0).ToDictionary(p => p.PageNumber, p => p.Hints)
+                : null,
             ExtractionTimeMs = totalSw.ElapsedMilliseconds,
         };
     }
@@ -156,22 +162,8 @@ public sealed class DocumentContextExtractor
         LongDocumentTranslationOptions options,
         CancellationToken cancellationToken)
     {
-        var request = new TranslationRequest
-        {
-            Text = batch.Text,
-            FromLanguage = options.FromLanguage,
-            ToLanguage = options.ToLanguage,
-            TimeoutMs = options.RequestTimeoutMs,
-            BypassCache = true,
-            CustomPrompt = MapPagePrompt,
-            SkipResultPostProcessing = true,
-        };
-
-        var result = await _translateWithService(request, options.ServiceId, cancellationToken).ConfigureAwait(false);
-
-        // The LLM is asked to NOT translate and instead return JSON. Models still
-        // sometimes wrap output in ```json fences or add prose around it; tolerate that.
-        var parsed = TryParsePagePartial(result.TranslatedText, batch.PageNumber);
+        var raw = await TryMapAsync(batch.Text, MapPagePrompt, options, cancellationToken).ConfigureAwait(false);
+        var parsed = raw is null ? null : TryParsePagePartial(raw, batch.PageNumber);
         return parsed ?? new PagePartial
         {
             PageNumber = batch.PageNumber,
@@ -180,6 +172,69 @@ public sealed class DocumentContextExtractor
             Hints = Array.Empty<string>(),
             Failed = true,
         };
+    }
+
+    private async Task<PagePartial[]?> TryMapBatchAsync(
+        PageBatch[] pages,
+        LongDocumentTranslationOptions options,
+        CancellationToken cancellationToken)
+    {
+        var input = JsonSerializer.Serialize(pages.Select(p => new { page = p.PageNumber, text = p.Text }));
+        var raw = await TryMapAsync(input, MapBatchPrompt, options, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(StripCodeFence(raw.Trim()));
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != pages.Length)
+                return null;
+
+            var partials = new PagePartial[pages.Length];
+            for (var i = 0; i < pages.Length; i++)
+            {
+                var page = pages[i];
+                if (!root.TryGetProperty(page.PageNumber.ToString(System.Globalization.CultureInfo.InvariantCulture), out var value)
+                    || TryParsePagePartial(value.GetRawText(), page.PageNumber) is not { } partial)
+                    return null;
+                partials[i] = partial;
+            }
+            return partials;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<string?> TryMapAsync(
+        string text,
+        string prompt,
+        LongDocumentTranslationOptions options,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await _translateWithService(new TranslationRequest
+            {
+                Text = text,
+                FromLanguage = options.FromLanguage,
+                ToLanguage = options.ToLanguage,
+                TimeoutMs = options.RequestTimeoutMs,
+                SkipHostRetry = true,
+                BypassCache = true,
+                CustomPrompt = prompt,
+                SkipPhoneticEnrichment = true,
+                SkipResultPostProcessing = true,
+            }, options.ServiceId, cancellationToken).ConfigureAwait(false);
+            return result.TranslatedText;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Debug.WriteLine($"[LongDoc] Context map failed: {ex.Message}");
+            return null;
+        }
     }
 
     internal static PagePartial? TryParsePagePartial(string raw, int pageNumber)
@@ -198,6 +253,7 @@ public sealed class DocumentContextExtractor
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
 
             var summary = root.TryGetProperty("summary", out var sEl) && sEl.ValueKind == JsonValueKind.String
                 ? sEl.GetString() ?? string.Empty
@@ -242,7 +298,7 @@ public sealed class DocumentContextExtractor
         }
     }
 
-    private static string StripCodeFence(string s)
+    internal static string StripCodeFence(string s)
     {
         // Strip ```json ... ``` or ``` ... ``` if present.
         if (s.StartsWith("```", StringComparison.Ordinal))
@@ -333,8 +389,10 @@ public sealed class DocumentContextExtractor
             FromLanguage = options.FromLanguage,
             ToLanguage = options.ToLanguage,
             TimeoutMs = options.RequestTimeoutMs,
+            SkipHostRetry = true,
             BypassCache = true,
             CustomPrompt = ReduceSummaryPrompt,
+            SkipPhoneticEnrichment = true,
             SkipResultPostProcessing = true,
         };
 
@@ -370,7 +428,6 @@ Do NOT translate the document text. Analyze it and respond with a single JSON ob
 "glossary": an object mapping source-language terms to chosen target-language renderings. Include proper nouns, place names, person names, product / model names, and technical terms. Pick ONE consistent rendering per term. Example: {"Transformer": "Transformer", "self-attention": "自注意力"}.
 
 "preservation_hints": an array of verbatim source-text snippets that should NOT be translated in the second pass. Include items like:
-  * tabular data: EVERY header cell and EVERY data row of any table on this page (numeric benchmark tables, hyperparameter tables, model comparison tables — list each cell value as its own entry, and also list the column header row verbatim)
   * code fragments, command lines, file paths
   * URLs and email addresses
   * identifiers, variable names, hyperparameter lists
@@ -383,6 +440,12 @@ Do NOT include section or subsection headings (short standalone lines that label
 
 Return ONLY the JSON object, nothing else.
 """;
+
+    internal const string MapBatchPrompt = """
+The input is a JSON array of pages, each with a page number and source text. Analyze each page independently.
+Return one JSON object keyed by the supplied page numbers, with one analysis object per page.
+For each analysis object, follow these instructions:
+""" + "\n" + MapPagePrompt;
 
     internal const string ReduceSummaryPrompt = """
 The numbered list below contains partial summaries of consecutive pages of the same document. Merge them into a single 1-3 sentence summary that covers the document as a whole — its topic, domain, and terminology style. Do not list the pages individually. Respond with the merged summary text only, no JSON, no prose around it.

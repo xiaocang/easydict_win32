@@ -73,6 +73,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Easydict.Workers.LongDoc", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Easydict.Workers.Copilot", "src\Easydict.Workers.Copilot\Easydict.Workers.Copilot.csproj", "{F69692C3-7E17-40C0-BC97-861A7A7D64C0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Easydict.TranslationCache", "src\Easydict.TranslationCache\Easydict.TranslationCache.csproj", "{5A220E59-8265-47E0-8608-3579B6C8CF87}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -431,6 +433,18 @@ Global
 		{F69692C3-7E17-40C0-BC97-861A7A7D64C0}.Release|x64.Build.0 = Release|Any CPU
 		{F69692C3-7E17-40C0-BC97-861A7A7D64C0}.Release|x86.ActiveCfg = Release|Any CPU
 		{F69692C3-7E17-40C0-BC97-861A7A7D64C0}.Release|x86.Build.0 = Release|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Debug|x64.Build.0 = Debug|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Debug|x86.Build.0 = Debug|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Release|x64.ActiveCfg = Release|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Release|x64.Build.0 = Release|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Release|x86.ActiveCfg = Release|Any CPU
+		{5A220E59-8265-47E0-8608-3579B6C8CF87}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -461,5 +475,6 @@ Global
 		{E1742B63-A84C-495E-929E-6B61A8397D84} = {AB2BBC7D-BD1A-4F69-AE7D-1F990D21DC05}
 		{4734E233-B9B0-4EB3-AF1E-0EB2B5292A58} = {AB2BBC7D-BD1A-4F69-AE7D-1F990D21DC05}
 		{F69692C3-7E17-40C0-BC97-861A7A7D64C0} = {AB2BBC7D-BD1A-4F69-AE7D-1F990D21DC05}
+		{5A220E59-8265-47E0-8608-3579B6C8CF87} = {AB2BBC7D-BD1A-4F69-AE7D-1F990D21DC05}
 	EndGlobalSection
 EndGlobal

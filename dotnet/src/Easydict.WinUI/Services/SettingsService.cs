@@ -624,9 +624,9 @@ public sealed class SettingsService
 
     /// <summary>
     /// Maximum concurrent translation requests for long document translation.
-    /// Range: 1-16. Default: 4.
+    /// Range: 1-16. Default: 6.
     /// </summary>
-    public int LongDocMaxConcurrency { get; set; } = 4;
+    public int LongDocMaxConcurrency { get; set; } = 6;
 
     /// <summary>
     /// When enabled, long-document translation runs a Pass 1 LLM read of the
@@ -1293,7 +1293,7 @@ public sealed class SettingsService
         TatrModelDownloaded = GetValue(nameof(TatrModelDownloaded), false);
         EnableTatrTableStructure = GetValue(nameof(EnableTatrTableStructure), true);
         DocumentOutputMode = GetValue(nameof(DocumentOutputMode), "Monolingual");
-        LongDocMaxConcurrency = GetValue(nameof(LongDocMaxConcurrency), 4);
+        LongDocMaxConcurrency = GetValue(nameof(LongDocMaxConcurrency), 6);
         LongDocEnableDocumentContextPass = GetValue(nameof(LongDocEnableDocumentContextPass), true);
 
         CaptureLegacyAiSettingsBaseline();

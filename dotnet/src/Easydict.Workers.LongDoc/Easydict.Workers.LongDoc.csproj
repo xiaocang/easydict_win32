@@ -74,6 +74,8 @@
     <Compile Include="..\Easydict.WinUI\Services\ModelDownloadClient.cs" Link="Shared\ModelDownloadClient.cs" />
     <Compile Include="..\Easydict.WinUI\Services\LayoutModelDownloadService.cs" Link="Shared\LayoutModelDownloadService.cs" />
     <Compile Include="..\Easydict.WinUI\Services\DocLayoutYoloService.cs" Link="Shared\DocLayoutYoloService.cs" />
+    <Compile Include="..\Easydict.WinUI\Services\LayoutInferenceSession.cs" Link="Shared\LayoutInferenceSession.cs" />
+    <Compile Include="..\Easydict.WinUI\Services\LongDocumentBlockCache.cs" Link="Shared\LongDocumentBlockCache.cs" />
     <Compile Include="..\Easydict.WinUI\Services\TableStructureRecognitionService.cs" Link="Shared\TableStructureRecognitionService.cs" />
     <Compile Include="..\Easydict.WinUI\Services\VisionLayoutDetectionService.cs" Link="Shared\VisionLayoutDetectionService.cs" />
     <Compile Include="..\Easydict.WinUI\Services\LayoutDetectionStrategy.cs" Link="Shared\LayoutDetectionStrategy.cs" />
@@ -84,6 +86,7 @@
     <ProjectReference Include="..\Easydict.DocumentExport\Easydict.DocumentExport.csproj" />
     <ProjectReference Include="..\Easydict.SidecarClient\Easydict.SidecarClient.csproj" />
     <ProjectReference Include="..\Easydict.TranslationService\Easydict.TranslationService.csproj" />
+    <ProjectReference Include="..\Easydict.TranslationCache\Easydict.TranslationCache.csproj" />
     <ProjectReference Include="..\..\..\lib\PdfPig\src\UglyToad.PdfPig\UglyToad.PdfPig.csproj" />
   </ItemGroup>
 

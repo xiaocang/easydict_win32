@@ -127,17 +127,16 @@ publish: restore
 
 # Publish for specific platform (includes NativeBridge + BrowserRegistrar + workers).
 # Portable / Inno-installer output ships to users who may not have the WindowsAppSDK
-# framework package installed, so the workers self-contain everything they need
-# (the size penalty here is ~30 MB per worker, accepted as the cost of a portable
-# distribution). MSIX strips this back to a single shared .NET 10 runtime — see
-# the publish-msix-* targets below. Workers are auto-published by the host
-# PublishWorkerOutputs target; no explicit worker publish is needed for portable.
+# framework package installed. The host carries its runtime and workers use a second
+# shared runtime under dotnet/; WorkerSpawner points framework-dependent workers there.
+# Workers are auto-published by the host PublishWorkerOutputs target.
 #
 # x86 omits the workers because ONNX Runtime doesn't ship a stable x86 runtime
 # and the worker csproj RuntimeIdentifiers exclude win-x86. Worker settings default
 # on, but missing-worker startup is guarded and falls back to the in-proc path.
 publish-x64: restore
-	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish/x64
+	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish/x64 -p:WorkerPublishSelfContained=false
+	pwsh -NoProfile -File scripts/Extract-DotnetRuntime.ps1 -Rid win-x64 -OutputDir ./publish/x64/dotnet
 	dotnet publish src/Easydict.NativeBridge/Easydict.NativeBridge.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish/x64 -p:PublishTrimmed=true
 	dotnet publish src/Easydict.BrowserRegistrar/Easydict.BrowserRegistrar.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish/x64 -p:PublishTrimmed=true
 
@@ -147,7 +146,8 @@ publish-x86: restore
 	dotnet publish src/Easydict.BrowserRegistrar/Easydict.BrowserRegistrar.csproj --configuration Release --runtime win-x86 --self-contained true --output ./publish/x86 -p:PublishTrimmed=true
 
 publish-arm64: restore
-	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish/arm64
+	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish/arm64 -p:WorkerPublishSelfContained=false
+	pwsh -NoProfile -File scripts/Extract-DotnetRuntime.ps1 -Rid win-arm64 -OutputDir ./publish/arm64/dotnet
 	dotnet publish src/Easydict.NativeBridge/Easydict.NativeBridge.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish/arm64 -p:PublishTrimmed=true
 	dotnet publish src/Easydict.BrowserRegistrar/Easydict.BrowserRegistrar.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish/arm64 -p:PublishTrimmed=true
 
@@ -155,7 +155,7 @@ publish-arm64: restore
 # MSIX declares a framework package dependency so bundled DLLs are redundant and cause launch failures.
 # Includes NativeBridge + BrowserRegistrar + workers published into the same output directory.
 publish-msix-x64: restore
-	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish-msix/x64 -p:BuildWorkerOutputs=false -p:PublishWorkerOutputs=false -p:EnableInProcLongDocFallback=false -p:PublishReadyToRun=false -p:WindowsAppSDKSelfContained=false
+	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish-msix/x64 -p:BuildWorkerOutputs=false -p:PublishWorkerOutputs=false -p:EnableInProcLongDocFallback=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true -p:WindowsAppSDKSelfContained=false
 	dotnet publish src/Easydict.NativeBridge/Easydict.NativeBridge.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish-msix/x64 -p:PublishTrimmed=true
 	dotnet publish src/Easydict.BrowserRegistrar/Easydict.BrowserRegistrar.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish-msix/x64 -p:PublishTrimmed=true
 	dotnet publish src/Easydict.Workers.LongDoc/Easydict.Workers.LongDoc.csproj --configuration Release --runtime win-x64 --no-self-contained --output ./publish-msix/x64/workers/longdoc -p:Platform=x64 -p:WindowsAppSDKSelfContained=false
@@ -171,7 +171,7 @@ publish-msix-x86: restore
 	dotnet publish src/Easydict.BrowserRegistrar/Easydict.BrowserRegistrar.csproj --configuration Release --runtime win-x86 --self-contained true --output ./publish-msix/x86 -p:PublishTrimmed=true
 
 publish-msix-arm64: restore
-	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish-msix/arm64 -p:BuildWorkerOutputs=false -p:PublishWorkerOutputs=false -p:EnableInProcLongDocFallback=false -p:PublishReadyToRun=false -p:WindowsAppSDKSelfContained=false
+	dotnet publish src/Easydict.WinUI/Easydict.WinUI.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish-msix/arm64 -p:BuildWorkerOutputs=false -p:PublishWorkerOutputs=false -p:EnableInProcLongDocFallback=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true -p:WindowsAppSDKSelfContained=false
 	dotnet publish src/Easydict.NativeBridge/Easydict.NativeBridge.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish-msix/arm64 -p:PublishTrimmed=true
 	dotnet publish src/Easydict.BrowserRegistrar/Easydict.BrowserRegistrar.csproj --configuration Release --runtime win-arm64 --self-contained true --output ./publish-msix/arm64 -p:PublishTrimmed=true
 	dotnet publish src/Easydict.Workers.LongDoc/Easydict.Workers.LongDoc.csproj --configuration Release --runtime win-arm64 --no-self-contained --output ./publish-msix/arm64/workers/longdoc -p:Platform=arm64 -p:WindowsAppSDKSelfContained=false

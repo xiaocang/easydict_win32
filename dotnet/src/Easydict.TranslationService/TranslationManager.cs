@@ -89,6 +89,8 @@ public sealed class TranslationManager : IDisposable
         var handler = new SocketsHttpHandler
         {
             ConnectTimeout = DirectConnectTimeout,
+            AutomaticDecompression = DecompressionMethods.All,
+            EnableMultipleHttp2Connections = true,
             SslOptions = new SslClientAuthenticationOptions
             {
                 EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 |
@@ -123,11 +125,21 @@ public sealed class TranslationManager : IDisposable
             }
         }
 
+        // Requests are constructed manually throughout the service layer, so
+        // HttpClient.DefaultRequestVersion would not apply to most calls.
+        // RequestVersionOrLower asks for HTTP/2 while retaining HTTP/1.1 fallback.
+        pipeline = new HttpRequestVersionHandler(
+            pipeline,
+            HttpVersion.Version20,
+            HttpVersionPolicy.RequestVersionOrLower);
+
         _httpHandler = pipeline;
         _httpClient = new HttpClient(pipeline, disposeHandler: false)
         {
             Timeout = TimeSpan.FromSeconds(30)
         };
+
+        FoundryHttpClient = CreateSharedHandlerClient(TimeSpan.FromSeconds(120));
 
         _cache = new MemoryCache(new MemoryCacheOptions
         {
@@ -185,6 +197,36 @@ public sealed class TranslationManager : IDisposable
     /// Used to create isolated service instances for testing.
     /// </summary>
     public HttpClient SharedHttpClient => _httpClient;
+
+    public HttpClient FoundryHttpClient { get; }
+
+    public (string Model, string Settings)? GetDocumentCacheIdentity(string serviceId, Language from, Language to)
+    {
+        if (!_services.TryGetValue(serviceId, out var service) || !service.IsConfigured)
+            return null;
+
+        var profileRevision = (service as ICacheKeyDiscriminatorProvider)?.CacheKeyDiscriminator;
+        if (service is ProfiledTranslationService profile)
+            service = profile.Provider;
+
+        var request = new TranslationRequest { Text = string.Empty, FromLanguage = from, ToLanguage = to };
+        return service switch
+        {
+            BaseOpenAIService openAi when service is not FoundryLocalService =>
+                openAi.GetDocumentCacheIdentity(request, profileRevision),
+            GeminiService gemini => gemini.GetDocumentCacheIdentity(profileRevision),
+            _ => null,
+        };
+    }
+
+    public bool SupportsStructuredDocumentRequests(string serviceId)
+    {
+        if (!_services.TryGetValue(serviceId, out var service))
+            return false;
+        if (service is ProfiledTranslationService profile)
+            service = profile.Provider;
+        return service is BaseOpenAIService or GeminiService;
+    }
 
     /// <summary>
     /// Create an additional <see cref="HttpClient"/> that shares this manager's proxy-configured
@@ -333,7 +375,7 @@ public sealed class TranslationManager : IDisposable
         // Perform translation with retry (a conservative policy gets exactly one attempt)
         var result = await TranslateWithRetryAsync(
             service, request, cancellationToken,
-            maxRetries: policy.AllowHostRetry ? DefaultMaxRetries : 0);
+            maxRetries: policy.AllowHostRetry && !request.SkipHostRetry ? DefaultMaxRetries : 0);
 
         // Automatic-direction routing leaves ToLanguage as Auto; resolve the language the service
         // actually produced so language-dependent follow-ups (text-to-speech) never see the sentinel.
@@ -342,10 +384,16 @@ public sealed class TranslationManager : IDisposable
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
         cancellationToken.ThrowIfCancellationRequested();
-        onTranslationReady?.Invoke(request.SkipResultPostProcessing ? result : ProcessResult(request, result));
+        TranslationResult? resultForCallback = null;
+        if (onTranslationReady is not null)
+        {
+            resultForCallback = request.SkipResultPostProcessing ? result : ProcessResult(request, result);
+            onTranslationReady(resultForCallback);
+        }
 
+        var resultBeforeEnrichment = result;
         // Enrich phonetics if missing (word queries with an English side, either direction)
-        if (policy.AllowPhoneticEnrichment)
+        if (policy.AllowPhoneticEnrichment && !request.SkipPhoneticEnrichment)
         {
             using var enrichment = request.Diagnostics?.Measure(TranslationDiagnosticStage.PhoneticEnrichment);
             result = await EnrichPhoneticsIfMissingAsync(result, request, cancellationToken);
@@ -358,9 +406,13 @@ public sealed class TranslationManager : IDisposable
         }
 
         // Cache the raw provider result; glossary edits must also update cache hits.
-        return request.SkipResultPostProcessing
-            ? result
-            : ProcessResult(request, result);
+        if (request.SkipResultPostProcessing) return result;
+        if (resultForCallback is not null && ReferenceEquals(result, resultBeforeEnrichment))
+        {
+            return resultForCallback;
+        }
+
+        return ProcessResult(request, result);
     }
 
     private TranslationResult ProcessResult(TranslationRequest request, TranslationResult result)
@@ -1017,7 +1069,7 @@ public sealed class TranslationManager : IDisposable
         // (BobTranslationService.BuildQueryJson) and can change its output even when Text/From/To
         // are identical. All of it must separate cache entries.
         var discriminator = (service as ICacheKeyDiscriminatorProvider)?.CacheKeyDiscriminator;
-        var raw = $"{serviceId}|{request.FromLanguage}|{request.ToLanguage}|{request.Text}|{request.CustomPrompt}|{request.OriginalText}|{request.DetectedFromLanguage}|{discriminator}|{request.AutomaticDirection}";
+        var raw = $"{serviceId}|{request.FromLanguage}|{request.ToLanguage}|{request.Text}|{request.CustomPrompt}|{request.OriginalText}|{request.DetectedFromLanguage}|{discriminator}|{request.AutomaticDirection}|{request.SkipPhoneticEnrichment}";
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
         return Convert.ToHexString(bytes);
     }
@@ -1027,6 +1079,7 @@ public sealed class TranslationManager : IDisposable
         _phoneticFlightTracker.Clear();
         _cache.Dispose();
         _phoneticCache.Dispose();
+        FoundryHttpClient.Dispose();
         _httpClient.Dispose();
         _httpHandler.Dispose();
     }

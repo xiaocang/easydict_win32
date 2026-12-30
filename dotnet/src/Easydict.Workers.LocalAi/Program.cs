@@ -12,13 +12,14 @@ namespace Easydict.Workers.LocalAi;
 /// in a reusable child process. The worker stays alive across requests and
 /// exits on stdin EOF, an explicit "shutdown", or after the idle TTL
 /// (EASYDICT_WORKER_IDLE_TTL_SECONDS, default 60, 0 = disabled) expires with no
-/// in-flight requests.
+/// in-flight requests. The legacy --long-document argument is still accepted
+/// because document workers use the same lifecycle as other sessions.
 /// </summary>
 internal static class Program
 {
     private static readonly TaskCompletionSource _shutdownRequested = new();
 
-    public static async Task<int> Main(string[] args)
+    public static async Task<int> Main()
     {
         WorkerSharedAssemblyResolver.Install();
 

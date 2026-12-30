@@ -69,12 +69,16 @@ public static class StreamUpdateAdapter
             return null;
         }
 
-        for (var i = 0; i < accumulated.Length; i++)
+        var offset = 0;
+        foreach (var chunk in accumulated.GetChunks())
         {
-            if (accumulated[i] != candidate[i])
+            var chunkSpan = chunk.Span;
+            if (!chunkSpan.SequenceEqual(candidate.AsSpan(offset, chunkSpan.Length)))
             {
                 return null;
             }
+
+            offset += chunkSpan.Length;
         }
 
         return candidate.Substring(accumulated.Length);

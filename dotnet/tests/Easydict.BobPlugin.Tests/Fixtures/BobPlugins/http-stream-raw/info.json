@@ -1,0 +1,7 @@
+{
+  "identifier": "test.http.stream.raw",
+  "category": "translate",
+  "version": "1.0.0",
+  "name": "HTTP stream raw",
+  "summary": "Reads raw bytes from a streamed response chunk."
+}

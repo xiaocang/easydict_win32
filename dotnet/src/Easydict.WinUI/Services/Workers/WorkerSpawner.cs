@@ -320,6 +320,7 @@ internal sealed class WorkerSpawner
 
             // Long-doc specifics
             LongDocMaxConcurrency = settings.LongDocMaxConcurrency,
+            LongDocTranslationCachePath = settings.EnableTranslationCache ? LongDocumentBlockCache.DefaultPath : null,
             LongDocEnableDocumentContextPass = settings.LongDocEnableDocumentContextPass,
             EnableTatrTableStructure = settings.EnableTatrTableStructure,
             FormulaFontPattern = settings.FormulaFontPattern,

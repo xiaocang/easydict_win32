@@ -121,6 +121,7 @@ public class OllamaServiceTests
         _mockHandler.LastRequest!.RequestUri!.AbsoluteUri.Should().Be("http://localhost:11434/v1/chat/completions");
         using var requestBody = System.Text.Json.JsonDocument.Parse(_mockHandler.LastRequestBody!);
         requestBody.RootElement.GetProperty("model").GetString().Should().Be("gpt-oss:cloud");
+        requestBody.RootElement.GetProperty("reasoning_effort").GetString().Should().Be("none");
         _mockHandler.CloudRequests.Should().BeEmpty();
     }
 

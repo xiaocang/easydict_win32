@@ -186,6 +186,78 @@ public class PdfExportServiceReviewFindingTests
         }
     }
 
+    [Fact]
+    public void Export_ExpandedSingleLineLabel_PreservesAllTextWithinOriginalWidth()
+    {
+        const string source = "Research Lab";
+        const string translation = "National Research Institute";
+        const string neighbor = "Adjacent label";
+        const double left = 60;
+        const double right = 116;
+        const double baseline = PageHeight - 100;
+        var sourcePath = NewTempPath("label-source");
+        var outputPath = NewTempPath("label-output");
+        try
+        {
+            using (var doc = new PdfDocument())
+            {
+                var page = doc.AddPage();
+                page.Width = XUnit.FromPoint(PageWidth);
+                page.Height = XUnit.FromPoint(PageHeight);
+                using (var gfx = XGraphics.FromPdfPage(page))
+                {
+                    var font = new XFont("Arial", 9);
+                    gfx.DrawString(source, font, XBrushes.Black, left, 100);
+                    gfx.DrawString(neighbor, font, XBrushes.Black, right + 6, 100);
+                }
+                doc.Save(sourcePath);
+            }
+
+            var checkpoint = new LongDocumentTranslationCheckpoint
+            {
+                InputMode = LongDocumentInputMode.Pdf,
+                SourceFilePath = sourcePath,
+                TargetLanguage = Language.English,
+                SourceChunks = [source],
+                ChunkMetadata =
+                [
+                    new LongDocumentChunkMetadata
+                    {
+                        ChunkIndex = 0,
+                        PageNumber = 1,
+                        SourceBlockId = "p1-body-b1",
+                        SourceBlockType = SourceBlockType.Paragraph,
+                        OrderInPage = 0,
+                        RegionType = LayoutRegionType.Body,
+                        BoundingBox = new BlockRect(left, baseline - 2, right - left, 10),
+                        TextStyle = new BlockTextStyle
+                        {
+                            Alignment = TextAlignment.Center,
+                            FontSize = 9,
+                            LinePositions = [new BlockLinePosition(baseline, left, right)]
+                        }
+                    }
+                ],
+                TranslatedChunks = new Dictionary<int, string> { [0] = translation },
+                FailedChunkIndexes = []
+            };
+
+            var issues = ExportAndReadIssues(checkpoint, sourcePath, outputPath);
+            issues.Should().NotContain(issue => issue.Kind == "truncated");
+            using var result = PdfPigDocument.Open(outputPath);
+            var letters = result.GetPage(1).Letters;
+            var labelLetters = letters.Where(letter => letter.StartBaseLine.X < right + 1).ToArray();
+            string.Concat(labelLetters.Select(letter => letter.Value)).Should().Be(translation);
+            labelLetters.Should().OnlyContain(letter => letter.BoundingBox.Left >= left - 0.5 &&
+                letter.BoundingBox.Right <= right + 0.5);
+            result.GetPage(1).Text.Should().Contain(neighbor);
+        }
+        finally
+        {
+            Delete(sourcePath, outputPath);
+        }
+    }
+
     [SkippableFact]
     public async Task Export_ReadabilityFloorOverflow_IsVisibleBelowTheOriginalBlock()
     {

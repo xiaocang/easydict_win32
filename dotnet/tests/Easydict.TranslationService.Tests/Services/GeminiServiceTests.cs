@@ -32,6 +32,34 @@ public class GeminiServiceTests
         prompt.Should().NotContain("into Auto");
     }
 
+    [Theory]
+    [InlineData("gemini-2.5-flash", true)]
+    [InlineData("gemini-2.5-flash-001", true)]
+    [InlineData("gemini-2.5-flash-lite", false)]
+    [InlineData("gemini-2.5-pro", false)]
+    [InlineData("gemini-3-flash-preview", false)]
+    public async Task TranslateStreamAsync_DisablesThinkingOnlyForSupportedFlashModels(string model, bool expectDisabledThinking)
+    {
+        _service.Configure("test-api-key", model);
+        _mockHandler.EnqueueJsonResponse("""{"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}""");
+
+        await foreach (var _ in _service.TranslateStreamAsync(new TranslationRequest
+        {
+            Text = "Hello", ToLanguage = Language.SimplifiedChinese
+        })) { }
+
+        using var body = System.Text.Json.JsonDocument.Parse(_mockHandler.LastRequestBody!);
+        var generationConfig = body.RootElement.GetProperty("generationConfig");
+        if (expectDisabledThinking)
+        {
+            generationConfig.GetProperty("thinkingConfig").GetProperty("thinkingBudget").GetInt32().Should().Be(0);
+        }
+        else
+        {
+            generationConfig.TryGetProperty("thinkingConfig", out _).Should().BeFalse();
+        }
+    }
+
     private readonly MockHttpMessageHandler _mockHandler;
     private readonly HttpClient _httpClient;
     private readonly GeminiService _service;

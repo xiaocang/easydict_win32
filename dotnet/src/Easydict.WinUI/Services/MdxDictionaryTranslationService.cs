@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 using Easydict.TranslationService;
 using Easydict.TranslationService.Models;
+using Microsoft.Extensions.Caching.Memory;
 using MDict.Csharp.Models;
 
 namespace Easydict.WinUI.Services;
@@ -16,14 +18,19 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
     /// <summary>Imported dictionaries are marked distinctly from built-in services in the UI.</summary>
     public ServiceOrigin Origin { get; } = new(ServiceOriginKind.ImportedDictionary, "MDX");
 
-    private static readonly Regex ScriptStyleRegex = new("<(script|style)[^>]*>[\\s\\S]*?</\\1>", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
-    private static readonly Regex TagRegex = new("<[^>]+>", RegexOptions.Compiled);
-    private static readonly Regex LinkRedirectRegex = new(@"^@@@LINK=(.+)", RegexOptions.Compiled);
+    private const long MddResourceCacheLimitBytes = 16 * 1024 * 1024;
+    private static readonly Regex LinkRedirectRegex = new(@"^@@@LINK=(.+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private readonly object _loadLock = new();
+    private readonly MemoryCache _mddResourceCache = new(new MemoryCacheOptions
+    {
+        SizeLimit = MddResourceCacheLimitBytes
+    });
     private Func<string, (string KeyText, string? Definition)>? _lookup;
     private Func<IEnumerable<string>>? _enumerateKeys;
     private readonly List<MddDict> _mddDicts = [];
     private readonly List<string> _pendingMddPaths = [];
+    private readonly HashSet<string> _registeredMddPaths = new(StringComparer.OrdinalIgnoreCase);
+    private bool _mddLoadAttempted;
     private string? _regcode;
     private string? _email;
     private bool _isEncrypted;
@@ -103,6 +110,8 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
 
     public string DisplayName { get; }
 
+    public bool SupportsAutomaticLanguageDirection => false;
+
     /// <summary>
     /// True if the underlying MDX file uses type-2 encryption (Salsa20/8).
     /// </summary>
@@ -152,6 +161,17 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
         }
     }
 
+    internal bool HasAttemptedMddLoad
+    {
+        get
+        {
+            lock (_loadLock)
+            {
+                return _mddLoadAttempted;
+            }
+        }
+    }
+
     public IReadOnlyList<Language> SupportedLanguages { get; } = Enum.GetValues<Language>();
 
     public bool SupportsLanguagePair(Language from, Language to) => true;
@@ -165,7 +185,7 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
         {
             lock (_loadLock)
             {
-                return _mddDicts.Count > 0 || _pendingMddPaths.Count > 0;
+                return _mddDicts.Count > 0 || _pendingMddPaths.Any(File.Exists);
             }
         }
     }
@@ -213,31 +233,31 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
     {
         lock (_loadLock)
         {
-            if (_loadAttempted)
-            {
-                LoadMddFilesCore(mddPaths);
-                return;
-            }
-
+            var addedPath = false;
             foreach (var path in mddPaths)
             {
-                if (!_pendingMddPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(path) && _registeredMddPaths.Add(path))
                 {
                     _pendingMddPaths.Add(path);
+                    addedPath = true;
                 }
+            }
+
+            if (addedPath)
+            {
+                _mddLoadAttempted = false;
+                _mddResourceCache.Compact(1.0);
             }
         }
     }
 
     /// <summary>
-    /// Looks up a resource (CSS, image, audio, etc.) across all loaded MDD files.
+    /// Looks up a resource (CSS, image, audio, etc.) across all MDD files.
     /// Returns raw bytes or null if not found.
     /// </summary>
     public byte[]? LookupResource(string resourceKey)
     {
-        EnsureLoaded();
-
-        if (_mddDicts.Count == 0 || string.IsNullOrEmpty(resourceKey))
+        if (string.IsNullOrEmpty(resourceKey) || !EnsureLoaded())
             return null;
 
         // Normalize: MDD keys typically use backslash prefix
@@ -245,19 +265,43 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
         if (!normalizedKey.StartsWith('\\'))
             normalizedKey = '\\' + normalizedKey;
 
-        foreach (var mdd in _mddDicts)
+        if (_mddResourceCache.TryGetValue<byte[]>(normalizedKey, out var cachedBytes))
+            return cachedBytes;
+
+        lock (_loadLock)
         {
-            try
+            if (_mddResourceCache.TryGetValue<byte[]>(normalizedKey, out cachedBytes))
+                return cachedBytes;
+
+            if (!_mddLoadAttempted)
             {
-                var result = mdd.Locate(normalizedKey);
-                if (result.Definition != null)
-                {
-                    return Convert.FromBase64String(result.Definition);
-                }
+                LoadMddFilesCore(_pendingMddPaths);
+                _pendingMddPaths.Clear();
+                _mddLoadAttempted = true;
             }
-            catch (Exception ex)
+
+            foreach (var mdd in _mddDicts)
             {
-                Debug.WriteLine($"[MdxDictionary] MDD lookup error for '{normalizedKey}': {ex.Message}");
+                try
+                {
+                    var result = mdd.Locate(normalizedKey);
+                    if (result.Definition is null)
+                        continue;
+
+                    var bytes = Convert.FromBase64String(result.Definition);
+                    if (bytes.Length <= MddResourceCacheLimitBytes)
+                    {
+                        _mddResourceCache.Set(
+                            normalizedKey,
+                            bytes,
+                            new MemoryCacheEntryOptions().SetSize(bytes.Length));
+                    }
+                    return bytes;
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[MdxDictionary] MDD lookup error for '{normalizedKey}': {ex.Message}");
+                }
             }
         }
 
@@ -334,22 +378,22 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
             };
         }
 
-        if (!EnsureLoaded())
-        {
-            return new TranslationResult
-            {
-                OriginalText = request.Text,
-                TranslatedText = string.Empty,
-                TargetLanguage = request.ToLanguage,
-                DetectedLanguage = request.FromLanguage,
-                ServiceName = DisplayName,
-                ResultKind = TranslationResultKind.NoResult,
-                InfoMessage = "🔒 This dictionary is encrypted. Please configure credentials in Settings → Service Configuration."
-            };
-        }
-
         return await Task.Run(() =>
         {
+            if (!EnsureLoaded())
+            {
+                return new TranslationResult
+                {
+                    OriginalText = request.Text,
+                    TranslatedText = string.Empty,
+                    TargetLanguage = request.ToLanguage,
+                    DetectedLanguage = request.FromLanguage,
+                    ServiceName = DisplayName,
+                    ResultKind = TranslationResultKind.NoResult,
+                    InfoMessage = "🔒 This dictionary is encrypted. Please configure credentials in Settings → Service Configuration."
+                };
+            }
+
             var definition = ResolveDefinition(query);
             if (string.IsNullOrWhiteSpace(definition))
             {
@@ -365,6 +409,9 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
                 };
             }
 
+            var hasMddResources = HasMddResources;
+            // Keep plain text available for WebView2 startup/failure fallback and result actions.
+            // MDD initialization remains deferred until a resource is actually requested.
             var plainText = ToReadableText(definition);
             var wordResult = new WordResult
             {
@@ -386,7 +433,7 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
                 DetectedLanguage = request.FromLanguage,
                 ServiceName = DisplayName,
                 WordResult = wordResult,
-                RawHtml = HasMddResources ? definition : null
+                RawHtml = hasMddResources ? definition : null
             };
         }, cancellationToken);
     }
@@ -468,8 +515,6 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
             var dict = new MdxDict(FilePath, options);
             _lookup = dict.Lookup;
             _enumerateKeys = dict.EnumerateKeys;
-            LoadMddFilesCore(_pendingMddPaths);
-            _pendingMddPaths.Clear();
             return true;
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("credentials required", StringComparison.OrdinalIgnoreCase))
@@ -535,22 +580,84 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
 
     internal static string ToReadableText(string html)
     {
-        var normalized = html.Replace("\r\n", "\n");
-        normalized = ScriptStyleRegex.Replace(normalized, string.Empty);
-        normalized = normalized.Replace("<br>", "\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("<br/>", "\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("<br />", "\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("</p>", "\n\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("</div>", "\n", StringComparison.OrdinalIgnoreCase)
-            .Replace("</li>", "\n", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(html))
+            return string.Empty;
 
-        normalized = TagRegex.Replace(normalized, string.Empty);
-        normalized = WebUtility.HtmlDecode(normalized);
-        var lines = normalized
-            .Split('\n')
-            .Select(line => line.Trim())
-            .Where(line => !string.IsNullOrWhiteSpace(line));
+        var text = new StringBuilder(html.Length);
+        for (var index = 0; index < html.Length;)
+        {
+            if (html[index] != '<')
+            {
+                text.Append(html[index] == '\r' && index + 1 < html.Length && html[index + 1] == '\n'
+                    ? '\n'
+                    : html[index]);
+                index += html[index] == '\r' && index + 1 < html.Length && html[index + 1] == '\n' ? 2 : 1;
+                continue;
+            }
 
-        return string.Join("\n", lines);
+            var tagEnd = html.IndexOf('>', index + 1);
+            if (tagEnd < 0)
+            {
+                text.Append(html[index++]);
+                continue;
+            }
+
+            var tagStart = index + 1;
+            while (tagStart < tagEnd && char.IsWhiteSpace(html[tagStart])) tagStart++;
+            var isClosing = tagStart < tagEnd && html[tagStart] == '/';
+            if (isClosing) tagStart++;
+            while (tagStart < tagEnd && char.IsWhiteSpace(html[tagStart])) tagStart++;
+            var nameStart = tagStart;
+            while (tagStart < tagEnd && char.IsAsciiLetterOrDigit(html[tagStart])) tagStart++;
+            var tagName = html.AsSpan(nameStart, tagStart - nameStart);
+
+            if (!isClosing && (tagName.Equals("script", StringComparison.OrdinalIgnoreCase)
+                || tagName.Equals("style", StringComparison.OrdinalIgnoreCase)))
+            {
+                var closeTag = tagName.Equals("script", StringComparison.OrdinalIgnoreCase)
+                    ? "</script>"
+                    : "</style>";
+                var closeStart = html.IndexOf(closeTag, tagEnd + 1, StringComparison.OrdinalIgnoreCase);
+                if (closeStart >= 0)
+                {
+                    index = closeStart + closeTag.Length;
+                    continue;
+                }
+            }
+
+            if (tagName.Equals("br", StringComparison.OrdinalIgnoreCase)
+                || isClosing && (tagName.Equals("p", StringComparison.OrdinalIgnoreCase)
+                    || tagName.Equals("div", StringComparison.OrdinalIgnoreCase)
+                    || tagName.Equals("li", StringComparison.OrdinalIgnoreCase)))
+            {
+                text.Append('\n');
+            }
+
+            index = tagEnd + 1;
+        }
+
+        var decoded = WebUtility.HtmlDecode(text.ToString());
+        var result = new StringBuilder(decoded.Length);
+        var lineStart = 0;
+        while (lineStart <= decoded.Length)
+        {
+            var lineEnd = decoded.IndexOf('\n', lineStart);
+            if (lineEnd < 0) lineEnd = decoded.Length;
+
+            var trimmedStart = lineStart;
+            var trimmedEnd = lineEnd;
+            while (trimmedStart < trimmedEnd && char.IsWhiteSpace(decoded[trimmedStart])) trimmedStart++;
+            while (trimmedEnd > trimmedStart && char.IsWhiteSpace(decoded[trimmedEnd - 1])) trimmedEnd--;
+            if (trimmedEnd > trimmedStart)
+            {
+                if (result.Length > 0) result.Append('\n');
+                result.Append(decoded, trimmedStart, trimmedEnd - trimmedStart);
+            }
+
+            if (lineEnd == decoded.Length) break;
+            lineStart = lineEnd + 1;
+        }
+
+        return result.ToString();
     }
 }

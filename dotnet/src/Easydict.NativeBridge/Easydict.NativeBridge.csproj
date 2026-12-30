@@ -10,5 +10,6 @@
         <!-- Publish settings: pass RID via CLI (dotnet publish -r win-x64 -self-contained) -->
         <PublishTrimmed>true</PublishTrimmed>
         <PublishSingleFile>true</PublishSingleFile>
+        <PublishAot Condition="'$(RuntimeIdentifier)' == 'win-x64' or '$(RuntimeIdentifier)' == 'win-arm64'">true</PublishAot>
     </PropertyGroup>
 </Project>

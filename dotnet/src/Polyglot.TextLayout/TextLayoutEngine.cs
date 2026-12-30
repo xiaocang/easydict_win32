@@ -17,7 +17,13 @@ public sealed class TextLayoutEngine : ITextLayoutEngine
     public static readonly TextLayoutEngine Instance = new();
 
     /// <inheritdoc/>
-    public PreparedParagraph Prepare(TextPrepareRequest request, ITextMeasurer measurer)
+    public PreparedParagraph Prepare(TextPrepareRequest request, ITextMeasurer measurer) =>
+        Prepare(request, measurer, deferWordMeasurements: false);
+
+    internal PreparedParagraph PrepareForFontFitting(TextPrepareRequest request, ITextMeasurer measurer) =>
+        Prepare(request, measurer, deferWordMeasurements: true);
+
+    private static PreparedParagraph Prepare(TextPrepareRequest request, ITextMeasurer measurer, bool deferWordMeasurements)
     {
         var (segments, kinds) = TextSegmenter.Segment(request.Text, request.NormalizeWhitespace);
         var count = segments.Length;
@@ -74,28 +80,8 @@ public sealed class TextLayoutEngine : ITextLayoutEngine
             // Trailing space hangs past the margin (fitAdvance = 0)
             lineEndFitAdvances[i] = kind == SegmentKind.Space ? 0 : segWidth;
 
-            // Pre-compute grapheme widths for word segments (needed for long-segment breaking)
-            if (kind == SegmentKind.Word && segment.Length > 1)
-            {
-                var gList = new List<string>();
-                var gwList = new List<double>();
-                foreach (var g in ScriptClassifier.EnumerateGraphemes(segment))
-                {
-                    gList.Add(g);
-                    gwList.Add(measurer.MeasureGrapheme(g));
-                }
-
-                if (gList.Count > 1)
-                {
-                    graphemes[i] = gList.ToArray();
-                    graphemeWidths[i] = gwList.ToArray();
-                    var pfxSums = new double[gwList.Count];
-                    pfxSums[0] = gwList[0];
-                    for (var j = 1; j < gwList.Count; j++)
-                        pfxSums[j] = pfxSums[j - 1] + gwList[j];
-                    graphemePrefixSums[i] = pfxSums;
-                }
-            }
+            if (!deferWordMeasurements && kind == SegmentKind.Word && segment.Length > 1)
+                PreparedParagraph.MeasureWord(i, segment, measurer, graphemes, graphemeWidths, graphemePrefixSums);
         }
 
         // Measure discretionary hyphen once (lazy: only if soft-hyphens present)
@@ -119,6 +105,7 @@ public sealed class TextLayoutEngine : ITextLayoutEngine
             GraphemeWidths = graphemeWidths,
             GraphemePrefixSums = graphemePrefixSums,
             Graphemes = graphemes,
+            DeferredWordMeasurer = deferWordMeasurements ? measurer : null,
             IsProhibitedLineStart = isProhibitedLineStart,
             IsProhibitedLineEnd = isProhibitedLineEnd,
             HardBreakIndices = hardBreakIndices.ToArray(),
@@ -341,7 +328,7 @@ public sealed class TextLayoutEngine : ITextLayoutEngine
             if (lineWidth + segWidth > maxWidth && lineWidth == 0)
             {
                 // Try grapheme-level breaking for long segments
-                if (kind == SegmentKind.Word && prepared.GraphemePrefixSums[seg] is not null)
+                if (kind == SegmentKind.Word && prepared.EnsureWordMeasurements(seg))
                 {
                     return BreakLongSegment(prepared, seg, maxWidth, lineStartSeg, buildText);
                 }
@@ -429,6 +416,8 @@ public sealed class TextLayoutEngine : ITextLayoutEngine
     {
         var seg = start.SegmentIndex;
         var graphemeStart = start.GraphemeIndex;
+        if (prepared.Kinds[seg] == SegmentKind.Word)
+            prepared.EnsureWordMeasurements(seg);
         var graphemes = prepared.Graphemes[seg];
         var gWidths = prepared.GraphemeWidths[seg];
 

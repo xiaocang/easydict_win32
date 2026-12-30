@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Text;
 
 namespace LexIndex;
@@ -34,9 +35,7 @@ public static class LexIndexBuilder
         }
 
         var frozen = builder.Freeze();
-        var serialized = Serialize(frozen, groupedKeys, options);
-
-        await output.WriteAsync(serialized, ct).ConfigureAwait(false);
+        await SerializeAsync(frozen, groupedKeys, options, output, ct).ConfigureAwait(false);
         await output.FlushAsync(ct).ConfigureAwait(false);
     }
 
@@ -44,7 +43,29 @@ public static class LexIndexBuilder
     {
         options ??= new LexIndexBuildOptions();
         ValidateOptions(options);
-        return value.Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        var trimmed = value.Trim();
+        var isAscii = true;
+        var isLowercase = true;
+        foreach (var character in trimmed)
+        {
+            if (character > 0x7F)
+            {
+                isAscii = false;
+                break;
+            }
+
+            if (character is >= 'A' and <= 'Z')
+            {
+                isLowercase = false;
+            }
+        }
+
+        if (isAscii)
+        {
+            return isLowercase ? trimmed : trimmed.ToLowerInvariant();
+        }
+
+        return trimmed.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
     }
 
     private static void ValidateOptions(LexIndexBuildOptions options)
@@ -102,10 +123,12 @@ public static class LexIndexBuilder
         return sorted;
     }
 
-    private static byte[] Serialize(
+    private static async Task SerializeAsync(
         FrozenDawg dawg,
         IReadOnlyList<GroupedKey> groupedKeys,
-        LexIndexBuildOptions options)
+        LexIndexBuildOptions options,
+        Stream output,
+        CancellationToken ct)
     {
         var uniqueStrings = new List<string>();
         var stringToIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -141,52 +164,136 @@ public static class LexIndexBuilder
 
         stringOffsets[^1] = stringBytes.WrittenCount;
 
-        using var memory = new MemoryStream();
-        using var writer = new BinaryWriter(memory, options.StringEncoding, leaveOpen: true);
+        using var writer = new AsyncBufferedStreamWriter(output);
 
-        writer.Write(Magic);
-        writer.Write(FormatVersion);
-        writer.Write(CurrentNormalizationKind);
-        writer.Write(dawg.States.Length);
-        writer.Write(dawg.Edges.Length);
-        writer.Write(groupedKeys.Count);
-        writer.Write(payloads.Count);
-        writer.Write(valueRefs.Count);
-        writer.Write(uniqueStrings.Count);
-        writer.Write(stringBytes.WrittenCount);
+        await writer.EnsureCapacityAsync(4 + (sizeof(int) * 9), ct).ConfigureAwait(false);
+        writer.WriteBytes(Magic);
+        writer.WriteInt32(FormatVersion);
+        writer.WriteInt32(CurrentNormalizationKind);
+        writer.WriteInt32(dawg.States.Length);
+        writer.WriteInt32(dawg.Edges.Length);
+        writer.WriteInt32(groupedKeys.Count);
+        writer.WriteInt32(payloads.Count);
+        writer.WriteInt32(valueRefs.Count);
+        writer.WriteInt32(uniqueStrings.Count);
+        writer.WriteInt32(stringBytes.WrittenCount);
 
         foreach (var state in dawg.States)
         {
-            writer.Write(state.FirstEdgeIndex);
-            writer.Write(state.EdgeCount);
-            writer.Write(state.PayloadIndex);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int) * 3, ct).ConfigureAwait(false);
+            writer.WriteInt32(state.FirstEdgeIndex);
+            writer.WriteInt32(state.EdgeCount);
+            writer.WriteInt32(state.PayloadIndex);
         }
 
         foreach (var edge in dawg.Edges)
         {
-            writer.Write(edge.Label);
-            writer.Write(edge.TargetStateId);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int) * 2, ct).ConfigureAwait(false);
+            writer.WriteInt32(edge.Label);
+            writer.WriteInt32(edge.TargetStateId);
         }
 
         foreach (var payload in payloads)
         {
-            writer.Write(payload.FirstValueRefIndex);
-            writer.Write(payload.ValueCount);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int) * 2, ct).ConfigureAwait(false);
+            writer.WriteInt32(payload.FirstValueRefIndex);
+            writer.WriteInt32(payload.ValueCount);
         }
 
         foreach (var valueRef in valueRefs)
         {
-            writer.Write(valueRef);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int), ct).ConfigureAwait(false);
+            writer.WriteInt32(valueRef);
         }
 
         foreach (var offset in stringOffsets)
         {
-            writer.Write(offset);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int), ct).ConfigureAwait(false);
+            writer.WriteInt32(offset);
         }
 
-        writer.Write(stringBytes.WrittenSpan);
-        writer.Flush();
-        return memory.ToArray();
+        await writer.WriteBytesAsync(stringBytes.WrittenMemory, ct).ConfigureAwait(false);
+        await writer.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private sealed class AsyncBufferedStreamWriter : IDisposable
+    {
+        private const int BufferSize = 64 * 1024;
+
+        private readonly Stream _output;
+        private readonly byte[] _buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        private int _position;
+
+        public AsyncBufferedStreamWriter(Stream output)
+        {
+            _output = output;
+        }
+
+        public ValueTask EnsureCapacityAsync(int byteCount, CancellationToken ct)
+        {
+            if (byteCount > _buffer.Length)
+            {
+                throw new ArgumentOutOfRangeException(nameof(byteCount));
+            }
+
+            if (_buffer.Length - _position < byteCount)
+            {
+                return FlushAsync(ct);
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        public void WriteInt32(int value)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(_position, sizeof(int)), value);
+            _position += sizeof(int);
+        }
+
+        public void WriteBytes(ReadOnlySpan<byte> bytes)
+        {
+            bytes.CopyTo(_buffer.AsSpan(_position));
+            _position += bytes.Length;
+        }
+
+        public async ValueTask WriteBytesAsync(ReadOnlyMemory<byte> bytes, CancellationToken ct)
+        {
+            var offset = 0;
+            while (offset < bytes.Length)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_position == _buffer.Length)
+                {
+                    await FlushAsync(ct).ConfigureAwait(false);
+                }
+
+                var count = Math.Min(_buffer.Length - _position, bytes.Length - offset);
+                bytes.Span.Slice(offset, count).CopyTo(_buffer.AsSpan(_position, count));
+                _position += count;
+                offset += count;
+            }
+        }
+
+        public async ValueTask FlushAsync(CancellationToken ct)
+        {
+            if (_position == 0)
+            {
+                return;
+            }
+
+            await _output.WriteAsync(_buffer.AsMemory(0, _position), ct).ConfigureAwait(false);
+            _position = 0;
+        }
+
+        public void Dispose()
+        {
+            ArrayPool<byte>.Shared.Return(_buffer);
+        }
     }
 
     private sealed record GroupedKey(int PayloadIndex, string Normalized, IReadOnlyList<string> Originals);
@@ -240,7 +347,7 @@ public static class LexIndexBuilder
             {
                 var node = queue.Dequeue();
                 orderedStates.Add(node);
-                foreach (var edge in node.Edges.OrderBy(pair => pair.Key))
+                foreach (var edge in node.Edges)
                 {
                     if (stateIds.ContainsKey(edge.Value))
                     {
@@ -259,7 +366,7 @@ public static class LexIndexBuilder
             {
                 var node = orderedStates[i];
                 var firstEdgeIndex = edges.Count;
-                foreach (var edge in node.Edges.OrderBy(pair => pair.Key))
+                foreach (var edge in node.Edges)
                 {
                     edges.Add(new FrozenEdge(edge.Key, stateIds[edge.Value]));
                 }
@@ -317,23 +424,48 @@ public static class LexIndexBuilder
 
     private sealed record UncheckedNode(DawgNode Parent, int Label, DawgNode Child);
 
-    private readonly record struct NodeSignature(string Value)
+    private sealed class NodeSignature : IEquatable<NodeSignature>
     {
-        public static NodeSignature Create(DawgNode node)
+        private readonly int[] _edgeValues;
+        private readonly int _hashCode;
+
+        private NodeSignature(int payloadIndex, int[] edgeValues)
         {
-            var builder = new StringBuilder();
-            builder.Append(node.PayloadIndex);
-            builder.Append('|');
-            foreach (var edge in node.Edges)
+            PayloadIndex = payloadIndex;
+            _edgeValues = edgeValues;
+            var hash = new HashCode();
+            hash.Add(payloadIndex);
+            foreach (var value in edgeValues)
             {
-                builder.Append(edge.Key);
-                builder.Append(':');
-                builder.Append(edge.Value.RegistryId);
-                builder.Append(';');
+                hash.Add(value);
             }
 
-            return new NodeSignature(builder.ToString());
+            _hashCode = hash.ToHashCode();
         }
+
+        private int PayloadIndex { get; }
+
+        public static NodeSignature Create(DawgNode node)
+        {
+            var edgeValues = new int[node.Edges.Count * 2];
+            var index = 0;
+            foreach (var edge in node.Edges)
+            {
+                edgeValues[index++] = edge.Key;
+                edgeValues[index++] = edge.Value.RegistryId;
+            }
+
+            return new NodeSignature(node.PayloadIndex, edgeValues);
+        }
+
+        public bool Equals(NodeSignature? other) =>
+            other is not null
+            && PayloadIndex == other.PayloadIndex
+            && _edgeValues.AsSpan().SequenceEqual(other._edgeValues);
+
+        public override bool Equals(object? obj) => obj is NodeSignature other && Equals(other);
+
+        public override int GetHashCode() => _hashCode;
     }
 
     private sealed class ReferenceEqualityComparer : IEqualityComparer<DawgNode>

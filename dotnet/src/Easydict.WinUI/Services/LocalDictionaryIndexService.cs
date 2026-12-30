@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using Easydict.WinUI.Models;
@@ -19,10 +20,12 @@ public sealed class LocalDictionaryIndexService
         new(() => new LocalDictionaryIndexService());
 
     private readonly string _indexRoot;
-    private readonly SemaphoreSlim _buildLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _buildLocks = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private readonly Dictionary<string, object> _indexOpenGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ServiceDescriptor> _serviceDescriptors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LoadedIndexEntry> _loadedIndexes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FailedIndexEntry> _failedIndexOpens = new(StringComparer.Ordinal);
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
         WriteIndented = true
@@ -84,6 +87,7 @@ public sealed class LocalDictionaryIndexService
         {
             _serviceDescriptors.Remove(serviceId);
             _loadedIndexes.Remove(serviceId);
+            _failedIndexOpens.Remove(serviceId);
         }
 
         if (!deleteFiles)
@@ -143,7 +147,8 @@ public sealed class LocalDictionaryIndexService
             return;
         }
 
-        await _buildLock.WaitAsync(ct).ConfigureAwait(false);
+        var buildLock = _buildLocks.GetOrAdd(dictionary.ServiceId, static _ => new SemaphoreSlim(1, 1));
+        await buildLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -171,7 +176,7 @@ public sealed class LocalDictionaryIndexService
             {
                 lock (_gate)
                 {
-                    _loadedIndexes.Remove(dictionary.ServiceId);
+                    _failedIndexOpens.Remove(dictionary.ServiceId);
                 }
 
                 return;
@@ -213,7 +218,7 @@ public sealed class LocalDictionaryIndexService
         }
         finally
         {
-            _buildLock.Release();
+            buildLock.Release();
         }
     }
 
@@ -286,55 +291,110 @@ public sealed class LocalDictionaryIndexService
             }
         }
 
-        var folderPath = GetDictionaryFolder(serviceId);
-        var indexPath = Path.Combine(folderPath, IndexFileName);
-        var manifestPath = Path.Combine(folderPath, ManifestFileName);
-        if (!File.Exists(indexPath) || !File.Exists(manifestPath))
-        {
-            entry = default!;
-            return false;
-        }
-
-        var manifest = LoadManifest(manifestPath);
-        if (manifest is null || manifest.IndexFormatVersion != CurrentIndexFormatVersion)
-        {
-            entry = default!;
-            return false;
-        }
-
-        var displayName = manifest.ServiceId;
-        var isQueryable = true;
+        object openGate;
         lock (_gate)
         {
-            if (_serviceDescriptors.TryGetValue(serviceId, out var descriptor))
+            if (!_indexOpenGates.TryGetValue(serviceId, out openGate!))
             {
-                displayName = descriptor.DisplayName;
-                isQueryable = descriptor.IsQueryable;
+                openGate = new object();
+                _indexOpenGates[serviceId] = openGate;
             }
         }
 
-        if (!isQueryable)
+        lock (openGate)
         {
-            entry = default!;
-            return false;
-        }
-
-        try
-        {
-            var index = LexIndexFile.Open(indexPath);
-            entry = new LoadedIndexEntry(index, manifest, displayName, IsQueryable: true);
             lock (_gate)
             {
-                _loadedIndexes[serviceId] = entry;
+                if (_loadedIndexes.TryGetValue(serviceId, out entry!) && entry.IsQueryable)
+                {
+                    return true;
+                }
             }
 
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[LocalDictionaryIndexService] Failed to open index for '{serviceId}': {ex.Message}");
-            entry = default!;
-            return false;
+            var folderPath = GetDictionaryFolder(serviceId);
+            var indexPath = Path.Combine(folderPath, IndexFileName);
+            var manifestPath = Path.Combine(folderPath, ManifestFileName);
+            if (!File.Exists(indexPath) || !File.Exists(manifestPath))
+            {
+                entry = default!;
+                return false;
+            }
+
+            var lastWriteUtc = DateTime.MinValue;
+            var length = -1L;
+            try
+            {
+                var indexInfo = new FileInfo(indexPath);
+                lastWriteUtc = indexInfo.LastWriteTimeUtc;
+                length = indexInfo.Length;
+                lock (_gate)
+                {
+                    if (_failedIndexOpens.TryGetValue(serviceId, out var failed) &&
+                        failed.LastWriteUtc == lastWriteUtc &&
+                        failed.Length == length &&
+                        failed.RetryAfterUtc > DateTime.UtcNow)
+                    {
+                        entry = default!;
+                        return false;
+                    }
+                }
+
+                var manifest = LoadManifest(manifestPath);
+                if (manifest is null || manifest.IndexFormatVersion != CurrentIndexFormatVersion)
+                {
+                    entry = default!;
+                    return false;
+                }
+
+                var displayName = manifest.ServiceId;
+                lock (_gate)
+                {
+                    if (_serviceDescriptors.TryGetValue(serviceId, out var descriptor))
+                    {
+                        displayName = descriptor.DisplayName;
+                        if (!descriptor.IsQueryable)
+                        {
+                            entry = default!;
+                            return false;
+                        }
+                    }
+                }
+
+                var index = LexIndexFile.Open(indexPath);
+                entry = new LoadedIndexEntry(index, manifest, displayName, IsQueryable: true);
+                lock (_gate)
+                {
+                    if (_serviceDescriptors.TryGetValue(serviceId, out var currentDescriptor))
+                    {
+                        if (!currentDescriptor.IsQueryable)
+                        {
+                            entry = default!;
+                            return false;
+                        }
+
+                        entry = entry with { DisplayName = currentDescriptor.DisplayName };
+                    }
+
+                    _failedIndexOpens.Remove(serviceId);
+                    _loadedIndexes[serviceId] = entry;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[LocalDictionaryIndexService] Failed to open index for '{serviceId}': {ex.Message}");
+                lock (_gate)
+                {
+                    _failedIndexOpens[serviceId] = new FailedIndexEntry(
+                        lastWriteUtc,
+                        length,
+                        DateTime.UtcNow.AddSeconds(5));
+                }
+
+                entry = default!;
+                return false;
+            }
         }
     }
 
@@ -351,6 +411,7 @@ public sealed class LocalDictionaryIndexService
         lock (_gate)
         {
             _serviceDescriptors[dictionary.ServiceId] = descriptor;
+            _failedIndexOpens.Remove(dictionary.ServiceId);
 
             if (_loadedIndexes.TryGetValue(dictionary.ServiceId, out var existing))
             {
@@ -397,6 +458,8 @@ public sealed class LocalDictionaryIndexService
     }
 
     private sealed record ServiceDescriptor(string DisplayName, string SourcePath, bool IsQueryable);
+
+    private sealed record FailedIndexEntry(DateTime LastWriteUtc, long Length, DateTime RetryAfterUtc);
 
     private sealed record LoadedIndexEntry(
         ILexIndex Index,

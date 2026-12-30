@@ -86,6 +86,123 @@ public sealed class LocalDictionaryIndexServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task EnsureIndexAsync_ConcurrentBuildsForSameDictionaryEnumerateKeysOnce()
+    {
+        var sourcePath = CreateSourceFile("dict-concurrent.mdx", "seed");
+        var dictionary = CreateDictionary("mdx::concurrent", "Concurrent Dictionary", sourcePath);
+        var enumerationCount = 0;
+        var service = CreateQueryableService(
+            dictionary.ServiceId,
+            dictionary.DisplayName,
+            sourcePath,
+            () =>
+            {
+                Interlocked.Increment(ref enumerationCount);
+                Thread.Sleep(50);
+                return ["apple", "application"];
+            });
+        var sut = new LocalDictionaryIndexService(_tempRoot);
+
+        await Task.WhenAll(
+            sut.EnsureIndexAsync(dictionary, service),
+            sut.EnsureIndexAsync(dictionary, service),
+            sut.EnsureIndexAsync(dictionary, service));
+
+        enumerationCount.Should().Be(1);
+        (await sut.CompleteAsync("app", [dictionary.ServiceId], 10))
+            .Select(item => item.Key)
+            .Should()
+            .Equal("apple", "application");
+    }
+
+    [Fact]
+    public async Task CompleteAsync_RetriesFailedIndexOpenWhenFileChanges()
+    {
+        var sourcePath = CreateSourceFile("dict-repaired-index.mdx", "seed");
+        var dictionary = CreateDictionary("mdx::repaired", "Repaired Dictionary", sourcePath);
+        var builder = new LocalDictionaryIndexService(_tempRoot);
+        await builder.EnsureIndexAsync(
+            dictionary,
+            CreateQueryableService(
+                dictionary.ServiceId,
+                dictionary.DisplayName,
+                sourcePath,
+                () => ["apple"]));
+
+        var indexPath = Path.Combine(_tempRoot, Uri.EscapeDataString(dictionary.ServiceId), "index.bin");
+        File.WriteAllBytes(indexPath, [1, 2, 3, 4]);
+
+        var sut = new LocalDictionaryIndexService(_tempRoot);
+        sut.RegisterDescriptor(dictionary);
+        (await sut.CompleteAsync("app", [dictionary.ServiceId], 10)).Should().BeEmpty();
+
+        using var repairedIndex = new MemoryStream();
+        await LexIndexBuilder.BuildAsync(["apple", "apricot"], repairedIndex);
+        File.WriteAllBytes(indexPath, repairedIndex.ToArray());
+        File.SetLastWriteTimeUtc(indexPath, DateTime.UtcNow.AddSeconds(2));
+
+        (await sut.CompleteAsync("ap", [dictionary.ServiceId], 10))
+            .Select(item => item.Key)
+            .Should()
+            .Equal("apple", "apricot");
+    }
+
+    [Fact]
+    public async Task CompleteAsync_ConcurrentIndexDeletionKeepsOtherDictionaryResults()
+    {
+        var sourceA = CreateSourceFile("dict-delete-a.mdx", "a");
+        var sourceB = CreateSourceFile("dict-delete-b.mdx", "b");
+        var dictionaryA = CreateDictionary("mdx::delete:a", "Dictionary A", sourceA);
+        var dictionaryB = CreateDictionary("mdx::delete:b", "Dictionary B", sourceB);
+        var builder = new LocalDictionaryIndexService(_tempRoot);
+
+        await builder.EnsureIndexAsync(
+            dictionaryA,
+            CreateQueryableService(dictionaryA.ServiceId, dictionaryA.DisplayName, sourceA, () => ["apple"]));
+        await builder.EnsureIndexAsync(
+            dictionaryB,
+            CreateQueryableService(dictionaryB.ServiceId, dictionaryB.DisplayName, sourceB, () => ["apricot"]));
+
+        var indexPath = Path.Combine(_tempRoot, Uri.EscapeDataString(dictionaryA.ServiceId), "index.bin");
+        var indexBytes = await File.ReadAllBytesAsync(indexPath);
+        using var startRace = new ManualResetEventSlim();
+        var deleteAndRestoreTask = Task.Run(() =>
+        {
+            startRace.Wait();
+            for (var attempt = 0; attempt < 200; attempt++)
+            {
+                try
+                {
+                    File.Delete(indexPath);
+                    File.WriteAllBytes(indexPath, indexBytes);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        });
+
+        startRace.Set();
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            var sut = new LocalDictionaryIndexService(_tempRoot);
+            sut.RegisterDescriptor(dictionaryA);
+            sut.RegisterDescriptor(dictionaryB);
+
+            var results = await sut.CompleteAsync(
+                "ap",
+                [dictionaryA.ServiceId, dictionaryB.ServiceId],
+                10);
+
+            results.Should().Contain(item =>
+                item.DictServiceId == dictionaryB.ServiceId &&
+                item.Key == "apricot");
+        }
+
+        await deleteAndRestoreTask;
+    }
+
+    [Fact]
     public async Task EnsureIndexAsync_SkipsUnconfiguredEncryptedDictionary_UntilKeysBecomeAvailable()
     {
         var sourcePath = CreateSourceFile("dict-c.mdx", "seed");

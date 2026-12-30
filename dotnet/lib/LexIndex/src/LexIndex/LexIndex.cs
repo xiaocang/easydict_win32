@@ -40,14 +40,8 @@ public sealed class LexIndex : ILexIndex
     public static LexIndex Open(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        var fileInfo = new FileInfo(path);
-        if (fileInfo.Length > int.MaxValue)
-        {
-            throw new InvalidDataException("LexIndex file is too large to load into memory.");
-        }
-
-        var bytes = File.ReadAllBytes(path);
-        return Open(bytes);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Open(stream);
     }
 
     public static LexIndex Open(Stream stream)
@@ -60,15 +54,10 @@ public sealed class LexIndex : ILexIndex
             {
                 throw new InvalidDataException("LexIndex stream is too large to load into memory.");
             }
-
-            var bytes = new byte[(int)remaining];
-            stream.ReadExactly(bytes);
-            return Open(bytes);
         }
 
-        using var memory = new MemoryStream();
-        stream.CopyTo(memory);
-        return Open(memory.GetBuffer().AsSpan(0, checked((int)memory.Length)).ToArray());
+        using var reader = new BinaryReader(stream, StringEncoding, leaveOpen: true);
+        return Open(reader);
     }
 
     public IReadOnlyList<string> Complete(string prefix, int limit)
@@ -119,11 +108,8 @@ public sealed class LexIndex : ILexIndex
             .ToArray();
     }
 
-    private static LexIndex Open(byte[] bytes)
+    private static LexIndex Open(BinaryReader reader)
     {
-        using var memory = new MemoryStream(bytes, writable: false);
-        using var reader = new BinaryReader(memory, StringEncoding, leaveOpen: true);
-
         var magic = reader.ReadBytes(4);
         if (!magic.AsSpan().SequenceEqual(Magic))
         {

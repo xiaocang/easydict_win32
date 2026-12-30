@@ -237,6 +237,20 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
     private static async Task<bool> PrepareCoreAsync(WebView2 view)
     {
         await view.EnsureCoreWebView2Async();
+        if (view.CoreWebView2 is { } core)
+        {
+            try
+            {
+                core.SetVirtualHostNameToFolderMapping(
+                    MarkdownRenderAssets.VirtualHostName,
+                    MarkdownRenderAssets.FolderPath,
+                    CoreWebView2HostResourceAccessKind.Allow);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[MarkdownResultWebViewHost] asset mapping failed: {ex.Message}");
+            }
+        }
         return view.CoreWebView2 is not null;
     }
 
@@ -329,8 +343,8 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
         settings.IsSwipeNavigationEnabled = false;
         settings.IsBuiltInErrorPageEnabled = false;
 
-        // Block anything that would leave the machine. The document is about:blank with
-        // inline assets, so a well-behaved page issues no request at all.
+        // Block anything that would leave the machine. The only http(s) origin the page
+        // may reach is the private virtual host mapped to the local Assets\Markdown folder.
         core.AddWebResourceRequestedFilter("http://*", CoreWebView2WebResourceContext.All);
         core.AddWebResourceRequestedFilter("https://*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, args) =>
@@ -338,7 +352,8 @@ internal sealed class MarkdownResultWebViewHost : IDisposable, IMarkdownRenderSu
             try
             {
                 var uri = args.Request.Uri ?? string.Empty;
-                var allowed = uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)
+                var allowed = uri.StartsWith(MarkdownRenderAssets.AssetBaseUrl, StringComparison.OrdinalIgnoreCase)
+                              || uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)
                               || uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
                               || uri.StartsWith("blob:", StringComparison.OrdinalIgnoreCase);
                 if (!allowed)

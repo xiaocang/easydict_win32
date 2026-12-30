@@ -168,7 +168,6 @@ public sealed partial class SettingsPage : Page
     private const double PasswordTailHintMaxWidth = 72;
     private const double PasswordTailHintTrailingMargin = 44;
     private const string PasswordTailHintPrefix = "...";
-    private const int SettingsTabSwitchIndicatorDelayMs = 50;
     private const int SettingsTabSwitchIndicatorFrameDelayMs = 16;
     private const int DeferredUnloadTeardownDelayMs = 250;
     private const string TtsVoicePreviewText = "This is a text-to-speech preview.";
@@ -4167,14 +4166,7 @@ public sealed partial class SettingsPage : Page
         if (showProgress)
         {
             ShowSettingsTabSwitchProgress();
-            if (RequiresSettingsTabSwitchPreRenderDelay(tabId))
-            {
-                await Task.Delay(SettingsTabSwitchIndicatorDelayMs);
-            }
-            else
-            {
-                await Task.Delay(SettingsTabSwitchIndicatorFrameDelayMs);
-            }
+            await Task.Delay(SettingsTabSwitchIndicatorFrameDelayMs);
 
             if (_isUnloaded || _isTornDown || switchVersion != _settingsTabSwitchVersion)
             {
@@ -4206,11 +4198,6 @@ public sealed partial class SettingsPage : Page
             return false;
         }
 
-        return !IsSettingsTabReadyForImmediateSwitch(tabId);
-    }
-
-    private bool RequiresSettingsTabSwitchPreRenderDelay(SettingsTabId tabId)
-    {
         return !IsSettingsTabReadyForImmediateSwitch(tabId);
     }
 
@@ -4513,7 +4500,7 @@ public sealed partial class SettingsPage : Page
         return !deferLazyTabData || _initializedSettingsTabData.Contains(tabId);
     }
 
-    private void EnsureSettingsTabDataInitialized(SettingsTabId tabId)
+    private void EnsureSettingsTabDataInitialized(SettingsTabId tabId, bool applyLocalization = true)
     {
         if (_initializedSettingsTabData.Contains(tabId))
         {
@@ -4590,7 +4577,8 @@ public sealed partial class SettingsPage : Page
                 // LoadSettingsForTab creates dynamic MDX credential rows; chrome them too.
                 ApplyThemeChromeToSubtree(servicesTab);
             }
-            ApplyLocalization();
+            if (applyLocalization)
+                ApplyLocalization();
 
             if (tabId == SettingsTabId.Views)
             {
@@ -4635,8 +4623,11 @@ public sealed partial class SettingsPage : Page
     {
         foreach (var tabId in Enum.GetValues<SettingsTabId>())
         {
-            EnsureSettingsTabDataInitialized(tabId);
+            EnsureSettingsTabDataInitialized(tabId, applyLocalization: false);
         }
+        // One full-page localization pass after the lazy tabs are inflated, instead of one
+        // pass per tab (which made the pass quadratic in the number of tabs).
+        ApplyLocalization();
     }
 
     private void BindWindowServicePanels()
@@ -8548,6 +8539,9 @@ public sealed partial class SettingsPage : Page
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
         var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
+        var originalHotkeySignature = HotkeySignature(_settings);
+        var originalWindowServiceSignature = WindowServiceSignature(_settings);
+        var originalLanguageSignature = LanguageSignature(_settings);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
         // OS-override notice is shown only when the user newly selects it.
@@ -9006,19 +9000,26 @@ public sealed partial class SettingsPage : Page
 
         // Reload hotkeys immediately
         CrashDiagnostics.Log("[SettingsPage] Triggering hotkey reload");
-        var hotkeyFailures = App.HotkeyService?.ReloadHotkeys();
+        var hotkeysChanged = originalHotkeySignature != HotkeySignature(_settings);
+        var hotkeyFailures = hotkeysChanged ? App.HotkeyService?.ReloadHotkeys() : null;
         if (hotkeyFailures is { Count: 0 })
         {
             HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);
         }
 
-        // Refresh window service results to pick up new EnabledQuery settings
-        MiniWindowService.Instance.RefreshServiceResults();
-        FixedWindowService.Instance.RefreshServiceResults();
+        // Refresh window service results only when the window service configuration changed
+        if (originalWindowServiceSignature != WindowServiceSignature(_settings))
+        {
+            MiniWindowService.Instance.RefreshServiceResults();
+            FixedWindowService.Instance.RefreshServiceResults();
+        }
 
         // Refresh language combos in open windows to pick up SelectedLanguages changes
-        MiniWindowService.Instance.RefreshLanguageCombos();
-        FixedWindowService.Instance.RefreshLanguageCombos();
+        if (originalLanguageSignature != LanguageSignature(_settings))
+        {
+            MiniWindowService.Instance.RefreshLanguageCombos();
+            FixedWindowService.Instance.RefreshLanguageCombos();
+        }
 
         // If proxy settings changed, recreate manager with new proxy (includes service configuration)
         // Otherwise, just reconfigure services with new settings (API keys, models, endpoints)
@@ -9177,6 +9178,26 @@ public sealed partial class SettingsPage : Page
             || (_settings.EnableOcrTranslateHotkey && HotkeyParser.IsWinSpace(_settings.OcrTranslateHotkey))
             || (_settings.EnableSilentOcrHotkey && HotkeyParser.IsWinSpace(_settings.SilentOcrHotkey));
     }
+
+    private static string HotkeySignature(SettingsService settings) => string.Join("|",
+        settings.ShowWindowHotkey, settings.EnableShowWindowHotkey,
+        settings.TranslateSelectionHotkey, settings.EnableTranslateSelectionHotkey,
+        settings.ShowMiniWindowHotkey, settings.EnableShowMiniWindowHotkey,
+        settings.ShowFixedWindowHotkey, settings.EnableShowFixedWindowHotkey,
+        settings.OcrTranslateHotkey, settings.EnableOcrTranslateHotkey,
+        settings.SilentOcrHotkey, settings.EnableSilentOcrHotkey);
+
+    private static string WindowServiceSignature(SettingsService settings) => string.Join("|",
+        string.Join(",", settings.MainWindowEnabledServices),
+        string.Join(",", settings.MiniWindowEnabledServices),
+        string.Join(",", settings.FixedWindowEnabledServices),
+        string.Join(",", settings.MainWindowServiceEnabledQuery.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")),
+        string.Join(",", settings.MiniWindowServiceEnabledQuery.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")),
+        string.Join(",", settings.FixedWindowServiceEnabledQuery.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")));
+
+    private static string LanguageSignature(SettingsService settings) => string.Join("|",
+        settings.FirstLanguage, settings.SecondLanguage, settings.AutoSelectTargetLanguage,
+        string.Join(",", settings.SelectedLanguages));
 
     private void OnMouseSelectionTranslateToggled(object sender, RoutedEventArgs e)
     {

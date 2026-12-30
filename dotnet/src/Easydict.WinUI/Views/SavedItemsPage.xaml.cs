@@ -52,6 +52,7 @@ public sealed partial class SavedItemsPage : Page
     private bool _nextPageQueued;
     private bool _showingNarrowDetail;
     private bool _updatingFavoriteMetadata;
+    private bool _selfMutationInProgress;
     private bool _updatingKindSelectors;
     private bool _updatingResultSelector;
     private string _savedFavoriteNote = string.Empty;
@@ -145,9 +146,13 @@ public sealed partial class SavedItemsPage : Page
     {
         // Store notifications can arrive on a worker thread. Even the unsaved-change
         // guard reads XAML controls, so evaluate all page state on the UI thread.
+        // Capture the self-mutation flags now: the page clears them as soon as its own
+        // service call returns, before this queued callback runs. Without this snapshot a
+        // save/pin/remove would reload the list twice (once here, once in its own handler).
+        var selfMutation = _selfMutationInProgress || _savingFavoriteMetadata;
         DispatcherQueue.TryEnqueue(async () =>
         {
-            if (_isPageLoaded && !_savingFavoriteMetadata && !HasUnsavedFavoriteChanges)
+            if (!selfMutation && _isPageLoaded && !HasUnsavedFavoriteChanges)
             {
                 // Keep live controls for a favorite change to the displayed history
                 // query. Expired queries still reload: removing their last favorite
@@ -719,10 +724,12 @@ public sealed partial class SavedItemsPage : Page
         {
             SavedQueryDetail? detail;
             FavoriteDetail? favoriteDetail = null;
+            FavoriteStateMap? favoriteStatesFromDetail = null;
             if (_section == SavedItemsSection.Favorites && row.FavoriteId is { } favoriteId)
             {
                 favoriteDetail = await SavedItemsService.Instance.GetFavoriteDetailAsync(favoriteId);
                 detail = favoriteDetail?.QueryDetail;
+                favoriteStatesFromDetail = favoriteDetail?.States;
             }
             else
             {
@@ -734,7 +741,10 @@ public sealed partial class SavedItemsPage : Page
                 detail is null)
                 return;
 
-            var favoriteStates = await SavedItemsService.Instance.GetFavoriteStatesAsync(row.QueryId);
+            // Favorites detail already carries the favorite states read in the same
+            // connection; only history queries need the separate lookup.
+            var favoriteStates = favoriteStatesFromDetail
+                ?? await SavedItemsService.Instance.GetFavoriteStatesAsync(row.QueryId);
             if (generation != _detailGeneration)
                 return;
 
@@ -1186,6 +1196,7 @@ public sealed partial class SavedItemsPage : Page
             return;
 
         PinFavoriteButton.IsEnabled = false;
+        _selfMutationInProgress = true;
         try
         {
             await SavedItemsService.Instance.SetFavoritePinnedAsync(
@@ -1200,6 +1211,7 @@ public sealed partial class SavedItemsPage : Page
         }
         finally
         {
+            _selfMutationInProgress = false;
             PinFavoriteButton.IsEnabled = true;
         }
     }
@@ -1289,12 +1301,17 @@ public sealed partial class SavedItemsPage : Page
 
             try
             {
+                _selfMutationInProgress = true;
                 await SavedItemsService.Instance.RemoveFavoriteAsync(favoriteId);
                 await LoadAsync();
             }
             catch (Exception exception)
             {
                 ShowError(exception.Message);
+            }
+            finally
+            {
+                _selfMutationInProgress = false;
             }
         }
         finally
@@ -1321,12 +1338,17 @@ public sealed partial class SavedItemsPage : Page
 
             try
             {
+                _selfMutationInProgress = true;
                 await SavedItemsService.Instance.DeleteHistoryAsync(row.QueryId);
                 await LoadAsync();
             }
             catch (Exception exception)
             {
                 ShowError(exception.Message);
+            }
+            finally
+            {
+                _selfMutationInProgress = false;
             }
         }
         finally

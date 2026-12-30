@@ -31,8 +31,8 @@ public sealed record MarkdownRenderPalette(
 ///  * Raw HTML in the service output is never passed through. Markdig runs with
 ///    <c>DisableHtml()</c>, so <c>&lt;script&gt;</c> arrives escaped as text.
 ///  * The document references nothing outside itself. KaTeX, its fonts, and
-///    highlight.js are embedded as <c>data:</c> URIs from the local Assets folder,
-///    so the page issues no network request and needs no virtual-host mapping.
+///    highlight.js are loaded from a private WebView2 virtual host that maps the local
+///    Assets folder; the host blocks every other request, so the page stays offline.
 /// </summary>
 public static partial class MarkdownResultRenderer
 {
@@ -207,26 +207,42 @@ public static partial class MarkdownResultRenderer
         ArgumentNullException.ThrowIfNull(palette);
 
         var body = ToHtmlFragment(markdown);
-        var assets = MarkdownRenderAssets.Load();
+        var hasMath = body.Contains("class=\"math\"", StringComparison.Ordinal);
+        var hasCode = body.Contains("<pre", StringComparison.Ordinal);
+        var assetBase = MarkdownRenderAssets.AssetBaseUrl;
+        var layoutCss = BuildLayoutCss(palette);
 
-        var style = new StringBuilder(assets.KatexCss.Length + 4096);
-        style.Append(assets.KatexCss);
-        style.Append(assets.HighlightCss(palette.IsDark));
-        style.Append(BuildLayoutCss(palette));
-
-        var html = new StringBuilder(body.Length + style.Length + assets.KatexJs.Length + 2048);
+        var html = new StringBuilder(body.Length + layoutCss.Length + 2048);
         html.Append("<!DOCTYPE html><html><head><meta charset=\"utf-8\">");
-        // No remote origins, ever: images, fonts and scripts stay inline only.
+        // No remote origins, ever: only the private asset host and inline content are allowed.
         html.Append("<meta http-equiv=\"Content-Security-Policy\" content=\"")
-            .Append("default-src 'none'; style-src 'unsafe-inline'; font-src data:; ")
-            .Append("img-src data:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+            .Append("default-src 'none'; style-src 'unsafe-inline' ").Append(assetBase).Append("; ")
+            .Append("font-src ").Append(assetBase).Append("; ")
+            .Append("img-src data: ").Append(assetBase).Append("; ")
+            .Append("script-src 'unsafe-inline' ").Append(assetBase).Append("; ")
+            .Append("base-uri 'none'; form-action 'none'")
             .Append("\">");
-        html.Append("<style>").Append(style).Append("</style></head><body>");
+        if (hasMath)
+        {
+            html.Append("<link rel=\"stylesheet\" href=\"").Append(assetBase).Append("katex.min.css\">");
+        }
+        if (hasCode)
+        {
+            html.Append("<link rel=\"stylesheet\" href=\"").Append(assetBase)
+                .Append(palette.IsDark ? "highlight-dark.min.css" : "highlight-light.min.css").Append("\">");
+        }
+        html.Append("<style>").Append(layoutCss).Append("</style></head><body>");
         html.Append("<div class=\"ezt-md\">").Append(body).Append("</div>");
         html.Append("<script>window.__eztToken=").Append(token.ToString(CultureInfo.InvariantCulture)).Append(";</script>");
-        html.Append("<script>").Append(assets.KatexJs).Append("</script>");
-        html.Append("<script>").Append(assets.AutoRenderJs).Append("</script>");
-        html.Append("<script>").Append(assets.HighlightJs).Append("</script>");
+        if (hasMath)
+        {
+            html.Append("<script src=\"").Append(assetBase).Append("katex.min.js\"></script>");
+            html.Append("<script src=\"").Append(assetBase).Append("auto-render.min.js\"></script>");
+        }
+        if (hasCode)
+        {
+            html.Append("<script src=\"").Append(assetBase).Append("highlight.min.js\"></script>");
+        }
         html.Append("<script>").Append(PostRenderScript).Append("</script>");
         html.Append("</body></html>");
         return html.ToString();

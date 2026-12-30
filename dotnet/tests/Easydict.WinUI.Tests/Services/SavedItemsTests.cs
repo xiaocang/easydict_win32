@@ -486,7 +486,7 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
             await connection.OpenAsync();
             await using var versionCommand = connection.CreateCommand();
             versionCommand.CommandText = "PRAGMA user_version";
-            Convert.ToInt32(await versionCommand.ExecuteScalarAsync()).Should().Be(1);
+            Convert.ToInt32(await versionCommand.ExecuteScalarAsync()).Should().Be(2);
 
             await using var foreignKeyCommand = connection.CreateCommand();
             foreignKeyCommand.CommandText = "PRAGMA foreign_key_list(saved_results)";
@@ -499,7 +499,7 @@ public sealed class SavedItemsStoreTests : IAsyncLifetime
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version = 2";
+            command.CommandText = "PRAGMA user_version = 3";
             await command.ExecuteNonQueryAsync();
         }
 

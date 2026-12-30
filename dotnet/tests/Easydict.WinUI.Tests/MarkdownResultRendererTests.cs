@@ -167,7 +167,10 @@ public sealed class MarkdownResultRendererTests
         html.Should().Contain("Content-Security-Policy");
         html.Should().Contain("default-src 'none'");
         html.Should().Contain("md-size");
-        html.Should().Contain("data:font/woff2;base64,");
+        html.Should().Contain("https://easydict-markdown.invalid/katex.min.css");
+        html.Should().Contain("https://easydict-markdown.invalid/katex.min.js");
+        html.Should().NotContain("data:font/woff2;base64,",
+            "fonts are served from the private virtual host instead of being inlined in every document");
         html.Should().NotContain("https://cdn");
         html.Should().NotContain("http://cdn");
 
@@ -181,6 +184,29 @@ public sealed class MarkdownResultRendererTests
         html.Should().Contain("md-wheel");
         html.Should().Contain("document.body.getBoundingClientRect().height");
         html.Should().NotContain("documentElement.getBoundingClientRect().height");
+    }
+
+    [Fact]
+    public void DocumentLoadsOnlyTheScriptsTheContentNeeds()
+    {
+        var palette = new MarkdownRenderPalette("transparent", "#1F2229", "#5F6670", "#0078D4", "#0000000D", "#0000001F", "#FFFFFF", 13, false);
+        var plain = MarkdownResultRenderer.BuildDocumentHtml("**bold** text", palette, token: 1);
+        var math = MarkdownResultRenderer.BuildDocumentHtml("# Hi\n\n$x^2$", palette, token: 2);
+        var code = MarkdownResultRenderer.BuildDocumentHtml("```\ncode\n```", palette, token: 3);
+
+        plain.Should().NotContain("katex.min.js");
+        plain.Should().NotContain("auto-render.min.js");
+        plain.Should().NotContain("highlight.min.js");
+        plain.Should().NotContain("katex.min.css");
+
+        math.Should().Contain("katex.min.js");
+        math.Should().Contain("auto-render.min.js");
+        math.Should().Contain("katex.min.css");
+        math.Should().NotContain("highlight.min.js");
+
+        code.Should().Contain("highlight.min.js");
+        code.Should().Contain("highlight-light.min.css");
+        code.Should().NotContain("katex.min.js");
     }
 
     [Fact]

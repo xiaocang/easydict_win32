@@ -100,14 +100,22 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
             });
 
             string? requestId = null;
-            using var cancelRegistration = cancellationToken.Register(() =>
+            var cancelSent = 0;
+            void CancelCurrentRequest()
             {
+                if (Interlocked.Exchange(ref cancelSent, 1) != 0)
+                {
+                    return;
+                }
+
                 var id = Volatile.Read(ref requestId);
                 if (id is not null)
                 {
                     SendCancelBestEffort(client, id);
                 }
-            });
+            }
+
+            using var cancelRegistration = cancellationToken.Register(CancelCurrentRequest);
             void OnRequestId(string id)
             {
                 Volatile.Write(ref requestId, id);
@@ -138,6 +146,7 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
             var emittedAny = false;
             var retry = false;
             Exception? terminalFailure = null;
+            var reachedLoopEnd = false;
             try
             {
                 while (true)
@@ -182,12 +191,17 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
                     emittedAny = true;
                     yield return item;
                 }
+                reachedLoopEnd = true;
             }
             finally
             {
                 if (requestId is not null)
                 {
                     _chunkWriters.TryRemove(requestId, out _);
+                }
+                if (!reachedLoopEnd)
+                {
+                    CancelCurrentRequest();
                 }
             }
 

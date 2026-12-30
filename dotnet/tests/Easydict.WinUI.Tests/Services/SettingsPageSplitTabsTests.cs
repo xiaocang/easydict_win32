@@ -1102,9 +1102,9 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         guardedReturn.Should().Contain("_isReturningToMainPage = true;");
         guardedReturn.Should().Contain("finally");
         returnToMain.Should().NotContain("ShowNavigationLoadingOverlayAsync");
-        returnToMain.Should().Contain("SlideNavigationTransitionInfo");
-        returnToMain.Should().Contain("SlideNavigationTransitionEffect.FromLeft",
-            "returning to MainPage should reverse the slide direction");
+        returnToMain.Should().Contain("SuppressNavigationTransitionInfo",
+            "returning to the cached MainPage should not spend frames animating the large Settings teardown");
+        returnToMain.Should().NotContain("SlideNavigationTransitionEffect.FromLeft");
         returnToMain.Should().Contain("HideNavigationLoadingOverlay()");
         returnToMain.Should().Contain("frame.Navigate(typeof(MainPage), null, transition)");
         returnToMain.Should().Contain("var frame = Frame;");

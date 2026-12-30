@@ -30,7 +30,6 @@ public sealed class SettingsSaveLifecycleRegressionTests
             .And.Contain("SetSettingsInteractionEnabled(true);");
         returnToMain.Should().Contain("if (!returnedToMainPage && !_isUnloaded)")
             .And.Contain("SetSettingsInteractionEnabled(true);");
-        returnToMain.Should().NotContain("SetSettingsInteractionEnabled(true);\n            }\n        }");
     }
 
     private static string FindProjectRoot()

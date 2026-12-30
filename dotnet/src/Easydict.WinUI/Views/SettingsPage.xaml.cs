@@ -8380,10 +8380,11 @@ public sealed partial class SettingsPage : Page
         bool navigated;
         try
         {
-            var transition = new Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionInfo
-            {
-                Effect = Microsoft.UI.Xaml.Media.Animation.SlideNavigationTransitionEffect.FromLeft
-            };
+            // Returning to the cached MainPage should feel immediate. The old
+            // outgoing slide kept all Settings chrome animating for another frame
+            // budget while the large page was being unloaded, making Back appear
+            // to hang. Enter Settings can still use the right-to-left slide.
+            var transition = new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo();
             navigated = frame.Navigate(typeof(MainPage), null, transition);
         }
         catch (Exception ex)

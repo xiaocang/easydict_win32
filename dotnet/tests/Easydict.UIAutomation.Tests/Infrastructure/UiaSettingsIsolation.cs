@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace Easydict.UIAutomation.Tests.Infrastructure;
 
@@ -12,6 +13,23 @@ internal static class UiaSettingsIsolation
         if (TryEnsureSettingsDirectory() is { } settingsDirectory)
         {
             startInfo.Environment[SettingsDirectoryEnvironmentVariable] = settingsDirectory;
+            var settingsPath = Path.Combine(settingsDirectory, "settings.json");
+            if (!File.Exists(settingsPath))
+            {
+                // Older UIA suites implicitly depended on all global hotkeys being
+                // enabled. New profiles make them opt-in, so explicitly opt in for
+                // the shared isolated automation profile. Individual fixtures that
+                // write their own settings.json keep full control.
+                File.WriteAllText(settingsPath, JsonSerializer.Serialize(new
+                {
+                    EnableShowWindowHotkey = true,
+                    EnableTranslateSelectionHotkey = true,
+                    EnableShowMiniWindowHotkey = true,
+                    EnableShowFixedWindowHotkey = true,
+                    EnableOcrTranslateHotkey = true,
+                    EnableSilentOcrHotkey = true
+                }));
+            }
         }
     }
 

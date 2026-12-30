@@ -2282,7 +2282,10 @@ public sealed partial class PdfExportService : IDocumentExportService
     /// the overlay, so a partial match reports no ranges and the caller keeps the white-box path.
     /// </para>
     /// </summary>
-    internal static IReadOnlyList<(int Start, int End)> FindLineOperatorRanges(string content, string sourceText)
+    internal static IReadOnlyList<(int Start, int End)> FindLineOperatorRanges(string content, string sourceText) =>
+        FindLineOperatorRanges(new TextOperatorIndex(content, EnumerateTextShowOperatorRanges(content)), sourceText);
+
+    private static IReadOnlyList<(int Start, int End)> FindLineOperatorRanges(TextOperatorIndex index, string sourceText)
     {
         var lines = sourceText
             .Split('\n')
@@ -2296,7 +2299,7 @@ public sealed partial class PdfExportService : IDocumentExportService
         var ranges = new List<(int Start, int End)>();
         foreach (var line in lines)
         {
-            var lineRanges = FindTextOperatorRanges(content, line);
+            var lineRanges = index.Find(line);
             if (lineRanges.Count != 1)
                 return [];
 
@@ -2411,9 +2414,11 @@ public sealed partial class PdfExportService : IDocumentExportService
         private readonly SortedDictionary<int, (int End, string Text)> _edits = new();
         private IReadOnlyList<TextShowOperatorRange>? _ranges;
         private IReadOnlyList<SourceTextLetterGroup>? _operators;
+        private TextOperatorIndex? _textIndex;
 
         public string Content { get; } = content;
         public IReadOnlyList<TextShowOperatorRange> Ranges => _ranges ??= EnumerateTextShowOperatorRanges(Content);
+        private TextOperatorIndex TextIndex => _textIndex ??= new TextOperatorIndex(Content, Ranges);
 
         public static PageContentEdit? TryCreate(PdfPage page)
         {
@@ -2441,18 +2446,20 @@ public sealed partial class PdfExportService : IDocumentExportService
         public bool TryReplaceText(string source, string target)
         {
             if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(target) ||
-                !IsAscii(source) || !IsAscii(target))
+                !IsAscii(source) || !IsAscii(target) || target.Length > source.Length)
                 return false;
 
+            // Longer translations need the fitted overlay. Expanding a TJ operand in place
+            // grows past narrow columns and changes the advance to neighboring formula runs.
             // A repeated string could be a different block or a protected label on this page.
             // Use position-based removal and overlay when the text is ambiguous.
-            var matches = FindTextOperatorRanges(Content, source);
+            var matches = TextIndex.Find(source);
             if (matches.Count != 1)
                 return false;
 
             var (start, end) = matches[0];
             if (IsEdited(start, end) ||
-                !TryPatchPdfLiteralToken(Content[start..end], source, target, out var replacement))
+                !TryBuildTextOperatorReplacement(Content[start], source, target, out var replacement))
                 return false;
             Add(start, end, replacement);
             return true;
@@ -2460,11 +2467,11 @@ public sealed partial class PdfExportService : IDocumentExportService
 
         public bool TryHideText(string source)
         {
-            var matches = FindTextOperatorRanges(Content, source);
+            var matches = TextIndex.Find(source);
             if (matches.Count > 1)
                 return false;
             if (matches.Count == 0)
-                matches = FindLineOperatorRanges(Content, source);
+                matches = FindLineOperatorRanges(TextIndex, source);
             if (matches.Count == 0 || matches.Any(range => IsEdited(range.Start, range.End)))
                 return false;
 
@@ -3016,9 +3023,6 @@ public sealed partial class PdfExportService : IDocumentExportService
         }
     }
 
-    [GeneratedRegex(@"\[(?<body>.*?)\]\s*TJ", RegexOptions.Singleline)]
-    private static partial Regex ArrayTextOperatorPattern();
-
     /// <summary>
     /// Locates the PDF text-show operator (Tj or TJ) that renders <paramref name="sourceText"/>
     /// in the content stream <paramref name="content"/> (decoded as Latin-1).
@@ -3034,57 +3038,58 @@ public sealed partial class PdfExportService : IDocumentExportService
         return ranges.Count > 0 ? ranges[0] : (-1, -1);
     }
 
-    internal static IReadOnlyList<(int Start, int End)> FindTextOperatorRanges(string content, string sourceText)
+    internal static IReadOnlyList<(int Start, int End)> FindTextOperatorRanges(string content, string sourceText) =>
+        new TextOperatorIndex(content, EnumerateTextShowOperatorRanges(content)).Find(sourceText);
+
+    private sealed class TextOperatorIndex
     {
-        if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(sourceText))
-            return [];
+        private readonly ILookup<string, (int Start, int End)> _literals;
+        private readonly ILookup<string, (int Start, int End)> _arrays;
 
-        var ranges = new List<(int Start, int End)>();
-
-        // --- Literal Tj form: (escapedSource) Tj ---
-        var escapedSource = EscapePdfLiteralString(sourceText);
-        var sourceToken = $"({escapedSource})";
-        var searchStart = 0;
-        while (searchStart < content.Length)
+        public TextOperatorIndex(string content, IReadOnlyList<TextShowOperatorRange> ranges)
         {
-            var idx = content.IndexOf(sourceToken, searchStart, StringComparison.Ordinal);
-            if (idx < 0)
-                break;
-
-            var pos = idx + sourceToken.Length;
-            while (pos < content.Length && content[pos] is ' ' or '\t' or '\r' or '\n')
-                pos++;
-            if (pos + 2 <= content.Length && content[pos] == 'T' && content[pos + 1] == 'j')
+            var literals = new List<(string Text, int Start, int End)>();
+            var arrays = new List<(string Text, int Start, int End)>();
+            foreach (var (start, end, segments) in ranges)
             {
-                var afterOp = pos + 2;
-                if (afterOp >= content.Length || !char.IsLetterOrDigit(content[afterOp]))
-                    ranges.Add((idx, afterOp));
+                var operation = content.AsSpan(start, end - start);
+                if (operation[0] == '(' && operation.EndsWith("Tj", StringComparison.Ordinal))
+                {
+                    var (length, _) = ParsePdfLiteralString(content, start);
+                    var operand = operation[..^2].TrimEnd();
+                    if (length > 0 && length == operand.Length)
+                        literals.Add((operand[1..^1].ToString(), start, end));
+                }
+                else if (operation[0] == '[' && operation.EndsWith("TJ", StringComparison.Ordinal))
+                {
+                    var operand = operation[..^2].TrimEnd();
+                    if (operand[^1] != ']')
+                        continue;
+
+                    var strings = ExtractPdfLiteralStrings(operand[1..^1].ToString());
+                    // Hex strings also count as segments. A partial decode is unsafe to edit.
+                    if (strings.Count == 0 || strings.Count != segments)
+                        continue;
+
+                    var text = NormalizePdfTextForMatch(string.Concat(strings.Select(item => item.Value)));
+                    arrays.Add((text, start, end));
+                }
             }
 
-            searchStart = idx + sourceToken.Length;
+            _literals = literals.ToLookup(item => item.Text, item => (item.Start, item.End), StringComparer.Ordinal);
+            _arrays = arrays.ToLookup(item => item.Text, item => (item.Start, item.End), StringComparer.Ordinal);
         }
 
-        // --- TJ array form: [(body)] TJ ---
-        var normalizedSource = NormalizePdfTextForMatch(sourceText);
-        if (!string.IsNullOrWhiteSpace(normalizedSource))
+        public IReadOnlyList<(int Start, int End)> Find(string source)
         {
-            foreach (Match match in ArrayTextOperatorPattern().Matches(content))
-            {
-                var bodyGroup = match.Groups["body"];
-                if (!bodyGroup.Success)
-                    continue;
+            if (string.IsNullOrWhiteSpace(source))
+                return [];
 
-                var extracted = ExtractPdfLiteralStrings(bodyGroup.Value);
-                if (extracted.Count == 0)
-                    continue;
-
-                var combined = string.Concat(extracted.Select(item => item.Value));
-                if (string.Equals(NormalizePdfTextForMatch(combined), normalizedSource, StringComparison.Ordinal))
-                    ranges.Add((match.Index, match.Index + match.Length));
-            }
+            return _literals[EscapePdfLiteralString(source)]
+                .Concat(_arrays[NormalizePdfTextForMatch(source)])
+                .OrderBy(range => range.Start)
+                .ToArray();
         }
-
-        return ranges.Distinct().OrderBy(range => range.Start).ToArray();
     }
 
     internal static bool ShouldUsePerLetterEraseRects(LongDocumentChunkMetadata metadata) =>
@@ -3125,69 +3130,28 @@ public sealed partial class PdfExportService : IDocumentExportService
     internal static bool TryPatchPdfLiteralToken(string content, string sourceText, string translatedText, out string patched)
     {
         patched = content;
-
-        var escapedSource = EscapePdfLiteralString(sourceText);
-        var sourceToken = $"({escapedSource})";
-        var idx = content.IndexOf(sourceToken, StringComparison.Ordinal);
-        if (idx >= 0)
-        {
-            if (translatedText.Length > sourceText.Length)
-            {
-                return false;
-            }
-
-            var padded = translatedText.PadRight(sourceText.Length);
-            var escapedTranslated = EscapePdfLiteralString(padded);
-            var targetToken = $"({escapedTranslated})";
-
-            patched = content.Remove(idx, sourceToken.Length).Insert(idx, targetToken);
-            return true;
-        }
-
-        if (!TryPatchPdfArrayTextToken(content, sourceText, translatedText, out patched))
-        {
+        var (start, end) = FindTextOperatorRange(content, sourceText);
+        if (start < 0 || !TryBuildTextOperatorReplacement(content[start], sourceText, translatedText, out var replacement))
             return false;
-        }
-
+        patched = content.Remove(start, end - start).Insert(start, replacement);
         return true;
     }
 
-    internal static bool TryPatchPdfArrayTextToken(string content, string sourceText, string translatedText, out string patched)
+    private static bool TryBuildTextOperatorReplacement(char operandStart, string source, string target, out string replacement)
     {
-        patched = content;
-        var normalizedSource = NormalizePdfTextForMatch(sourceText);
-        if (string.IsNullOrWhiteSpace(normalizedSource))
+        if (operandStart == '(')
         {
-            return false;
+            if (target.Length > source.Length)
+            {
+                replacement = string.Empty;
+                return false;
+            }
+
+            target = target.PadRight(source.Length);
         }
 
-        foreach (Match match in ArrayTextOperatorPattern().Matches(content))
-        {
-            var bodyGroup = match.Groups["body"];
-            if (!bodyGroup.Success)
-            {
-                continue;
-            }
-
-            var extracted = ExtractPdfLiteralStrings(bodyGroup.Value);
-            if (extracted.Count == 0)
-            {
-                continue;
-            }
-
-            var combined = string.Concat(extracted.Select(item => item.Value));
-            if (!string.Equals(NormalizePdfTextForMatch(combined), normalizedSource, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var escapedTranslated = EscapePdfLiteralString(translatedText);
-            var replacement = $"({escapedTranslated}) Tj";
-            patched = content.Remove(match.Index, match.Length).Insert(match.Index, replacement);
-            return true;
-        }
-
-        return false;
+        replacement = $"({EscapePdfLiteralString(target)}) Tj";
+        return true;
     }
 
     internal static List<(int Start, int Length, string Value)> ExtractPdfLiteralStrings(string content)

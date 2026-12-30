@@ -162,6 +162,99 @@ public class TranslationStreamUpdatesTests : IDisposable
     }
 
     [Fact]
+    public async Task QuoteOnlyStream_RetriesWhenVisibleTextIsEmpty()
+    {
+        var service = new SequencedLegacyStreamTestService(
+            "legacy-empty-after-cleanup",
+            ServiceExecutionPolicy.Default,
+            new[] { "\"", " \t", "\"" },
+            new[] { "retry translation" });
+        _manager.RegisterService(service);
+
+        var first = await CollectAsync("legacy-empty-after-cleanup");
+        TranslationTextCleanup.Normalize(string.Concat(first.OfType<TranslationStreamUpdate.TextDelta>().Select(update => update.Text)))
+            .Should().BeEmpty();
+        var second = await CollectAsync("legacy-empty-after-cleanup");
+
+        service.CallCount.Should().Be(2);
+        second.OfType<TranslationStreamUpdate.TextDelta>().Select(update => update.Text).Should().Equal("retry translation");
+    }
+
+    [Fact]
+    public async Task OrdinaryRequest_RetriesWhenCachedRawTextNormalizesToEmpty_AndSkipRequestKeepsRawCache()
+    {
+        var service = new SequencedLegacyStreamTestService(
+            "legacy-empty-cache-read",
+            ServiceExecutionPolicy.Default,
+            new[] { "\"", " \t", "\"" },
+            new[] { "retry translation" });
+        _manager.RegisterService(service);
+
+        var raw = await CollectAsync("legacy-empty-cache-read", Request(skipResultPostProcessing: true));
+        var rawCacheHit = await CollectAsync("legacy-empty-cache-read", Request(skipResultPostProcessing: true));
+        var ordinaryRetry = await CollectAsync("legacy-empty-cache-read");
+
+        raw.OfType<TranslationStreamUpdate.TextDelta>().Select(update => update.Text).Should().Equal("\"", " \t", "\"");
+        rawCacheHit.OfType<TranslationStreamUpdate.Completed>().Single().Result.TranslatedText.Should().Be("\" \t\"");
+        rawCacheHit.OfType<TranslationStreamUpdate.Completed>().Single().Result.FromCache.Should().BeTrue();
+        ordinaryRetry.OfType<TranslationStreamUpdate.TextDelta>().Select(update => update.Text).Should().Equal("retry translation");
+        service.CallCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task OrdinaryQuery_DoesNotCacheTextThatNormalizesToEmpty()
+    {
+        var responseIndex = 0;
+        var service = new PolicyTestService("query-empty-after-cleanup")
+        {
+            ResultFactory = request => new TranslationResult
+            {
+                TranslatedText = responseIndex++ == 0 ? "\" \t\"" : "retry translation",
+                OriginalText = request.Text,
+                TargetLanguage = request.ToLanguage,
+                ServiceName = "Test"
+            }
+        };
+        _manager.RegisterService(service);
+
+        var first = await _manager.TranslateAsync(Request(), serviceId: "query-empty-after-cleanup");
+        var second = await _manager.TranslateAsync(Request(), serviceId: "query-empty-after-cleanup");
+
+        first.TranslatedText.Should().BeEmpty();
+        second.TranslatedText.Should().Be("retry translation");
+        second.FromCache.Should().BeFalse();
+        service.CallCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task OrdinaryQuery_RetriesWhenCachedRawTextNormalizesToEmpty()
+    {
+        var responseIndex = 0;
+        var service = new PolicyTestService("query-empty-cache-read")
+        {
+            ResultFactory = request => new TranslationResult
+            {
+                TranslatedText = responseIndex++ == 0 ? "\" \t\"" : "retry translation",
+                OriginalText = request.Text,
+                TargetLanguage = request.ToLanguage,
+                ServiceName = "Test"
+            }
+        };
+        _manager.RegisterService(service);
+
+        var raw = await _manager.TranslateAsync(
+            Request(skipResultPostProcessing: true),
+            serviceId: "query-empty-cache-read");
+        var ordinary = await _manager.TranslateAsync(Request(), serviceId: "query-empty-cache-read");
+
+        raw.TranslatedText.Should().Be("\" \t\"");
+        raw.FromCache.Should().BeFalse();
+        ordinary.TranslatedText.Should().Be("retry translation");
+        ordinary.FromCache.Should().BeFalse();
+        service.CallCount.Should().Be(2);
+    }
+
+    [Fact]
     public async Task ColdStream_HotStreamAndOrdinaryQuery_UseTheSameNormalizedText()
     {
         var service = new LegacyStreamTestService("legacy-normalize", ServiceExecutionPolicy.Default,

@@ -337,12 +337,19 @@ public sealed class TranslationManager : IDisposable
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
             var cachedResult = cached with { FromCache = true };
-            return request.SkipResultPostProcessing
-                ? cachedResult
-                : ProcessResult(request, cachedResult with
+            if (request.SkipResultPostProcessing)
+            {
+                return cachedResult;
+            }
+
+            var normalizedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText);
+            if (!string.IsNullOrWhiteSpace(normalizedText))
+            {
+                return ProcessResult(request, cachedResult with
                 {
-                    TranslatedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText)
+                    TranslatedText = normalizedText
                 });
+            }
         }
 
         // Perform translation with retry (a conservative policy gets exactly one attempt)
@@ -378,7 +385,9 @@ public sealed class TranslationManager : IDisposable
         }
 
         // Cache the result
-        if (cacheKey is not null)
+        if (cacheKey is not null
+            && (request.SkipResultPostProcessing
+                || !string.IsNullOrWhiteSpace(TranslationTextCleanup.Normalize(result.TranslatedText))))
         {
             _cache.Set(cacheKey, result, CreateTranslationCacheOptions(cacheKey, request, result));
         }
@@ -830,13 +839,21 @@ public sealed class TranslationManager : IDisposable
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
             var cachedResult = cached with { FromCache = true };
-            yield return new TranslationStreamUpdate.Completed(request.SkipResultPostProcessing
-                ? cachedResult
-                : ProcessResult(request, cachedResult with
+            if (request.SkipResultPostProcessing)
+            {
+                yield return new TranslationStreamUpdate.Completed(cachedResult);
+                yield break;
+            }
+
+            var normalizedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText);
+            if (!string.IsNullOrWhiteSpace(normalizedText))
+            {
+                yield return new TranslationStreamUpdate.Completed(ProcessResult(request, cachedResult with
                 {
-                    TranslatedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText)
+                    TranslatedText = normalizedText
                 }));
-            yield break;
+                yield break;
+            }
         }
 
         TranslationResult? completed = null;
@@ -979,7 +996,8 @@ public sealed class TranslationManager : IDisposable
 
         if (cacheKey is not null
             && completed is { ResultKind: TranslationResultKind.Success, FromCache: false }
-            && !string.IsNullOrWhiteSpace(completed.TranslatedText))
+            && (request.SkipResultPostProcessing
+                || !string.IsNullOrWhiteSpace(TranslationTextCleanup.Normalize(completed.TranslatedText))))
         {
             _cache.Set(cacheKey, completed, CreateTranslationCacheOptions(cacheKey, request, completed));
         }

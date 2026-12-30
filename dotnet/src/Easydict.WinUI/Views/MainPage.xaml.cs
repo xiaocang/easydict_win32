@@ -513,6 +513,7 @@ namespace Easydict.WinUI.Views
 
         private void ApplyMainLayoutChrome(bool minimal, bool compact)
         {
+            _fluentLayoutApplied = false;
             if (minimal)
             {
                 MainHeader.Margin = new Thickness(8, 4, 8, 4);

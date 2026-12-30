@@ -312,7 +312,9 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         onSettingsTabClick.Should().Contain("await SelectSettingsTabAsync(tabId, resetScroll: true);");
         selectSettingsTabAsync.Should().Contain("ShouldShowSettingsTabSwitchProgress(tabId)");
         selectSettingsTabAsync.Should().Contain("ShowSettingsTabSwitchProgress();");
-        selectSettingsTabAsync.Should().Contain("await Task.Delay(SettingsTabSwitchIndicatorDelayMs)");
+        selectSettingsTabAsync.Should().Contain("await Task.Delay(SettingsTabSwitchIndicatorFrameDelayMs)");
+        selectSettingsTabAsync.Should().NotContain("SettingsTabSwitchIndicatorDelayMs",
+            "a fixed 50ms pre-render delay must not stall tab switches");
         selectSettingsTabAsync.Should().Contain("HideSettingsTabSwitchProgress();");
         codeBehind.Should().Contain("private bool IsSettingsTabReadyForImmediateSwitch(SettingsTabId tabId)");
         codeBehind.Should().Contain("return !IsSettingsTabReadyForImmediateSwitch(tabId);",
@@ -423,8 +425,11 @@ public class SettingsPageSplitTabsTests(ITestOutputHelper output)
         var ensureInitialized = GetMethodBody(codeBehind, "EnsureSettingsTabDataInitialized");
         var initializeSettingsContent = GetMethodBody(codeBehind, "InitializeSettingsContent");
 
-        codeBehind.Should().Contain("EnsureSettingsTabDataInitialized(SettingsTabId tabId)");
+        codeBehind.Should().Contain("EnsureSettingsTabDataInitialized(SettingsTabId tabId, bool applyLocalization = true)");
+        ensureInitialized.Should().Contain("if (applyLocalization)");
         ensureInitialized.Should().Contain("ApplyLocalization();");
+        codeBehind.Should().Contain("EnsureSettingsTabDataInitialized(tabId, applyLocalization: false);",
+            "the save path inflates every lazy tab but localizes the full page only once afterwards");
         initializeSettingsContent.Should().Contain("ApplyLocalization();",
             "initial loading localizes the full page once after all tab content is present");
         initializeSettingsContent.Should().NotContain("ApplyLocalizationForWarmedSettingsTab",

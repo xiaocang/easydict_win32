@@ -127,7 +127,7 @@ public static class TextSelectionService
         @"(?<=\D)\d+$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private static readonly UIA3Automation _automation = new();
+    private static readonly Lazy<UIA3Automation> _automation = new(static () => new UIA3Automation());
     private static int _activeCaptureCount;
     /// <summary>True while Ctrl+C/clipboard restoration belongs to selection capture.</summary>
     internal static bool IsCapturingSelection => Volatile.Read(ref _activeCaptureCount) > 0;
@@ -143,7 +143,7 @@ public static class TextSelectionService
     /// The process-wide UIA client, shared with hover word lookup so both features issue
     /// UIA calls through the same object.
     /// </summary>
-    internal static UIA3Automation Automation => _automation;
+    internal static UIA3Automation Automation => _automation.Value;
 
     /// <summary>
     /// Single-flight gate for UIA calls (Chromium providers can hang; callers race the call
@@ -476,7 +476,7 @@ public static class TextSelectionService
     {
         try
         {
-            var focused = session.ReadIfValid(() => _automation.FocusedElement());
+            var focused = session.ReadIfValid(() => _automation.Value.FocusedElement());
             if (focused == null)
             {
                 Debug.WriteLine("[TextSelectionService] No focused element");

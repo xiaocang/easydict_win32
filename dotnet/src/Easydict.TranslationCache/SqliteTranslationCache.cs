@@ -192,7 +192,9 @@ public sealed class SqliteTranslationCache : ITranslationCache
             SELECT id
             FROM translation_cache
             ORDER BY created_utc ASC, id ASC
-            LIMIT MAX((SELECT COUNT(*) FROM translation_cache) - @maxEntries, 0)
+            LIMIT MAX(
+                (SELECT entry_count FROM translation_cache_state WHERE singleton = 1) - @maxEntries,
+                0)
         )
         """;
 
@@ -234,27 +236,60 @@ public sealed class SqliteTranslationCache : ITranslationCache
 
             Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
             await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                PRAGMA journal_mode=WAL;
-                CREATE TABLE IF NOT EXISTS translation_cache (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    service_id TEXT NOT NULL,
-                    from_lang TEXT NOT NULL,
-                    to_lang TEXT NOT NULL,
-                    source_hash TEXT NOT NULL,
-                    source_text TEXT NOT NULL,
-                    translated_text TEXT NOT NULL,
-                    created_utc TEXT NOT NULL,
-                    last_used_utc TEXT NOT NULL,
-                    hit_count INTEGER DEFAULT 0,
-                    UNIQUE(service_id, from_lang, to_lang, source_hash)
-                );
-                DROP INDEX IF EXISTS idx_cache_lookup;
-                CREATE INDEX IF NOT EXISTS idx_translation_cache_created_order
-                    ON translation_cache(created_utc, id);
-                """;
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using (var journalCommand = connection.CreateCommand())
+            {
+                journalCommand.CommandText = "PRAGMA journal_mode=WAL";
+                await journalCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await using var transaction = (SqliteTransaction)await connection
+                .BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = """
+                    CREATE TABLE IF NOT EXISTS translation_cache (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        service_id TEXT NOT NULL,
+                        from_lang TEXT NOT NULL,
+                        to_lang TEXT NOT NULL,
+                        source_hash TEXT NOT NULL,
+                        source_text TEXT NOT NULL,
+                        translated_text TEXT NOT NULL,
+                        created_utc TEXT NOT NULL,
+                        last_used_utc TEXT NOT NULL,
+                        hit_count INTEGER DEFAULT 0,
+                        UNIQUE(service_id, from_lang, to_lang, source_hash)
+                    );
+                    DROP INDEX IF EXISTS idx_cache_lookup;
+                    CREATE INDEX IF NOT EXISTS idx_translation_cache_created_order
+                        ON translation_cache(created_utc, id);
+                    CREATE TABLE IF NOT EXISTS translation_cache_state (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                        entry_count INTEGER NOT NULL CHECK (entry_count >= 0)
+                    );
+                    INSERT OR IGNORE INTO translation_cache_state (singleton, entry_count)
+                    SELECT 1, COUNT(*) FROM translation_cache;
+                    CREATE TRIGGER IF NOT EXISTS translation_cache_state_after_insert
+                    AFTER INSERT ON translation_cache
+                    BEGIN
+                        UPDATE translation_cache_state
+                        SET entry_count = entry_count + 1
+                        WHERE singleton = 1;
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS translation_cache_state_after_delete
+                    AFTER DELETE ON translation_cache
+                    BEGIN
+                        UPDATE translation_cache_state
+                        SET entry_count = entry_count - 1
+                        WHERE singleton = 1;
+                    END;
+                    """;
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await PruneOldestCreatedEntriesAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             _initialized = true;
         }
         finally

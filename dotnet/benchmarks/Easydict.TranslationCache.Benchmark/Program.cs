@@ -8,6 +8,7 @@ Directory.CreateDirectory(workDirectory);
 var legacyPath = Path.Combine(workDirectory, "legacy.db");
 var currentPath = Path.Combine(workDirectory, "current.db");
 var evictionPath = Path.Combine(workDirectory, "eviction.db");
+var singleWritePath = Path.Combine(workDirectory, "single-write.db");
 
 try
 {
@@ -61,6 +62,45 @@ try
         Console.WriteLine($"shared SELECT reads x{operationCount}: {currentRead.Elapsed.TotalMilliseconds:F1} ms");
     }
 
+    using (var singleWriteCache = new SqliteTranslationCache(singleWritePath, maxEntries: 10_000))
+    {
+        const int singleWriteSampleCount = 1_000;
+        var context = TranslationCacheFingerprint.ComputeContextHash("benchmark-model", []);
+        await singleWriteCache.SetBatchAsync(CreateEntries(0, singleWriteSampleCount, "low", context));
+
+        var lowCountTimings = new List<double>();
+        for (var index = 0; index < singleWriteSampleCount; index++)
+        {
+            var entry = CreateEntries(singleWriteSampleCount + index, 1, "low-write", context)[0];
+            var timer = Stopwatch.StartNew();
+            await singleWriteCache.SetAsync(entry);
+            timer.Stop();
+            lowCountTimings.Add(timer.Elapsed.TotalMilliseconds);
+        }
+
+        await singleWriteCache.SetBatchAsync(CreateEntries(2_000, 7_000, "near-fill", context));
+        var nearLimitTimings = new List<double>();
+        for (var index = 0; index < singleWriteSampleCount; index++)
+        {
+            var entry = CreateEntries(9_000 + index, 1, "near-write", context)[0];
+            var timer = Stopwatch.StartNew();
+            await singleWriteCache.SetAsync(entry);
+            timer.Stop();
+            nearLimitTimings.Add(timer.Elapsed.TotalMilliseconds);
+        }
+
+        static (double Median, double P95) Summarize(List<double> samples)
+        {
+            var sorted = samples.Order().ToArray();
+            return (sorted[sorted.Length / 2], sorted[(int)Math.Ceiling(sorted.Length * 0.95) - 1]);
+        }
+
+        var lowSummary = Summarize(lowCountTimings);
+        var nearSummary = Summarize(nearLimitTimings);
+        Console.WriteLine($"single-row writes below limit (1k -> 2k of 10k, same DB): median {lowSummary.Median:F3} ms, p95 {lowSummary.P95:F3} ms");
+        Console.WriteLine($"single-row writes near limit (9k -> 10k of 10k, same DB): median {nearSummary.Median:F3} ms, p95 {nearSummary.P95:F3} ms, count {await singleWriteCache.GetEntryCountAsync():N0}");
+    }
+
     using (var evictionCache = new SqliteTranslationCache(evictionPath))
     {
         var context = TranslationCacheFingerprint.ComputeContextHash("benchmark-model", []);
@@ -101,6 +141,20 @@ finally
 {
     SqliteConnection.ClearAllPools();
     Directory.Delete(workDirectory, recursive: true);
+}
+
+static TranslationCacheEntry[] CreateEntries(int start, int count, string label, string context)
+{
+    return Enumerable.Range(start, count)
+        .Select(index =>
+        {
+            var source = $"{label} source {index}";
+            var key = new TranslationCacheKey(
+                "benchmark", "English", "SimplifiedChinese",
+                TranslationCacheFingerprint.ComputeSourceHash(source), "benchmark-model", context);
+            return new TranslationCacheEntry(key, source, $"{label} translation {index}");
+        })
+        .ToArray();
 }
 
 internal sealed class LegacyCache : IDisposable

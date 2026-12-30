@@ -168,6 +168,17 @@ public sealed class PopButtonService : IDisposable
             {
                 const double asciiGlyphWidth = 7.0;
                 estimatedWidth = (int)Math.Ceiling(text.Sum(c => c > 0x2E7F ? asciiGlyphWidth * 2 : asciiGlyphWidth));
+                try
+                {
+                    var display = Microsoft.UI.Windowing.DisplayArea.GetFromPoint(
+                        new Windows.Graphics.PointInt32(gesture.Point.x, gesture.Point.y),
+                        Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
+                    var work = display.WorkArea;
+                    // Wrapped selections span multiple lines; never let a horizontal
+                    // estimate jump past the display that owns the mouse gesture.
+                    estimatedWidth = Math.Min(estimatedWidth, Math.Max(0, work.X + work.Width - gesture.Point.x - 48));
+                }
+                catch { estimatedWidth = Math.Min(estimatedWidth, 320); }
             }
             Debug.WriteLine($"[PopButtonService] Selected text: '{text[..Math.Min(50, text.Length)]}...'");
 

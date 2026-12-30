@@ -10266,7 +10266,6 @@ public sealed partial class SettingsPage : Page
         if (args.SelectedItem is SettingsSearchEntry entry)
         {
             sender.Text = entry.Label;
-            _ = OpenSettingsSearchEntryAsync(entry);
         }
     }
 

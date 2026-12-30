@@ -1110,12 +1110,14 @@ public sealed class SettingsService
         TranslateSelectionHotkey = GetValue(nameof(TranslateSelectionHotkey), "Ctrl+Alt+D");
         OcrTranslateHotkey = GetValue(nameof(OcrTranslateHotkey), "Ctrl+Alt+S");
         SilentOcrHotkey = GetValue(nameof(SilentOcrHotkey), "Ctrl+Alt+Shift+S");
-        EnableShowWindowHotkey = GetValue(nameof(EnableShowWindowHotkey), false);
-        EnableTranslateSelectionHotkey = GetValue(nameof(EnableTranslateSelectionHotkey), false);
-        EnableShowMiniWindowHotkey = GetValue(nameof(EnableShowMiniWindowHotkey), false);
-        EnableShowFixedWindowHotkey = GetValue(nameof(EnableShowFixedWindowHotkey), false);
-        EnableOcrTranslateHotkey = GetValue(nameof(EnableOcrTranslateHotkey), false);
-        EnableSilentOcrHotkey = GetValue(nameof(EnableSilentOcrHotkey), false);
+        // Existing profiles without the opt-in flags keep their historical enabled behavior.
+        var legacyHotkeyEnabled = _settingsFileExistedAtStartup;
+        EnableShowWindowHotkey = GetValue(nameof(EnableShowWindowHotkey), legacyHotkeyEnabled);
+        EnableTranslateSelectionHotkey = GetValue(nameof(EnableTranslateSelectionHotkey), legacyHotkeyEnabled);
+        EnableShowMiniWindowHotkey = GetValue(nameof(EnableShowMiniWindowHotkey), legacyHotkeyEnabled);
+        EnableShowFixedWindowHotkey = GetValue(nameof(EnableShowFixedWindowHotkey), legacyHotkeyEnabled);
+        EnableOcrTranslateHotkey = GetValue(nameof(EnableOcrTranslateHotkey), legacyHotkeyEnabled);
+        EnableSilentOcrHotkey = GetValue(nameof(EnableSilentOcrHotkey), legacyHotkeyEnabled);
         HideEmptyServiceResults = GetValue(nameof(HideEmptyServiceResults), true);
         OcrLanguage = GetValue(nameof(OcrLanguage), "auto");
 

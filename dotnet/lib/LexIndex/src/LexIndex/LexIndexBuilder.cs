@@ -234,7 +234,7 @@ public static class LexIndexBuilder
             _output = output;
         }
 
-        public async ValueTask EnsureCapacityAsync(int byteCount, CancellationToken ct)
+        public ValueTask EnsureCapacityAsync(int byteCount, CancellationToken ct)
         {
             if (byteCount > _buffer.Length)
             {
@@ -243,8 +243,10 @@ public static class LexIndexBuilder
 
             if (_buffer.Length - _position < byteCount)
             {
-                await FlushAsync(ct).ConfigureAwait(false);
+                return FlushAsync(ct);
             }
+
+            return ValueTask.CompletedTask;
         }
 
         public void WriteInt32(int value)

@@ -325,6 +325,30 @@ public sealed partial class SettingsPage : Page
     ];
     private readonly HashSet<SettingsTabId> _initializedSettingsTabData = [];
     private bool? _pendingEnableInternationalServices;
+    private sealed record SettingsSearchEntry(string Label, SettingsTabId Tab, string Keywords)
+    {
+        public override string ToString() => Label;
+    }
+    private static readonly SettingsSearchEntry[] SettingsSearchIndex =
+    [
+        new("App theme 应用主题", SettingsTabId.General, "theme dark light minimal appearance 主题 深色 浅色 外观"),
+        new("App window and taskbar icon 主窗口与任务栏图标", SettingsTabId.General, "icon logo taskbar app 图标 标志 任务栏"),
+        new("Keep running in background when closing 关闭窗口后后台运行", SettingsTabId.General, "close background tray exit 关闭 后台 托盘 退出"),
+        new("Mouse selection translation 划词翻译", SettingsTabId.General, "mouse selection popup delay 划词 选词 鼠标 延迟"),
+        new("Clipboard monitoring 剪贴板监控", SettingsTabId.General, "clipboard monitor 剪贴板 监控"),
+        new("Always on top / pin 始终置顶", SettingsTabId.General, "pin topmost always on top 置顶 固定"),
+        new("Start minimized to tray 启动后最小化", SettingsTabId.General, "startup startup minimize tray 开机 启动 最小化"),
+        new("Enabled services 翻译服务", SettingsTabId.Services, "service youdao google bing deepl openai api key 服务 有道 谷歌 必应 密钥"),
+        new("Window service lists 窗口服务", SettingsTabId.Views, "main mini fixed window providers 主窗口 迷你 固定 服务"),
+        new("Hotkeys 快捷键", SettingsTabId.Hotkeys, "hotkey shortcut key 快捷键 按键"),
+        new("Plugins and text actions 插件与文本操作", SettingsTabId.Plugins, "bob plugin text actions import 插件 文本操作 导入"),
+        new("MDX dictionaries 词典导入", SettingsTabId.Services, "mdx dictionary imported dictionary 词典 导入 词库"),
+        new("OCR and screenshots 截图识别", SettingsTabId.Advanced, "ocr screenshot image recognition model gpu threads 截图 识别 模型 线程"),
+        new("Long document and prompts 长文档与提示词", SettingsTabId.Advanced, "long document translation layout detection custom prompt queue 长文档 翻译 版面 检测 提示词 队列"),
+        new("Labs experiments 实验室功能", SettingsTabId.Labs, "labs experimental anki ai context word refinement 实验室 实验 Anki 词义 优化"),
+        new("Languages 语言", SettingsTabId.Language, "language english chinese chinese target source 语言 英文 中文 目标 源"),
+        new("About and updates 关于", SettingsTabId.About, "about version update github 关于 版本 更新"),
+    ];
 
     private sealed record PasswordTailHint(Border Container, TextBlock Text);
 
@@ -4669,6 +4693,7 @@ public sealed partial class SettingsPage : Page
         // Main header
         if (SettingsHeaderText != null)
             SettingsHeaderText.Text = loc.GetString("Settings");
+        SettingsSearchBox.PlaceholderText = loc.GetString("SettingsSearchPlaceholder");
 
         // The Enabled Services / International Services strings live inside the
         // x:Load-deferred Services subtree. Skip them until that subtree exists;
@@ -10213,6 +10238,43 @@ public sealed partial class SettingsPage : Page
     {
         UpdateTrayIconOptions();
         OnSettingChanged(sender, e);
+    }
+
+    private void OnSettingsSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+        var query = sender.Text.Trim();
+        sender.ItemsSource = query.Length == 0
+            ? Array.Empty<SettingsSearchEntry>()
+            : SettingsSearchIndex.Where(entry =>
+                entry.Label.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                entry.Keywords.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(8).ToArray();
+        if (sender.ItemsSource is SettingsSearchEntry[] { Length: > 0 } matches)
+            sender.IsSuggestionListOpen = true;
+    }
+
+    private void OnSettingsSearchSuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is SettingsSearchEntry entry)
+        {
+            sender.Text = entry.Label;
+        }
+    }
+
+    private void OnSettingsSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        var entry = args.ChosenSuggestion as SettingsSearchEntry
+            ?? SettingsSearchIndex.FirstOrDefault(item =>
+                item.Label.Contains(sender.Text.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                item.Keywords.Contains(sender.Text.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (entry is not null) _ = OpenSettingsSearchEntryAsync(entry);
+    }
+
+    private async Task OpenSettingsSearchEntryAsync(SettingsSearchEntry entry)
+    {
+        await SelectSettingsTabAsync(entry.Tab, resetScroll: true);
+        SettingsSearchBox.IsSuggestionListOpen = false;
+        SettingsSearchBox.Text = string.Empty;
     }
 
     private void OnAppIconSelectionChanged(object sender, SelectionChangedEventArgs e)

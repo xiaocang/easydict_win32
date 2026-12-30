@@ -113,6 +113,10 @@ public sealed class PopButtonService : IDisposable
         {
             mouseScreenPoint = dragStart;
         }
+        // Double/triple-click selects a whole word/line while the pointer stays
+        // inside it. Move the anchor past the selected glyphs instead of centering
+        // the strip on the click point. CJK glyphs are roughly twice ASCII width.
+        var estimatedWidth = 0;
         var sourceWindow = gesture.SourceWindow;
         var settleWaitMs = gesture.SettleWaitMs;
         var isMultiClick = settleWaitMs > 0;
@@ -160,6 +164,11 @@ public sealed class PopButtonService : IDisposable
             }
 
             _pendingText = text;
+            if (gesture.DragStart is null)
+            {
+                const double asciiGlyphWidth = 7.0;
+                estimatedWidth = (int)Math.Ceiling(text.Sum(c => c > 0x2E7F ? asciiGlyphWidth * 2 : asciiGlyphWidth));
+            }
             Debug.WriteLine($"[PopButtonService] Selected text: '{text[..Math.Min(50, text.Length)]}...'");
 
             // Show the pop button on the UI thread
@@ -169,7 +178,7 @@ public sealed class PopButtonService : IDisposable
 
                 EnsureWindowCreated();
                 ApplyConfiguredActions();
-                _popWindow!.ShowAt(mouseScreenPoint.x, mouseScreenPoint.y);
+                _popWindow!.ShowAt(mouseScreenPoint.x + estimatedWidth, mouseScreenPoint.y);
 
                 // Start auto-dismiss timer
                 StartAutoDismissTimer();

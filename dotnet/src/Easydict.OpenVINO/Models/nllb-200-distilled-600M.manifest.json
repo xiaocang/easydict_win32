@@ -9,10 +9,10 @@
       "sha256": "5cde664eacba07a62f198857ec6c06e09572b1ebb77c8137f1fa99ac604a3a28"
     },
     {
-      "localFileName": "decoder_model_quantized.onnx",
-      "remoteRelativePath": "onnx/decoder_model_quantized.onnx",
-      "approximateBytes": 470533055,
-      "sha256": "ddea619b640379609719becf91a488c5e6ce4c4b2052efbb5388edaed465a552"
+      "localFileName": "decoder_model_merged_quantized.onnx",
+      "remoteRelativePath": "onnx/decoder_model_merged_quantized.onnx",
+      "approximateBytes": 475505771,
+      "sha256": "dd66608c2a4194e78f95548fa0e64f24302303698c5b09fa8e1f9e16ec00676b"
     },
     {
       "localFileName": "sentencepiece.bpe.model",

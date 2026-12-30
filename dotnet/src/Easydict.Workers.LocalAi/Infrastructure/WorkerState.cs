@@ -10,9 +10,8 @@ namespace Easydict.Workers.LocalAi.Infrastructure;
 /// <summary>
 /// Process-local worker state: holds the SettingsSnapshot received via "configure"
 /// and lazily builds the local AI provider instances on first use. Provider
-/// instances are cached for the lifetime of the worker process (which is
-/// scoped to a single translate / prepare call per the "exit on completion"
-/// lifecycle).
+/// instances are cached for the lifetime of the resident worker process and
+/// invalidated when a repeated configure changes the settings they depend on.
 /// </summary>
 internal sealed class WorkerState
 {
@@ -43,7 +42,30 @@ internal sealed class WorkerState
     {
         lock (_lock)
         {
+            var previous = _settings;
             _settings = snapshot;
+
+            var proxyChanged = previous is null
+                || previous.ProxyEnabled != snapshot.ProxyEnabled
+                || previous.ProxyUri != snapshot.ProxyUri
+                || previous.ProxyBypassLocal != snapshot.ProxyBypassLocal
+                || previous.ProxyBypassChina != snapshot.ProxyBypassChina;
+            if (proxyChanged)
+            {
+                _httpClient = null;
+                _foundryLocal = null;
+            }
+
+            if (previous is null
+                || previous.FoundryLocalEndpoint != snapshot.FoundryLocalEndpoint
+                || previous.FoundryLocalModel != snapshot.FoundryLocalModel)
+            {
+                _foundryLocal = null;
+            }
+
+            // Configure retires the old native engine once active streams end.
+            _openVino?.Configure(ParseOpenVinoDevice(snapshot.OpenVinoDevice));
+
             Trace.WriteLine(
                 $"[LocalAiWorker] Settings applied. provider={snapshot.LocalAIProvider}, proxyEnabled={snapshot.ProxyEnabled}, openVinoDevice={snapshot.OpenVinoDevice}");
         }

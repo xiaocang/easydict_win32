@@ -20,7 +20,7 @@ internal sealed class IpcEventWriter
 
     public async Task WriteResponseAsync(string requestId, object? result)
     {
-        var response = new IpcResponse { Id = requestId, Result = SerializeToElement(result) };
+        var response = new IpcResponse { Id = requestId, Result = WorkerProtocolJson.SerializeToElement(result) };
         var line = JsonLineSerializer.SerializeLine(response);
         await WriteLineAsync(line);
     }
@@ -34,7 +34,7 @@ internal sealed class IpcEventWriter
             {
                 Code = code,
                 Message = message,
-                Details = details is null ? null : SerializeToElement(details),
+                Details = details is null ? null : WorkerProtocolJson.SerializeToElement(details),
             },
         };
         var line = JsonLineSerializer.SerializeLine(response);
@@ -47,7 +47,7 @@ internal sealed class IpcEventWriter
         {
             Event = eventName,
             Id = requestId,
-            Data = data is null ? null : SerializeToElement(data),
+            Data = data is null ? null : WorkerProtocolJson.SerializeToElement(data),
         };
         var line = JsonLineSerializer.SerializeLine(evt);
         await WriteLineAsync(line);
@@ -67,9 +67,4 @@ internal sealed class IpcEventWriter
         }
     }
 
-    private static JsonElement SerializeToElement(object? value)
-    {
-        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(value));
-        return doc.RootElement.Clone();
-    }
 }

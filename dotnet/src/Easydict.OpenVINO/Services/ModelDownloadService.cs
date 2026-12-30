@@ -21,6 +21,8 @@ namespace Easydict.OpenVINO.Services;
 /// </summary>
 public sealed class ModelDownloadService : IDisposable
 {
+    internal const string MergedDecoderFileName = "decoder_model_merged_quantized.onnx";
+    internal const string LegacyDecoderFileName = "decoder_model_quantized.onnx";
     private readonly HttpClient _httpClient;
     private readonly string _cacheRoot;
     private readonly bool _ownsHttpClient;
@@ -78,10 +80,21 @@ public sealed class ModelDownloadService : IDisposable
         foreach (var file in ModelManifest.Files)
         {
             var path = Path.Combine(ModelDirectory, file.LocalFileName);
-            if (!File.Exists(path))
+            if (File.Exists(path))
             {
-                return false;
+                continue;
             }
+
+            // Existing installations that downloaded the pre-KV-cache bundle
+            // keep working through the legacy decoder fallback without a
+            // forced re-download of the ~475 MB merged decoder.
+            if (file.LocalFileName == MergedDecoderFileName
+                && File.Exists(Path.Combine(ModelDirectory, LegacyDecoderFileName)))
+            {
+                continue;
+            }
+
+            return false;
         }
 
         return true;

@@ -21,8 +21,7 @@ internal sealed class CancelHandler
         CancelRequestParams? typed;
         try
         {
-            typed = parameters.Value.Deserialize<CancelRequestParams>(
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            typed = parameters.Value.Deserialize(WorkerProtocolJsonContext.Default.CancelRequestParams);
         }
         catch (JsonException ex)
         {

@@ -43,8 +43,7 @@ internal sealed class ListModelsHandler
             throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "list_models requires params");
         try
         {
-            return parameters.Value.Deserialize<ListModelsParams>(
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+            return parameters.Value.Deserialize(WorkerProtocolJsonContext.Default.ListModelsParams)
                 ?? throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "list_models params null");
         }
         catch (JsonException ex)

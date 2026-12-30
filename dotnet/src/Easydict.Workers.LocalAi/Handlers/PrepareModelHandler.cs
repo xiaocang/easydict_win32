@@ -75,8 +75,7 @@ internal sealed class PrepareModelHandler
             throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "prepare_model requires params");
         try
         {
-            return parameters.Value.Deserialize<PrepareModelParams>(
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+            return parameters.Value.Deserialize(WorkerProtocolJsonContext.Default.PrepareModelParams)
                 ?? throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "prepare_model params null");
         }
         catch (JsonException ex)

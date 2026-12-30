@@ -21,9 +21,11 @@ internal sealed class PpOcrV6Pipeline : IDisposable
     private const float BoxThreshold = 0.45f;
     private const float UnclipRatio = 1.4f;
     private const int DetectionLimitSide = 64;
-    private const int DetectionMaxSide = 4000;
+    private const int DefaultDetectionMaxSide = 4000;
+    private const string DetectionMaxSideEnvironmentVariable = "EASYDICT_OCR_DETECTION_MAX_SIDE";
     private const int RecognitionHeight = 48;
     private const int RecognitionMaxWidth = 3200;
+    private static readonly int DetectionMaxSide = ResolveDetectionMaxSide();
 
     private readonly string _modelId;
     private readonly int _threadCount;
@@ -138,44 +140,91 @@ internal sealed class PpOcrV6Pipeline : IDisposable
             throw new PpOcrV6ModelException(WorkerErrorCodes.ModelInvalid, "PP-OCRv6 recognition dictionary is empty.");
         }
 
-        using var options = new SessionOptions
+        SessionOptions CreateOptions()
         {
-            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
-            IntraOpNumThreads = _threadCount,
-            InterOpNumThreads = 1,
-        };
-        if (_useGpu)
-        {
-            try
+            var options = new SessionOptions
             {
-                options.AppendExecutionProvider_DML(0);
-            }
-            catch (Exception ex)
+                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+                IntraOpNumThreads = _threadCount,
+                InterOpNumThreads = 1,
+                EnableMemoryPattern = !_useGpu,
+            };
+            if (_useGpu)
             {
-                throw new PpOcrV6ModelException(
-                    WorkerErrorCodes.GpuUnavailable,
-                    $"DirectML GPU provider is unavailable: {ex.Message}");
+                try
+                {
+                    options.AppendExecutionProvider_DML(0);
+                }
+                catch (Exception ex)
+                {
+                    options.Dispose();
+                    throw new PpOcrV6ModelException(
+                        WorkerErrorCodes.GpuUnavailable,
+                        $"DirectML GPU provider is unavailable: {ex.Message}");
+                }
             }
+            return options;
         }
+
+        Task<InferenceSession>? detectorTask = null;
+        Task<InferenceSession>? recognizerTask = null;
         try
         {
-            _detector = new InferenceSession(paths.DetectorModel, options);
-            _recognizer = new InferenceSession(paths.RecognizerModel, options);
+            // Detector and recognizer load independently; overlap model unpacking.
+            detectorTask = Task.Run(() => new InferenceSession(paths.DetectorModel, CreateOptions()));
+            recognizerTask = Task.Run(() => new InferenceSession(paths.RecognizerModel, CreateOptions()));
+            await Task.WhenAll(detectorTask, recognizerTask).ConfigureAwait(false);
+            _detector = detectorTask.Result;
+            _recognizer = recognizerTask.Result;
             _detectorInputName = ValidateSession(_detector, "detector");
             _recognizerInputName = ValidateSession(_recognizer, "recognizer");
             ValidateRecognizerClasses(_recognizer);
         }
         catch (PpOcrV6ModelException)
         {
+            DisposePendingSession(detectorTask);
+            DisposePendingSession(recognizerTask);
             ReleaseSessions();
             throw;
         }
         catch (Exception ex)
         {
+            DisposePendingSession(detectorTask);
+            DisposePendingSession(recognizerTask);
             ReleaseSessions();
             throw new PpOcrV6ModelException(WorkerErrorCodes.RuntimeMissing, $"Unable to load PP-OCRv6 ONNX sessions: {ex.Message}");
         }
+    }
+
+    private static void DisposePendingSession(Task<InferenceSession>? task)
+    {
+        if (task is { IsCompletedSuccessfully: true })
+        {
+            task.Result.Dispose();
+        }
+        _ = task?.ContinueWith(
+            t =>
+            {
+                if (t.IsCompletedSuccessfully)
+                {
+                    t.Result.Dispose();
+                }
+                _ = t.Exception;
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private static int ResolveDetectionMaxSide()
+    {
+        var raw = Environment.GetEnvironmentVariable(DetectionMaxSideEnvironmentVariable);
+        if (int.TryParse(raw, out var configured) && configured >= 640 && configured <= 4000)
+        {
+            return configured;
+        }
+        return DefaultDetectionMaxSide;
     }
 
     private void ValidateRecognizerClasses(InferenceSession session)
@@ -531,6 +580,14 @@ internal sealed class PpOcrV6Pipeline : IDisposable
                 maxLogit = MathF.Max(maxLogit, logit);
             }
 
+            if (bestClass == 0 || bestClass == previous)
+            {
+                // Blank and repeated CTC frames contribute no character; skip
+                // the 18,385-class Softmax entirely for them (most frames).
+                previous = bestClass;
+                continue;
+            }
+
             var expSum = 0f;
             for (var cls = 0; cls < classes; cls++)
             {
@@ -538,15 +595,12 @@ internal sealed class PpOcrV6Pipeline : IDisposable
             }
             var bestProbability = MathF.Exp(bestValue - maxLogit) / expSum;
 
-            if (bestClass != 0 && bestClass != previous)
+            var characterIndex = bestClass - 1;
+            if (characterIndex >= 0 && characterIndex < _characters.Count)
             {
-                var characterIndex = bestClass - 1;
-                if (characterIndex >= 0 && characterIndex < _characters.Count)
-                {
-                    text.Append(_characters[characterIndex]);
-                    confidenceSum += bestProbability;
-                    confidenceCount++;
-                }
+                text.Append(_characters[characterIndex]);
+                confidenceSum += bestProbability;
+                confidenceCount++;
             }
             previous = bestClass;
         }

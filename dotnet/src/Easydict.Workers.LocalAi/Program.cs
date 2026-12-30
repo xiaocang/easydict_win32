@@ -7,26 +7,20 @@ using Easydict.Workers.LocalAi.Infrastructure;
 namespace Easydict.Workers.LocalAi;
 
 /// <summary>
-/// Local-AI translation worker. Spawned per translate / prepare request by the
-/// host's LocalAiWorkerClient. Wraps PhiSilica / Foundry Local / OpenVINO so
+/// Local-AI translation worker. Wraps PhiSilica / Foundry Local / OpenVINO so
 /// their native runtimes (Windows AI, OpenVINO ORT sessions, model bytes) sit
-/// in this child process — completion exits the worker and reclaims that memory.
-///
-/// Lifecycle:
-///   1. Worker emits "ready" on startup.
-///   2. Host sends "configure" with a SettingsSnapshot.
-///   3. Host optionally sends "prepare_model" / "is_available" / "list_models".
-///   4. Host sends one of "translate" / "translate_stream" / "grammar_stream".
-///   5. Single-request callers exit after translation. Long documents opt in to
-///      retaining the worker until stdin EOF or shutdown.
+/// in a reusable child process. The worker stays alive across requests and
+/// exits on stdin EOF, an explicit "shutdown", or after the idle TTL
+/// (EASYDICT_WORKER_IDLE_TTL_SECONDS, default 60, 0 = disabled) expires with no
+/// in-flight requests. The legacy --long-document argument is still accepted
+/// because document workers use the same lifecycle as other sessions.
 /// </summary>
 internal static class Program
 {
     private static readonly TaskCompletionSource _shutdownRequested = new();
 
-    public static async Task<int> Main(string[] args)
+    public static async Task<int> Main()
     {
-        var documentSession = args.Contains("--long-document", StringComparer.Ordinal);
         WorkerSharedAssemblyResolver.Install();
 
         Trace.Listeners.Clear();
@@ -34,8 +28,9 @@ internal static class Program
         Trace.AutoFlush = true;
         Trace.WriteLine($"[LocalAiWorker] Process starting. pid={Environment.ProcessId}, baseDir={AppContext.BaseDirectory}");
 
-        var writer = new IpcEventWriter(Console.Out);
-        var dispatcher = new RequestDispatcher(writer);
+        using var idleExit = new WorkerIdleExit();
+        var writer = new IpcEventWriter(Console.OpenStandardOutput());
+        var dispatcher = new RequestDispatcher(writer, idleExit);
         var state = new WorkerState();
 
         dispatcher.Register(WorkerMethods.Configure, new ConfigureHandler(state).HandleAsync);
@@ -73,6 +68,7 @@ internal static class Program
             },
         });
         Trace.WriteLine("[LocalAiWorker] Ready event emitted.");
+        idleExit.RequestCompleted();
 
         using var reader = new StreamReader(Console.OpenStandardInput());
         var stdinLoop = Task.Run(async () =>
@@ -83,7 +79,7 @@ internal static class Program
                 if (_shutdownRequested.Task.IsCompleted) break;
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 Trace.WriteLine($"[LocalAiWorker] Received stdin message. chars={line.Length}");
-                _ = dispatcher.DispatchAsync(line, documentSession ? null : OnRequestCompleted);
+                _ = dispatcher.DispatchAsync(line);
             }
             Trace.WriteLine("[LocalAiWorker] Stdin loop ending.");
             _shutdownRequested.TrySetResult();
@@ -94,21 +90,5 @@ internal static class Program
         await Task.WhenAny(stdinLoop, Task.Delay(200));
         Trace.WriteLine("[LocalAiWorker] Process exiting cleanly.");
         return 0;
-    }
-
-    /// <summary>
-    /// Worker exits after the first non-prepare request completes. This matches
-    /// the "exit on completion" lifecycle: host calls prepare_model (or skips it),
-    /// then translate / translate_stream / grammar_stream, then closes stdin.
-    /// </summary>
-    private static void OnRequestCompleted(string method)
-    {
-        if (method == LocalAiMethods.Translate
-            || method == LocalAiMethods.TranslateStream
-            || method == LocalAiMethods.GrammarStream)
-        {
-            Trace.WriteLine($"[LocalAiWorker] Completion of terminal method '{method}' requested shutdown.");
-            _shutdownRequested.TrySetResult();
-        }
     }
 }

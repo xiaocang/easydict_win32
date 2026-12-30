@@ -214,6 +214,22 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
+    public void Save_RefreshesOpenWindowsAfterImmediateServiceListChanges()
+    {
+        var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        save.Should().Contain("MiniWindowService.Instance.RefreshServiceResults();");
+        save.Should().Contain("FixedWindowService.Instance.RefreshServiceResults();");
+        save.Should().NotContain("originalWindowServiceSignature");
+
+        foreach (var window in new[] { "MiniWindow", "FixedWindow" })
+        {
+            var source = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Views", $"{window}.xaml.cs"));
+            var refresh = Extract(source, "public void RefreshServiceResults()");
+            refresh.Should().Contain("ServiceResultsMatchSettings()");
+        }
+    }
+
+    [Fact]
     public void SuccessfulHotkeyReload_ClearsAcknowledgedWarningsOnlyWhenServiceExists()
     {
         var method = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");

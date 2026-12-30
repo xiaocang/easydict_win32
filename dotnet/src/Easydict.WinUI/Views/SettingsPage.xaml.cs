@@ -8539,7 +8539,6 @@ public sealed partial class SettingsPage : Page
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
         var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
-        var originalWindowServiceSignature = WindowServiceSignature(_settings);
         var originalLanguageSignature = LanguageSignature(_settings);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
@@ -9005,12 +9004,8 @@ public sealed partial class SettingsPage : Page
             HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);
         }
 
-        // Refresh window service results only when the window service configuration changed
-        if (originalWindowServiceSignature != WindowServiceSignature(_settings))
-        {
-            MiniWindowService.Instance.RefreshServiceResults();
-            FixedWindowService.Instance.RefreshServiceResults();
-        }
+        MiniWindowService.Instance.RefreshServiceResults();
+        FixedWindowService.Instance.RefreshServiceResults();
 
         // Refresh language combos in open windows to pick up SelectedLanguages changes
         if (originalLanguageSignature != LanguageSignature(_settings))
@@ -9176,14 +9171,6 @@ public sealed partial class SettingsPage : Page
             || (_settings.EnableOcrTranslateHotkey && HotkeyParser.IsWinSpace(_settings.OcrTranslateHotkey))
             || (_settings.EnableSilentOcrHotkey && HotkeyParser.IsWinSpace(_settings.SilentOcrHotkey));
     }
-
-    private static string WindowServiceSignature(SettingsService settings) => string.Join("|",
-        string.Join(",", settings.MainWindowEnabledServices),
-        string.Join(",", settings.MiniWindowEnabledServices),
-        string.Join(",", settings.FixedWindowEnabledServices),
-        string.Join(",", settings.MainWindowServiceEnabledQuery.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")),
-        string.Join(",", settings.MiniWindowServiceEnabledQuery.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")),
-        string.Join(",", settings.FixedWindowServiceEnabledQuery.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")));
 
     private static string LanguageSignature(SettingsService settings) => string.Join("|",
         settings.FirstLanguage, settings.SecondLanguage, settings.AutoSelectTargetLanguage,

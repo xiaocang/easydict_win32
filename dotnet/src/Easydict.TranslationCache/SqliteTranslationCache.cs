@@ -9,15 +9,19 @@ namespace Easydict.TranslationCache;
 public sealed class SqliteTranslationCache : ITranslationCache
 {
     private const int BusyTimeoutMilliseconds = 5_000;
+    public const int DefaultMaxEntries = 100_000;
+    private readonly int _maxEntries;
     private readonly string _databasePath;
     private readonly SqliteConnectionStringBuilder _connectionString;
     private readonly SemaphoreSlim _initializeLock = new(1, 1);
     private bool _initialized;
     private bool _disposed;
 
-    public SqliteTranslationCache(string databasePath)
+    public SqliteTranslationCache(string databasePath, int maxEntries = DefaultMaxEntries)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        _maxEntries = maxEntries;
         _databasePath = Path.GetFullPath(databasePath);
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -61,6 +65,7 @@ public sealed class SqliteTranslationCache : ITranslationCache
         command.CommandText = UpsertSql;
         AddEntryParameters(command, entry, TranslationCacheFingerprint.ComputeStorageHash(entry.Key));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await PruneOldestCreatedEntriesAsync(connection, transaction: null, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task SetBatchAsync(
@@ -97,6 +102,7 @@ public sealed class SqliteTranslationCache : ITranslationCache
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        await PruneOldestCreatedEntriesAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -166,6 +172,7 @@ public sealed class SqliteTranslationCache : ITranslationCache
         command.CommandText = UpsertSql;
         AddEntryParameters(command, serviceId, fromLanguage, toLanguage, sourceHash, sourceText, translatedText);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await PruneOldestCreatedEntriesAsync(connection, transaction: null, cancellationToken).ConfigureAwait(false);
     }
 
     public void Dispose()
@@ -177,6 +184,28 @@ public sealed class SqliteTranslationCache : ITranslationCache
 
         _disposed = true;
         _initializeLock.Dispose();
+    }
+
+    private const string PruneOldestCreatedEntriesSql = """
+        DELETE FROM translation_cache
+        WHERE id IN (
+            SELECT id
+            FROM translation_cache
+            ORDER BY created_utc ASC, id ASC
+            LIMIT MAX((SELECT COUNT(*) FROM translation_cache) - @maxEntries, 0)
+        )
+        """;
+
+    private async Task PruneOldestCreatedEntriesAsync(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = PruneOldestCreatedEntriesSql;
+        command.Parameters.AddWithValue("@maxEntries", _maxEntries);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private const string UpsertSql = """
@@ -221,8 +250,6 @@ public sealed class SqliteTranslationCache : ITranslationCache
                     hit_count INTEGER DEFAULT 0,
                     UNIQUE(service_id, from_lang, to_lang, source_hash)
                 );
-                CREATE INDEX IF NOT EXISTS idx_cache_lookup
-                    ON translation_cache(service_id, from_lang, to_lang, source_hash);
                 """;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             _initialized = true;

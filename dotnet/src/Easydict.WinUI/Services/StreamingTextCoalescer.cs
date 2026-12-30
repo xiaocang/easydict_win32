@@ -65,13 +65,19 @@ internal sealed class StreamingTextCoalescer : IDisposable
 
         if (startTimer)
         {
-            // The timer's Start/Stop lives on the dispatcher thread. Marshal there
-            // so the first push from a background streaming task can safely arm
-            // the timer.
-            _dispatcher.TryEnqueue(() =>
+            if (_dispatcher.HasThreadAccess)
             {
                 if (!_disposed) _timer.Start();
-            });
+            }
+            else
+            {
+                // The timer's Start/Stop lives on the dispatcher thread. Marshal
+                // only background pushes; UI-thread updates can arm it directly.
+                _dispatcher.TryEnqueue(() =>
+                {
+                    if (!_disposed) _timer.Start();
+                });
+            }
         }
     }
 
@@ -129,10 +135,15 @@ internal sealed class StreamingTextCoalescer : IDisposable
             // The streaming-complete lambda may have flipped IsStreaming to false
             // between the Update call and this tick. Drop the stale snapshot so
             // it can't overwrite the final committed result.
-            if (target.IsStreaming)
-            {
-                target.StreamingText = snapshot;
-            }
+            ApplySnapshot(target, snapshot);
+        }
+    }
+
+    internal static void ApplySnapshot(ServiceQueryResult target, string snapshot)
+    {
+        if (target.IsStreaming)
+        {
+            target.StreamingText = snapshot;
         }
     }
 

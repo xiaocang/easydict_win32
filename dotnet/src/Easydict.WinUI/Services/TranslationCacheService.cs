@@ -21,8 +21,13 @@ public sealed class TranslationCacheService : IDisposable
 
     /// <summary>Test constructor that accepts a custom database path.</summary>
     internal TranslationCacheService(string dbPath)
+        : this(dbPath, SqliteTranslationCache.DefaultMaxEntries)
     {
-        _cache = new SqliteTranslationCache(dbPath);
+    }
+
+    internal TranslationCacheService(string dbPath, int maxEntries)
+    {
+        _cache = new SqliteTranslationCache(dbPath, maxEntries);
     }
 
     public async Task InitializeAsync(CancellationToken ct = default)

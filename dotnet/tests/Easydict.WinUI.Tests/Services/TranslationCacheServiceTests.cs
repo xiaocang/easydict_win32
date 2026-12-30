@@ -1,5 +1,6 @@
 using Easydict.Testing;
 using Easydict.TranslationCache;
+using Microsoft.Data.Sqlite;
 using Easydict.TranslationService.Models;
 using Easydict.WinUI.Services;
 using FluentAssertions;
@@ -205,6 +206,56 @@ public class TranslationCacheServiceTests : IDisposable
         {
             (await secondService.TryGetAsync(entry.Key)).Should().Be(entry.TranslatedText);
         }
+    }
+
+    [Fact]
+    public async Task BoundedCache_EvictsOldestCreatedEntryEvenAfterReadHit()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"easydict_test_bounded_cache_{Guid.NewGuid():N}.db");
+        using var bounded = new TranslationCacheService(path, maxEntries: 2);
+        var firstKey = CreateKey(TranslationCacheService.ComputeHash("first"), "model", "context");
+        var secondKey = CreateKey(TranslationCacheService.ComputeHash("second"), "model", "context");
+        var thirdKey = CreateKey(TranslationCacheService.ComputeHash("third"), "model", "context");
+
+        await bounded.SetAsync(new TranslationCacheEntry(firstKey, "first", "一"));
+        await bounded.SetAsync(new TranslationCacheEntry(secondKey, "second", "二"));
+        (await bounded.TryGetAsync(firstKey)).Should().Be("一");
+        await bounded.SetAsync(new TranslationCacheEntry(thirdKey, "third", "三"));
+
+        (await bounded.GetEntryCountAsync()).Should().Be(2);
+        (await bounded.TryGetAsync(firstKey)).Should().BeNull("reads do not refresh created-time eviction order");
+        (await bounded.TryGetAsync(secondKey)).Should().Be("二");
+        (await bounded.TryGetAsync(thirdKey)).Should().Be("三");
+
+        bounded.Dispose();
+        SqliteConnection.ClearAllPools();
+        try { File.Delete(path); } catch { }
+    }
+
+    [Fact]
+    public async Task Initialize_OmitsRedundantLookupIndexAndAllowsLegacyRollbackToRecreateIt()
+    {
+        await _service.InitializeAsync();
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = _dbPath,
+            Mode = SqliteOpenMode.ReadWrite
+        }.ConnectionString);
+        await connection.OpenAsync();
+
+        await using var countCommand = connection.CreateCommand();
+        countCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_cache_lookup'";
+        (await countCommand.ExecuteScalarAsync()).Should().Be(0L);
+
+        // This is the previous initializer statement. A rolled-back binary can
+        // still recreate the redundant index on the existing schema.
+        await using var rollbackCommand = connection.CreateCommand();
+        rollbackCommand.CommandText = "CREATE INDEX IF NOT EXISTS idx_cache_lookup ON translation_cache(service_id, from_lang, to_lang, source_hash)";
+        await rollbackCommand.ExecuteNonQueryAsync();
+
+        await using var existsCommand = connection.CreateCommand();
+        existsCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_cache_lookup'";
+        (await existsCommand.ExecuteScalarAsync()).Should().Be(1L);
     }
 
     private static TranslationCacheKey CreateKey(string sourceHash, string model, string context) =>

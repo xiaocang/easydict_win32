@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Easydict.UIAutomation.Tests.Infrastructure;
 using FluentAssertions;
 using FlaUI.Core.AutomationElements;
@@ -58,18 +59,26 @@ public class MainWindowTests : IDisposable
         window.Should().NotBeNull();
         window.Title.Should().Contain("Easydict");
 
-        var path = ScreenshotHelper.CaptureWindow(window, "01_main_window_initial");
-        _output.WriteLine($"Screenshot saved: {path}");
+        SignalRecordingReadyAndWait(window);
+        try
+        {
+            var path = ScreenshotHelper.CaptureWindow(window, "01_main_window_initial");
+            _output.WriteLine($"Screenshot saved: {path}");
 
-        var result = VisualRegressionHelper.CompareWithBaseline(path, "01_main_window_initial");
-        if (result != null)
-        {
-            _output.WriteLine(result.ToString());
-            result.Passed.Should().BeTrue(result.ToString());
+            var result = VisualRegressionHelper.CompareWithBaseline(path, "01_main_window_initial");
+            if (result != null)
+            {
+                _output.WriteLine(result.ToString());
+                result.Passed.Should().BeTrue(result.ToString());
+            }
+            else
+            {
+                _output.WriteLine("No baseline found - screenshot saved as candidate");
+            }
         }
-        else
+        finally
         {
-            _output.WriteLine("No baseline found - screenshot saved as candidate");
+            FinishRecordingBeforeClosingApp();
         }
     }
 
@@ -146,5 +155,42 @@ public class MainWindowTests : IDisposable
     public void Dispose()
     {
         _launcher.Dispose();
+    }
+
+    private void SignalRecordingReadyAndWait(Window window)
+    {
+        var handshakeDirectory = Environment.GetEnvironmentVariable("EASYDICT_DEMO_HANDSHAKE_DIR");
+        if (string.IsNullOrWhiteSpace(handshakeDirectory))
+        {
+            return;
+        }
+
+        window.SetForeground();
+        using var process = System.Diagnostics.Process.GetProcessById(_launcher.Application.ProcessId);
+        Directory.CreateDirectory(handshakeDirectory);
+        File.WriteAllText(Path.Combine(handshakeDirectory, "ready.json"), JsonSerializer.Serialize(new
+        {
+            pid = _launcher.Application.ProcessId,
+            hwnd = window.Properties.NativeWindowHandle.Value.ToInt64(),
+            exePath = process.MainModule!.FileName,
+            windowTitle = window.Title
+        }));
+        Retry.WhileFalse(() => File.Exists(Path.Combine(handshakeDirectory, "continue")),
+            TimeSpan.FromSeconds(90), TimeSpan.FromMilliseconds(100), throwOnTimeout: true)
+            .Success.Should().BeTrue();
+    }
+
+    private void FinishRecordingBeforeClosingApp()
+    {
+        var handshakeDirectory = Environment.GetEnvironmentVariable("EASYDICT_DEMO_HANDSHAKE_DIR");
+        if (string.IsNullOrWhiteSpace(handshakeDirectory))
+        {
+            return;
+        }
+
+        File.WriteAllText(Path.Combine(handshakeDirectory, "finished"), DateTime.UtcNow.ToString("O"));
+        Retry.WhileFalse(() => File.Exists(Path.Combine(handshakeDirectory, "capture-stopped")),
+            TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(100), throwOnTimeout: true)
+            .Success.Should().BeTrue();
     }
 }

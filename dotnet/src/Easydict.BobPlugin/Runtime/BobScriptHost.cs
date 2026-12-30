@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Acornima.Ast;
 using Easydict.BobPlugin.Package;
 using Easydict.BobPlugin.Runtime.Bridges;
 using Easydict.TranslationService;
@@ -38,10 +39,16 @@ internal sealed class BobScriptHost : IDisposable
     private readonly SemaphoreSlim _initializationGate = new(1, 1);
 
     private Engine? _engine;
+    private Prepared<Script>? _cryptoShimScript;
+    private Prepared<Script>? _preludeScript;
+    private Prepared<Script>? _pluginMainScript;
+    private string? _pluginMainScriptSource;
     private TimerBridge? _timers;
     private HttpBridge? _http;
     private FileBridge? _files;
     private bool _poisoned;
+    private bool _declaredTimeoutLoaded;
+    private TimeSpan? _declaredTimeout;
     private int _nextCallId;
     private bool _disposed;
 
@@ -109,13 +116,19 @@ internal sealed class BobScriptHost : IDisposable
     public async Task<TimeSpan?> GetDeclaredTimeoutAsync(CancellationToken cancellationToken)
     {
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
-        var seconds = await _loop.InvokeAsync(() =>
+        return await _loop.InvokeAsync(() =>
         {
-            var value = Invoke("__ed_pluginTimeout");
-            return value is not null && value.IsNumber() ? value.AsNumber() : -1d;
-        }).ConfigureAwait(false);
+            if (_declaredTimeoutLoaded)
+            {
+                return _declaredTimeout;
+            }
 
-        return seconds > 0 ? TimeSpan.FromSeconds(seconds) : null;
+            var value = Invoke("__ed_pluginTimeout");
+            var seconds = value is not null && value.IsNumber() ? value.AsNumber() : -1d;
+            _declaredTimeout = seconds > 0 ? TimeSpan.FromSeconds(seconds) : null;
+            _declaredTimeoutLoaded = true;
+            return _declaredTimeout;
+        }).ConfigureAwait(false);
     }
 
     /// <summary>True when the plugin exposes the named entry point.</summary>
@@ -197,6 +210,7 @@ internal sealed class BobScriptHost : IDisposable
         }
         finally
         {
+            _http?.ReleaseStreamChunksForCall(callId);
             _calls.TryRemove(callId, out _);
             context.Dispose();
         }
@@ -216,20 +230,34 @@ internal sealed class BobScriptHost : IDisposable
         });
 
         _engine = engine;
+        _declaredTimeoutLoaded = false;
+        _declaredTimeout = null;
         _timers = new TimerBridge(PostCallback);
         _files = new FileBridge(_sandboxDirectory, _package.Directory, _logger);
         _http = new HttpBridge(_httpClient, id => _calls.TryGetValue(id, out var call) ? call : null, PostCallback, _logger);
 
         RegisterBridges(engine);
 
-        engine.Execute(LoadEmbeddedScript(CryptoShimResourceSuffix));
-        engine.Execute(LoadEmbeddedScript(PreludeResourceSuffix));
+        var cryptoShimScript = _cryptoShimScript ??= Engine.PrepareScript(LoadEmbeddedScript(CryptoShimResourceSuffix));
+        var preludeScript = _preludeScript ??= Engine.PrepareScript(LoadEmbeddedScript(PreludeResourceSuffix));
+        engine.Execute(in cryptoShimScript);
+        engine.Execute(in preludeScript);
         InstallPluginGlobals(engine);
 
         try
         {
             // Evaluated at global scope: plugins define either top-level functions or exports.x.
-            engine.Execute(File.ReadAllText(_package.MainScriptPath));
+            var mainScriptSource = File.ReadAllText(_package.MainScriptPath);
+            if (_pluginMainScript is null ||
+                !string.Equals(_pluginMainScriptSource, mainScriptSource, StringComparison.Ordinal))
+            {
+                _pluginMainScriptSource = mainScriptSource;
+                _pluginMainScript = Engine.PrepareScript(mainScriptSource);
+            }
+
+            var pluginMainScript = _pluginMainScript
+                ?? throw new InvalidOperationException("The plugin main script was not prepared.");
+            engine.Execute(in pluginMainScript);
         }
         catch (JavaScriptException ex)
         {
@@ -265,6 +293,8 @@ internal sealed class BobScriptHost : IDisposable
 
         engine.SetValue("__ed_http", new Action<double, string, JsValue?, JsValue?>(
             (callId, optionsJson, streamCallback, doneCallback) => _http!.Send(callId, optionsJson, streamCallback, doneCallback)));
+        engine.SetValue("__ed_httpChunkRead", new Func<double, string>(token => _http?.ReadStreamChunk(token) ?? string.Empty));
+        engine.SetValue("__ed_httpReleaseChunks", new Action<double>(callId => _http?.ReleaseStreamChunksForCall(callId)));
 
         engine.SetValue("__ed_readModule", new Func<string, string?>(ReadModuleSource));
 

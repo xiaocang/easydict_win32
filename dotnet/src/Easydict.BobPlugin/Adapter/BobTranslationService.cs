@@ -34,6 +34,7 @@ public sealed class BobTranslationService
     private readonly HttpClient _httpClient;
     private readonly RingBufferLogger _logger;
     private readonly SemaphoreSlim _callGate = new(1, 1);
+    private readonly string _cacheKeyDiscriminator;
 
     private BobScriptHost? _host;
     private bool _disposed;
@@ -46,6 +47,7 @@ public sealed class BobTranslationService
         _descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _logger = new RingBufferLogger(logger ?? new DebugBobHostLogger(descriptor.ServiceId));
+        _cacheKeyDiscriminator = BuildCacheKeyDiscriminator(descriptor);
 
         Origin = new ServiceOrigin(
             ServiceOriginKind.Plugin,
@@ -79,19 +81,18 @@ public sealed class BobTranslationService
     /// Separates cache entries per plugin version and option set, so changing a prompt or key never
     /// replays a result produced by the previous configuration.
     /// </summary>
-    public string? CacheKeyDiscriminator
-    {
-        get
-        {
-            var builder = new StringBuilder(_descriptor.Version);
-            foreach (var (key, value) in _descriptor.OptionValues.OrderBy(p => p.Key, StringComparer.Ordinal))
-            {
-                builder.Append('|').Append(key).Append('=').Append(value);
-            }
+    public string? CacheKeyDiscriminator => _cacheKeyDiscriminator;
 
-            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
-            return $"{_descriptor.Version}|{Convert.ToHexString(hash)[..16]}";
+    private static string BuildCacheKeyDiscriminator(BobPluginInstanceDescriptor descriptor)
+    {
+        var builder = new StringBuilder(descriptor.Version);
+        foreach (var (key, value) in descriptor.OptionValues.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            builder.Append('|').Append(key).Append('=').Append(value);
         }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
+        return $"{descriptor.Version}|{Convert.ToHexString(hash)[..16]}";
     }
 
     /// <summary>Recent plugin and host log lines, shown by the settings page when a plugin misbehaves.</summary>

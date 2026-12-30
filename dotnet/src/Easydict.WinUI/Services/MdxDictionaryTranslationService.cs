@@ -185,7 +185,7 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
         {
             lock (_loadLock)
             {
-                return _mddDicts.Count > 0 || _pendingMddPaths.Count > 0;
+                return _mddDicts.Count > 0 || _pendingMddPaths.Any(File.Exists);
             }
         }
     }
@@ -410,7 +410,9 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
             }
 
             var hasMddResources = HasMddResources;
-            var plainText = hasMddResources ? string.Empty : ToReadableText(definition);
+            // Keep plain text available for WebView2 startup/failure fallback and result actions.
+            // MDD initialization remains deferred until a resource is actually requested.
+            var plainText = ToReadableText(definition);
             var wordResult = new WordResult
             {
                 Definitions =
@@ -418,7 +420,7 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
                     new Definition
                     {
                         PartOfSpeech = "dictionary",
-                        Meanings = hasMddResources ? [] : [plainText]
+                        Meanings = [plainText]
                     }
                 ]
             };

@@ -240,24 +240,33 @@ public class MdxDictionaryTranslationServiceTests
     }
 
     [Fact]
-    public async Task TranslateAsync_WithRegisteredMddResources_SkipsPlainTextConversionAndKeepsRawHtml()
+    public async Task TranslateAsync_WithRegisteredMddResources_KeepsPlainTextFallbackAndRawHtml()
     {
         const string html = "<div><b>rich</b> dictionary content</div>";
-        var service = new MdxDictionaryTranslationService(
-            "mdx::test", "Test", "fake.mdx",
-            query => (query, html));
-        service.LoadMddFiles(["pending-resource-pack.mdd"]);
-
-        var result = await service.TranslateAsync(new TranslationRequest
+        var mddPath = CreateTempFile("not a real mdd file");
+        try
         {
-            Text = "entry",
-            FromLanguage = Language.English,
-            ToLanguage = Language.SimplifiedChinese
-        });
+            var service = new MdxDictionaryTranslationService(
+                "mdx::test", "Test", "fake.mdx",
+                query => (query, html));
+            service.LoadMddFiles([mddPath]);
 
-        result.RawHtml.Should().Be(html);
-        result.TranslatedText.Should().BeEmpty();
-        result.WordResult!.Definitions!.Single().Meanings.Should().BeEmpty();
+            var result = await service.TranslateAsync(new TranslationRequest
+            {
+                Text = "entry",
+                FromLanguage = Language.English,
+                ToLanguage = Language.SimplifiedChinese
+            });
+
+            result.RawHtml.Should().Be(html);
+            result.TranslatedText.Should().Be("rich dictionary content");
+            result.WordResult!.Definitions!.Single().Meanings.Should().ContainSingle()
+                .Which.Should().Be("rich dictionary content");
+        }
+        finally
+        {
+            TryDelete(mddPath);
+        }
     }
 
     [Fact]

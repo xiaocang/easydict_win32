@@ -133,6 +133,11 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
                 }
                 catch (Exception ex)
                 {
+                    if (ex is SidecarTimeoutException)
+                    {
+                        CancelCurrentRequest();
+                    }
+
                     channel.Writer.TryComplete(ex);
                     throw;
                 }

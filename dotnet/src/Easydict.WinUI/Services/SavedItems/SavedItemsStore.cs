@@ -305,7 +305,17 @@ public sealed class SavedItemsStore
         var rankOrder = request.BeforeCursor ? "DESC" : "ASC";
         var dateOrder = request.BeforeCursor ? "ASC" : "DESC";
         var sql = new StringBuilder($"""
-            WITH matching_results AS (
+            WITH fts_matches AS MATERIALIZED (
+              SELECT d.kind, d.query_id, d.result_id, d.favorite_id
+              FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
+              WHERE @useFts = 1 AND search_fts MATCH @ftsQuery
+              LIMIT 1001
+            ),
+            search_mode AS MATERIALIZED (
+              SELECT CASE WHEN @useFts = 1 AND COUNT(*) <= 1000 THEN 1 ELSE 0 END AS use_fts
+              FROM fts_matches
+            ),
+            matching_results AS (
               SELECT r.*,
                 ROW_NUMBER() OVER (
                   PARTITION BY r.query_id
@@ -320,10 +330,8 @@ public sealed class SavedItemsStore
                 ) AS match_order
               FROM saved_results r
               WHERE @search <> '' AND (
-                (@useFts = 0 AND r.search_text LIKE @contains ESCAPE '\')
-                OR (@useFts = 1 AND EXISTS (
-                  SELECT 1 FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
-                  WHERE search_fts MATCH @ftsQuery AND d.kind = 'result' AND d.result_id = r.id))
+                ((SELECT use_fts FROM search_mode) = 0 AND r.search_text LIKE @contains ESCAPE '\')
+                OR ((SELECT use_fts FROM search_mode) = 1 AND r.id IN (SELECT result_id FROM fts_matches WHERE kind = 'result'))
               )
             ),
             ranked AS (
@@ -337,12 +345,9 @@ public sealed class SavedItemsStore
               FROM saved_queries q
               WHERE q.history_visible = 1
                 AND (@search = ''
-                  OR (@useFts = 0 AND (q.source_search_text LIKE @contains ESCAPE '\' OR EXISTS (SELECT 1 FROM saved_results r WHERE r.query_id = q.id AND r.search_text LIKE @contains ESCAPE '\')))
-                  OR (@useFts = 1 AND (
-                    EXISTS (SELECT 1 FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
-                            WHERE search_fts MATCH @ftsQuery AND d.kind = 'query' AND d.query_id = q.id)
-                    OR EXISTS (SELECT 1 FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
-                            WHERE search_fts MATCH @ftsQuery AND d.kind = 'result' AND d.query_id = q.id))))
+                  OR ((SELECT use_fts FROM search_mode) = 0 AND (q.source_search_text LIKE @contains ESCAPE '\' OR EXISTS (SELECT 1 FROM saved_results r WHERE r.query_id = q.id AND r.search_text LIKE @contains ESCAPE '\')))
+                  OR ((SELECT use_fts FROM search_mode) = 1 AND (
+                    q.id IN (SELECT query_id FROM fts_matches WHERE kind IN ('query', 'result')))))
                 AND (@kind = '' OR q.mode = @kind)
                 AND (@provider = '' OR EXISTS (SELECT 1 FROM saved_results r WHERE r.query_id = q.id AND r.provider_id = @provider))
                 AND (@start = '' OR q.created_utc >= @start)
@@ -438,6 +443,16 @@ public sealed class SavedItemsStore
         var idComparison = comparison + (request.IncludeCursor ? "=" : "");
         var order = request.BeforeCursor ? "ASC" : "DESC";
         command.CommandText = $"""
+            WITH fts_matches AS MATERIALIZED (
+              SELECT d.kind, d.query_id, d.result_id, d.favorite_id
+              FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
+              WHERE @useFts = 1 AND search_fts MATCH @ftsQuery
+              LIMIT 1001
+            ),
+            search_mode AS MATERIALIZED (
+              SELECT CASE WHEN @useFts = 1 AND COUNT(*) <= 1000 THEN 1 ELSE 0 END AS use_fts
+              FROM fts_matches
+            )
             SELECT f.*,
                    CASE WHEN @sourceLimit > 0 AND length(q.source_text) > @sourceLimit
                         THEN substr(q.source_text, 1, @sourceLimit) || '…' ELSE q.source_text END AS source_text,
@@ -450,7 +465,7 @@ public sealed class SavedItemsStore
             LEFT JOIN saved_results r ON r.id = f.result_id
             WHERE (
                     @search = ''
-                    OR (@useFts = 0 AND (
+                    OR ((SELECT use_fts FROM search_mode) = 0 AND (
                         q.source_search_text LIKE @contains ESCAPE '\'
                         OR (f.result_id IS NULL AND EXISTS (
                             SELECT 1 FROM saved_results search_result
@@ -461,13 +476,11 @@ public sealed class SavedItemsStore
                             SELECT 1 FROM favorite_tags search_tag
                             WHERE search_tag.favorite_id = f.id AND search_tag.tag_search_text LIKE @contains ESCAPE '\')
                     ))
-                    OR (@useFts = 1 AND EXISTS (
-                        SELECT 1 FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid
-                        WHERE search_fts MATCH @ftsQuery
-                          AND ((d.kind = 'query' AND d.query_id = q.id)
-                            OR (d.kind = 'result' AND d.query_id = q.id
-                                AND (f.result_id IS NULL OR d.result_id = f.result_id))
-                            OR (d.kind IN ('favorite', 'tag') AND d.favorite_id = f.id))
+                    OR ((SELECT use_fts FROM search_mode) = 1 AND (
+                        q.id IN (SELECT query_id FROM fts_matches WHERE kind = 'query')
+                        OR (f.result_id IS NULL AND q.id IN (SELECT query_id FROM fts_matches WHERE kind = 'result'))
+                        OR f.result_id IN (SELECT result_id FROM fts_matches WHERE kind = 'result')
+                        OR f.id IN (SELECT favorite_id FROM fts_matches WHERE kind IN ('favorite', 'tag'))
                     ))
                   )
               AND (@target = '' OR (@target = 'query' AND f.result_id IS NULL) OR (@target = 'result' AND f.result_id IS NOT NULL))
@@ -484,7 +497,7 @@ public sealed class SavedItemsStore
             """;
         var search = SavedItemsSearch.Normalize(request.SearchText);
         command.Parameters.AddWithValue("@search", search);
-        var useFts = search.Length >= 3 ? 1 : 0;
+        var useFts = search.EnumerateRunes().Take(3).Count() == 3 ? 1 : 0;
         command.Parameters.AddWithValue("@useFts", useFts);
         command.Parameters.AddWithValue("@ftsQuery", useFts == 1 ? BuildFtsQuery(search) : string.Empty);
         command.Parameters.AddWithValue("@contains", $"%{SavedItemsSearch.EscapeLike(search)}%");
@@ -766,7 +779,7 @@ public sealed class SavedItemsStore
     private static void AddHistoryParameters(SqliteCommand command, HistoryListRequest request, string search)
     {
         command.Parameters.AddWithValue("@search", search);
-        var useFts = search.Length >= 3 ? 1 : 0;
+        var useFts = search.EnumerateRunes().Take(3).Count() == 3 ? 1 : 0;
         command.Parameters.AddWithValue("@useFts", useFts);
         command.Parameters.AddWithValue("@ftsQuery", useFts == 1 ? BuildFtsQuery(search) : string.Empty);
         command.Parameters.AddWithValue("@prefix", $"{SavedItemsSearch.EscapeLike(search)}%");

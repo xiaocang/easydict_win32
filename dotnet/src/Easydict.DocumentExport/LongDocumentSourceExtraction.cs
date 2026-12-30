@@ -14,6 +14,8 @@ namespace Easydict.WinUI.Services.DocumentExport;
 
 public static class LongDocumentSourceExtraction
 {
+    private static readonly Regex NumericTableCellPattern = new Regex(@"(?<![\p{L}\p{N}])[+-]?\d+(?:[.,]\d+)?%?(?![\p{L}\p{N}])", RegexOptions.Compiled);
+
     private static readonly Regex FormulaHeuristicRegex = new(@"(\$[^$]+\$|\\([^)]+\\)|\\[[^\]]+\\]|\b\w+\s*=\s*[-+*/^()\w\u221A]+)", RegexOptions.Compiled);
     private static readonly Regex NaturalWordRegex = new(@"\b[a-zA-Z]{4,}\b", RegexOptions.Compiled);
 
@@ -519,6 +521,66 @@ public static class LongDocumentSourceExtraction
         return (fallbackText, null);
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PdfPigPage, PageLetterIndex>
+        PageLetterIndexes = new();
+
+    private static PageLetterIndex GetLetterIndex(PdfPigPage page) =>
+        PageLetterIndexes.GetValue(page, static page => new PageLetterIndex(page.Letters));
+
+    private sealed class PageLetterIndex
+    {
+        private const double BucketHeight = 32;
+        private readonly IReadOnlyList<Letter> _letters;
+        private readonly Dictionary<int, List<int>> _buckets = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _mathFonts =
+            new(StringComparer.Ordinal);
+
+        public PageLetterIndex(IReadOnlyList<Letter> letters)
+        {
+            _letters = letters;
+            for (var i = 0; i < letters.Count; i++)
+            {
+                var bucket = GetBucket(letters[i].BoundingBox.Bottom);
+                if (!_buckets.TryGetValue(bucket, out var indices))
+                {
+                    indices = [];
+                    _buckets.Add(bucket, indices);
+                }
+                indices.Add(i);
+            }
+        }
+
+        public bool IsMathFont(string fontName) =>
+            _mathFonts.GetOrAdd(fontName, static name => !string.IsNullOrWhiteSpace(name) && MathFontRegex.IsMatch(name));
+
+        public IEnumerable<Letter> Find(double bottom, double top)
+        {
+            var first = GetBucket(bottom - 1.5);
+            var last = GetBucket(top + 1.5);
+            if (last < first || (long)last - first > _buckets.Count * 4L)
+                return _letters;
+            if (first == last)
+            {
+                return _buckets.TryGetValue(first, out var bucket)
+                    ? bucket.Select(i => _letters[i])
+                    : [];
+            }
+
+            var indices = new List<int>();
+            for (var bucket = first; bucket <= last; bucket++)
+            {
+                if (_buckets.TryGetValue(bucket, out var matches))
+                    indices.AddRange(matches);
+                if (bucket == int.MaxValue)
+                    break;
+            }
+            indices.Sort();
+            return indices.Select(i => _letters[i]);
+        }
+
+        private static int GetBucket(double y) => (int)Math.Clamp(Math.Floor(y / BucketHeight), int.MinValue, int.MaxValue);
+    }
+
     private static List<LetterGeometry> ExtractLetterGeometry(
         PdfPigPage page,
         double left,
@@ -527,7 +589,7 @@ public static class LongDocumentSourceExtraction
         double bottom)
     {
         var letters = new List<LetterGeometry>();
-        foreach (var letter in page.Letters)
+        foreach (var letter in GetLetterIndex(page).Find(bottom, top))
         {
             if (letter.TextOrientation != TextOrientation.Horizontal)
             {
@@ -584,8 +646,9 @@ public static class LongDocumentSourceExtraction
             var colorB = new List<double>();
             var formulaChars = new List<FormulaCharacterInfo>();
             var hasMathFont = false;
+            var letterIndex = GetLetterIndex(page);
 
-            foreach (var letter in page.Letters)
+            foreach (var letter in letterIndex.Find(bottom, top))
             {
                 var lbox = letter.BoundingBox;
                 if (lbox.Left < left - 1 || lbox.Right > right + 1 ||
@@ -637,7 +700,7 @@ public static class LongDocumentSourceExtraction
                 }
 
                 // Formula character data
-                var isMathFont = !string.IsNullOrWhiteSpace(fontName) && MathFontRegex.IsMatch(fontName);
+                var isMathFont = letterIndex.IsMathFont(fontName);
                 if (isMathFont)
                     hasMathFont = true;
 
@@ -776,7 +839,7 @@ public static class LongDocumentSourceExtraction
         {
             // Build CharInfo array from PdfPig Letters within the block bounds
             var charInfos = new List<CharInfo>();
-            foreach (var letter in page.Letters)
+            foreach (var letter in GetLetterIndex(page).Find(bottom, top))
             {
                 var lbox = letter.BoundingBox;
                 if (lbox.Left < left - 1 || lbox.Right > right + 1 ||
@@ -1011,7 +1074,6 @@ public static class LongDocumentSourceExtraction
 
     private static bool ContainsDenseNumericTableRow(string blockText)
     {
-        var numericPattern = new Regex(@"(?<![\p{L}\p{N}])[+-]?\d+(?:[.,]\d+)?%?(?![\p{L}\p{N}])", RegexOptions.Compiled);
         foreach (var line in blockText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var withoutCitations = Regex.Replace(line, @"\[\s*\d+(?:[\s,;–—-]+\d+)*\s*\]", " ");
@@ -1027,7 +1089,7 @@ public static class LongDocumentSourceExtraction
                 continue;
             }
 
-            var numericCount = numericPattern.Matches(withoutCitations).Count;
+            var numericCount = NumericTableCellPattern.Matches(withoutCitations).Count;
             if (numericCount >= 2 && numericCount / (double)tokenCount >= 0.25)
             {
                 return true;

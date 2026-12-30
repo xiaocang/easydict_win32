@@ -31,7 +31,7 @@ internal static class WorkerTranslationManagerFactory
     /// Build and configure a TranslationManager from the snapshot. Caller owns
     /// disposal — TranslationManager implements IDisposable.
     /// </summary>
-    public static TranslationManager Build(SettingsSnapshot snapshot)
+    public static TranslationManager Build(SettingsSnapshot snapshot, WorkerLocalAiTranslationService? localAi = null)
     {
         var options = new TranslationManagerOptions
         {
@@ -42,7 +42,7 @@ internal static class WorkerTranslationManagerFactory
         };
 
         var manager = new TranslationManager(options);
-        manager.RegisterService(new WorkerLocalAiTranslationService(snapshot));
+        manager.RegisterService(localAi ?? new WorkerLocalAiTranslationService(snapshot, reuseWorker: false));
 
         // Configure each cloud LLM service from the snapshot. Workers register only
         // the services they may need to call — we keep the full set so any serviceId

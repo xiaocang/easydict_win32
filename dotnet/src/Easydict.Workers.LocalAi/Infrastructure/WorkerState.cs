@@ -125,7 +125,7 @@ internal sealed class WorkerState
                 // Invalid proxy URI — fall back to no proxy.
             }
         }
-        return new HttpClient(handler);
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static OpenVINODevice ParseOpenVinoDevice(string? value)

@@ -238,6 +238,7 @@
     <ItemGroup Condition="'$(EnableInProcLongDocFallback)' != 'true'">
         <Compile Remove="Services\LongDocumentTranslationService.cs" />
         <Compile Remove="Services\DocLayoutYoloService.cs" />
+        <Compile Remove="Services\LayoutInferenceSession.cs" />
         <Compile Remove="Services\TableStructureRecognitionService.cs" />
         <Compile Remove="Services\LayoutDetectionStrategy.cs" />
         <Compile Remove="Services\VisionLayoutDetectionService.cs" />

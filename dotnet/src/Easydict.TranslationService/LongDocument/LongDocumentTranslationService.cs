@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json;
+using System.Globalization;
 using Easydict.TranslationService.ContentPreservation;
 using Easydict.TranslationService.FormulaProtection;
 using Easydict.TranslationService.Models;
@@ -183,7 +185,7 @@ public sealed class LongDocumentTranslationService
             if (documentContext is { PreservationHints.Count: > 0 })
             {
                 var hintSw = Stopwatch.StartNew();
-                ir = ApplyPreservationHints(ir, documentContext.PreservationHints);
+                ir = ApplyPreservationHints(ir, documentContext.PreservationHints, documentContext.PreservationHintsByPage);
                 hintSw.Stop();
                 timings["preservation-hints"] = hintSw.ElapsedMilliseconds;
             }
@@ -420,30 +422,19 @@ public sealed class LongDocumentTranslationService
         }, cancellationToken);
     }
 
-    /// <summary>
-    /// Rewrites the IR so that any block whose <c>OriginalText</c> matches a Pass 1
-    /// preservation hint becomes <c>TranslationSkipped = true</c> and
-    /// <c>PreserveOriginalTextInPdfExport = true</c>. Match rules (case-sensitive):
-    ///   * exact equality on trimmed text
-    ///   * hint contains the block's text (block is a substring of the hint)
-    ///   * block's text contains the hint AND the hint is ≥ 20 chars
-    /// The 20-char floor on substring matches prevents short hints (e.g. a single
-    /// term like "BLEU") from accidentally swallowing whole paragraphs.
-    /// </summary>
-    internal static DocumentIr ApplyPreservationHints(DocumentIr ir, IReadOnlyList<string> hints)
+    /// <summary>Preserves exact hints and individual blocks contained in a longer hint on the same page.</summary>
+    internal static DocumentIr ApplyPreservationHints(
+        DocumentIr ir, IReadOnlyList<string> hints,
+        IReadOnlyDictionary<int, IReadOnlyList<string>>? hintsByPage = null)
     {
-        if (hints is null || hints.Count == 0) return ir;
+        if (hints.Count == 0) return ir;
 
-        // Pre-trim hints once. Discard any < 3 chars (defensive — extractor already filters).
-        var trimmedHints = new List<string>(hints.Count);
-        foreach (var h in hints)
-        {
-            if (string.IsNullOrWhiteSpace(h)) continue;
-            var t = h.Trim();
-            if (t.Length < 3) continue;
-            trimmedHints.Add(t);
-        }
-        if (trimmedHints.Count == 0) return ir;
+        static HashSet<string> Index(IReadOnlyList<string> values) =>
+            values.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim())
+                .Where(h => h.Length >= 3).ToHashSet(StringComparer.Ordinal);
+
+        var globalHints = hintsByPage is null ? Index(hints) : null;
+        var pageIndex = hintsByPage?.ToDictionary(pair => pair.Key, pair => Index(pair.Value));
 
         var rewritten = new List<DocumentBlockIr>(ir.Blocks.Count);
         var anyChanged = false;
@@ -474,27 +465,9 @@ public sealed class LongDocumentTranslationService
                 continue;
             }
 
-            var matched = false;
-            foreach (var hint in trimmedHints)
-            {
-                // Rule 1: block IS the hint (table cell, code line, heading, caption).
-                if (string.Equals(blockText, hint, StringComparison.Ordinal))
-                {
-                    matched = true;
-                    break;
-                }
-                // Rule 2: block is a sub-cell of a longer hint (e.g. one cell of a row
-                // the LLM concatenated into a single hint string).
-                if (hint.Contains(blockText, StringComparison.Ordinal))
-                {
-                    matched = true;
-                    break;
-                }
-                // NOTE: there is intentionally no "hint inside block" rule. A long prose
-                // paragraph that happens to mention a 20+ char identifier or formula
-                // reference must remain translatable — only blocks that ARE the hint
-                // (rule 1) or are sub-cells of a larger row hint (rule 2) are preserved.
-            }
+            var pageHints = globalHints ?? pageIndex?.GetValueOrDefault(block.PageNumber);
+            var matched = pageHints is not null && (pageHints.Contains(blockText) ||
+                pageHints.Any(hint => hint.Length > blockText.Length && hint.Contains(blockText, StringComparison.Ordinal)));
 
             if (matched)
             {
@@ -556,36 +529,26 @@ public sealed class LongDocumentTranslationService
         var completedBlocks = 0;
         var progress = options.Progress;
 
-        // Pre-compute per-page filtered glossary. Cost is paid once up front
-        // (O(pages × terms × avg_page_text)) instead of per block. Each block's
-        // prompt then does a single dictionary lookup keyed by page number.
-        // Filtering at PAGE granularity (not block) so all blocks on a page
-        // share the same glossary prefix — friendlier to provider prompt caches
-        // and gives cross-block consistency within a page.
-        Dictionary<int, IReadOnlyList<KeyValuePair<string, string>>>? glossaryByPage = null;
-        if (documentContext is { Glossary.Count: > 0 })
+        var summary = documentContext?.Summary;
+        var terms = documentContext?.Glossary.Where(kv => !string.IsNullOrEmpty(kv.Key))
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal).ToArray() ?? [];
+        var sharedPrompt = BuildDocumentPrompt(options.CustomPrompt, summary, []);
+        var promptByPage = new Dictionary<int, string?>();
+        if (options.EnableStructuredRequests && terms.Sum(kv => (long)kv.Key.Length + kv.Value.Length + 5) <= 6000)
         {
-            var terms = documentContext.Glossary
-                .Where(kv => !string.IsNullOrEmpty(kv.Key))
-                .ToList();
-
-            var pageTextByNumber = blocksToTranslate
-                .Where(b => !string.IsNullOrWhiteSpace(b.OriginalText))
-                .GroupBy(b => b.PageNumber)
-                .ToDictionary(g => g.Key, g => string.Join("\n", g.Select(b => b.OriginalText)));
-
-            glossaryByPage = new Dictionary<int, IReadOnlyList<KeyValuePair<string, string>>>(pageTextByNumber.Count);
-            foreach (var (pageNumber, pageText) in pageTextByNumber)
+            sharedPrompt = BuildDocumentPrompt(options.CustomPrompt, summary, terms);
+        }
+        else if (terms.Length > 0)
+        {
+            foreach (var page in blocksToTranslate.GroupBy(b => b.PageNumber))
             {
-                var matched = new List<KeyValuePair<string, string>>(terms.Count);
-                foreach (var kv in terms)
-                {
-                    if (pageText.Contains(kv.Key, StringComparison.Ordinal))
-                        matched.Add(kv);
-                }
-                glossaryByPage[pageNumber] = matched;
+                var pageText = string.Join("\n", page.Select(b => b.OriginalText));
+                var matched = terms.Where(kv => pageText.Contains(kv.Key, StringComparison.Ordinal));
+                promptByPage[page.Key] = BuildDocumentPrompt(options.CustomPrompt, summary, matched);
             }
         }
+
+        string? PromptFor(DocumentBlockIr block) => promptByPage.GetValueOrDefault(block.PageNumber, sharedPrompt);
 
         // Report initial progress
         progress?.Report(new LongDocumentTranslationProgress
@@ -599,70 +562,224 @@ public sealed class LongDocumentTranslationService
             CurrentBlockPreview = null
         });
 
-        var concurrency = Math.Max(1, options.MaxConcurrency);
-        if (concurrency == 1)
+        // One group owns each distinct input. Its result is still restored and validated
+        // against each block's own formula map and geometry.
+        var groups = options.EnableStructuredRequests
+            ? blocksToTranslate.GroupBy(b => (b.OriginalText, b.ProtectedText, PromptFor(b))).Select(g => g.ToArray())
+            : blocksToTranslate.Select(b => new[] { b });
+        var batches = new List<List<DocumentBlockIr[]>>();
+        List<DocumentBlockIr[]>? batch = null;
+        var characters = 0;
+        foreach (var group in groups)
         {
-            // Sequential path (default, backward-compatible)
-            for (var i = 0; i < blocksToTranslate.Count; i++)
+            var block = group[0];
+            if (batch is null || !options.EnableStructuredRequests || batch.Count == 10 ||
+                characters + block.ProtectedText.Length > 2400 || batch[0][0].PageNumber != block.PageNumber)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var block = blocksToTranslate[i];
-                var translated = await TranslateSingleBlockAsync(block, options, documentContext, glossaryByPage, cancellationToken);
-                result[block.IrBlockId] = translated;
-                completedBlocks++;
-
-                // Report progress after each block
-                progress?.Report(new LongDocumentTranslationProgress
-                {
-                    Stage = LongDocumentTranslationStage.Translating,
-                    CurrentBlock = completedBlocks,
-                    TotalBlocks = totalBlocks,
-                    CurrentPage = block.PageNumber,
-                    TotalPages = totalPages,
-                    Percentage = (double)completedBlocks / totalBlocks * 100,
-                    CurrentBlockPreview = block.OriginalText.Length > 50
-                        ? block.OriginalText.Substring(0, 50) + "..."
-                        : block.OriginalText
-                });
+                batch = [];
+                batches.Add(batch);
+                characters = 0;
             }
+            batch.Add(group);
+            characters += block.ProtectedText.Length;
         }
-        else
+
+        var progressLock = new object();
+        var maxConcurrency = Math.Max(1, options.MaxConcurrency);
+        var rateLimit = options.EnableAdaptiveConcurrency ? new AdaptiveRequestGate(maxConcurrency) : null;
+        await Parallel.ForEachAsync(batches, new ParallelOptions
         {
-            // Parallel path with semaphore-controlled concurrency
-            using var semaphore = new SemaphoreSlim(concurrency, concurrency);
-            var tasks = blocksToTranslate.Select(async block =>
+            MaxDegreeOfParallelism = maxConcurrency,
+            CancellationToken = cancellationToken,
+        }, async (batch, ct) =>
+        {
+            var prompt = PromptFor(batch[0][0]);
+            var proposals = options.EnableStructuredRequests && (batch.Count > 1 || batch[0].Length > 1)
+                ? await TryTranslateBatchAsync(batch, prompt, options, rateLimit, ct).ConfigureAwait(false)
+                : null;
+
+            for (var i = 0; i < batch.Count; i++)
             {
-                await semaphore.WaitAsync(cancellationToken);
-                try
+                foreach (var block in batch[i])
                 {
-                    var translated = await TranslateSingleBlockAsync(block, options, documentContext, glossaryByPage, cancellationToken);
-                    result[block.IrBlockId] = translated;
-
-                    // Thread-safe progress reporting in parallel path
-                    var current = Interlocked.Increment(ref completedBlocks);
-                    progress?.Report(new LongDocumentTranslationProgress
+                    ct.ThrowIfCancellationRequested();
+                    result[block.IrBlockId] = await TranslateSingleBlockAsync(
+                        block, options, prompt, rateLimit, ct, proposals?[i]).ConfigureAwait(false);
+                    lock (progressLock)
                     {
-                        Stage = LongDocumentTranslationStage.Translating,
-                        CurrentBlock = current,
-                        TotalBlocks = totalBlocks,
-                        CurrentPage = block.PageNumber,
-                        TotalPages = totalPages,
-                        Percentage = (double)current / totalBlocks * 100,
-                        CurrentBlockPreview = block.OriginalText.Length > 50
-                            ? block.OriginalText.Substring(0, 50) + "..."
-                            : block.OriginalText
-                    });
+                        completedBlocks++;
+                        progress?.Report(new LongDocumentTranslationProgress
+                        {
+                            Stage = LongDocumentTranslationStage.Translating,
+                            CurrentBlock = completedBlocks,
+                            TotalBlocks = totalBlocks,
+                            CurrentPage = block.PageNumber,
+                            TotalPages = totalPages,
+                            Percentage = (double)completedBlocks / totalBlocks * 100,
+                            CurrentBlockPreview = block.OriginalText.Length > 50
+                                ? block.OriginalText[..50] + "..."
+                                : block.OriginalText
+                        });
+                    }
                 }
-                finally
-                {
-                    semaphore.Release();
-                }
-            });
-
-            await Task.WhenAll(tasks);
-        }
+            }
+        });
 
         return new Dictionary<string, TranslatedDocumentBlock>(result, StringComparer.Ordinal);
+    }
+
+    private static string? BuildDocumentPrompt(
+        string? customPrompt, string? summary, IEnumerable<KeyValuePair<string, string>> glossary)
+    {
+        var prompt = new List<string>();
+        if (!string.IsNullOrWhiteSpace(summary))
+            prompt.Add($"Document summary: {summary}");
+        var glossaryLines = string.Join("\n", glossary.Select(kv => $"  {kv.Key} → {kv.Value}"));
+        if (glossaryLines.Length > 0)
+            prompt.Add($"Use these term translations consistently across the document:\n{glossaryLines}");
+        if (!string.IsNullOrWhiteSpace(customPrompt))
+            prompt.Add(customPrompt);
+        return prompt.Count == 0 ? null : string.Join("\n\n", prompt);
+    }
+
+    private static readonly Regex BatchFormulaTokens = new(@"\{v\d+\}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private async Task<string[]?> TryTranslateBatchAsync(
+        IReadOnlyList<DocumentBlockIr[]> batch, string? prompt,
+        LongDocumentTranslationOptions options, AdaptiveRequestGate? rateLimit, CancellationToken cancellationToken)
+    {
+        const string format = """
+Translate the text of each input block independently. The input is a JSON object keyed by block ID.
+Return only a JSON object with exactly the same keys, each mapped to its translated text as a string.
+Keep every {vN} placeholder exactly once per source occurrence within its own block.
+Keep technical spans inside synthetic $...$ and [[EQ_SOFT]] wrappers verbatim and remove only their wrappers.
+""";
+        var input = batch.Select((group, index) => KeyValuePair.Create(
+            index.ToString(CultureInfo.InvariantCulture), group[0].ProtectedText)).ToDictionary();
+        try
+        {
+            var response = await TranslateWithRateLimitAsync(new TranslationRequest
+            {
+                Text = JsonSerializer.Serialize(input),
+                FromLanguage = options.FromLanguage,
+                ToLanguage = options.ToLanguage,
+                TimeoutMs = options.RequestTimeoutMs,
+                SkipHostRetry = true,
+                CustomPrompt = string.IsNullOrWhiteSpace(prompt) ? format : $"{prompt}\n\n{format}",
+                BypassCache = true,
+                SkipPhoneticEnrichment = true,
+                SkipResultPostProcessing = true,
+            }, options.ServiceId, rateLimit, cancellationToken).ConfigureAwait(false);
+
+            using var json = JsonDocument.Parse(DocumentContextExtractor.StripCodeFence(response.TranslatedText.Trim()));
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != batch.Count)
+                return null;
+
+            var output = new string[batch.Count];
+            for (var i = 0; i < batch.Count; i++)
+            {
+                if (!root.TryGetProperty(i.ToString(CultureInfo.InvariantCulture), out var value)
+                    || value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+                    return null;
+                var text = value.GetString()!;
+                var expected = BatchFormulaTokens.Matches(batch[i][0].ProtectedText).Select(m => m.Value).Order(StringComparer.Ordinal);
+                var actual = BatchFormulaTokens.Matches(text).Select(m => m.Value).Order(StringComparer.Ordinal);
+                if (!expected.SequenceEqual(actual, StringComparer.Ordinal))
+                    return null;
+                output[i] = text;
+            }
+            return output;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Debug.WriteLine($"[LongDoc] Batch translation fell back to single blocks: {ex.Message}");
+            return null;
+        }
+    }
+
+    private async Task<TranslationResult> TranslateWithRateLimitAsync(
+        TranslationRequest request, string serviceId, AdaptiveRequestGate? gate, CancellationToken ct)
+    {
+        if (gate is null)
+            return await _translateWithService(request, serviceId, ct).ConfigureAwait(false);
+
+        await gate.EnterAsync(ct).ConfigureAwait(false);
+        var succeeded = false;
+        var rateLimited = false;
+        try
+        {
+            var result = await _translateWithService(request, serviceId, ct).ConfigureAwait(false);
+            succeeded = true;
+            return result;
+        }
+        catch (TranslationException ex) when (ex.ErrorCode == TranslationErrorCode.RateLimited)
+        {
+            rateLimited = true;
+            throw;
+        }
+        finally
+        {
+            gate.Leave(succeeded, rateLimited);
+        }
+    }
+
+    private sealed class AdaptiveRequestGate(int maximum)
+    {
+        private readonly object _gate = new();
+        private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly int _maximum = maximum;
+        private int _limit = maximum;
+        private int _active;
+        private int _successes;
+        private long _lastRateLimit;
+
+        public async Task EnterAsync(CancellationToken ct)
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                Task wait;
+                lock (_gate)
+                {
+                    var cooldown = _lastRateLimit == 0
+                        ? TimeSpan.Zero
+                        : TimeSpan.FromSeconds(1) - Stopwatch.GetElapsedTime(_lastRateLimit);
+                    if (cooldown > TimeSpan.Zero)
+                        wait = Task.Delay(cooldown, ct);
+                    else if (_active >= _limit)
+                        wait = _changed.Task;
+                    else
+                    {
+                        _active++;
+                        return;
+                    }
+                }
+                await wait.WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        public void Leave(bool succeeded, bool rateLimited)
+        {
+            lock (_gate)
+            {
+                _active--;
+                if (rateLimited)
+                {
+                    if (_lastRateLimit == 0 || Stopwatch.GetElapsedTime(_lastRateLimit) >= TimeSpan.FromSeconds(1))
+                        _limit = Math.Max(1, _limit / 2);
+                    _lastRateLimit = Stopwatch.GetTimestamp();
+                    _successes = 0;
+                }
+                else if (succeeded && _limit < _maximum && ++_successes >= _limit)
+                {
+                    _limit++;
+                    _successes = 0;
+                }
+                _changed.TrySetResult();
+                _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
     }
 
     private static string BuildQualityFeedbackError(RestoreOutcome outcome)
@@ -694,9 +811,10 @@ public sealed class LongDocumentTranslationService
     private async Task<TranslatedDocumentBlock> TranslateSingleBlockAsync(
         DocumentBlockIr block,
         LongDocumentTranslationOptions options,
-        DocumentContext? documentContext,
-        IReadOnlyDictionary<int, IReadOnlyList<KeyValuePair<string, string>>>? glossaryByPage,
-        CancellationToken cancellationToken)
+        string? documentPrompt,
+        AdaptiveRequestGate? rateLimit,
+        CancellationToken cancellationToken,
+        string? proposedTranslation = null)
     {
         var retryCount = 0;
         string? lastError = null;
@@ -716,39 +834,7 @@ public sealed class LongDocumentTranslationService
             try
             {
                 // Formula prompt: {vN} = hard, $...$ = soft math, [[EQ_SOFT]] = equation-like exact span.
-                var customPrompt = options.CustomPrompt;
-
-                // Pass 1 document context (if extracted) goes first so the model has a
-                // shared frame of reference before the per-block formula instructions.
-                // The glossary is filtered per page (by glossaryByPage precompute in
-                // TranslateBlocksAsync) — only entries whose source term appears somewhere
-                // on the current page are injected, keeping prompts short without losing
-                // terminology consistency across blocks that reference the same term.
-                IReadOnlyList<KeyValuePair<string, string>>? pageGlossary = null;
-                glossaryByPage?.TryGetValue(block.PageNumber, out pageGlossary);
-
-                var hasSummary = documentContext is not null && !string.IsNullOrWhiteSpace(documentContext.Summary);
-                var hasPageGlossary = pageGlossary is { Count: > 0 };
-
-                if (hasSummary || hasPageGlossary)
-                {
-                    var ctxParts = new List<string>(2);
-                    if (hasSummary)
-                    {
-                        ctxParts.Add($"Document summary: {documentContext!.Summary}");
-                    }
-                    if (hasPageGlossary)
-                    {
-                        var glossaryLines = string.Join(
-                            "\n",
-                            pageGlossary!.Select(kv => $"  {kv.Key} → {kv.Value}"));
-                        ctxParts.Add($"Use these term translations consistently across the document:\n{glossaryLines}");
-                    }
-                    var ctxPrompt = string.Join("\n\n", ctxParts);
-                    customPrompt = string.IsNullOrWhiteSpace(customPrompt)
-                        ? ctxPrompt
-                        : $"{ctxPrompt}\n\n{customPrompt}";
-                }
+                var customPrompt = documentPrompt;
 
                 if (options.EnableFormulaProtection)
                 {
@@ -829,11 +915,16 @@ public sealed class LongDocumentTranslationService
                     FromLanguage = options.FromLanguage,
                     ToLanguage = options.ToLanguage,
                     TimeoutMs = options.RequestTimeoutMs,
-                    CustomPrompt = customPrompt
+                    SkipHostRetry = true,
+                    CustomPrompt = customPrompt,
+                    SkipPhoneticEnrichment = true
                 };
 
-                var translated = await _translateWithService(request, options.ServiceId, cancellationToken);
-                translatedText = ApplyGlossary(translated.TranslatedText, options.Glossary);
+                var usedBatchProposal = proposedTranslation is not null;
+                var rawTranslation = proposedTranslation
+                    ?? (await TranslateWithRateLimitAsync(request, options.ServiceId, rateLimit, cancellationToken)).TranslatedText;
+                proposedTranslation = null;
+                translatedText = ApplyGlossary(rawTranslation, options.Glossary);
                 translatedText = RemoveControlCharacters(translatedText);
                 translatedText = TrimLeadingSpacesPerLine(translatedText);
                 if (options.EnableFormulaProtection &&
@@ -852,6 +943,12 @@ public sealed class LongDocumentTranslationService
 
                     var hasQualityIssue = outcome.Status != RestoreStatus.FullRestore
                         || outcome.SoftValidationStatus == SoftValidationStatus.Failed;
+                    if (usedBatchProposal && hasQualityIssue)
+                    {
+                        retryCount--;
+                        continue;
+                    }
+
                     var shouldRetryForQuality = options.EnableQualityFeedbackRetry
                         && retryCount < options.MaxRetriesPerBlock
                         && hasQualityIssue;

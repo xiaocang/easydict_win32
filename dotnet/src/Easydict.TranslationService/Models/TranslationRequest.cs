@@ -10,9 +10,10 @@ public sealed class TranslationRequest
     public TranslationRequest WithDiagnostics(TranslationDiagnostics diagnostics) => new()
     {
         Text = Text, FromLanguage = FromLanguage, ToLanguage = ToLanguage,
-        TimeoutMs = TimeoutMs, BypassCache = BypassCache, CustomPrompt = CustomPrompt,
+        TimeoutMs = TimeoutMs, SkipHostRetry = SkipHostRetry, BypassCache = BypassCache, CustomPrompt = CustomPrompt,
         OriginalText = OriginalText, DetectedFromLanguage = DetectedFromLanguage,
         SkipResultPostProcessing = SkipResultPostProcessing,
+        SkipPhoneticEnrichment = SkipPhoneticEnrichment,
         AutomaticDirection = AutomaticDirection, Diagnostics = diagnostics
     };
 
@@ -40,6 +41,9 @@ public sealed class TranslationRequest
     /// </summary>
     public int TimeoutMs { get; init; } = 30000;
 
+    /// <summary>Let a caller with its own retry and fallback policy own the attempt budget.</summary>
+    public bool SkipHostRetry { get; init; }
+
     /// <summary>
     /// Whether to skip cache and force a fresh translation.
     /// </summary>
@@ -53,6 +57,8 @@ public sealed class TranslationRequest
 
     /// <summary>Skip host result post-processing for structured model output.</summary>
     public bool SkipResultPostProcessing { get; init; }
+
+    public bool SkipPhoneticEnrichment { get; init; }
 
     /// <summary>
     /// The text exactly as captured from the user (before any host preprocessing such as

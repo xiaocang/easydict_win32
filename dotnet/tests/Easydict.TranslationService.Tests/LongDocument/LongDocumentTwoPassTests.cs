@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Easydict.TranslationService.LongDocument;
 using Easydict.TranslationService.Models;
 using FluentAssertions;
@@ -15,6 +16,127 @@ namespace Easydict.TranslationService.Tests.LongDocument;
 /// </summary>
 public class LongDocumentTwoPassTests
 {
+    [Fact]
+    public async Task StructuredRequests_MapByPageAndDeduplicateWithoutLosingBlockIdentity()
+    {
+        var mapCalls = 0;
+        var batchCalls = 0;
+        var source = new SourceDocument
+        {
+            DocumentId = "batch",
+            Pages =
+            [
+                new() { PageNumber = 1, Blocks = [new() { BlockId = "a", BlockType = SourceBlockType.Paragraph, Text = "Preserve this phrase." }] },
+                new() { PageNumber = 2, Blocks =
+                [
+                    new() { BlockId = "b", BlockType = SourceBlockType.Paragraph, Text = "Preserve this phrase." },
+                    new() { BlockId = "c", BlockType = SourceBlockType.Paragraph, Text = "Translate this paragraph." }
+                ] },
+                new() { PageNumber = 3, Blocks = [new() { BlockId = "d", BlockType = SourceBlockType.Paragraph, Text = "Translate this paragraph.", BoundingBox = new(44, 60, 90, 20) }] }
+            ]
+        };
+        var sut = new LongDocumentTranslationService(translateWithService: (request, _, _) =>
+        {
+            string text;
+            if (request.CustomPrompt == DocumentContextExtractor.MapBatchPrompt)
+            {
+                mapCalls++;
+                text = """
+                    {"1":{"summary":"Context","preservation_hints":["Preserve this phrase."]},
+                     "2":{"summary":""},"3":{"summary":""}}
+                    """;
+            }
+            else
+            {
+                batchCalls++;
+                var input = JsonSerializer.Deserialize<Dictionary<string, string>>(request.Text)!;
+                input.Values.Should().Equal("Preserve this phrase.", "Translate this paragraph.");
+                text = JsonSerializer.Serialize(input.ToDictionary(pair => pair.Key, pair => $"T:{pair.Value}"));
+            }
+            return Task.FromResult(Result(request, text));
+        });
+
+        var result = await sut.TranslateAsync(source, new LongDocumentTranslationOptions
+        {
+            ToLanguage = Language.SimplifiedChinese,
+            EnableFormulaProtection = false,
+            EnableDocumentContextPass = true,
+            EnableStructuredRequests = true,
+        });
+
+        mapCalls.Should().Be(1);
+        batchCalls.Should().Be(1);
+        var blocks = result.Pages.SelectMany(page => page.Blocks).ToArray();
+        blocks.Select(block => block.SourceBlockId).Should().Equal("a", "b", "c", "d");
+        blocks.Select(block => block.TranslatedText).Should().Equal(
+            "Preserve this phrase.", "T:Preserve this phrase.", "T:Translate this paragraph.", "T:Translate this paragraph.");
+        blocks[3].BoundingBox.Should().Be(new BlockRect(44, 60, 90, 20));
+    }
+
+    [Theory]
+    [InlineData("""{"0":"Missing ID"}""")]
+    [InlineData("""{"0":"Modified formula","1":"Other"}""")]
+    [InlineData("""{"0":"Duplicate {v0}{v0}","1":"Other"}""")]
+    public async Task StructuredRequests_FallBackWhenIdsOrFormulaTokensAreInvalid(string response)
+    {
+        var batchCalls = 0;
+        var singleCalls = 0;
+        var source = BuildSourceWith("Energy is represented by $E = mc^2$ in relativity.", "Translate this paragraph.");
+        var sut = new LongDocumentTranslationService(translateWithService: (request, _, _) =>
+        {
+            if (request.SkipResultPostProcessing)
+            {
+                batchCalls++;
+                request.Text.Should().Contain("{v0}");
+                return Task.FromResult(Result(request, response));
+            }
+            singleCalls++;
+            return Task.FromResult(Result(request, $"T:{request.Text}"));
+        });
+
+        var result = await sut.TranslateAsync(source, new LongDocumentTranslationOptions
+        {
+            ToLanguage = Language.SimplifiedChinese,
+            EnableStructuredRequests = true,
+        });
+
+        batchCalls.Should().Be(1);
+        singleCalls.Should().Be(2);
+        result.Pages[0].Blocks.Select(block => block.TranslatedText).Should().Equal(
+            "T:Energy is represented by $E = mc^2$ in relativity.", "T:Translate this paragraph.");
+    }
+
+    [Fact]
+    public async Task StructuredRequests_DoesNotRetryOnCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var calls = 0;
+        var sut = new LongDocumentTranslationService(translateWithService: (_, _, ct) =>
+        {
+            calls++;
+            cancellation.Cancel();
+            return Task.FromCanceled<TranslationResult>(ct);
+        });
+
+        var translate = () => sut.TranslateAsync(BuildSourceWith("First paragraph.", "Second paragraph."),
+            new LongDocumentTranslationOptions
+            {
+                ToLanguage = Language.SimplifiedChinese,
+                EnableStructuredRequests = true,
+            }, cancellation.Token);
+
+        await translate.Should().ThrowAsync<OperationCanceledException>();
+        calls.Should().Be(1);
+    }
+
+    private static TranslationResult Result(TranslationRequest request, string text) => new()
+    {
+        OriginalText = request.Text,
+        TranslatedText = text,
+        ServiceName = "fake",
+        TargetLanguage = request.ToLanguage,
+    };
+
     [Fact]
     public async Task TranslateAsync_PrependsDocumentContextToBlockPrompts()
     {

@@ -63,6 +63,7 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
         return await Task.Run(async () =>
         {
             using var document = PdfPigDocument.Open(input);
+            var pdfRenderer = LayoutDetectionStrategy.CreatePdfLoader(input);
             var totalPages = document.NumberOfPages;
             var selectedPages = PageRangeParser.Parse(pageRange, totalPages);
             var pages = new List<SourceDocumentPage>();
@@ -77,21 +78,7 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
                 }
 
                 var page = document.GetPage(pageNumber);
-                var pageText = page.Text;
-                var scanned = string.IsNullOrWhiteSpace(pageText);
-                if (scanned)
-                {
-                    pages.Add(new SourceDocumentPage
-                    {
-                        PageNumber = pageNumber,
-                        IsScanned = true,
-                        Blocks = [],
-                    });
-                    continue;
-                }
-
-                var heuristicBlocks = LongDocumentSourceExtraction.ExtractLayoutBlocksFromPage(page).ToList();
-                if (heuristicBlocks.Count == 0)
+                if (page.Letters.Count == 0)
                 {
                     pages.Add(new SourceDocumentPage
                     {
@@ -106,7 +93,7 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
                 {
                     var enhancedBlocks = await strategy.DetectAndExtractAsync(
                         page,
-                        input,
+                        pdfRenderer,
                         pageNumber - 1,
                         layoutDetection,
                         visionEndpoint,
@@ -125,15 +112,20 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
                         continue;
                     }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception ex)
                 {
                     Debug.WriteLine($"[LongDocWorker] ML detection failed for page {pageNumber}: {ex.Message}");
                 }
 
+                var heuristicBlocks = LongDocumentSourceExtraction.ExtractLayoutBlocksFromPage(page).ToList();
                 pages.Add(new SourceDocumentPage
                 {
                     PageNumber = pageNumber,
-                    IsScanned = false,
+                    IsScanned = heuristicBlocks.Count == 0,
                     Blocks = heuristicBlocks,
                 });
             }

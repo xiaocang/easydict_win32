@@ -9,10 +9,9 @@ namespace Easydict.Workers.LongDoc.Infrastructure;
 
 /// <summary>
 /// Long-doc worker adapter for the host's "windows-local-ai" service id.
-/// It starts the sibling LocalAi worker per request so OpenVINO/WindowsAI native
-/// state remains outside both WinUI and the long-doc process.
+/// Keeps the sibling LocalAi worker warm for the lifetime of one document.
 /// </summary>
-internal sealed class WorkerLocalAiTranslationService : ITranslationService
+internal sealed class WorkerLocalAiTranslationService : ITranslationService, IAsyncDisposable
 {
     private const string WorkerSubdir = "localai";
     private const string WorkerExeName = "Easydict.Workers.LocalAi.exe";
@@ -20,10 +19,14 @@ internal sealed class WorkerLocalAiTranslationService : ITranslationService
     private const int ConfigureTimeoutMs = 10_000;
 
     private readonly SettingsSnapshot _snapshot;
+    private readonly bool _reuseWorker;
+    private readonly SemaphoreSlim _requestGate = new(1, 1);
+    private SidecarClient.SidecarClient? _client;
 
-    public WorkerLocalAiTranslationService(SettingsSnapshot snapshot)
+    public WorkerLocalAiTranslationService(SettingsSnapshot snapshot, bool reuseWorker = true)
     {
         _snapshot = snapshot;
+        _reuseWorker = reuseWorker;
     }
 
     public string ServiceId => "windows-local-ai";
@@ -43,10 +46,57 @@ internal sealed class WorkerLocalAiTranslationService : ITranslationService
         TranslationRequest request,
         CancellationToken cancellationToken = default)
     {
-        await using var client = await StartAndConfigureAsync(cancellationToken).ConfigureAwait(false);
-
+        await _requestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            for (var attempt = 0; ; attempt++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    return await TranslateWithWorkerAsync(request, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is SidecarNotRunningException or SidecarProcessExitedException)
+                {
+                    await StopWorkerAsync().ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (attempt != 0)
+                        throw new TranslationException("Local AI worker stopped after reconnecting", ex)
+                        {
+                            ErrorCode = TranslationErrorCode.ServiceUnavailable,
+                            ServiceId = ServiceId,
+                        };
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (!_reuseWorker)
+                {
+                    await StopWorkerAsync().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _requestGate.Release();
+            }
+        }
+    }
+
+    private async Task<TranslationResult> TranslateWithWorkerAsync(
+        TranslationRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (_client is not { IsRunning: true })
+            {
+                await StopWorkerAsync().ConfigureAwait(false);
+                _client = await StartAndConfigureAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            var client = _client;
             var result = await client.SendRequestAsync<LocalAiTranslateResult>(
                 LocalAiMethods.Translate,
                 new LocalAiTranslateParams
@@ -97,13 +147,27 @@ internal sealed class WorkerLocalAiTranslationService : ITranslationService
                 ServiceId = ServiceId,
             };
         }
-        catch (SidecarProcessExitedException ex)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            throw new TranslationException($"Local AI worker exited unexpectedly (code={ex.ExitCode})", ex)
-            {
-                ErrorCode = TranslationErrorCode.ServiceUnavailable,
-                ServiceId = ServiceId,
-            };
+            // Disposal stops work that the worker has not yet acknowledged as cancelled.
+            await StopWorkerAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopWorkerAsync().ConfigureAwait(false);
+        _requestGate.Dispose();
+    }
+
+    private async ValueTask StopWorkerAsync()
+    {
+        var client = _client;
+        _client = null;
+        if (client is not null)
+        {
+            await client.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -124,6 +188,7 @@ internal sealed class WorkerLocalAiTranslationService : ITranslationService
             ExecutablePath = exePath,
             DefaultTimeoutMs = 0,
             WorkingDirectory = Path.GetDirectoryName(exePath),
+            Arguments = _reuseWorker ? ["--long-document"] : null,
             EnvironmentVariables = BuildEnvironmentVariables(),
         });
 
@@ -164,12 +229,13 @@ internal sealed class WorkerLocalAiTranslationService : ITranslationService
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             client.Start();
 
             using var timeoutCts = new CancellationTokenSource(HandshakeTimeoutMs);
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+            using var cancellationRegistration = cancellationToken.Register(() => readyTcs.TrySetCanceled(cancellationToken));
 
-            using (linkedCts.Token.Register(() => readyTcs.TrySetException(
+            using (timeoutCts.Token.Register(() => readyTcs.TrySetException(
                        new TranslationException($"Local AI worker did not emit ready within {HandshakeTimeoutMs}ms")
                        {
                            ErrorCode = TranslationErrorCode.ServiceUnavailable,

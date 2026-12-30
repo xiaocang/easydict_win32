@@ -90,14 +90,7 @@ public sealed class DocLayoutYoloService : IDisposable
         var modelPath = _downloadService.GetModelPath()
                         ?? throw new InvalidOperationException("Model file not available after download.");
 
-        var options = new SessionOptions
-        {
-            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
-        };
-
-        // Use CPU execution provider
-        _session = new InferenceSession(modelPath, options);
+        _session = LayoutInferenceSession.Open(modelPath);
         Debug.WriteLine($"[DocLayoutYolo] Model loaded: {modelPath}");
     }
 

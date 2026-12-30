@@ -11,18 +11,20 @@ internal sealed class WorkerLongDocumentPipeline
 {
     private readonly Func<TranslationRequest, string, CancellationToken, Task<TranslationResult>> _translateWithService;
 
+    private readonly bool _supportsStructuredRequests;
+
     public WorkerLongDocumentPipeline(
-        Func<TranslationRequest, string, CancellationToken, Task<TranslationResult>> translateWithService)
+        Func<TranslationRequest, string, CancellationToken, Task<TranslationResult>> translateWithService, bool supportsStructuredRequests = false)
     {
         _translateWithService = translateWithService;
+        _supportsStructuredRequests = supportsStructuredRequests;
     }
 
     public async Task<TranslateDocumentResult> TranslateAsync(
         TranslateDocumentParams p,
         SettingsSnapshot settings,
         IProgress<LongDocumentTranslationProgress>? progress,
-        CancellationToken cancellationToken,
-        Func<BlockTranslatedEventData, CancellationToken, Task>? onBlockTranslated = null)
+        CancellationToken cancellationToken)
     {
         var mode = ParseInputMode(p.InputMode);
         using var sourceBuilder = new WorkerLongDocumentSourceDocumentBuilder();
@@ -56,7 +58,6 @@ internal sealed class WorkerLongDocumentPipeline
             p,
             sourceDocument,
             coreResult,
-            onBlockTranslated,
             cancellationToken).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(p.ResultJsonPath))
@@ -72,7 +73,7 @@ internal sealed class WorkerLongDocumentPipeline
         return result;
     }
 
-    private static LongDocumentTranslationOptions BuildOptions(
+    private LongDocumentTranslationOptions BuildOptions(
         TranslateDocumentParams p,
         SettingsSnapshot settings,
         IProgress<LongDocumentTranslationProgress>? progress)
@@ -85,12 +86,14 @@ internal sealed class WorkerLongDocumentPipeline
             EnableFormulaProtection = true,
             EnableDocumentContextPass = (settings.LongDocEnableDocumentContextPass ?? true) &&
                 !UsesFoundryLocalLongDocProfile(p.ServiceId, settings.LocalAIProvider),
+            EnableStructuredRequests = _supportsStructuredRequests,
+            EnableAdaptiveConcurrency = !string.Equals(p.ServiceId, "windows-local-ai", StringComparison.OrdinalIgnoreCase),
             EnableOcrFallback = true,
             EnableQualityFeedbackRetry = true,
             MaxRetriesPerBlock = 1,
             MaxConcurrency = UsesFoundryLocalLongDocProfile(p.ServiceId, settings.LocalAIProvider)
                 ? 1
-                : Math.Clamp(settings.LongDocMaxConcurrency ?? 1, 1, 16),
+                : Math.Clamp(settings.LongDocMaxConcurrency ?? 6, 1, 16),
             RequestTimeoutMs = UsesFoundryLocalLongDocProfile(p.ServiceId, settings.LocalAIProvider)
                 ? 120_000
                 : 30_000,
@@ -107,7 +110,6 @@ internal sealed class WorkerLongDocumentPipeline
         TranslateDocumentParams p,
         SourceDocument sourceDocument,
         Easydict.TranslationService.LongDocument.LongDocumentTranslationResult coreResult,
-        Func<BlockTranslatedEventData, CancellationToken, Task>? onBlockTranslated,
         CancellationToken cancellationToken)
     {
         var outputPath = ResolveOutputPath(p.OutputPath, p.InputPath, mode);
@@ -128,28 +130,6 @@ internal sealed class WorkerLongDocumentPipeline
         if (succeededChunks == 0)
         {
             throw new WorkerHandlerException(WorkerErrorCodes.ServiceError, "Translation failed for all chunks.");
-        }
-
-        if (onBlockTranslated is not null)
-        {
-            var orderedBlocks = coreResult.Pages
-                .OrderBy(page => page.PageNumber)
-                .SelectMany(page => page.Blocks.Select(block => new OrderedTranslatedBlock(page.PageNumber, block)))
-                .ToList();
-
-            for (var i = 0; i < orderedBlocks.Count; i++)
-            {
-                var item = orderedBlocks[i];
-                await onBlockTranslated(new BlockTranslatedEventData
-                {
-                    ChunkIndex = i,
-                    PageNumber = item.PageNumber,
-                    SourceBlockId = item.Block.SourceBlockId,
-                    TranslatedText = item.Block.TranslatedText,
-                    RetryCount = item.Block.RetryCount,
-                    LastError = item.Block.LastError,
-                }, cancellationToken).ConfigureAwait(false);
-            }
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
@@ -389,7 +369,5 @@ internal sealed class WorkerLongDocumentPipeline
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
-
-    private sealed record OrderedTranslatedBlock(int PageNumber, TranslatedDocumentBlock Block);
 
 }

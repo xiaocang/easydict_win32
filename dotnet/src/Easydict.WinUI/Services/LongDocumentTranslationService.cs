@@ -492,6 +492,8 @@ public sealed class LongDocumentTranslationService : IDisposable
             ToLanguage = to,
             EnableFormulaProtection = true,
             EnableDocumentContextPass = enableDocumentContextPass && !usesFoundryLocal,
+            EnableStructuredRequests = TranslationManagerService.Instance.Manager.SupportsStructuredDocumentRequests(serviceId),
+            EnableAdaptiveConcurrency = !string.Equals(serviceId, LocalAITranslationService.ServiceIdValue, StringComparison.OrdinalIgnoreCase),
             EnableOcrFallback = enableOcrFallback,
             EnableQualityFeedbackRetry = true,
             MaxRetriesPerBlock = 1,
@@ -854,33 +856,19 @@ public sealed class LongDocumentTranslationService : IDisposable
         return await Task.Run(async () =>
         {
             using var document = PdfPigDocument.Open(input);
+            var pdfRenderer = LayoutDetectionStrategy.CreatePdfLoader(input);
             var totalPages = document.NumberOfPages;
             var selectedPages = PageRangeParser.Parse(pageRange, totalPages);
             var pages = new List<SourceDocumentPage>();
 
             for (var pageNumber = 1; pageNumber <= totalPages; pageNumber++)
             {
+                ct.ThrowIfCancellationRequested();
                 if (selectedPages != null && !selectedPages.Contains(pageNumber))
                     continue;
 
                 var page = document.GetPage(pageNumber);
-                var pageText = page.Text;
-                var scanned = string.IsNullOrWhiteSpace(pageText);
-
-                if (scanned)
-                {
-                    pages.Add(new SourceDocumentPage
-                    {
-                        PageNumber = pageNumber,
-                        IsScanned = true,
-                        Blocks = []
-                    });
-                    continue;
-                }
-
-                // First extract heuristic blocks (always needed for text content)
-                var heuristicBlocks = LongDocumentSourceExtraction.ExtractLayoutBlocksFromPage(page).ToList();
-                if (heuristicBlocks.Count == 0)
+                if (page.Letters.Count == 0)
                 {
                     pages.Add(new SourceDocumentPage
                     {
@@ -895,7 +883,7 @@ public sealed class LongDocumentTranslationService : IDisposable
                 try
                 {
                     var enhancedBlocks = await strategy.DetectAndExtractAsync(
-                        page, input, pageNumber - 1, layoutDetection,
+                        page, pdfRenderer, pageNumber - 1, layoutDetection,
                         visionEndpoint, visionApiKey, visionModel, ct).ConfigureAwait(false);
 
                     if (enhancedBlocks.Count > 0)
@@ -911,16 +899,16 @@ public sealed class LongDocumentTranslationService : IDisposable
                         continue;
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     System.Diagnostics.Debug.WriteLine($"[LongDoc] ML detection failed for page {pageNumber}: {ex.Message}");
                 }
 
-                // Fallback: use heuristic blocks
+                var heuristicBlocks = LongDocumentSourceExtraction.ExtractLayoutBlocksFromPage(page).ToList();
                 pages.Add(new SourceDocumentPage
                 {
                     PageNumber = pageNumber,
-                    IsScanned = false,
+                    IsScanned = heuristicBlocks.Count == 0,
                     Blocks = heuristicBlocks
                 });
             }

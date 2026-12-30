@@ -17,7 +17,7 @@ namespace Easydict.WinUI.Services.DocumentExport;
 /// PDF export service: migrated from LongDocumentTranslationService.
 /// Handles coordinate backfill, structured PDF, and bilingual interleaved output.
 /// </summary>
-public sealed class PdfExportService : IDocumentExportService
+public sealed partial class PdfExportService : IDocumentExportService
 {
     internal sealed record BackfillRenderingMetrics(
         int CandidateBlocks,
@@ -347,14 +347,23 @@ public sealed class PdfExportService : IDocumentExportService
 
         var targetLanguage = checkpoint.TargetLanguage;
         var lineHeight = GetLineHeight(targetLanguage);
+        var fonts = new DocumentFonts(targetLanguage);
         var isCjkTarget = targetLanguage is Language.SimplifiedChinese or Language.TraditionalChinese
             or Language.Japanese or Language.Korean;
         // Per-page glyph groups, read once from the untouched source before PDFsharp takes its
         // write handle. They let the overlay remove source text by position instead of by decoded text.
         var sourceLetterGroupsByPage = new Dictionary<int, IReadOnlyList<SourceTextLetterGroup>>();
-        foreach (var pageNumber in checkpoint.ChunkMetadata.Select(metadata => metadata.PageNumber).Distinct())
+        try
         {
-            sourceLetterGroupsByPage[pageNumber] = ReadSourceLetterGroups(sourcePdfPath, pageNumber);
+            using var pdf = UglyToad.PdfPig.PdfDocument.Open(sourcePdfPath);
+            foreach (var pageNumber in checkpoint.ChunkMetadata.Select(metadata => metadata.PageNumber).Distinct())
+            {
+                sourceLetterGroupsByPage[pageNumber] = ReadSourceLetterGroups(pdf, pageNumber);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[PdfExport] Opening source PDF for letter groups failed: {ex.Message}");
         }
 
         using var doc = PdfReader.Open(sourcePdfPath, PdfDocumentOpenMode.Modify);
@@ -375,6 +384,17 @@ public sealed class PdfExportService : IDocumentExportService
 
         // Collect overlay blocks grouped by page for two-pass rendering
         var overlayBlocksByPage = new Dictionary<int, List<OverlayBlockInfo>>();
+        var streamEdits = new Dictionary<int, PageContentEdit?>();
+        PageContentEdit? ContentFor(int index, PdfPage page)
+        {
+            if (!streamEdits.TryGetValue(index, out var edit))
+            {
+                edit = PageContentEdit.TryCreate(page);
+                streamEdits.Add(index, edit);
+            }
+            return edit;
+        }
+
         var protectedFormulaRectsByPage = new Dictionary<int, List<XRect>>();
 
         foreach (var chunkIndex in Enumerable.Range(0, checkpoint.SourceChunks.Count))
@@ -461,7 +481,8 @@ public sealed class PdfExportService : IDocumentExportService
                 continue;
             }
 
-            if (TryReplacePdfTextObject(page, sourceText, translated))
+            var contentEdit = ContentFor(pageIndex, page);
+            if (contentEdit?.TryReplaceText(sourceText, translated) == true)
             {
                 renderedBlocks++;
                 objectReplaceBlocks++;
@@ -582,7 +603,8 @@ public sealed class PdfExportService : IDocumentExportService
                 page,
                 lineRects,
                 LetterGroupsFor(metadata.PageNumber),
-                protectedInlineRects);
+                protectedInlineRects,
+                contentEdit);
             var sourceHidden = false;
             var coveringRects = backgroundLineRects;
             if (removal.RemovedLines > 0)
@@ -617,7 +639,7 @@ public sealed class PdfExportService : IDocumentExportService
                 // A protected script line is drawn from the source file, so this block must not be
                 // hidden wholesale: the "3 Tr" fallback marks every glyph run invisible, including
                 // the citation or subscript we just decided to keep.
-                sourceHidden = TryHideSourceTextWithProtectedLines(page, sourceText, protectedInlineRects);
+                sourceHidden = ShouldHideSourceText(protectedInlineRects) && contentEdit?.TryHideText(sourceText) == true;
                 if (!sourceHidden)
                 {
                     blockIssues.Add(new BackfillBlockIssue
@@ -647,6 +669,10 @@ public sealed class PdfExportService : IDocumentExportService
                 SourceHidden = sourceHidden
             });
         }
+
+        foreach (var edit in streamEdits.Values)
+            edit?.Apply();
+        streamEdits.Clear();
 
         // Two-pass rendering: for each page, draw all white backgrounds first, then all text
         foreach (var (pageIndex, blocks) in overlayBlocksByPage)
@@ -747,15 +773,15 @@ public sealed class PdfExportService : IDocumentExportService
                     var effectiveLineHeight = style?.LineSpacing > 0 ? style.LineSpacing : lineHeight;
 
                     // For CJK targets, ensure minimum line height based on font size
-                    var baseFont = PickFont(metadata.SourceBlockType, metadata.IsFormulaLike, targetLanguage, metadata.BoundingBox!.Value.Height, style);
+                    var baseFont = PickFont(metadata.SourceBlockType, metadata.IsFormulaLike, targetLanguage, metadata.BoundingBox!.Value.Height, style, fonts);
                     if (isCjkTarget)
                     {
                         effectiveLineHeight = Math.Max(effectiveLineHeight, baseFont.Size * 1.4);
                     }
 
-                    var font = block.RenderLineRects is { Count: > 0 }
-                        ? FitFontToLineRects(gfx, block.TranslatedText, baseFont, block.RenderLineRects)
-                        : FitFontToRect(gfx, block.TranslatedText, baseFont, rect.Width, rect.Height, effectiveLineHeight);
+                    var font = FitAndPrepareOverlay(
+                        gfx, block.TranslatedText, baseFont, rect, block.RenderLineRects, effectiveLineHeight,
+                        out var prepared, fonts);
                     var renderLineRects = block.RenderLineRects;
                     var floorApplied = false;
                     if (isCjkTarget &&
@@ -776,7 +802,7 @@ public sealed class PdfExportService : IDocumentExportService
                             Kind = "readability-floor",
                             Detail = $"Raised {font.Size:F1}pt to {floorSize:F1}pt; block rewrapped at block width"
                         });
-                        font = new XFont(baseFont.FontFamily.Name, floorSize, baseFont.Style);
+                        font = fonts.Get(baseFont.FontFamily.Name, floorSize, baseFont.Style);
                         effectiveLineHeight = Math.Max(effectiveLineHeight, floorSize * 1.4);
                         renderLineRects = null;
                         floorApplied = true;
@@ -796,9 +822,12 @@ public sealed class PdfExportService : IDocumentExportService
                         });
                     }
 
-                    var wrappedLines = renderLineRects is { Count: > 0 }
-                        ? WrapTextByWidths(gfx, block.TranslatedText, font, renderLineRects.Select(r => r.Width).ToList()).ToList()
-                        : WrapTextByWidth(gfx, block.TranslatedText, font, rect.Width).ToList();
+                    var engine = TextLayoutEngine.Instance;
+                    var widthScale = baseFont.Size / font.Size;
+                    var layout = renderLineRects is { Count: > 0 }
+                        ? engine.LayoutWithLines(prepared, renderLineRects.Select(r => Math.Max(10, r.Width) * widthScale).ToArray())
+                        : engine.LayoutWithLines(prepared, rect.Width * widthScale);
+                    var wrappedLines = layout.Lines.Select(line => line.Text).ToList();
 
                     // Dynamic line height reduction — aligned with pdf2zh converter.py:512-515:
                     //   while (lidx+1)*size*lh > height and lh >= 1: lh -= 0.05
@@ -1980,6 +2009,42 @@ public sealed class PdfExportService : IDocumentExportService
     /// True when the centre of a run of drawn glyphs falls inside one of the rectangles the caller
     /// keeps verbatim (a citation or subscript that the translation does not reproduce).
     /// </summary>
+    private static IReadOnlyList<SourceTextLetterGroup> AlignSourceOperators(
+        IReadOnlyList<TextShowOperatorRange> operatorRanges, IReadOnlyList<SourceTextLetterGroup> sequenceGroups)
+    {
+        // The PDF splits one line into several show operators at kerns and word boundaries, and
+        // the extractor reports one sequence per drawn run. Fold the sequences back into their
+        // operator so each removable unit is one whole operator.
+        var operators = new List<SourceTextLetterGroup>(operatorRanges.Count);
+        var sequenceIndex = 0;
+        foreach (var range in operatorRanges)
+        {
+            if (sequenceIndex + range.Segments > sequenceGroups.Count)
+                return [];
+
+            double advance = 0;
+            double pointSize = 0;
+            double left = double.MaxValue;
+            double bottom = double.MaxValue;
+            double right = double.MinValue;
+            double top = double.MinValue;
+            for (var segment = 0; segment < range.Segments; segment++)
+            {
+                var group = sequenceGroups[sequenceIndex++];
+                advance += group.Advance;
+                pointSize = Math.Max(pointSize, group.PointSize);
+                left = Math.Min(left, group.Left);
+                bottom = Math.Min(bottom, group.Bottom);
+                right = Math.Max(right, group.Right);
+                top = Math.Max(top, group.Top);
+            }
+
+            operators.Add(new SourceTextLetterGroup(range.Segments, advance, pointSize, left, bottom, right, top));
+        }
+
+        return sequenceIndex == sequenceGroups.Count ? operators : [];
+    }
+
     private static bool IsInsideProtectedRect(
         SourceTextLetterGroup unit,
         IReadOnlyList<XRect>? protectedRects,
@@ -2271,6 +2336,20 @@ public sealed class PdfExportService : IDocumentExportService
         try
         {
             using var pdf = UglyToad.PdfPig.PdfDocument.Open(sourcePdfPath);
+            return ReadSourceLetterGroups(pdf, pageNumber);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[PdfExport] Opening source PDF for letter groups failed: {ex.Message}");
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<SourceTextLetterGroup> ReadSourceLetterGroups(
+        UglyToad.PdfPig.PdfDocument pdf, int pageNumber)
+    {
+        try
+        {
             if (pageNumber < 1 || pageNumber > pdf.NumberOfPages)
                 return [];
 
@@ -2323,19 +2402,91 @@ public sealed class PdfExportService : IDocumentExportService
         return true;
     }
 
-    private static bool TrySetPageContent(PdfPage page, string content)
-    {
-        var replaceContent = page.Contents.GetType()
-            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-            .FirstOrDefault(method =>
-                method.Name == "ReplaceContent" &&
-                method.GetParameters().Length == 1 &&
-                method.GetParameters()[0].ParameterType == typeof(byte[]));
-        if (replaceContent is null)
-            return false;
+    private static readonly System.Reflection.MethodInfo? ReplacePdfContent = typeof(PdfSharp.Pdf.Advanced.PdfContents)
+        .GetMethod("ReplaceContent", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance, [typeof(byte[])]);
 
-        replaceContent.Invoke(page.Contents, [Encoding.Latin1.GetBytes(content)]);
-        return true;
+    private sealed class PageContentEdit(PdfPage page, string content)
+    {
+        private readonly SortedDictionary<int, (int End, string Text)> _edits = new();
+        private IReadOnlyList<TextShowOperatorRange>? _ranges;
+        private IReadOnlyList<SourceTextLetterGroup>? _operators;
+
+        public string Content { get; } = content;
+        public IReadOnlyList<TextShowOperatorRange> Ranges => _ranges ??= EnumerateTextShowOperatorRanges(Content);
+
+        public static PageContentEdit? TryCreate(PdfPage page)
+        {
+            try
+            {
+                return ReplacePdfContent is not null && TryGetPageContent(page, out var content)
+                    ? new PageContentEdit(page, content)
+                    : null;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[PdfExport] Cannot read source content: {ex.Message}");
+                return null;
+            }
+        }
+
+        public IReadOnlyList<SourceTextLetterGroup> GetOperators(IReadOnlyList<SourceTextLetterGroup> groups) =>
+            _operators ??= AlignSourceOperators(Ranges, groups);
+
+        public bool IsEdited(int start, int end) =>
+            _edits.Any(edit => edit.Key < end && start < edit.Value.End);
+
+        public void Add(int start, int end, string text) => _edits.Add(start, (end, text));
+
+        public bool TryReplaceText(string source, string target)
+        {
+            if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(target) ||
+                !IsAscii(source) || !IsAscii(target))
+                return false;
+
+            // A repeated string could be a different block or a protected label on this page.
+            // Use position-based removal and overlay when the text is ambiguous.
+            var matches = FindTextOperatorRanges(Content, source);
+            if (matches.Count != 1)
+                return false;
+
+            var (start, end) = matches[0];
+            if (IsEdited(start, end) ||
+                !TryPatchPdfLiteralToken(Content[start..end], source, target, out var replacement))
+                return false;
+            Add(start, end, replacement);
+            return true;
+        }
+
+        public bool TryHideText(string source)
+        {
+            var matches = FindTextOperatorRanges(Content, source);
+            if (matches.Count == 0)
+                matches = FindLineOperatorRanges(Content, source);
+            if (matches.Count == 0 || matches.Any(range => IsEdited(range.Start, range.End)))
+                return false;
+
+            foreach (var (start, end) in matches)
+                Add(start, end, $"/Span << /ActualText () >> BDC 3 Tr {Content[start..end]} 0 Tr EMC");
+            return true;
+        }
+
+        public void Apply()
+        {
+            if (_edits.Count == 0)
+                return;
+
+            var modified = new StringBuilder(Content.Length);
+            var position = 0;
+            foreach (var (start, (end, text)) in _edits)
+            {
+                modified.Append(Content, position, start - position);
+                modified.Append(text);
+                position = end;
+            }
+            modified.Append(Content, position, Content.Length - position);
+            ReplacePdfContent!.Invoke(page.Contents, [Encoding.Latin1.GetBytes(modified.ToString())]);
+        }
     }
 
     /// <summary>One text-showing operator found in the decoded content stream.</summary>
@@ -2523,6 +2674,28 @@ public sealed class PdfExportService : IDocumentExportService
         IReadOnlyList<SourceTextLetterGroup> sequenceGroups,
         IReadOnlyList<XRect>? protectedRects = null)
     {
+        var edit = PageContentEdit.TryCreate(page);
+        try
+        {
+            var result = TryRemoveSourceLinesInStream(page, lineRects, sequenceGroups, protectedRects, edit);
+            edit?.Apply();
+            return result;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[PdfExport] Cannot update source content: {ex.Message}");
+            return new SourceLineRemovalResult(lineRects?.Count ?? 0, 0,
+                Enumerable.Range(0, lineRects?.Count ?? 0).ToArray(), lineRects ?? []);
+        }
+    }
+
+    private static SourceLineRemovalResult TryRemoveSourceLinesInStream(
+        PdfPage page,
+        IReadOnlyList<XRect>? lineRects,
+        IReadOnlyList<SourceTextLetterGroup> sequenceGroups,
+        IReadOnlyList<XRect>? protectedRects,
+        PageContentEdit? edit)
+    {
         var totalLines = lineRects?.Count ?? 0;
         if (lineRects is null || totalLines == 0)
             return new SourceLineRemovalResult(0, 0, [], []);
@@ -2533,47 +2706,14 @@ public sealed class PdfExportService : IDocumentExportService
 
         try
         {
-            if (!TryGetPageContent(page, out var content))
+            if (edit is null)
                 return new SourceLineRemovalResult(totalLines, 0, allRetained, lineRects);
 
-            var operatorRanges = EnumerateTextShowOperatorRanges(content);
-
-            // The PDF splits one line into several show operators at kerns and word boundaries, and
-            // the extractor reports one sequence per drawn run. Fold the sequences back into their
-            // operator so each removable unit is one whole operator.
-            var operators = new List<SourceTextLetterGroup>(operatorRanges.Count);
-            var sequenceIndex = 0;
-            foreach (var range in operatorRanges)
-            {
-                if (sequenceIndex + range.Segments > sequenceGroups.Count)
-                    return new SourceLineRemovalResult(totalLines, 0, allRetained, lineRects);
-
-                double advance = 0;
-                double pointSize = 0;
-                double left = double.MaxValue;
-                double bottom = double.MaxValue;
-                double right = double.MinValue;
-                double top = double.MinValue;
-                for (var segment = 0; segment < range.Segments; segment++)
-                {
-                    var group = sequenceGroups[sequenceIndex++];
-                    advance += group.Advance;
-                    pointSize = Math.Max(pointSize, group.PointSize);
-                    left = Math.Min(left, group.Left);
-                    bottom = Math.Min(bottom, group.Bottom);
-                    right = Math.Max(right, group.Right);
-                    top = Math.Max(top, group.Top);
-                }
-
-                operators.Add(new SourceTextLetterGroup(range.Segments, advance, pointSize, left, bottom, right, top));
-            }
-
-            if (sequenceIndex != sequenceGroups.Count)
-            {
-                WriteSourceRemovalDiagnostic(
-                    $"[diag] op/segment alignment failed: consumed {sequenceIndex} of {sequenceGroups.Count} runs");
+            var content = edit.Content;
+            var operatorRanges = edit.Ranges;
+            var operators = edit.GetOperators(sequenceGroups);
+            if (operators.Count == 0)
                 return new SourceLineRemovalResult(totalLines, 0, allRetained, lineRects);
-            }
 
             var pageHeight = page.Height.Point;
             var operatorLines = new int[operators.Count];
@@ -2603,7 +2743,8 @@ public sealed class PdfExportService : IDocumentExportService
                 // A protected rect can overlap a neighbouring line's rect. Runs inside it belong to
                 // the citation either way, so they are marked here and skipped by every later pass
                 // (exact match, tolerance match and the rewrite) instead of using a line index.
-                if (protectedLines.Count > 0 && IsInsideProtectedRect(unit, protectedRects, pageHeight))
+                if (edit.IsEdited(operatorRanges[index].Start, operatorRanges[index].End) ||
+                    (protectedLines.Count > 0 && IsInsideProtectedRect(unit, protectedRects, pageHeight)))
                 {
                     protectedOperators[index] = true;
                     continue;
@@ -2693,7 +2834,7 @@ public sealed class PdfExportService : IDocumentExportService
                 return new SourceLineRemovalResult(totalLines, 0, allRetained, lineRects);
             }
 
-            var replacements = new List<(int Start, int End, string Text)>();
+            var replacements = new List<(int Line, int Start, int End, string Text)>();
             for (var index = 0; index < operators.Count; index++)
             {
                 if (protectedOperators[index])
@@ -2705,7 +2846,10 @@ public sealed class PdfExportService : IDocumentExportService
 
                 var unit = operators[index];
                 if (unit.PointSize <= 0)
+                {
+                    removedLines.Remove(line);
                     continue;
+                }
 
                 var range = operatorRanges[index];
                 var operatorText = content[range.Start..range.End];
@@ -2717,18 +2861,17 @@ public sealed class PdfExportService : IDocumentExportService
                     continue;
                 }
 
-                replacements.Add((range.Start, range.End, replacement));
+                replacements.Add((line, range.Start, range.End, replacement));
             }
 
             if (replacements.Count == 0 || removedLines.Count == 0)
                 return new SourceLineRemovalResult(totalLines, 0, allRetained, lineRects);
 
-            var modified = content;
-            foreach (var (start, end, text) in replacements.OrderByDescending(replacement => replacement.Start))
-                modified = modified[..start] + text + modified[end..];
-
-            if (!TrySetPageContent(page, modified))
-                return new SourceLineRemovalResult(totalLines, 0, allRetained, lineRects);
+            foreach (var (line, start, end, text) in replacements)
+            {
+                if (removedLines.Contains(line))
+                    edit.Add(start, end, text);
+            }
 
             WriteSourceRemovalDiagnostic(
                 $"[diag] removed {removedLines.Count}/{totalLines} lines with {replacements.Count} operators");
@@ -2856,58 +2999,12 @@ public sealed class PdfExportService : IDocumentExportService
 
     internal static bool TryHideSourceTextInStream(PdfPage page, string sourceText)
     {
-        if (string.IsNullOrWhiteSpace(sourceText))
-            return false;
-
         try
         {
-            var createSingleContent = page.Contents.GetType().GetMethod("CreateSingleContent");
-            if (createSingleContent is null)
+            var edit = PageContentEdit.TryCreate(page);
+            if (edit?.TryHideText(sourceText) != true)
                 return false;
-
-            var contentStream = createSingleContent.Invoke(page.Contents, null);
-            if (contentStream is null)
-                return false;
-
-            var streamProperty = contentStream.GetType().GetProperty("Stream");
-            var streamValue = streamProperty?.GetValue(contentStream);
-            if (streamValue is null)
-                return false;
-
-            var valueProperty = streamValue.GetType().GetProperty("Value");
-            var raw = valueProperty?.GetValue(streamValue) as byte[];
-            if (raw is null || raw.Length == 0)
-                return false;
-
-            // Decode as Latin-1 (ISO 8859-1). Every byte value 0x00-0xFF maps to the same Unicode
-            // code point, so binary content round-trips without corruption, and ASCII text is
-            // identical to Latin-1 in the 0x00-0x7F range.
-            var content = Encoding.Latin1.GetString(raw);
-            var operatorRanges = FindTextOperatorRanges(content, sourceText);
-            if (operatorRanges.Count == 0)
-                operatorRanges = FindLineOperatorRanges(content, sourceText);
-            if (operatorRanges.Count == 0)
-                return false;
-
-            // PDFs can draw the same extracted text more than once (for example, separate
-            // text runs for an accessibility layer and its visible glyph run). Hide every
-            // exact matching text-show operator so a first-match hit cannot leave a duplicate.
-            var modified = content;
-            foreach (var (start, end) in operatorRanges.OrderByDescending(range => range.Start))
-            {
-                modified = modified[..start] + "/Span << /ActualText () >> BDC 3 Tr " + modified[start..end] + " 0 Tr EMC" + modified[end..];
-            }
-
-            var replaceContent = page.Contents.GetType()
-                .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                .FirstOrDefault(method =>
-                    method.Name == "ReplaceContent" &&
-                    method.GetParameters().Length == 1 &&
-                    method.GetParameters()[0].ParameterType == typeof(byte[]));
-            if (replaceContent is null)
-                return false;
-
-            replaceContent.Invoke(page.Contents, [Encoding.Latin1.GetBytes(modified)]);
+            edit.Apply();
             return true;
         }
         catch (Exception ex)
@@ -2916,6 +3013,9 @@ public sealed class PdfExportService : IDocumentExportService
             return false;
         }
     }
+
+    [GeneratedRegex(@"\[(?<body>.*?)\]\s*TJ", RegexOptions.Singleline)]
+    private static partial Regex ArrayTextOperatorPattern();
 
     /// <summary>
     /// Locates the PDF text-show operator (Tj or TJ) that renders <paramref name="sourceText"/>
@@ -2966,7 +3066,7 @@ public sealed class PdfExportService : IDocumentExportService
         var normalizedSource = NormalizePdfTextForMatch(sourceText);
         if (!string.IsNullOrWhiteSpace(normalizedSource))
         {
-            foreach (Match match in Regex.Matches(content, @"\[(?<body>.*?)\]\s*TJ", RegexOptions.Singleline))
+            foreach (Match match in ArrayTextOperatorPattern().Matches(content))
             {
                 var bodyGroup = match.Groups["body"];
                 if (!bodyGroup.Success)
@@ -3059,7 +3159,7 @@ public sealed class PdfExportService : IDocumentExportService
             return false;
         }
 
-        foreach (Match match in Regex.Matches(content, @"\[(?<body>.*?)\]\s*TJ", RegexOptions.Singleline))
+        foreach (Match match in ArrayTextOperatorPattern().Matches(content))
         {
             var bodyGroup = match.Groups["body"];
             if (!bodyGroup.Success)
@@ -3188,15 +3288,29 @@ public sealed class PdfExportService : IDocumentExportService
     // Font and text rendering helpers (migrated)
     // --------------------------------------------------
 
+    internal sealed class DocumentFonts(Language? targetLanguage)
+    {
+        private readonly Dictionary<(string, double, XFontStyleEx), XFont> _fonts = new();
+        public string Family { get; } = ResolveFontFamily(targetLanguage);
+
+        public XFont Get(string family, double size, XFontStyleEx style)
+        {
+            var key = (family, size, style);
+            if (!_fonts.TryGetValue(key, out var font))
+                _fonts[key] = font = new XFont(family, size, style);
+            return font;
+        }
+    }
+
     internal static XFont PickFont(SourceBlockType sourceBlockType, bool isFormulaLike,
-        Language? targetLanguage = null, double? boxHeight = null, BlockTextStyle? textStyle = null)
+        Language? targetLanguage = null, double? boxHeight = null, BlockTextStyle? textStyle = null, DocumentFonts? fonts = null)
     {
         if (sourceBlockType == SourceBlockType.Formula || isFormulaLike)
         {
-            return new XFont("Consolas", 11, XFontStyleEx.Italic);
+            return fonts?.Get("Consolas", 11, XFontStyleEx.Italic) ?? new XFont("Consolas", 11, XFontStyleEx.Italic);
         }
 
-        var fontFamily = ResolveFontFamily(targetLanguage);
+        var fontFamily = fonts?.Family ?? ResolveFontFamily(targetLanguage);
 
         // Use extracted font size when available, otherwise estimate from bounding box height.
         double fontSize;
@@ -3231,7 +3345,7 @@ public sealed class PdfExportService : IDocumentExportService
             style = sourceBlockType == SourceBlockType.Heading ? XFontStyleEx.Bold : XFontStyleEx.Regular;
         }
 
-        return new XFont(fontFamily, fontSize, style);
+        return fonts?.Get(fontFamily, fontSize, style) ?? new XFont(fontFamily, fontSize, style);
     }
 
     /// <summary>
@@ -3580,6 +3694,29 @@ public sealed class PdfExportService : IDocumentExportService
     /// </summary>
     private const double CjkReadableMinFontSize = 7.5;
 
+    private static XFont FitAndPrepareOverlay(
+        XGraphics gfx, string text, XFont baseFont, XRect rect,
+        IReadOnlyList<XRect>? lineRects, double lineHeight, out PreparedParagraph prepared, DocumentFonts fonts)
+    {
+        var request = new FontFitRequest
+        {
+            Text = text,
+            StartFontSize = baseFont.Size,
+            MinFontSize = MinFontSize,
+            MaxWidth = rect.Width,
+            MaxHeight = lineRects is { Count: > 0 } ? null : rect.Height,
+            LineHeightMultiplier = lineRects is { Count: > 0 } ? 1.2 : lineHeight / baseFont.Size,
+            LineWidths = lineRects?.Select(r => Math.Max(10, r.Width)).ToArray(),
+            LineHeights = lineRects?.Select(r => Math.Max(1, r.Height)).ToArray(),
+            NormalizeWhitespace = false,
+        };
+        var result = FontFitSolver.SolveLinear(
+            request, TextLayoutEngine.Instance, new XGraphicsMeasurer(gfx, baseFont), out prepared);
+        return result.ChosenFontSize == baseFont.Size
+            ? baseFont
+            : fonts.Get(baseFont.FontFamily.Name, result.ChosenFontSize, baseFont.Style);
+    }
+
     internal static XFont FitFontToRect(XGraphics gfx, string text, XFont baseFont, double width, double height, double lineHeight = 14d)
     {
         var engine = TextLayoutEngine.Instance;
@@ -3593,8 +3730,7 @@ public sealed class PdfExportService : IDocumentExportService
             MaxHeight = height,
             LineHeightMultiplier = lineHeightMultiplier,
         };
-        var result = FontFitSolver.Solve(request, engine,
-            fontSize => new XGraphicsMeasurer(gfx, new XFont(baseFont.FontFamily.Name, fontSize, baseFont.Style)));
+        var result = FontFitSolver.SolveLinear(request, engine, new XGraphicsMeasurer(gfx, baseFont), out _);
 
         return new XFont(baseFont.FontFamily.Name, result.ChosenFontSize, baseFont.Style);
     }
@@ -3620,8 +3756,7 @@ public sealed class PdfExportService : IDocumentExportService
             LineWidths = widths,
             LineHeights = heights,
         };
-        var result = FontFitSolver.Solve(request, engine,
-            fontSize => new XGraphicsMeasurer(gfx, new XFont(baseFont.FontFamily.Name, fontSize, baseFont.Style)));
+        var result = FontFitSolver.SolveLinear(request, engine, new XGraphicsMeasurer(gfx, baseFont), out _);
 
         return new XFont(baseFont.FontFamily.Name, result.ChosenFontSize, baseFont.Style);
     }

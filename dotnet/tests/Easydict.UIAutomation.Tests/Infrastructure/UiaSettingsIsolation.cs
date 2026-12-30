@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace Easydict.UIAutomation.Tests.Infrastructure;
 
@@ -12,6 +13,27 @@ internal static class UiaSettingsIsolation
         if (TryEnsureSettingsDirectory() is { } settingsDirectory)
         {
             startInfo.Environment[SettingsDirectoryEnvironmentVariable] = settingsDirectory;
+            var settingsPath = Path.Combine(settingsDirectory, "settings.json");
+            // First-launch automation deliberately supplies an empty directory;
+            // creating settings.json there would make the app treat it as an
+            // existing installation and skip the onboarding tests.
+            var freshOnboardingProfile = Environment.GetEnvironmentVariable("EASYDICT_TEST_ONBOARDING_AUTO") == "1";
+            if (!File.Exists(settingsPath) && !freshOnboardingProfile)
+            {
+                // Older UIA suites implicitly depended on all global hotkeys being
+                // enabled. New profiles make them opt-in, so explicitly opt in for
+                // the shared isolated automation profile. Individual fixtures that
+                // write their own settings.json keep full control.
+                File.WriteAllText(settingsPath, JsonSerializer.Serialize(new
+                {
+                    EnableShowWindowHotkey = true,
+                    EnableTranslateSelectionHotkey = true,
+                    EnableShowMiniWindowHotkey = true,
+                    EnableShowFixedWindowHotkey = true,
+                    EnableOcrTranslateHotkey = true,
+                    EnableSilentOcrHotkey = true
+                }));
+            }
         }
     }
 

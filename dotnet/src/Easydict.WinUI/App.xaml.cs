@@ -420,7 +420,13 @@ namespace Easydict.WinUI
                 _hotkeyService.OnOcrTranslate += OnOcrTranslateHotkey;
                 _hotkeyService.OnSilentOcr += OnSilentOcrHotkey;
                 var hotkeyFailures = _hotkeyService.Initialize();
-                if (EasydictConditions.ShouldShowHotkeyRegistrationWarnings)
+                // The first-run tutorial is shown automatically immediately after startup.
+                // A modal hotkey warning on top of it makes the tutorial look frozen (and
+                // hides its controls), so keep first-run onboarding unobstructed. The
+                // unacknowledged warning will be shown on the next normal launch.
+                var onboardingWillShow = OnboardingStateService.Instance.ShouldAutoShow &&
+                    !Program.PendingOcrTranslate;
+                if (EasydictConditions.ShouldShowHotkeyRegistrationWarnings && !onboardingWillShow)
                     QueueHotkeyRegistrationWarning(hotkeyFailures);
                 CrashDiagnostics.Log("[App] HotkeyService initialization call completed.");
             }

@@ -3,6 +3,7 @@ using FlaUI.Core.AutomationElements;
 using FluentAssertions;
 using FlaUI.Core.Tools;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using FlaUI.Core.WindowsAPI;
 using Xunit;
 using Xunit.Abstractions;
@@ -15,10 +16,23 @@ public sealed class SavedItemsTests : IDisposable
 {
     private readonly AppLauncher _launcher;
     private readonly ITestOutputHelper _output;
+    private readonly string? _previousSettingsDirectory;
 
     public SavedItemsTests(ITestOutputHelper output)
     {
         _output = output;
+        _previousSettingsDirectory = Environment.GetEnvironmentVariable("EASYDICT_SETTINGS_DIR");
+        var settingsDirectory = Path.Combine(Path.GetTempPath(), "Easydict.SavedItems.UIA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(settingsDirectory);
+        File.WriteAllText(Path.Combine(settingsDirectory, "settings.json"), JsonSerializer.Serialize(new
+        {
+            UILanguage = "en-US", AppTheme = "Light", QuickStartAutoShowPending = false,
+            EnableShowMiniWindowHotkey = true, EnableShowFixedWindowHotkey = true,
+            EnableShowWindowHotkey = false, EnableTranslateSelectionHotkey = false,
+            EnableOcrTranslateHotkey = false, EnableSilentOcrHotkey = false,
+            ClipboardMonitoring = false, MouseSelectionTranslate = false, HoverWordLookupEnabled = false
+        }));
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", settingsDirectory);
         _launcher = new AppLauncher();
         _launcher.LaunchAuto(TimeSpan.FromSeconds(45));
     }
@@ -381,5 +395,9 @@ public sealed class SavedItemsTests : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
-    public void Dispose() => _launcher.Dispose();
+    public void Dispose()
+    {
+        _launcher.Dispose();
+        Environment.SetEnvironmentVariable("EASYDICT_SETTINGS_DIR", _previousSettingsDirectory);
+    }
 }

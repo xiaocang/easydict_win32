@@ -116,6 +116,29 @@ public class TranslationManagerPolicyTests : IDisposable
     }
 
     [Fact]
+    public async Task TranslateAsync_CallbackPath_DoesNotPostProcessUnchangedResultTwice()
+    {
+        var service = new PolicyTestService("callback", ServiceExecutionPolicy.Conservative);
+        _manager.RegisterService(service);
+        var postProcessCalls = 0;
+        _manager.InstanceResultPostProcessor = (_, result) =>
+        {
+            postProcessCalls++;
+            return result with { TranslatedText = result.TranslatedText + "!" };
+        };
+        TranslationResult? callbackResult = null;
+
+        var result = await _manager.TranslateAsync(
+            Request(),
+            serviceId: "callback",
+            onTranslationReady: translated => callbackResult = translated);
+
+        postProcessCalls.Should().Be(1);
+        callbackResult!.TranslatedText.Should().Be("Translated: hello!");
+        result.TranslatedText.Should().Be("Translated: hello!");
+    }
+
+    [Fact]
     public async Task EnrichPhoneticsIfMissingAsync_ConservativePolicy_SkipsEnrichment()
     {
         // A fake "youdao" provider that would add US phonetics if consulted.

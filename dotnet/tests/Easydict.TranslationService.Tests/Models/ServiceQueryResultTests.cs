@@ -222,6 +222,47 @@ public class ServiceQueryResultTests
         result.ContentVisibility.Should().BeFalse();
     }
 
+    [Fact]
+    public void StreamingText_RaisesContentVisibilityOnlyWhenVisibleValueChanges()
+    {
+        var result = new ServiceQueryResult { IsStreaming = true };
+        var visibilityNotifications = 0;
+        result.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ServiceQueryResult.ContentVisibility))
+            {
+                visibilityNotifications++;
+            }
+        };
+
+        result.StreamingText = "first";
+        result.StreamingText = "first chunk";
+        result.StreamingText = "second chunk";
+        visibilityNotifications.Should().Be(1);
+
+        result.IsStreaming = false;
+        visibilityNotifications.Should().Be(2);
+    }
+
+    [Fact]
+    public void IsLoading_DoesNotRaiseContentVisibilityChanged()
+    {
+        var result = new ServiceQueryResult();
+        var visibilityNotifications = 0;
+        result.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ServiceQueryResult.ContentVisibility))
+            {
+                visibilityNotifications++;
+            }
+        };
+
+        result.IsLoading = true;
+        result.IsLoading = false;
+
+        visibilityNotifications.Should().Be(0);
+    }
+
     #endregion
 
     #region Reset Tests
@@ -296,7 +337,8 @@ public class ServiceQueryResultTests
         changedProperties.Should().Contain(nameof(ServiceQueryResult.HasError));
         changedProperties.Should().Contain(nameof(ServiceQueryResult.DisplayText));
         changedProperties.Should().Contain(nameof(ServiceQueryResult.StatusText));
-        changedProperties.Should().Contain(nameof(ServiceQueryResult.ContentVisibility));
+        changedProperties.Should().NotContain(nameof(ServiceQueryResult.ContentVisibility),
+            "reset leaves the computed visibility false, so no visibility change occurred");
     }
 
     #endregion

@@ -13,6 +13,7 @@ public sealed partial class MinimalServiceResultItem : UserControl, IServiceResu
     private bool _updateUIPending;
     private int _updateUIRequestVersion;
     private int _renderedUpdateUIVersion;
+    private bool _streamingFastPathPending;
     private bool _favoriteVisible;
     private bool _isFavorited;
     private bool _isSavedItemView;
@@ -149,7 +150,40 @@ public sealed partial class MinimalServiceResultItem : UserControl, IServiceResu
 
     private void OnServiceResultPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_serviceResult?.IsStreaming == true
+            && (e.PropertyName == nameof(ServiceQueryResult.StreamingText)
+                || e.PropertyName == nameof(ServiceQueryResult.DisplayText)
+                || e.PropertyName == nameof(ServiceQueryResult.ContentVisibility)))
+        {
+            if (!_streamingFastPathPending)
+            {
+                _streamingFastPathPending = true;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    _streamingFastPathPending = false;
+                    UpdateStreamingTextOnly();
+                });
+            }
+
+            return;
+        }
+
         QueueUpdateUI();
+    }
+
+    private void UpdateStreamingTextOnly()
+    {
+        using var hotspot = UiThreadHotspotDiagnostics.Measure("MinimalServiceResultItem.UpdateStreamingTextOnly");
+
+        if (_serviceResult?.IsStreaming != true)
+        {
+            return;
+        }
+
+        var text = string.IsNullOrEmpty(_serviceResult.StreamingText)
+            ? ServiceResultStatusTextProvider.GetWaitingForResponseText()
+            : _serviceResult.StreamingText;
+        ResultText.Text = text;
     }
 
     private void QueueUpdateUI()

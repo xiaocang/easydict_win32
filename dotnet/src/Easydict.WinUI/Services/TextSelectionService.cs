@@ -307,9 +307,9 @@ public static class TextSelectionService
     private static async Task<string?> GetSelectedTextCoreAsync(SelectionCaptureSession session, bool automaticMouse)
     {
         var cancellationToken = session.CancellationToken;
-        // Identify the foreground process once to avoid redundant P/Invoke + Process.GetProcessById
-        // calls. Previously, GetForegroundWindow was called 3+ times and Process.GetProcessById
-        // 2-3 times per selection, each allocating process handles.
+        // Reuse the process name cached by foreground window + PID. The mouse hook's
+        // foreground event invalidates it when focus changes, avoiding a process-table
+        // snapshot in repeated low-level hook and selection paths.
         string? processName = null;
         uint processId = 0;
         try
@@ -317,8 +317,7 @@ public static class TextSelectionService
             var hWnd = session.SourceWindow;
             if (hWnd != IntPtr.Zero && GetWindowThreadProcessId(hWnd, out processId) != 0)
             {
-                using var process = Process.GetProcessById((int)processId);
-                processName = process.ProcessName;
+                processName = ForegroundProcessNameCache.Shared.Get(hWnd, processId);
                 Debug.WriteLine($"[TextSelectionService] Target app: {processName}");
             }
         }

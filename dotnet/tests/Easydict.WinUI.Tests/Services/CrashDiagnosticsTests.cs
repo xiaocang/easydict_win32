@@ -33,6 +33,15 @@ public class CrashDiagnosticsTests
     }
 
     [Fact]
+    public async Task Log_QueuesOrdinaryEntriesAndWriterCanFlush()
+    {
+        var log = () => CrashDiagnostics.Log("ordinary diagnostic test entry");
+
+        log.Should().NotThrow();
+        await CrashDiagnostics.FlushOrdinaryLogsAsync();
+    }
+
+    [Fact]
     public void RegisterGlobalHandlers_CalledTwice_IsIdempotent()
     {
         Action register = () =>

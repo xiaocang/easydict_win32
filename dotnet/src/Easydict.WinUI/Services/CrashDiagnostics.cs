@@ -1,10 +1,27 @@
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 
 namespace Easydict.WinUI.Services;
 
 internal static class CrashDiagnostics
 {
+    private sealed record LogWork(string Entry, TaskCompletionSource? Completion = null);
+
+    private static readonly Channel<LogWork> OrdinaryLogQueue = Channel.CreateBounded<LogWork>(
+        new BoundedChannelOptions(1024)
+        {
+            FullMode = BoundedChannelFullMode.Wait,
+            SingleReader = true,
+            SingleWriter = false
+        });
+    private static readonly Lazy<string[]> LogDirectories = new(ResolveLogDirectories);
+    private static readonly object DiskWriteLock = new();
     private static int _globalHandlersRegistered;
+
+    static CrashDiagnostics()
+    {
+        _ = Task.Run(WriteOrdinaryLogsAsync);
+    }
 
     internal static void RegisterGlobalHandlers()
     {
@@ -37,12 +54,19 @@ internal static class CrashDiagnostics
         try
         {
             var entry = $"[{DateTime.UtcNow:O}] {message}{Environment.NewLine}";
-            AppendToLog("debug.log", entry, "Easydict-debug.log");
+            OrdinaryLogQueue.Writer.TryWrite(new LogWork(entry));
         }
         catch
         {
             // Diagnostic logging must never throw.
         }
+    }
+
+    internal static async Task FlushOrdinaryLogsAsync()
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OrdinaryLogQueue.Writer.WriteAsync(new LogWork(string.Empty, completion)).ConfigureAwait(false);
+        await completion.Task.ConfigureAwait(false);
     }
 
     internal static void LogException(
@@ -88,9 +112,8 @@ exception={exception?.ToString() ?? "<null>"}
                 return;
             }
 
-            Log($"[AppDomain.CurrentDomain.UnhandledException] Non-Exception object: {e.ExceptionObject}");
             LogException(
-                "AppDomain.CurrentDomain.UnhandledException (non-Exception object)",
+                $"AppDomain.CurrentDomain.UnhandledException (non-Exception object: {e.ExceptionObject})",
                 exception: null,
                 e.IsTerminating,
                 isHandled: false);
@@ -101,44 +124,61 @@ exception={exception?.ToString() ?? "<null>"}
         }
     }
 
-    private static void AppendToLog(string fileName, string entry, string fallbackFileName)
+    private static async Task WriteOrdinaryLogsAsync()
     {
+        await foreach (var work in OrdinaryLogQueue.Reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            if (work.Completion is not null)
+            {
+                work.Completion.TrySetResult();
+                continue;
+            }
+
+            AppendToLog("debug.log", work.Entry, "Easydict-debug.log");
+        }
+    }
+
+    private static string[] ResolveLogDirectories()
+    {
+        var directories = new List<string>(capacity: 2);
         var fixtureLogDir = Environment.GetEnvironmentVariable("EASYDICT_FIXTURE_LOG_DIR");
         if (!string.IsNullOrWhiteSpace(fixtureLogDir))
+            directories.Add(fixtureLogDir);
+
+        var appDataLogDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Easydict");
+        directories.Add(appDataLogDir);
+
+        return directories.ToArray();
+    }
+
+    private static void AppendToLog(string fileName, string entry, string fallbackFileName)
+    {
+        lock (DiskWriteLock)
         {
+            foreach (var logDir in LogDirectories.Value)
+            {
+                try
+                {
+                    Directory.CreateDirectory(logDir);
+                    File.AppendAllText(Path.Combine(logDir, fileName), entry);
+                    return;
+                }
+                catch
+                {
+                    // Try the next cached path before falling back to temp.
+                }
+            }
+
             try
             {
-                Directory.CreateDirectory(fixtureLogDir);
-                File.AppendAllText(Path.Combine(fixtureLogDir, fileName), entry);
-                return;
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), fallbackFileName), entry);
             }
             catch
             {
-                // Fall through to the normal fallback.
+                // Diagnostic logging must never throw.
             }
-        }
-
-        try
-        {
-            var logDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Easydict");
-            Directory.CreateDirectory(logDir);
-            File.AppendAllText(Path.Combine(logDir, fileName), entry);
-            return;
-        }
-        catch
-        {
-            // Diagnostic logging must never throw.
-        }
-
-        try
-        {
-            File.AppendAllText(Path.Combine(Path.GetTempPath(), fallbackFileName), entry);
-        }
-        catch
-        {
-            // Diagnostic logging must never throw.
         }
     }
 }

@@ -104,6 +104,42 @@ public class ResponsesSseParserTests
         chunks.Should().Equal("你好🌍");
     }
 
+    [Fact]
+    public async Task ParseStreamAsync_HandlesBareCarriageReturnLineEndings()
+    {
+        var sse =
+            "event: response.output_text.delta\r" +
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"A\"}\r\r" +
+            "event: response.output_text.delta\r" +
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"B\"}\r";
+
+        var chunks = new List<string>();
+        await foreach (var chunk in ResponsesSseParser.ParseStreamAsync(ToStream(sse)))
+        {
+            chunks.Add(chunk);
+        }
+
+        chunks.Should().Equal("A", "B");
+    }
+
+    [Fact]
+    public async Task ParseStreamAsync_SkipsJsonWithTrailingGarbage()
+    {
+        var sse =
+            "event: response.output_text.delta\n" +
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"A\"}garbage\n\n" +
+            "event: response.output_text.delta\n" +
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"B\"}\n\n";
+
+        var chunks = new List<string>();
+        await foreach (var chunk in ResponsesSseParser.ParseStreamAsync(ToStream(sse)))
+        {
+            chunks.Add(chunk);
+        }
+
+        chunks.Should().Equal("B");
+    }
+
     private sealed class OneByteReadStream(byte[] bytes) : MemoryStream(bytes)
     {
         public override int Read(byte[] buffer, int offset, int count) =>

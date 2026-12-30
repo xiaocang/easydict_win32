@@ -34,7 +34,7 @@ public static class SseParser
                 var buffer = result.Buffer;
                 var foundChunk = false;
 
-                while (TryReadLine(ref buffer, out var line))
+                while (TryReadLine(ref buffer, result.IsCompleted, out var line))
                 {
                     if (!TryGetData(line, out var data))
                     {
@@ -94,26 +94,66 @@ public static class SseParser
         }
     }
 
-    private static bool TryReadLine(ref ReadOnlySequence<byte> buffer, out ReadOnlySequence<byte> line)
+    private static bool TryReadLine(
+        ref ReadOnlySequence<byte> buffer,
+        bool isFinalBlock,
+        out ReadOnlySequence<byte> line)
     {
         var sequenceReader = new SequenceReader<byte>(buffer);
-        if (!sequenceReader.TryReadTo(out line, (byte)'\n', advancePastDelimiter: true))
+        while (sequenceReader.TryRead(out var value))
         {
-            line = default;
-            return false;
+            if (value == (byte)'\n')
+            {
+                line = buffer.Slice(0, sequenceReader.Consumed - 1);
+                buffer = buffer.Slice(sequenceReader.Position);
+                if (!line.IsEmpty && line.Slice(line.Length - 1, 1).FirstSpan[0] == (byte)'\r')
+                {
+                    line = line.Slice(0, line.Length - 1);
+                }
+
+                return true;
+            }
+
+            if (value != (byte)'\r')
+            {
+                continue;
+            }
+
+            if (!sequenceReader.TryPeek(out var next) && !isFinalBlock)
+            {
+                line = default;
+                return false;
+            }
+
+            var delimiterLength = 1L;
+            if (sequenceReader.TryPeek(out next) && next == (byte)'\n')
+            {
+                sequenceReader.Advance(1);
+                delimiterLength++;
+            }
+
+            line = buffer.Slice(0, sequenceReader.Consumed - delimiterLength);
+            buffer = buffer.Slice(sequenceReader.Position);
+            return true;
         }
 
-        buffer = buffer.Slice(sequenceReader.Position);
-        if (!line.IsEmpty && line.Slice(line.Length - 1, 1).FirstSpan[0] == (byte)'\r')
-        {
-            line = line.Slice(0, line.Length - 1);
-        }
-
-        return true;
+        line = default;
+        return false;
     }
 
     private static bool TryGetData(ReadOnlySequence<byte> line, out ReadOnlySequence<byte> data)
     {
+        ReadOnlySpan<byte> bom = [0xef, 0xbb, 0xbf];
+        if (line.Length >= bom.Length)
+        {
+            Span<byte> actualBom = stackalloc byte[bom.Length];
+            line.Slice(0, bom.Length).CopyTo(actualBom);
+            if (actualBom.SequenceEqual(bom))
+            {
+                line = line.Slice(bom.Length);
+            }
+        }
+
         ReadOnlySpan<byte> prefix = "data: "u8;
         if (line.Length < prefix.Length)
         {
@@ -187,7 +227,17 @@ public static class SseParser
                     return null;
                 }
 
-                return ExtractFirstChoiceContent(ref jsonReader);
+                var content = ExtractFirstChoiceContent(ref jsonReader);
+                if (content is null)
+                {
+                    return null;
+                }
+
+                while (jsonReader.Read())
+                {
+                }
+
+                return content;
             }
         }
         catch (JsonException)

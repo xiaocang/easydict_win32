@@ -468,6 +468,7 @@ public class LanguageDetectionServiceTests : IDisposable
     [InlineData("熟能生巧", Language.English, Language.SimplifiedChinese, Language.SimplifiedChinese)]
     [InlineData("熟能生巧", Language.TraditionalChinese, Language.English, Language.TraditionalChinese)]
     [InlineData("我用 Python 写代码", Language.SimplifiedChinese, Language.English, Language.SimplifiedChinese)]
+    [InlineData("为什么搜索 what does this word mean 会给出这样的结果？请解释一下这个中文例句的含义。", Language.SimplifiedChinese, Language.English, Language.SimplifiedChinese)]
     [InlineData("This would work with your result", Language.SimplifiedChinese, Language.English, Language.English)]
     public void DetectByScript_WhenScriptSettlesLanguage_ReturnsIt(
         string text, Language first, Language second, Language expected)

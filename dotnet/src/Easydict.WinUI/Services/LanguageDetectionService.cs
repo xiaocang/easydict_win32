@@ -274,6 +274,26 @@ public sealed class LanguageDetectionService : IDisposable
         if (hangul > 0 && kana == 0 && han == 0)
             return hangul * 3 >= latin ? Language.Korean : null;
 
+        // Han text often embeds Latin terms ("我用 Python 写代码"), but a Han word quoted in
+        // a Latin sentence must not flip the sentence to Chinese. One Han character carries
+        // roughly a word, a Latin word averages a few letters.
+        if (han > 0 && hangul == 0 && han * 3 >= latin)
+        {
+            static bool IsChinese(Language l) => l is Language.SimplifiedChinese or Language.TraditionalChinese;
+            static bool IsOtherHan(Language l) => l is Language.Japanese or Language.ClassicalChinese;
+
+            if (!IsOtherHan(firstLanguage) && !IsOtherHan(secondLanguage))
+            {
+                var firstIsChinese = IsChinese(firstLanguage);
+                var secondIsChinese = IsChinese(secondLanguage);
+                if (firstIsChinese != secondIsChinese)
+                {
+                    return firstIsChinese ? firstLanguage : secondLanguage;
+                }
+            }
+        }
+
+        // Do not let a quoted English phrase override a sentence that is mostly Han text.
         if (latin >= 12
             && (firstLanguage == Language.English || secondLanguage == Language.English)
             && ContainsStrongEnglishPattern(text))
@@ -281,24 +301,7 @@ public sealed class LanguageDetectionService : IDisposable
             return Language.English;
         }
 
-        // Han text often embeds Latin terms ("我用 Python 写代码"), but a Han word quoted in
-        // a Latin sentence must not flip the sentence to Chinese. One Han character carries
-        // roughly a word, a Latin word averages a few letters.
-        if (han == 0 || hangul > 0 || han * 3 < latin)
-            return null;
-
-        static bool IsChinese(Language l) => l is Language.SimplifiedChinese or Language.TraditionalChinese;
-        static bool IsOtherHan(Language l) => l is Language.Japanese or Language.ClassicalChinese;
-
-        if (IsOtherHan(firstLanguage) || IsOtherHan(secondLanguage))
-            return null;
-
-        var firstIsChinese = IsChinese(firstLanguage);
-        var secondIsChinese = IsChinese(secondLanguage);
-        if (firstIsChinese == secondIsChinese)
-            return null; // Neither, or both variants: the script cannot pick one.
-
-        return firstIsChinese ? firstLanguage : secondLanguage;
+        return null;
     }
 
     private static bool ContainsStrongEnglishPattern(string text)

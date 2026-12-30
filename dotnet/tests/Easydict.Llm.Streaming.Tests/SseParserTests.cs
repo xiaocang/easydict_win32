@@ -336,6 +336,54 @@ public class SseParserTests
         chunks.Should().Equal("你好🌍");
     }
 
+    [Fact]
+    public async Task ParseStreamAsync_HandlesBareCarriageReturnLineEndings()
+    {
+        using var stream = CreateSseStream(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\r\r" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"B\"}}]}\r");
+
+        var chunks = new List<string>();
+        await foreach (var chunk in SseParser.ParseStreamAsync(stream))
+        {
+            chunks.Add(chunk);
+        }
+
+        chunks.Should().Equal("A", "B");
+    }
+
+    [Fact]
+    public async Task ParseStreamAsync_HandlesUtf8BomBeforeFirstDataLine()
+    {
+        using var stream = CreateSseStream(
+            "\ufeffdata: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"B\"}}]}\n");
+
+        var chunks = new List<string>();
+        await foreach (var chunk in SseParser.ParseStreamAsync(stream))
+        {
+            chunks.Add(chunk);
+        }
+
+        chunks.Should().Equal("A", "B");
+    }
+
+    [Fact]
+    public async Task ParseStreamAsync_SkipsJsonWithTrailingGarbage()
+    {
+        using var stream = CreateSseStream(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}garbage\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"B\"}}]}\n\n");
+
+        var chunks = new List<string>();
+        await foreach (var chunk in SseParser.ParseStreamAsync(stream))
+        {
+            chunks.Add(chunk);
+        }
+
+        chunks.Should().Equal("B");
+    }
+
     private sealed class OneByteReadStream(byte[] bytes) : MemoryStream(bytes)
     {
         public override int Read(byte[] buffer, int offset, int count) =>

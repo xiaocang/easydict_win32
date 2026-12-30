@@ -47,19 +47,26 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var client = await GetOrStartAsync(cancellationToken).ConfigureAwait(false);
             string? requestId = null;
-            using var cancelRegistration = cancellationToken.Register(() =>
+            var cancelSent = 0;
+            void CancelCurrentRequest()
             {
-                var id = Volatile.Read(ref requestId);
-                if (id is not null)
+                CancelRequestIfAssigned(client, ref requestId, ref cancelSent);
+            }
+
+            using var cancelRegistration = cancellationToken.Register(CancelCurrentRequest);
+            void OnRequestId(string id)
+            {
+                Volatile.Write(ref requestId, id);
+                if (cancellationToken.IsCancellationRequested)
                 {
-                    SendCancelBestEffort(client, id);
+                    CancelCurrentRequest();
                 }
-            });
+            }
             try
             {
                 var response = await client.SendRequestAsync(
                     method, parameters, timeoutMs, cancellationToken,
-                    id => Volatile.Write(ref requestId, id)).ConfigureAwait(false);
+                    OnRequestId).ConfigureAwait(false);
                 if (response.IsError)
                 {
                     throw new SidecarErrorException(response.Error!);
@@ -68,6 +75,11 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
                 return response.Result.HasValue
                     ? response.Result.Value.Deserialize<T>()
                     : default;
+            }
+            catch (SidecarTimeoutException)
+            {
+                CancelCurrentRequest();
+                throw;
             }
             catch (Exception ex) when (IsRecoverableExit(ex) && attempt == 0 && !cancellationToken.IsCancellationRequested)
             {
@@ -103,23 +115,27 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
             var cancelSent = 0;
             void CancelCurrentRequest()
             {
-                if (Interlocked.Exchange(ref cancelSent, 1) != 0)
-                {
-                    return;
-                }
-
-                var id = Volatile.Read(ref requestId);
-                if (id is not null)
-                {
-                    SendCancelBestEffort(client, id);
-                }
+                CancelRequestIfAssigned(client, ref requestId, ref cancelSent);
             }
 
             using var cancelRegistration = cancellationToken.Register(CancelCurrentRequest);
             void OnRequestId(string id)
             {
-                Volatile.Write(ref requestId, id);
                 _chunkWriters[id] = channel.Writer;
+                Volatile.Write(ref requestId, id);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    CancelCurrentRequest();
+                }
+            }
+
+            void RemoveChunkWriter()
+            {
+                var id = Volatile.Read(ref requestId);
+                if (id is not null)
+                {
+                    _chunkWriters.TryRemove(id, out _);
+                }
             }
 
             var requestTask = Task.Run(async () =>
@@ -140,6 +156,10 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
 
                     channel.Writer.TryComplete(ex);
                     throw;
+                }
+                finally
+                {
+                    RemoveChunkWriter();
                 }
             }, CancellationToken.None);
             _ = requestTask.ContinueWith(
@@ -200,10 +220,7 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
             }
             finally
             {
-                if (requestId is not null)
-                {
-                    _chunkWriters.TryRemove(requestId, out _);
-                }
+                RemoveChunkWriter();
                 if (!reachedLoopEnd)
                 {
                     CancelCurrentRequest();
@@ -234,6 +251,15 @@ public sealed class SidecarSession : IDisposable, IAsyncDisposable
             }
 
             yield break;
+        }
+    }
+
+    private static void CancelRequestIfAssigned(SidecarClient client, ref string? requestId, ref int cancelSent)
+    {
+        var id = Volatile.Read(ref requestId);
+        if (id is not null && Interlocked.Exchange(ref cancelSent, 1) == 0)
+        {
+            SendCancelBestEffort(client, id);
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace Easydict.SidecarClient;
 
@@ -17,6 +18,7 @@ public sealed class WorkerIdleExit : IDisposable
     private readonly Action _onIdle;
     private readonly Timer _timer;
     private int _inFlight;
+    private long _idleSince;
     private bool _disposed;
 
     public WorkerIdleExit(TimeSpan? ttl = null, Action? onIdle = null)
@@ -32,7 +34,8 @@ public sealed class WorkerIdleExit : IDisposable
     public static TimeSpan ParseEnvironmentTtl()
     {
         var raw = Environment.GetEnvironmentVariable(IdleTtlEnvironmentVariable);
-        if (double.TryParse(raw, out var seconds) && seconds >= 0 && !double.IsNaN(seconds) && !double.IsInfinity(seconds))
+        if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            && seconds >= 0 && seconds <= (uint.MaxValue - 1) / 1000d)
         {
             return TimeSpan.FromSeconds(seconds);
         }
@@ -60,6 +63,7 @@ public sealed class WorkerIdleExit : IDisposable
             if (_inFlight > 0) _inFlight--;
             if (_inFlight == 0 && Enabled)
             {
+                _idleSince = Stopwatch.GetTimestamp();
                 _timer.Change(_ttl, Timeout.InfiniteTimeSpan);
             }
         }
@@ -70,7 +74,18 @@ public sealed class WorkerIdleExit : IDisposable
         lock (_lock)
         {
             if (_disposed || _inFlight > 0) return;
+
+            // A queued callback from the previous idle period may run after
+            // a new request has already completed and restarted the timer.
+            var remaining = _ttl - Stopwatch.GetElapsedTime(_idleSince);
+            if (remaining > TimeSpan.Zero)
+            {
+                _timer.Change(remaining, Timeout.InfiniteTimeSpan);
+                return;
+            }
+
             _disposed = true;
+            _timer.Dispose();
         }
 
         Debug.WriteLine($"[WorkerIdleExit] idle for {_ttl.TotalSeconds}s with no in-flight requests; exiting.");

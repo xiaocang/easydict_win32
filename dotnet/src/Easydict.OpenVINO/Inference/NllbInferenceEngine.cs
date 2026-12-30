@@ -74,16 +74,28 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         // Encoder and decoder session creation are independent; load in parallel
         // (model validation, quantization unpacking and EP init are the cold cost).
         var encoderTask = Task.Run(() => CreateEncoderSession(encoderPath, device, precisionHint));
-        var decoderTask = Task.Run(() => new InferenceSession(decoderPath, BuildDecoderSessionOptions()));
-        Task.WhenAll(encoderTask, decoderTask).GetAwaiter().GetResult();
-        var encoderSession = encoderTask.Result;
-        var decoderSession = decoderTask.Result;
-
-        return new NllbInferenceEngine(
-            encoderSession,
-            decoderSession,
-            () => new InferenceSession(encoderPath, BuildCpuSessionOptions()),
-            device);
+        var decoderTask = Task.Run(() =>
+        {
+            using var options = BuildDecoderSessionOptions();
+            return new InferenceSession(decoderPath, options);
+        });
+        try
+        {
+            Task.WhenAll(encoderTask, decoderTask).GetAwaiter().GetResult();
+            return new NllbInferenceEngine(
+                encoderTask.Result,
+                decoderTask.Result,
+                () => CreateEncoderSession(encoderPath, OpenVINODevice.CPU, null),
+                device);
+        }
+        catch
+        {
+            // WhenAll waits for both loads. Until metadata validation succeeds,
+            // this factory owns every session that was created successfully.
+            if (encoderTask.IsCompletedSuccessfully) encoderTask.Result.Dispose();
+            if (decoderTask.IsCompletedSuccessfully) decoderTask.Result.Dispose();
+            throw;
+        }
     }
 
     internal NllbInferenceEngine(
@@ -137,15 +149,15 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         }
     }
 
-    public IAsyncEnumerable<int> GenerateAsync(
+    public async IAsyncEnumerable<int> GenerateAsync(
         IReadOnlyList<int> encoderInputIds,
         int forcedBosTokenId,
         int maxNewTokens,
-        CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         if (encoderInputIds.Count == 0)
         {
-            return EmptyTokenStream();
+            yield break;
         }
 
         // Single background worker that runs the encoder once and the decoder
@@ -161,19 +173,32 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
             SingleWriter = true,
         });
 
-        _ = Task.Run(
-            () => RunDecodeAsync(
+        using var decodeCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var decodeTask = Task.Run(
+            () => RunDecode(
                 encoderInputIds,
                 forcedBosTokenId,
                 maxNewTokens,
                 channel.Writer,
-                cancellationToken),
-            cancellationToken);
+                decodeCancellation.Token));
 
-        return ReadChannelAsync(channel.Reader, cancellationToken);
+        try
+        {
+            await foreach (var token in channel.Reader.ReadAllAsync(cancellationToken))
+            {
+                yield return token;
+            }
+        }
+        finally
+        {
+            // The provider can retire the native sessions when this iterator
+            // ends. Wait for the current native call even if the reader stops.
+            decodeCancellation.Cancel();
+            await decodeTask.ConfigureAwait(false);
+        }
     }
 
-    private Task RunDecodeAsync(
+    private void RunDecode(
         IReadOnlyList<int> encoderInputIds,
         int forcedBosTokenId,
         int maxNewTokens,
@@ -191,7 +216,7 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
             {
                 RunDecodeMerged(encoder, forcedBosTokenId, maxNewTokens, writer, cancellationToken);
                 writer.TryComplete();
-                return Task.CompletedTask;
+                return;
             }
 
             // Decoder greedy loop. NLLB's decoding convention: prime with
@@ -227,8 +252,6 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         {
             writer.TryComplete(ex);
         }
-
-        return Task.CompletedTask;
     }
 
     private void RunDecodeMerged(
@@ -351,24 +374,6 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         }
 
         return bestId;
-    }
-
-    private static async IAsyncEnumerable<int> ReadChannelAsync(
-        ChannelReader<int> reader,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        await foreach (var token in reader.ReadAllAsync(cancellationToken))
-        {
-            yield return token;
-        }
-    }
-
-    private static async IAsyncEnumerable<int> EmptyTokenStream()
-    {
-        // Used when encoderInputIds is empty — no encoder/decoder pass at all.
-        // The `await` is a no-op required to keep this a valid async iterator.
-        await Task.CompletedTask;
-        yield break;
     }
 
     public void Dispose()
@@ -569,12 +574,14 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
                 Debug.WriteLine($"[NllbInferenceEngine] OpenVINO encoder runtime disabled for {device}; using CPU EP.");
             }
 
-            return new InferenceSession(encoderPath, BuildCpuSessionOptions());
+            using var options = new SessionOptions();
+            return new InferenceSession(encoderPath, options);
         }
 
         try
         {
-            return new InferenceSession(encoderPath, BuildOpenVinoSessionOptions(device, precisionHint));
+            using var options = BuildOpenVinoSessionOptions(device, precisionHint);
+            return new InferenceSession(encoderPath, options);
         }
         catch (Exception ex)
         {
@@ -582,7 +589,8 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
             // requested OpenVINO target. Fall back to CPU so the provider still
             // produces a translation instead of failing at load time.
             Debug.WriteLine($"[NllbInferenceEngine] OpenVINO encoder session unavailable ({ex.Message}); falling back to CPU EP.");
-            return new InferenceSession(encoderPath, BuildCpuSessionOptions());
+            using var options = new SessionOptions();
+            return new InferenceSession(encoderPath, options);
         }
     }
 
@@ -636,11 +644,6 @@ public sealed class NllbInferenceEngine : INllbInferenceEngine, IDisposable
         }
 
         return options;
-    }
-
-    private static SessionOptions BuildCpuSessionOptions()
-    {
-        return new SessionOptions();
     }
 
     private static SessionOptions BuildDecoderSessionOptions()

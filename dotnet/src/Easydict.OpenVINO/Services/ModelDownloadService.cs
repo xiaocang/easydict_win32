@@ -94,9 +94,7 @@ public sealed class ModelDownloadService : IDisposable
                 continue;
             }
 
-            {
-                return false;
-            }
+            return false;
         }
 
         return true;

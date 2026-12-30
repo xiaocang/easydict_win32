@@ -11,6 +11,7 @@ namespace Easydict.SidecarClient;
 /// </summary>
 public sealed class SidecarClient : IDisposable, IAsyncDisposable
 {
+    private static long _requestIdCounter;
     private readonly SidecarClientOptions _options;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<IpcResponse>> _pendingRequests = new();
     private readonly object _lock = new();
@@ -21,7 +22,6 @@ public sealed class SidecarClient : IDisposable, IAsyncDisposable
     private Task? _stdoutReaderTask;
     private Task? _stderrReaderTask;
     private CancellationTokenSource? _cts;
-    private int _requestIdCounter;
     private bool _disposed;
 
     /// <summary>
@@ -129,9 +129,6 @@ public sealed class SidecarClient : IDisposable, IAsyncDisposable
 
         var tcs = new TaskCompletionSource<IpcResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingRequests[requestId] = tcs;
-        // Invoke before writing so a subscriber (for example a streaming chunk
-        // router) is registered before the worker can emit its first event.
-        onRequestId?.Invoke(requestId);
 
         try
         {
@@ -141,6 +138,10 @@ public sealed class SidecarClient : IDisposable, IAsyncDisposable
             await _writeLock.WaitAsync(cancellationToken);
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Register the route before the worker can emit its first event. Keeping
+                // the write lock here also orders any cancel after this request.
+                onRequestId?.Invoke(requestId);
                 await _stdin!.WriteAsync(json);
             }
             finally

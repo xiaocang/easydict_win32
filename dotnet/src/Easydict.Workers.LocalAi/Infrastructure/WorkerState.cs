@@ -63,10 +63,8 @@ internal sealed class WorkerState
                 _foundryLocal = null;
             }
 
-            if (previous is null || previous.OpenVinoDevice != snapshot.OpenVinoDevice)
-            {
-                _openVino = null;
-            }
+            // Configure retires the old native engine once active streams end.
+            _openVino?.Configure(ParseOpenVinoDevice(snapshot.OpenVinoDevice));
 
             Trace.WriteLine(
                 $"[LocalAiWorker] Settings applied. provider={snapshot.LocalAIProvider}, proxyEnabled={snapshot.ProxyEnabled}, openVinoDevice={snapshot.OpenVinoDevice}");

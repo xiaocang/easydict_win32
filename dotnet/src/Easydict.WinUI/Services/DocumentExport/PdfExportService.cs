@@ -910,6 +910,29 @@ public sealed partial class PdfExportService : IDocumentExportService
                             maxVisibleLines = capacityLines;
                     }
 
+                    var formulaContext = IsFormulaContext(metadata, block.TranslatedText);
+                    var horizontalScale = 1d;
+                    if (wrappedLines.Count > maxVisibleLines &&
+                        renderLineRects is { Count: 1 } &&
+                        block.ProtectedInlineRects.Count == 0 &&
+                        !formulaContext &&
+                        !block.TranslatedText.AsSpan().ContainsAny('\r', '\n'))
+                    {
+                        // A short label can often stay on its original line at the fitted font size.
+                        // Keep its height and alignment, and bound its width to the source line.
+                        var label = block.TranslatedText.Trim();
+                        var width = gfx.MeasureString(label, font).Width;
+                        if (width > 0)
+                        {
+                            var scale = Math.Min(1d, renderLineRects[0].Width / width);
+                            if (scale >= 0.65)
+                            {
+                                horizontalScale = scale;
+                                wrappedLines = [label];
+                            }
+                        }
+                    }
+
                     if (wrappedLines.Count > maxVisibleLines)
                     {
                         var droppedLines = wrappedLines.Count;
@@ -935,7 +958,6 @@ public sealed partial class PdfExportService : IDocumentExportService
                         var brush = CreateBrush(style);
                         var overlayStyle = ResolveOverlayStyle(style);
                         var stringFormat = GetStringFormat(overlayStyle);
-                        var formulaContext = IsFormulaContext(metadata, block.TranslatedText);
 
                         if (renderLineRects is { Count: > 0 })
                         {
@@ -951,9 +973,20 @@ public sealed partial class PdfExportService : IDocumentExportService
                                     .ToList();
                             }
 
-                            for (var i = 0; i < wrappedLines.Count && i < renderLineRects.Count; i++)
+                            if (horizontalScale < 1)
                             {
-                                DrawStringMultiFont(gfx, wrappedLines[i], font, brush, renderLineRects[i], stringFormat, formulaContext);
+                                var lineRect = renderLineRects[0];
+                                gfx.TranslateTransform(lineRect.X, lineRect.Y);
+                                gfx.ScaleTransform(horizontalScale, 1);
+                                gfx.DrawString(wrappedLines[0], font, brush,
+                                    new XRect(0, 0, lineRect.Width / horizontalScale, lineRect.Height), stringFormat);
+                            }
+                            else
+                            {
+                                for (var i = 0; i < wrappedLines.Count && i < renderLineRects.Count; i++)
+                                {
+                                    DrawStringMultiFont(gfx, wrappedLines[i], font, brush, renderLineRects[i], stringFormat, formulaContext);
+                                }
                             }
                         }
                         else
@@ -2797,7 +2830,10 @@ public sealed partial class PdfExportService : IDocumentExportService
                         : unit.Right < rect.X
                             ? rect.X - unit.Right
                             : 0;
-                    if (verticalGap > bestVerticalGap + 0.001 ||
+                    // A nearby full-width run can be a separate label in the same row.
+                    // Only small, detached runs qualify as trailing punctuation.
+                    if ((horizontalGap > 0 && unit.Right - unit.Left > 10) ||
+                        verticalGap > bestVerticalGap + 0.001 ||
                         (Math.Abs(verticalGap - bestVerticalGap) <= 0.001 && horizontalGap >= bestHorizontalGap))
                         continue;
 

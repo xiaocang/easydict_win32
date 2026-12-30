@@ -1030,6 +1030,8 @@ public class SettingsServiceTests
 
         HotkeyService.BuildHotkeySignature(settings).Should().Be(original);
 
+        settings.EnableShowWindowHotkey = true;
+        original = HotkeyService.BuildHotkeySignature(settings);
         settings.ShowWindowHotkey = "Ctrl+Alt+Q";
         var changedKey = HotkeyService.BuildHotkeySignature(settings);
         changedKey.Should().NotBe(original);

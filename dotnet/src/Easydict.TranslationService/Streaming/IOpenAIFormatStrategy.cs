@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Easydict.Llm.Streaming;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
@@ -22,7 +23,10 @@ internal interface IOpenAIFormatStrategy
         string model,
         double temperature,
         string? reasoningEffort,
-        int? maxOutputTokens = null);
+        int? maxOutputTokens = null,
+        bool stream = true);
+
+    string ReadResponseText(JsonElement response);
 
     /// <summary>Parse the SSE response stream into text chunks.</summary>
     IAsyncEnumerable<string> ParseStreamAsync(Stream stream, CancellationToken cancellationToken);

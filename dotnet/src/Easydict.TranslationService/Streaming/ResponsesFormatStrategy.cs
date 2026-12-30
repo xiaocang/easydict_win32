@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Easydict.Llm.Streaming;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
@@ -23,7 +24,8 @@ internal sealed class ResponsesFormatStrategy : IOpenAIFormatStrategy
         string model,
         double temperature,
         string? reasoningEffort,
-        int? maxOutputTokens = null)
+        int? maxOutputTokens = null,
+        bool stream = true)
     {
         var instructions = messages.FirstOrDefault(m => m.Role == ChatRole.System)?.Content;
         var input = string.Join(
@@ -36,7 +38,7 @@ internal sealed class ResponsesFormatStrategy : IOpenAIFormatStrategy
             ["instructions"] = instructions,
             ["input"] = input,
             ["temperature"] = temperature,
-            ["stream"] = true,
+            ["stream"] = stream,
             ["store"] = false,
         };
 
@@ -51,6 +53,18 @@ internal sealed class ResponsesFormatStrategy : IOpenAIFormatStrategy
         }
 
         return body;
+    }
+
+    public string ReadResponseText(JsonElement response)
+    {
+        if (!response.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
+            return "";
+
+        return string.Concat(output.EnumerateArray()
+            .Where(item => item.TryGetProperty("type", out var type) && type.GetString() == "message")
+            .SelectMany(item => item.GetProperty("content").EnumerateArray())
+            .Where(part => part.GetProperty("type").GetString() == "output_text")
+            .Select(part => part.GetProperty("text").GetString()));
     }
 
     public IAsyncEnumerable<string> ParseStreamAsync(Stream stream, CancellationToken cancellationToken)

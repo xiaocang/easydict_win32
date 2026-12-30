@@ -18,6 +18,11 @@ internal static class PdfPageSelectionHelper
 
     internal static void FilterPdfInPlace(string pdfPath, string? pageRange)
     {
+        if (string.IsNullOrWhiteSpace(pageRange) || pageRange.Trim().Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         using var sourceDoc = PdfReader.Open(pdfPath, PdfDocumentOpenMode.Import);
         var selectedPages = ResolveSelectedPages(pageRange, sourceDoc.PageCount);
         if (selectedPages is null || selectedPages.Count == sourceDoc.PageCount)

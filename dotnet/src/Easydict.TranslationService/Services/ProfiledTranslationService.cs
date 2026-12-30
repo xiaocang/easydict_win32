@@ -33,6 +33,7 @@ public class ProfiledTranslationService : ITranslationService, ICacheKeyDiscrimi
     }
 
     public string ServiceId { get; }
+    internal ITranslationService Provider => InnerService;
     public string DisplayName { get; }
     public bool RequiresApiKey => InnerService.RequiresApiKey;
     public bool SupportsAutomaticLanguageDirection => InnerService.SupportsAutomaticLanguageDirection;

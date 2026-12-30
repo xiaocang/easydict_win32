@@ -14,22 +14,26 @@ internal static class WorkerDomainGlossary
 
     public static TranslationResult Apply(SettingsSnapshot snapshot, TranslationRequest request, TranslationResult result)
     {
-        if (snapshot.DomainGlossaryEnabled != true || result.TargetLanguage != Language.SimplifiedChinese)
+        var terms = GetDocumentTerms(snapshot, result.TargetLanguage);
+        if (terms is null)
             return result;
-
-        var glossaryFile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Easydict",
-            "glossary.txt");
-        var terms = DomainGlossaryProcessor.GetTermsSnapshot(snapshot.CustomGlossaryTerms, glossaryFile);
 
         var exactProtectedSegments = ExactEquationSoftSpanRegex.Matches(request.Text)
             .Select(match => match.Groups["content"].Value)
             .ToArray();
 
-        return DomainGlossaryProcessor.ApplyTerms(
-            result,
-            terms,
-            exactProtectedSegments);
+        return DomainGlossaryProcessor.ApplyTerms(result, terms, exactProtectedSegments);
+    }
+
+    public static IReadOnlyDictionary<string, string>? GetDocumentTerms(SettingsSnapshot snapshot, Language targetLanguage)
+    {
+        if (snapshot.DomainGlossaryEnabled != true || targetLanguage != Language.SimplifiedChinese)
+            return null;
+
+        var glossaryFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Easydict",
+            "glossary.txt");
+        return DomainGlossaryProcessor.GetTermsSnapshot(snapshot.CustomGlossaryTerms, glossaryFile);
     }
 }

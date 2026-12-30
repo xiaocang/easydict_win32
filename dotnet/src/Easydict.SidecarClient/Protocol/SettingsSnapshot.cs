@@ -189,6 +189,9 @@ public sealed class SettingsSnapshot
     [JsonPropertyName("formulaCharPattern")]
     public string? FormulaCharPattern { get; init; }
 
+    [JsonPropertyName("longDocTranslationCachePath")]
+    public string? LongDocTranslationCachePath { get; init; }
+
     [JsonPropertyName("longDocCustomPrompt")]
     public string? LongDocCustomPrompt { get; init; }
 

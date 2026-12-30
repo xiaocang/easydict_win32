@@ -133,13 +133,7 @@ public sealed class TableStructureRecognitionService : IDisposable
         var modelPath = _downloadService.GetTatrModelPath()
                         ?? throw new InvalidOperationException("TATR model file not available after download.");
 
-        var options = new SessionOptions
-        {
-            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
-        };
-
-        _session = new InferenceSession(modelPath, options);
+        _session = LayoutInferenceSession.Open(modelPath);
 
         // Discover actual input name + shape — DETR ONNX exports sometimes name
         // the input "pixel_values", "input", or "images" depending on exporter.

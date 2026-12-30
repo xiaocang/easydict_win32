@@ -218,6 +218,21 @@ $markdownTimeout = Invoke-FixtureExport 'markdown-timeout-fallback' "$runId-md-t
     @{ Preset = 'timeout-fallback' }
 Test-MarkdownTimeoutScenario $markdownTimeout 'timeout-fallback' -ExpectFallback
 
+# An unavailable WebView2 runtime can report a failure before the render call returns.
+# The timeout fixture must retain that request's fallback state.
+$previousWebViewFolder = $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
+try {
+    $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $evidence 'missing-webview-runtime'
+    $markdownUnavailable = Invoke-FixtureExport 'markdown-unavailable-webview' "$runId-md-unavailable" `
+        'card.markdown-latex' Light @{ Preset = 'timeout-fallback' }
+    Test-MarkdownTimeoutScenario $markdownUnavailable 'timeout-fallback + unavailable WebView2' -ExpectFallback
+    if ($markdownUnavailable.displayText -cne $markdownTimeout.displayText) {
+        throw 'The unavailable WebView2 fallback changed the fixture text.'
+    }
+} finally {
+    $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $previousWebViewFolder
+}
+
 # font-scale keeps the sizing suppression, so this must still wait for the document's own fallback
 # even though its raw text is visible from the first frame.
 $markdownTimeoutScale = Invoke-FixtureExport 'markdown-timeout-fallback-font-scale' "$runId-md-timeout-scale" `

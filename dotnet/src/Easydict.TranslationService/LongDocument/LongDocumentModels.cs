@@ -259,6 +259,8 @@ public sealed record DocumentContext
     /// </summary>
     public required IReadOnlyList<string> PreservationHints { get; init; }
 
+    internal IReadOnlyDictionary<int, IReadOnlyList<string>>? PreservationHintsByPage { get; init; }
+
     /// <summary>Total wall time in milliseconds spent extracting this context.</summary>
     public long ExtractionTimeMs { get; init; }
 
@@ -288,6 +290,10 @@ public sealed record LongDocumentTranslationOptions
     /// from <c>SettingsService.LongDocEnableDocumentContextPass</c> (default true).
     /// </summary>
     public bool EnableDocumentContextPass { get; init; } = false;
+    /// <summary>Use structured multi-page and multi-block requests on prompt-capable services.</summary>
+    public bool EnableStructuredRequests { get; init; }
+    public bool EnableAdaptiveConcurrency { get; init; }
+    public ILongDocumentTranslationCache? TranslationCache { get; init; }
     public bool EnableOcrFallback { get; init; } = true;
     public int MaxRetriesPerBlock { get; init; } = 1;
     /// <summary>
@@ -298,6 +304,8 @@ public sealed record LongDocumentTranslationOptions
     /// </summary>
     public bool EnableQualityFeedbackRetry { get; init; } = false;
     public IReadOnlyDictionary<string, string>? Glossary { get; init; }
+    /// <summary>Effective application terminology captured at the start of the document.</summary>
+    public IReadOnlyDictionary<string, string>? DomainGlossary { get; init; }
     public LayoutDetectionMode LayoutDetection { get; init; } = LayoutDetectionMode.Auto;
     public int MaxConcurrency { get; init; } = 1;
     public int RequestTimeoutMs { get; init; } = 30000;

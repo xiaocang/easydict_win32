@@ -376,8 +376,7 @@ public sealed class PopButtonService : IDisposable
             var hWnd = GetForegroundWindow();
             if (hWnd == IntPtr.Zero) return null;
             if (GetWindowThreadProcessId(hWnd, out uint processId) == 0) return null;
-            using var process = Process.GetProcessById((int)processId);
-            return process.ProcessName;
+            return ForegroundProcessNameCache.Shared.Get(hWnd, processId);
         }
         catch
         {

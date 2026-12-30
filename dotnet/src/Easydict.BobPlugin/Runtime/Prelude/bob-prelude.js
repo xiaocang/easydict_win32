@@ -271,10 +271,29 @@
         if (typeof streamHandler === 'function') {
             streamCallback = function (json) {
                 var chunk = JSON.parse(json);
-                streamHandler({
-                    text: chunk.text || '',
-                    rawData: $data.fromBase64(chunk.rawDataBase64 || '')
+                var rawDataLoaded = false;
+                var rawData;
+                var deliveredChunk = {
+                    text: chunk.text || ''
+                };
+                Object.defineProperty(deliveredChunk, 'rawData', {
+                    enumerable: true,
+                    get: function () {
+                        if (!rawDataLoaded) {
+                            rawData = $data.fromBase64(
+                                chunk.rawDataToken
+                                    ? __ed_httpChunkRead(chunk.rawDataToken)
+                                    : chunk.rawDataBase64 || '');
+                            rawDataLoaded = true;
+                        }
+                        return rawData;
+                    }
                 });
+                var pending = pendingCalls[callId];
+                if (pending && pending.streamChunks) {
+                    pending.streamChunks.push(deliveredChunk);
+                }
+                streamHandler(deliveredChunk);
             };
         }
 
@@ -404,6 +423,11 @@
             return;   // already completed, timed out or cancelled
         }
         var pending = pendingCalls[callId];
+        if (pending.streamChunks) {
+            for (var i = 0; i < pending.streamChunks.length; i++) {
+                pending.streamChunks[i].rawData;
+            }
+        }
         delete pendingCalls[callId];
 
         // currentCallId is left pointing at this call for its whole async lifetime (see
@@ -415,7 +439,9 @@
             currentCallId = pending.previousCallId || 0;
         }
 
-        __ed_onCompletion(callId, stringifyPayload(payload || {}));
+        var completionJson = stringifyPayload(payload || {});
+        __ed_httpReleaseChunks(callId);
+        __ed_onCompletion(callId, completionJson);
     }
 
     /** Run the plugin's translate entry point for one query. */
@@ -444,7 +470,12 @@
             onCompletion: function (payload) { finishCall(callId, payload); }
         };
 
-        pendingCalls[callId] = { query: query, cancelSignal: cancelSignal, previousCallId: currentCallId };
+        pendingCalls[callId] = {
+            query: query,
+            cancelSignal: cancelSignal,
+            previousCallId: currentCallId,
+            streamChunks: []
+        };
 
         // Left set for the whole async lifetime of the call (reset by finishCall above), not just
         // this synchronous invocation - see the comment there for why.
@@ -470,7 +501,12 @@
             return;
         }
 
-        pendingCalls[callId] = { query: null, cancelSignal: new BobSignal(), previousCallId: currentCallId };
+        pendingCalls[callId] = {
+            query: null,
+            cancelSignal: new BobSignal(),
+            previousCallId: currentCallId,
+            streamChunks: []
+        };
 
         currentCallId = callId;
         try {

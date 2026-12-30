@@ -143,6 +143,7 @@ jobs:
             -p:IncludeCopilotWorker=false `
             -p:EnableInProcLongDocFallback=false `
             -p:EnableGitHubUpdateCheck=true `
+            -p:WorkerPublishSelfContained=false `
             -p:PublishTrimmed=false
 
       - name: Verify portable workers present
@@ -158,6 +159,14 @@ jobs:
             throw "Copilot must be omitted from the portable release payload"
           }
           Write-Host "Portable workers OK: workers/ocr, workers/longdoc, workers/localai"
+
+      - name: Bundle .NET 10 Runtime (portable)
+        shell: pwsh
+        working-directory: dotnet
+        run: |
+          ./scripts/Extract-DotnetRuntime.ps1 `
+            -Rid win-${{ matrix.platform }} `
+            -OutputDir ./publish/${{ matrix.platform }}/dotnet
 
       # Publish NativeBridge (for portable/Inno installer)
       - name: Publish NativeBridge
@@ -202,7 +211,8 @@ jobs:
             -p:EnableInProcLongDocFallback=false `
             -p:EnableGitHubUpdateCheck=false `
             -p:PublishTrimmed=false `
-            -p:PublishReadyToRun=false `
+            -p:PublishReadyToRun=true `
+            -p:PublishReadyToRunComposite=true `
             -p:DebugSymbols=true `
             -p:DebugType=portable `
             -p:WindowsAppSDKSelfContained=false `

@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -29,6 +30,8 @@ internal sealed class HttpBridge
     private readonly Func<int, BobCallContext?> _resolveCall;
     private readonly Action<JsValue?, string> _postCallback;
     private readonly IBobHostLogger _logger;
+    private readonly ConcurrentDictionary<long, StreamChunkEntry> _streamChunks = new();
+    private long _nextStreamChunkToken;
 
     public HttpBridge(
         HttpClient httpClient,
@@ -76,10 +79,40 @@ internal sealed class HttpBridge
         var context = _resolveCall((int)callId);
         var wantsStream = streamCallback is not null && !streamCallback.IsNull() && !streamCallback.IsUndefined();
 
-        _ = Task.Run(() => SendCoreAsync(uri, options, context, wantsStream ? streamCallback : null, doneCallback));
+        _ = Task.Run(() => SendCoreAsync((int)callId, uri, options, context, wantsStream ? streamCallback : null, doneCallback));
+    }
+
+    public string ReadStreamChunk(double token)
+    {
+        if (!double.IsFinite(token) || token < 1 || token > long.MaxValue)
+        {
+            return string.Empty;
+        }
+
+        return _streamChunks.TryGetValue((long)token, out var entry)
+            ? Convert.ToBase64String(entry.Bytes)
+            : string.Empty;
+    }
+
+    public void ReleaseStreamChunksForCall(double callId)
+    {
+        if (!double.IsFinite(callId) || callId < 0 || callId > int.MaxValue)
+        {
+            return;
+        }
+
+        var callIdValue = (int)callId;
+        foreach (var (token, entry) in _streamChunks)
+        {
+            if (entry.CallId == callIdValue)
+            {
+                _streamChunks.TryRemove(token, out _);
+            }
+        }
     }
 
     private async Task SendCoreAsync(
+        int callId,
         Uri uri,
         BobHttpRequestDto options,
         BobCallContext? context,
@@ -110,7 +143,7 @@ internal sealed class HttpBridge
 
             if (streamCallback is not null)
             {
-                await StreamResponseAsync(response, streamCallback, cts.Token).ConfigureAwait(false);
+                await StreamResponseAsync(response, callId, streamCallback, cts.Token).ConfigureAwait(false);
                 PostEnvelope(doneCallback, new BobHttpResponseDto
                 {
                     StatusCode = (int)response.StatusCode,
@@ -217,7 +250,11 @@ internal sealed class HttpBridge
         return request;
     }
 
-    private async Task StreamResponseAsync(HttpResponseMessage response, JsValue streamCallback, CancellationToken ct)
+    private async Task StreamResponseAsync(
+        HttpResponseMessage response,
+        int callId,
+        JsValue streamCallback,
+        CancellationToken ct)
     {
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var buffer = new byte[8192];
@@ -245,13 +282,13 @@ internal sealed class HttpBridge
 
             var chunk = buffer.AsSpan(0, read).ToArray();
             var charCount = decoder.GetChars(chunk, 0, chunk.Length, charBuffer, 0);
-            var payload = JsonSerializer.Serialize(
-                new BobHttpChunkDto
-                {
-                    Text = new string(charBuffer, 0, charCount),
-                    RawDataBase64 = Convert.ToBase64String(chunk)
-                },
-                JsonOptions);
+            var token = Interlocked.Increment(ref _nextStreamChunkToken);
+            _streamChunks[token] = new StreamChunkEntry(callId, chunk);
+            var payload = JsonSerializer.Serialize(new BobHttpChunkDto
+            {
+                Text = new string(charBuffer, 0, charCount),
+                RawDataToken = token
+            }, JsonOptions);
             _postCallback(streamCallback, payload);
         }
     }
@@ -343,6 +380,8 @@ internal sealed class HttpBridge
     private sealed class BobHttpChunkDto
     {
         public string? Text { get; set; }
-        public string? RawDataBase64 { get; set; }
+        public long RawDataToken { get; set; }
     }
+
+    private sealed record StreamChunkEntry(int CallId, byte[] Bytes);
 }

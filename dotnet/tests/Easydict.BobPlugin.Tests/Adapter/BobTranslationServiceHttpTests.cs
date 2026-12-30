@@ -85,6 +85,22 @@ public class BobTranslationServiceHttpTests
     }
 
     [Fact]
+    public async Task StreamedRawDataRemainsAvailableAfterTheRequestCompletes()
+    {
+        using var fixture = PluginFixture.Create("http-stream-raw");
+        fixture.Http.EnqueueText("chunked body");
+        var service = fixture.Service();
+
+        var result = await service.TranslateAsync(PluginFixture.Request());
+        var retainedResult = await service.TranslateAsync(
+            PluginFixture.Request("read-retained-chunk", from: Language.Auto));
+
+        result.TranslatedText.Should().Be("chunked body");
+        retainedResult.TranslatedText.Should().Be("chunked body");
+        fixture.Http.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task CancellingTheCallAlsoCancelsAFollowUpRequestMadeAfterAnAwait()
     {
         // A second $http call issued from inside an async translate()'s own continuation (after the

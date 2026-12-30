@@ -34,9 +34,7 @@ public static class LexIndexBuilder
         }
 
         var frozen = builder.Freeze();
-        var serialized = Serialize(frozen, groupedKeys, options);
-
-        await output.WriteAsync(serialized, ct).ConfigureAwait(false);
+        Serialize(frozen, groupedKeys, options, output);
         await output.FlushAsync(ct).ConfigureAwait(false);
     }
 
@@ -44,7 +42,29 @@ public static class LexIndexBuilder
     {
         options ??= new LexIndexBuildOptions();
         ValidateOptions(options);
-        return value.Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        var trimmed = value.Trim();
+        var isAscii = true;
+        var isLowercase = true;
+        foreach (var character in trimmed)
+        {
+            if (character > 0x7F)
+            {
+                isAscii = false;
+                break;
+            }
+
+            if (character is >= 'A' and <= 'Z')
+            {
+                isLowercase = false;
+            }
+        }
+
+        if (isAscii)
+        {
+            return isLowercase ? trimmed : trimmed.ToLowerInvariant();
+        }
+
+        return trimmed.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
     }
 
     private static void ValidateOptions(LexIndexBuildOptions options)
@@ -102,10 +122,11 @@ public static class LexIndexBuilder
         return sorted;
     }
 
-    private static byte[] Serialize(
+    private static void Serialize(
         FrozenDawg dawg,
         IReadOnlyList<GroupedKey> groupedKeys,
-        LexIndexBuildOptions options)
+        LexIndexBuildOptions options,
+        Stream output)
     {
         var uniqueStrings = new List<string>();
         var stringToIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -141,8 +162,7 @@ public static class LexIndexBuilder
 
         stringOffsets[^1] = stringBytes.WrittenCount;
 
-        using var memory = new MemoryStream();
-        using var writer = new BinaryWriter(memory, options.StringEncoding, leaveOpen: true);
+        using var writer = new BinaryWriter(output, options.StringEncoding, leaveOpen: true);
 
         writer.Write(Magic);
         writer.Write(FormatVersion);
@@ -186,7 +206,6 @@ public static class LexIndexBuilder
 
         writer.Write(stringBytes.WrittenSpan);
         writer.Flush();
-        return memory.ToArray();
     }
 
     private sealed record GroupedKey(int PayloadIndex, string Normalized, IReadOnlyList<string> Originals);
@@ -240,7 +259,7 @@ public static class LexIndexBuilder
             {
                 var node = queue.Dequeue();
                 orderedStates.Add(node);
-                foreach (var edge in node.Edges.OrderBy(pair => pair.Key))
+                foreach (var edge in node.Edges)
                 {
                     if (stateIds.ContainsKey(edge.Value))
                     {
@@ -259,7 +278,7 @@ public static class LexIndexBuilder
             {
                 var node = orderedStates[i];
                 var firstEdgeIndex = edges.Count;
-                foreach (var edge in node.Edges.OrderBy(pair => pair.Key))
+                foreach (var edge in node.Edges)
                 {
                     edges.Add(new FrozenEdge(edge.Key, stateIds[edge.Value]));
                 }
@@ -317,23 +336,48 @@ public static class LexIndexBuilder
 
     private sealed record UncheckedNode(DawgNode Parent, int Label, DawgNode Child);
 
-    private readonly record struct NodeSignature(string Value)
+    private sealed class NodeSignature : IEquatable<NodeSignature>
     {
-        public static NodeSignature Create(DawgNode node)
+        private readonly int[] _edgeValues;
+        private readonly int _hashCode;
+
+        private NodeSignature(int payloadIndex, int[] edgeValues)
         {
-            var builder = new StringBuilder();
-            builder.Append(node.PayloadIndex);
-            builder.Append('|');
-            foreach (var edge in node.Edges)
+            PayloadIndex = payloadIndex;
+            _edgeValues = edgeValues;
+            var hash = new HashCode();
+            hash.Add(payloadIndex);
+            foreach (var value in edgeValues)
             {
-                builder.Append(edge.Key);
-                builder.Append(':');
-                builder.Append(edge.Value.RegistryId);
-                builder.Append(';');
+                hash.Add(value);
             }
 
-            return new NodeSignature(builder.ToString());
+            _hashCode = hash.ToHashCode();
         }
+
+        private int PayloadIndex { get; }
+
+        public static NodeSignature Create(DawgNode node)
+        {
+            var edgeValues = new int[node.Edges.Count * 2];
+            var index = 0;
+            foreach (var edge in node.Edges)
+            {
+                edgeValues[index++] = edge.Key;
+                edgeValues[index++] = edge.Value.RegistryId;
+            }
+
+            return new NodeSignature(node.PayloadIndex, edgeValues);
+        }
+
+        public bool Equals(NodeSignature? other) =>
+            other is not null
+            && PayloadIndex == other.PayloadIndex
+            && _edgeValues.AsSpan().SequenceEqual(other._edgeValues);
+
+        public override bool Equals(object? obj) => obj is NodeSignature other && Equals(other);
+
+        public override int GetHashCode() => _hashCode;
     }
 
     private sealed class ReferenceEqualityComparer : IEqualityComparer<DawgNode>

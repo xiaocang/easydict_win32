@@ -22,6 +22,27 @@ public sealed class LexIndexBuilderTests
     }
 
     [Fact]
+    public async Task Open_PathReadsIndexWithoutLoadingTheWholeFileFirst()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lex-index-{Guid.NewGuid():N}.bin");
+        try
+        {
+            await using (var stream = File.Create(path))
+            {
+                await LexIndexBuilder.BuildAsync(["apple", "application"], stream);
+            }
+
+            var index = LexIndex.Open(path);
+
+            index.Complete("app", 10).Should().Equal("apple", "application");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task BuildAsync_PreservesOriginalVariantsForSameNormalizedKey()
     {
         using var stream = new MemoryStream();

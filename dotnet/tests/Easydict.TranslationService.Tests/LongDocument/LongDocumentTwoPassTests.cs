@@ -634,6 +634,62 @@ public class LongDocumentTwoPassTests
             "non-matching glossary entries must not appear in the prompt");
     }
 
+    [Fact]
+    public async Task TranslateAsync_ReusesOnlyBlocksWithMatchingPersistentContext()
+    {
+        var cache = new MemoryBlockCache();
+        var calls = 0;
+        var sut = new LongDocumentTranslationService(translateWithService: (request, _, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(new TranslationResult
+            {
+                OriginalText = request.Text,
+                TranslatedText = $"T: {request.Text}",
+                ServiceName = "fake",
+                TargetLanguage = request.ToLanguage,
+            });
+        });
+        var options = new LongDocumentTranslationOptions
+        {
+            ToLanguage = Language.SimplifiedChinese,
+            DomainGlossary = new Dictionary<string, string> { ["paragraph"] = "段落" },
+            CustomPrompt = "Formal wording",
+            EnableFormulaProtection = false,
+            TranslationCache = cache,
+        };
+        var source = BuildSourceWith("The same paragraph appears in both documents.");
+        var first = await sut.TranslateAsync(source, options);
+        var second = await sut.TranslateAsync(source, options);
+        calls.Should().Be(1);
+        second.Pages[0].Blocks[0].Should().BeEquivalentTo(first.Pages[0].Blocks[0]);
+        second.Pages[0].Blocks[0].TranslatedText.Should().Contain("段落");
+
+        await sut.TranslateAsync(source, options with { CustomPrompt = "Informal wording" });
+        calls.Should().Be(2);
+        var changedGlossary = await sut.TranslateAsync(source, options with
+        {
+            DomainGlossary = new Dictionary<string, string> { ["paragraph"] = "正文" },
+        });
+        calls.Should().Be(3);
+        changedGlossary.Pages[0].Blocks[0].TranslatedText.Should().Contain("正文");
+    }
+
+    private sealed class MemoryBlockCache : ILongDocumentTranslationCache
+    {
+        private readonly Dictionary<LongDocumentCacheInput, string> _entries = new();
+
+        public Task<string?> ReadAsync(LongDocumentCacheInput input, CancellationToken cancellationToken) =>
+            Task.FromResult(_entries.GetValueOrDefault(input));
+
+        public Task WriteAsync(IReadOnlyCollection<LongDocumentCacheEntry> entries, CancellationToken cancellationToken)
+        {
+            foreach (var entry in entries)
+                _entries[entry.Input] = entry.TranslatedText;
+            return Task.CompletedTask;
+        }
+    }
+
     // ---- helpers ----
 
     private static SourceDocumentBlock BuildBlock(string id, string text, double baselineY) => new()

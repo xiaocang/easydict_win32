@@ -37,7 +37,6 @@ public sealed class LongDocumentTranslationService : IDisposable
     private readonly CoreLongDocumentTranslationService _coreLongDocumentService = new(
         translateWithService: (request, serviceId, ct) =>
             TranslationManagerService.Instance.Manager.TranslateAsync(request, ct, serviceId));
-    private readonly TranslationCacheService _cacheService = new();
 
     // Layout detection services (lazy-initialized)
     private LayoutModelDownloadService? _layoutModelDownloadService;
@@ -86,7 +85,6 @@ public sealed class LongDocumentTranslationService : IDisposable
         _tatrService?.Dispose();
         _layoutModelDownloadService?.Dispose();
         _visionHttpClient?.Dispose();
-        _cacheService.Dispose();
     }
 
     public async Task<LongDocumentTranslationResult> TranslateToPdfAsync(
@@ -162,7 +160,14 @@ public sealed class LongDocumentTranslationService : IDisposable
             customPrompt,
             progress,
             enableDocumentContextPass);
-        var coreResult = await _coreLongDocumentService.TranslateAsync(sourceDocument, coreOptions, cancellationToken).ConfigureAwait(false);
+        var manager = TranslationManagerService.Instance.Manager;
+        var core = new CoreLongDocumentTranslationService(
+            translateWithService: (request, id, ct) => manager.TranslateAsync(request, ct, id));
+        using var cache = SettingsService.Instance.EnableTranslationCache
+            ? LongDocumentBlockCache.Open(LongDocumentBlockCache.DefaultPath, manager, serviceId, from, to)
+            : null;
+        var coreResult = await core.TranslateAsync(
+            sourceDocument, coreOptions with { TranslationCache = cache }, cancellationToken).ConfigureAwait(false);
 
         var checkpoint = BuildCheckpointFromCoreResult(
             mode,
@@ -172,19 +177,7 @@ public sealed class LongDocumentTranslationService : IDisposable
             coreResult,
             pageRange);
 
-        // Try to resolve failed chunks from persistent cache before retrying
-        if (SettingsService.Instance.EnableTranslationCache && checkpoint.FailedChunkIndexes.Count > 0)
-        {
-            await ReadCacheEntriesAsync(checkpoint, serviceId, from, to, cancellationToken).ConfigureAwait(false);
-        }
-
         EnforceTerminologyConsistency(checkpoint);
-
-        // Write successful translations to persistent cache
-        if (SettingsService.Instance.EnableTranslationCache)
-        {
-            await WriteCacheEntriesAsync(checkpoint, serviceId, from, to, cancellationToken).ConfigureAwait(false);
-        }
 
         onProgress?.Invoke("Rendering translated output...");
         return FinalizeResult(checkpoint, outputPath, onProgress, coreResult.QualityReport, outputMode, pdfExportMode);
@@ -209,8 +202,7 @@ public sealed class LongDocumentTranslationService : IDisposable
         }
 
         onProgress?.Invoke($"Retrying {checkpoint.FailedChunkIndexes.Count} failed chunks...");
-        var retryCacheService = SettingsService.Instance.EnableTranslationCache ? _cacheService : null;
-        var retrySummary = await TranslatePendingChunksAsync(_coreLongDocumentService, checkpoint, from, to, serviceId, onProgress, cancellationToken, retryCacheService, progress).ConfigureAwait(false);
+        var retrySummary = await TranslatePendingChunksAsync(_coreLongDocumentService, checkpoint, from, to, serviceId, onProgress, cancellationToken, progress: progress).ConfigureAwait(false);
         EnforceTerminologyConsistency(checkpoint);
         var qualityReport = BuildQualityReportFromRetry(checkpoint, retrySummary);
 
@@ -499,6 +491,7 @@ public sealed class LongDocumentTranslationService : IDisposable
             MaxRetriesPerBlock = 1,
             MaxConcurrency = usesFoundryLocal ? 1 : Math.Clamp(maxConcurrency, 1, 16),
             RequestTimeoutMs = usesFoundryLocal ? FoundryLocalLongDocRequestTimeoutMs : DefaultLongDocRequestTimeoutMs,
+            DomainGlossary = DomainGlossaryService.GetDocumentTerms(to),
             FormulaFontPattern = formulaFontPattern,
             FormulaCharPattern = formulaCharPattern,
             CustomPrompt = customPrompt,
@@ -515,72 +508,6 @@ public sealed class LongDocumentTranslationService : IDisposable
 
         return LocalAIProviderModeExtensions.Parse(SettingsService.Instance.LocalAIProvider) is
             LocalAIProviderMode.Auto or LocalAIProviderMode.FoundryLocal;
-    }
-
-    private async Task WriteCacheEntriesAsync(
-        LongDocumentTranslationCheckpoint checkpoint,
-        string serviceId, Language from, Language to,
-        CancellationToken ct)
-    {
-        try
-        {
-            foreach (var (chunkIndex, translated) in checkpoint.TranslatedChunks)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (chunkIndex < 0 || chunkIndex >= checkpoint.SourceChunks.Count)
-                    continue;
-                var source = checkpoint.SourceChunks[chunkIndex];
-                if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(translated))
-                    continue;
-                var hash = TranslationCacheService.ComputeHash(source);
-                await _cacheService.SetAsync(serviceId, from, to, hash, source, translated, ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[LongDoc] Cache write failed: {ex.Message}");
-        }
-    }
-
-    private async Task ReadCacheEntriesAsync(
-        LongDocumentTranslationCheckpoint checkpoint,
-        string serviceId, Language from, Language to,
-        CancellationToken ct)
-    {
-        try
-        {
-            var resolved = new List<int>();
-            foreach (var chunkIndex in checkpoint.FailedChunkIndexes)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (chunkIndex < 0 || chunkIndex >= checkpoint.SourceChunks.Count)
-                    continue;
-                var source = checkpoint.SourceChunks[chunkIndex];
-                if (string.IsNullOrWhiteSpace(source))
-                    continue;
-                var hash = TranslationCacheService.ComputeHash(source);
-                var cached = await _cacheService.TryGetAsync(serviceId, from, to, hash, ct).ConfigureAwait(false);
-                if (cached != null)
-                {
-                    checkpoint.TranslatedChunks[chunkIndex] = cached;
-                    resolved.Add(chunkIndex);
-                }
-            }
-            foreach (var idx in resolved)
-            {
-                checkpoint.FailedChunkIndexes.Remove(idx);
-            }
-            if (resolved.Count > 0)
-            {
-                System.Diagnostics.Debug.WriteLine($"[LongDoc] Cache read resolved {resolved.Count} chunks");
-            }
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[LongDoc] Cache read failed: {ex.Message}");
-        }
     }
 
     private static IDocumentExportService ResolveExportService(
@@ -856,17 +783,18 @@ public sealed class LongDocumentTranslationService : IDisposable
         return await Task.Run(async () =>
         {
             using var document = PdfPigDocument.Open(input);
-            var pdfRenderer = LayoutDetectionStrategy.CreatePdfLoader(input);
+            await using var pdfRenderer = new LayoutDetectionStrategy.PdfPageRenderer(input, ct);
             var totalPages = document.NumberOfPages;
             var selectedPages = PageRangeParser.Parse(pageRange, totalPages);
+            var pageNumbers = Enumerable.Range(1, totalPages)
+                .Where(page => selectedPages is null || selectedPages.Contains(page)).ToArray();
             var pages = new List<SourceDocumentPage>();
 
-            for (var pageNumber = 1; pageNumber <= totalPages; pageNumber++)
+            for (var index = 0; index < pageNumbers.Length; index++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (selectedPages != null && !selectedPages.Contains(pageNumber))
-                    continue;
-
+                var pageNumber = pageNumbers[index];
+                int? nextPageIndex = index + 1 < pageNumbers.Length ? pageNumbers[index + 1] - 1 : null;
                 var page = document.GetPage(pageNumber);
                 if (page.Letters.Count == 0)
                 {
@@ -884,7 +812,7 @@ public sealed class LongDocumentTranslationService : IDisposable
                 {
                     var enhancedBlocks = await strategy.DetectAndExtractAsync(
                         page, pdfRenderer, pageNumber - 1, layoutDetection,
-                        visionEndpoint, visionApiKey, visionModel, ct).ConfigureAwait(false);
+                        visionEndpoint, visionApiKey, visionModel, ct, nextPageIndex).ConfigureAwait(false);
 
                     if (enhancedBlocks.Count > 0)
                     {

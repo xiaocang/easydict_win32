@@ -2297,7 +2297,7 @@ public sealed partial class PdfExportService : IDocumentExportService
         foreach (var line in lines)
         {
             var lineRanges = FindTextOperatorRanges(content, line);
-            if (lineRanges.Count == 0)
+            if (lineRanges.Count != 1)
                 return [];
 
             ranges.AddRange(lineRanges);
@@ -2461,6 +2461,8 @@ public sealed partial class PdfExportService : IDocumentExportService
         public bool TryHideText(string source)
         {
             var matches = FindTextOperatorRanges(Content, source);
+            if (matches.Count > 1)
+                return false;
             if (matches.Count == 0)
                 matches = FindLineOperatorRanges(Content, source);
             if (matches.Count == 0 || matches.Any(range => IsEdited(range.Start, range.End)))

@@ -58,7 +58,7 @@ internal sealed class LayoutDetectionStrategy
     /// <param name="visionModel">Vision LLM model (for VisionLLM mode).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>ML-driven source document blocks, or empty when ML is unavailable.</returns>
-    public Task<IReadOnlyList<EnhancedSourceBlock>> DetectAndExtractAsync(
+    public async Task<IReadOnlyList<EnhancedSourceBlock>> DetectAndExtractAsync(
         PdfPigPage textPage,
         string pdfPath,
         int pageIndex,
@@ -67,18 +67,22 @@ internal sealed class LayoutDetectionStrategy
         string? visionApiKey = null,
         string? visionModel = null,
         CancellationToken ct = default)
-        => DetectAndExtractAsync(textPage, CreatePdfLoader(pdfPath), pageIndex, mode,
-            visionEndpoint, visionApiKey, visionModel, ct);
+    {
+        await using var renderer = new PdfPageRenderer(pdfPath, ct);
+        return await DetectAndExtractAsync(textPage, renderer, pageIndex, mode,
+            visionEndpoint, visionApiKey, visionModel, ct).ConfigureAwait(false);
+    }
 
     internal async Task<IReadOnlyList<EnhancedSourceBlock>> DetectAndExtractAsync(
         PdfPigPage textPage,
-        Lazy<Task<Windows.Data.Pdf.PdfDocument>> pdfDocument,
+        PdfPageRenderer renderer,
         int pageIndex,
         LayoutDetectionMode mode,
         string? visionEndpoint = null,
         string? visionApiKey = null,
         string? visionModel = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? nextPageIndex = null)
     {
         // Heuristic mode: skip ML entirely; caller uses ExtractLayoutBlocksFromPage.
         if (mode == LayoutDetectionMode.Heuristic)
@@ -93,7 +97,7 @@ internal sealed class LayoutDetectionStrategy
 
         if (mode is LayoutDetectionMode.OnnxLocal or LayoutDetectionMode.Auto)
         {
-            var onnxResult = await TryOnnxDetectionAsync(pdfDocument, pageIndex, ct);
+            var onnxResult = await TryOnnxDetectionAsync(renderer, pageIndex, nextPageIndex, ct);
             if (onnxResult is not null)
             {
                 mlDetections = onnxResult.Value.Detections;
@@ -107,7 +111,7 @@ internal sealed class LayoutDetectionStrategy
         if (mlDetections is null && mode is LayoutDetectionMode.VisionLLM)
         {
             var visionResult = await TryVisionDetectionAsync(
-                pdfDocument, pageIndex, visionEndpoint, visionApiKey, visionModel, ct);
+                renderer, pageIndex, nextPageIndex, visionEndpoint, visionApiKey, visionModel, ct);
             if (visionResult is not null)
             {
                 mlDetections = visionResult.Value.Detections;
@@ -138,7 +142,7 @@ internal sealed class LayoutDetectionStrategy
     public bool IsOnnxDownloaded => _downloadService.IsReady;
 
     private async Task<(List<LayoutDetection> Detections, IReadOnlyDictionary<LayoutDetection, TableStructure> TableStructures, int ImageWidth, int ImageHeight)?> TryOnnxDetectionAsync(
-        Lazy<Task<Windows.Data.Pdf.PdfDocument>> pdfDocument, int pageIndex, CancellationToken ct)
+        PdfPageRenderer renderer, int pageIndex, int? nextPageIndex, CancellationToken ct)
     {
         try
         {
@@ -153,7 +157,7 @@ internal sealed class LayoutDetectionStrategy
                 await _onnxService.InitializeAsync(ct: ct);
             }
 
-            var (pixels, width, height) = await RenderPdfPageAsync(pdfDocument, pageIndex, ct);
+            var (pixels, width, height) = await renderer.GetAsync(pageIndex, nextPageIndex, ct);
             var detections = _onnxService.Detect(pixels, width, height);
             Debug.WriteLine($"[LayoutStrategy] ONNX detected {detections.Count} regions on page {pageIndex + 1}");
 
@@ -221,8 +225,9 @@ internal sealed class LayoutDetectionStrategy
     }
 
     private async Task<(List<LayoutDetection> Detections, int ImageWidth, int ImageHeight)?> TryVisionDetectionAsync(
-        Lazy<Task<Windows.Data.Pdf.PdfDocument>> pdfDocument,
+        PdfPageRenderer renderer,
         int pageIndex,
+        int? nextPageIndex,
         string? endpoint,
         string? apiKey,
         string? model,
@@ -236,7 +241,7 @@ internal sealed class LayoutDetectionStrategy
 
         try
         {
-            var (pixels, width, height) = await RenderPdfPageAsync(pdfDocument, pageIndex, ct);
+            var (pixels, width, height) = await renderer.GetAsync(pageIndex, nextPageIndex, ct);
             var detections = await _visionService.DetectAsync(pixels, width, height, endpoint, apiKey, model, ct);
             Debug.WriteLine($"[LayoutStrategy] Vision LLM detected {detections.Count} regions on page {pageIndex + 1}");
             return (detections, width, height);
@@ -344,11 +349,58 @@ internal sealed class LayoutDetectionStrategy
         return unionArea > 0 ? (float)(interArea / unionArea) : 0f;
     }
 
-    internal static Lazy<Task<Windows.Data.Pdf.PdfDocument>> CreatePdfLoader(string pdfPath) => new(async () =>
+    internal sealed class PdfPageRenderer : IAsyncDisposable
     {
-        var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(pdfPath);
-        return await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file);
-    });
+        private readonly Lazy<Task<Windows.Data.Pdf.PdfDocument>> _document;
+        private readonly CancellationTokenSource _stop;
+        private Task<(byte[] Pixels, int Width, int Height)>? _prefetched;
+        private int _prefetchedPage;
+
+        public PdfPageRenderer(string path, CancellationToken cancellationToken)
+        {
+            _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _document = new Lazy<Task<Windows.Data.Pdf.PdfDocument>>(async () =>
+            {
+                var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+                return await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file);
+            });
+        }
+
+        public async Task<(byte[] Pixels, int Width, int Height)> GetAsync(
+            int pageIndex, int? nextPageIndex, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var pending = _prefetched;
+            _prefetched = null;
+            if (pending is not null && _prefetchedPage != pageIndex)
+            {
+                await ObservePrefetchAsync(pending).ConfigureAwait(false);
+                pending = null;
+            }
+
+            var current = await (pending ?? RenderPdfPageAsync(_document, pageIndex, _stop.Token)).ConfigureAwait(false);
+            if (nextPageIndex is { } next)
+            {
+                _prefetchedPage = next;
+                _prefetched = Task.Run(() => RenderPdfPageAsync(_document, next, _stop.Token), _stop.Token);
+            }
+            return current;
+        }
+
+        private static async Task ObservePrefetchAsync(Task pending)
+        {
+            try { await pending.ConfigureAwait(false); }
+            catch (Exception ex) { Debug.WriteLine($"[Layout] Unused page render ended: {ex.Message}"); }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync().ConfigureAwait(false);
+            if (_prefetched is not null)
+                await ObservePrefetchAsync(_prefetched).ConfigureAwait(false);
+            _stop.Dispose();
+        }
+    }
 
     /// <summary>
     /// Render a PDF page to BGRA8 pixels using Windows.Data.Pdf API.

@@ -14,6 +14,7 @@ public sealed class TranslationRequest
         OriginalText = OriginalText, DetectedFromLanguage = DetectedFromLanguage,
         SkipResultPostProcessing = SkipResultPostProcessing,
         SkipPhoneticEnrichment = SkipPhoneticEnrichment,
+        PreferNonStreamingResponse = PreferNonStreamingResponse,
         AutomaticDirection = AutomaticDirection, Diagnostics = diagnostics
     };
 
@@ -59,6 +60,9 @@ public sealed class TranslationRequest
     public bool SkipResultPostProcessing { get; init; }
 
     public bool SkipPhoneticEnrichment { get; init; }
+
+    /// <summary>Use a complete JSON response for structured document batches.</summary>
+    internal bool PreferNonStreamingResponse { get; init; }
 
     /// <summary>
     /// The text exactly as captured from the user (before any host preprocessing such as

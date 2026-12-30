@@ -67,15 +67,17 @@ internal sealed class TranslateDocumentHandler
 
             var pipeline = new WorkerLongDocumentPipeline(
                 (request, serviceId, ct) => manager.TranslateAsync(request, ct, serviceId),
-                manager.SupportsStructuredDocumentRequests(p.ServiceId));
-            var result = await pipeline.TranslateAsync(
-                    p,
-                    settings,
-                    progress,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            await progress.FlushAsync().ConfigureAwait(false);
+                manager);
+            TranslateDocumentResult result;
+            try
+            {
+                result = await pipeline.TranslateAsync(p, settings, progress, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                await progress.FlushAsync().ConfigureAwait(false);
+            }
             await _writer.WriteEventAsync(LongDocEvents.Status,
                 new StatusEventData { Message = "Translation worker completed." },
                 requestId);

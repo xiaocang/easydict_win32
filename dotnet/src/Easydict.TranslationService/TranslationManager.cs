@@ -190,6 +190,25 @@ public sealed class TranslationManager : IDisposable
 
     public HttpClient FoundryHttpClient { get; }
 
+    public (string Model, string Settings)? GetDocumentCacheIdentity(string serviceId, Language from, Language to)
+    {
+        if (!_services.TryGetValue(serviceId, out var service) || !service.IsConfigured)
+            return null;
+
+        var profileRevision = (service as ICacheKeyDiscriminatorProvider)?.CacheKeyDiscriminator;
+        if (service is ProfiledTranslationService profile)
+            service = profile.Provider;
+
+        var request = new TranslationRequest { Text = string.Empty, FromLanguage = from, ToLanguage = to };
+        return service switch
+        {
+            BaseOpenAIService openAi when service is not FoundryLocalService =>
+                openAi.GetDocumentCacheIdentity(request, profileRevision),
+            GeminiService gemini => gemini.GetDocumentCacheIdentity(profileRevision),
+            _ => null,
+        };
+    }
+
     public bool SupportsStructuredDocumentRequests(string serviceId)
     {
         if (!_services.TryGetValue(serviceId, out var service))

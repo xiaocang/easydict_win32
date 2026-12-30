@@ -63,20 +63,18 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
         return await Task.Run(async () =>
         {
             using var document = PdfPigDocument.Open(input);
-            var pdfRenderer = LayoutDetectionStrategy.CreatePdfLoader(input);
+            await using var pdfRenderer = new LayoutDetectionStrategy.PdfPageRenderer(input, cancellationToken);
             var totalPages = document.NumberOfPages;
             var selectedPages = PageRangeParser.Parse(pageRange, totalPages);
+            var pageNumbers = Enumerable.Range(1, totalPages)
+                .Where(page => selectedPages is null || selectedPages.Contains(page)).ToArray();
             var pages = new List<SourceDocumentPage>();
 
-            for (var pageNumber = 1; pageNumber <= totalPages; pageNumber++)
+            for (var index = 0; index < pageNumbers.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                if (selectedPages is not null && !selectedPages.Contains(pageNumber))
-                {
-                    continue;
-                }
-
+                var pageNumber = pageNumbers[index];
+                int? nextPageIndex = index + 1 < pageNumbers.Length ? pageNumbers[index + 1] - 1 : null;
                 var page = document.GetPage(pageNumber);
                 if (page.Letters.Count == 0)
                 {
@@ -99,7 +97,8 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
                         visionEndpoint,
                         visionApiKey,
                         visionModel,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        nextPageIndex).ConfigureAwait(false);
 
                     if (enhancedBlocks.Count > 0)
                     {

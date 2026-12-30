@@ -584,6 +584,11 @@ public sealed class LongDocumentTranslationService
             characters += block.ProtectedText.Length;
         }
 
+        var cache = options.TranslationCache;
+        var cacheEntries = cache is null ? null : new ConcurrentDictionary<LongDocumentCacheInput, LongDocumentCacheEntry>();
+        var glossaryKey = cache is null ? null : JsonSerializer.Serialize(
+            options.Glossary?.OrderBy(pair => pair.Key, StringComparer.Ordinal));
+        var domainGlossaryKey = cache is null ? null : JsonSerializer.Serialize(options.DomainGlossary);
         var progressLock = new object();
         var maxConcurrency = Math.Max(1, options.MaxConcurrency);
         var rateLimit = options.EnableAdaptiveConcurrency ? new AdaptiveRequestGate(maxConcurrency) : null;
@@ -594,17 +599,63 @@ public sealed class LongDocumentTranslationService
         }, async (batch, ct) =>
         {
             var prompt = PromptFor(batch[0][0]);
-            var proposals = options.EnableStructuredRequests && (batch.Count > 1 || batch[0].Length > 1)
-                ? await TryTranslateBatchAsync(batch, prompt, options, rateLimit, ct).ConfigureAwait(false)
+            var cached = new Dictionary<string, TranslatedDocumentBlock>(StringComparer.Ordinal);
+            var keys = new Dictionary<string, LongDocumentCacheInput>(StringComparer.Ordinal);
+            var misses = new List<DocumentBlockIr[]>();
+            foreach (var group in batch)
+            {
+                var pending = new List<DocumentBlockIr>();
+                foreach (var block in group)
+                {
+                    if (cache is not null)
+                    {
+                        var key = new LongDocumentCacheInput(block.OriginalText, JsonSerializer.Serialize(new
+                        {
+                            Version = 2, Prompt = prompt, Glossary = glossaryKey, DomainGlossary = domainGlossaryKey,
+                            block.BlockType, block.ProtectedText, block.FormulaTokenMap, block.SoftProtectedSpans, block.FallbackText,
+                            options.EnableFormulaProtection, options.EnableStructuredRequests,
+                        }));
+                        keys.Add(block.IrBlockId, key);
+                        var hit = await cache.ReadAsync(key, ct).ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(hit))
+                        {
+                            cached[block.IrBlockId] = CreateTranslatedBlock(block, hit, 0, null);
+                            continue;
+                        }
+                    }
+                    pending.Add(block);
+                }
+                if (pending.Count > 0)
+                    misses.Add(pending.ToArray());
+            }
+
+            var proposals = options.EnableStructuredRequests && misses.Count > 0 &&
+                            (misses.Count > 1 || misses[0].Length > 1)
+                ? await TryTranslateBatchAsync(misses, prompt, options, rateLimit, ct).ConfigureAwait(false)
                 : null;
+            for (var i = 0; i < misses.Count; i++)
+            {
+                foreach (var block in misses[i])
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var translated = await TranslateSingleBlockAsync(
+                        block, options, prompt, rateLimit, ct, proposals?[i]).ConfigureAwait(false);
+                    cached[block.IrBlockId] = translated;
+                    if (keys.TryGetValue(block.IrBlockId, out var key) &&
+                        translated.LastError is null && translated.RetryCount == 0 &&
+                        !string.IsNullOrWhiteSpace(translated.TranslatedText))
+                    {
+                        cacheEntries!.TryAdd(key, new LongDocumentCacheEntry(key, translated.TranslatedText));
+                    }
+                }
+            }
 
             for (var i = 0; i < batch.Count; i++)
             {
                 foreach (var block in batch[i])
                 {
                     ct.ThrowIfCancellationRequested();
-                    result[block.IrBlockId] = await TranslateSingleBlockAsync(
-                        block, options, prompt, rateLimit, ct, proposals?[i]).ConfigureAwait(false);
+                    result[block.IrBlockId] = cached[block.IrBlockId];
                     lock (progressLock)
                     {
                         completedBlocks++;
@@ -624,6 +675,9 @@ public sealed class LongDocumentTranslationService
                 }
             }
         });
+
+        if (cacheEntries is { IsEmpty: false })
+            await cache!.WriteAsync(cacheEntries.Values.ToArray(), cancellationToken).ConfigureAwait(false);
 
         return new Dictionary<string, TranslatedDocumentBlock>(result, StringComparer.Ordinal);
     }
@@ -668,6 +722,7 @@ Keep technical spans inside synthetic $...$ and [[EQ_SOFT]] wrappers verbatim an
                 CustomPrompt = string.IsNullOrWhiteSpace(prompt) ? format : $"{prompt}\n\n{format}",
                 BypassCache = true,
                 SkipPhoneticEnrichment = true,
+                PreferNonStreamingResponse = true,
                 SkipResultPostProcessing = true,
             }, options.ServiceId, rateLimit, cancellationToken).ConfigureAwait(false);
 
@@ -912,18 +967,28 @@ Keep technical spans inside synthetic $...$ and [[EQ_SOFT]] wrappers verbatim an
                 var request = new TranslationRequest
                 {
                     Text = currentProtectedText,
+                    BypassCache = options.TranslationCache is not null,
                     FromLanguage = options.FromLanguage,
                     ToLanguage = options.ToLanguage,
                     TimeoutMs = options.RequestTimeoutMs,
                     SkipHostRetry = true,
                     CustomPrompt = customPrompt,
-                    SkipPhoneticEnrichment = true
+                    SkipPhoneticEnrichment = true,
+                    SkipResultPostProcessing = options.DomainGlossary is not null,
                 };
 
                 var usedBatchProposal = proposedTranslation is not null;
                 var rawTranslation = proposedTranslation
                     ?? (await TranslateWithRateLimitAsync(request, options.ServiceId, rateLimit, cancellationToken)).TranslatedText;
                 proposedTranslation = null;
+                if (options.DomainGlossary is { } domainGlossary)
+                {
+                    var protectedSegments = currentSoftSpans?
+                        .Where(span => span.RequiresExactPreservation)
+                        .Select(span => span.RawText)
+                        .ToArray() ?? [];
+                    rawTranslation = DomainGlossaryProcessor.ReplaceTerms(rawTranslation, domainGlossary, protectedSegments);
+                }
                 translatedText = ApplyGlossary(rawTranslation, options.Glossary);
                 translatedText = RemoveControlCharacters(translatedText);
                 translatedText = TrimLeadingSpacesPerLine(translatedText);
@@ -1043,6 +1108,12 @@ Keep technical spans inside synthetic $...$ and [[EQ_SOFT]] wrappers verbatim an
             ? retryCount
             : Math.Min(retryCount, options.MaxRetriesPerBlock);
 
+        return CreateTranslatedBlock(block, translatedText, effectiveRetryCount, lastError);
+    }
+
+    private static TranslatedDocumentBlock CreateTranslatedBlock(
+        DocumentBlockIr block, string translatedText, int retryCount, string? lastError)
+    {
         return new TranslatedDocumentBlock
         {
             IrBlockId = block.IrBlockId,
@@ -1054,7 +1125,7 @@ Keep technical spans inside synthetic $...$ and [[EQ_SOFT]] wrappers verbatim an
             SourceHash = block.SourceHash,
             BoundingBox = block.BoundingBox,
             TranslationSkipped = false,
-            RetryCount = effectiveRetryCount,
+            RetryCount = retryCount,
             LastError = lastError,
             TextStyle = block.TextStyle,
             FormulaCharacters = block.FormulaCharacters,

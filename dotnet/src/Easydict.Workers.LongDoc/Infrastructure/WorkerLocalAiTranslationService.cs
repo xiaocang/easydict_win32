@@ -102,6 +102,7 @@ internal sealed class WorkerLocalAiTranslationService : ITranslationService, IAs
                 new LocalAiTranslateParams
                 {
                     Text = request.Text,
+                    CustomPrompt = request.CustomPrompt,
                     FromLanguage = request.FromLanguage.ToString(),
                     ToLanguage = request.ToLanguage.ToString(),
                     ProviderMode = _snapshot.LocalAIProvider ?? LocalAiProviderModes.Auto,

@@ -14,8 +14,21 @@ internal static class WorkerDomainGlossary
 
     public static TranslationResult Apply(SettingsSnapshot snapshot, TranslationRequest request, TranslationResult result)
     {
-        if (snapshot.DomainGlossaryEnabled != true || result.TargetLanguage != Language.SimplifiedChinese)
+        var terms = GetDocumentTerms(snapshot, result.TargetLanguage);
+        if (terms is null)
             return result;
+
+        var exactProtectedSegments = ExactEquationSoftSpanRegex.Matches(request.Text)
+            .Select(match => match.Groups["content"].Value)
+            .ToArray();
+
+        return DomainGlossaryProcessor.ApplyTerms(result, terms, exactProtectedSegments);
+    }
+
+    public static IReadOnlyDictionary<string, string>? GetDocumentTerms(SettingsSnapshot snapshot, Language targetLanguage)
+    {
+        if (snapshot.DomainGlossaryEnabled != true || targetLanguage != Language.SimplifiedChinese)
+            return null;
 
         var customTerms = snapshot.CustomGlossaryTerms ?? string.Empty;
         try
@@ -25,13 +38,6 @@ internal static class WorkerDomainGlossary
         }
         catch { /* The optional glossary file must not fail document translation. */ }
 
-        var exactProtectedSegments = ExactEquationSoftSpanRegex.Matches(request.Text)
-            .Select(match => match.Groups["content"].Value)
-            .ToArray();
-
-        return DomainGlossaryProcessor.ApplyTerms(
-            result,
-            DomainGlossaryProcessor.CreateTerms(customTerms),
-            exactProtectedSegments);
+        return DomainGlossaryProcessor.CreateTerms(customTerms);
     }
 }

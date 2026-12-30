@@ -34,6 +34,14 @@ public static class DomainGlossaryService
     internal static string ReplaceTerms(string text, IReadOnlyDictionary<string, string> terms)
         => DomainGlossaryProcessor.ReplaceTerms(text, terms);
 
+    internal static IReadOnlyDictionary<string, string>? GetDocumentTerms(Language targetLanguage)
+    {
+        var settings = SettingsService.Instance;
+        return settings.DomainGlossaryEnabled && targetLanguage == Language.SimplifiedChinese
+            ? DomainGlossaryProcessor.CreateTerms(ReadCustomTerms(settings.CustomGlossaryTerms))
+            : null;
+    }
+
     private static string ReadCustomTerms(string? customTerms)
     {
         try

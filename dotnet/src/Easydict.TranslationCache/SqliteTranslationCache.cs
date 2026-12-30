@@ -28,6 +28,7 @@ public sealed class SqliteTranslationCache : ITranslationCache
         };
     }
 
+    // Reads intentionally do not mutate hit_count/last_used_utc; read hits stay read-only to avoid a write transaction per hit.
     public async Task<string?> TryGetAsync(
         TranslationCacheKey key,
         CancellationToken cancellationToken = default)
@@ -82,14 +83,17 @@ public sealed class SqliteTranslationCache : ITranslationCache
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = (SqliteTransaction)await connection
             .BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = UpsertSql;
+        var firstEntry = entries.First();
+        AddEntryParameters(command, firstEntry,
+            TranslationCacheFingerprint.ComputeStorageHash(firstEntry.Key));
 
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = UpsertSql;
-            AddEntryParameters(command, entry, TranslationCacheFingerprint.ComputeStorageHash(entry.Key));
+            UpdateEntryParameters(command, entry, TranslationCacheFingerprint.ComputeStorageHash(entry.Key));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -236,7 +240,12 @@ public sealed class SqliteTranslationCache : ITranslationCache
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
-            command.CommandText = $"PRAGMA busy_timeout={BusyTimeoutMilliseconds};";
+            command.CommandText = $"""
+                PRAGMA busy_timeout={BusyTimeoutMilliseconds};
+                PRAGMA synchronous=NORMAL;
+                PRAGMA temp_store=MEMORY;
+                PRAGMA cache_size=-8000;
+                """;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return connection;
         }
@@ -275,6 +284,22 @@ public sealed class SqliteTranslationCache : ITranslationCache
             storageHash,
             entry.SourceText,
             entry.TranslatedText);
+
+    private static void UpdateEntryParameters(
+        SqliteCommand command,
+        TranslationCacheEntry entry,
+        string storageHash)
+    {
+        ArgumentNullException.ThrowIfNull(entry.SourceText);
+        ArgumentNullException.ThrowIfNull(entry.TranslatedText);
+        command.Parameters["@sid"].Value = entry.Key.ServiceId;
+        command.Parameters["@from"].Value = entry.Key.FromLanguage;
+        command.Parameters["@to"].Value = entry.Key.ToLanguage;
+        command.Parameters["@hash"].Value = storageHash;
+        command.Parameters["@source"].Value = entry.SourceText;
+        command.Parameters["@translated"].Value = entry.TranslatedText;
+        command.Parameters["@now"].Value = DateTime.UtcNow.ToString("O");
+    }
 
     private static void AddEntryParameters(
         SqliteCommand command,

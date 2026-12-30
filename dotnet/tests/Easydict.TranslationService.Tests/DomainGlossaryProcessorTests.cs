@@ -8,6 +8,44 @@ namespace Easydict.TranslationService.Tests;
 public sealed class DomainGlossaryProcessorTests
 {
     [Fact]
+    public void GetTermsSnapshot_CachesAndInvalidatesWhenGlossaryFileChanges()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"easydict_glossary_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var filePath = Path.Combine(directory, "glossary.txt");
+        try
+        {
+            File.WriteAllText(filePath, "precision => 精度");
+            var originalLastWriteTime = File.GetLastWriteTimeUtc(filePath);
+            var first = DomainGlossaryProcessor.GetTermsSnapshot("", filePath);
+            var cached = DomainGlossaryProcessor.GetTermsSnapshot("", filePath);
+
+            cached.Should().BeSameAs(first);
+            first["precision"].Should().Be("精度");
+
+            File.WriteAllText(filePath, "precision => 精准");
+            File.SetLastWriteTimeUtc(filePath, originalLastWriteTime);
+            var updated = DomainGlossaryProcessor.GetTermsSnapshot("", filePath);
+
+            updated.Should().NotBeSameAs(first);
+            updated["precision"].Should().Be("精准");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CreateTerms_ReturnsImmutableSnapshot()
+    {
+        var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");
+
+        ((IDictionary<string, string>)terms).IsReadOnly.Should().BeTrue();
+        terms["precision"].Should().Be("精度");
+    }
+
+    [Fact]
     public void ReplaceTerms_UsesSharedProtectionForMoneyFormulaUrlEmailAndMarkdown()
     {
         const string text = "Fee $5 and precision costs $8; formula $\\alpha + precision$; inline \\(precision + \\alpha\\); display \\[precision = \\frac{a}{b}\\]; escaped \\\\(precision + precision\\\\); URL https://example.com/search?q=(outer(precision)); mail precision@example.com; precision; `precision`; [precision](https://example.com/precision)";
@@ -185,6 +223,12 @@ public sealed class DomainGlossaryProcessorTests
     [InlineData(
         "precision outside\r\n\r\n    precision\r\n\r\nprecision after",
         "精度 outside\r\n\r\n    precision\r\n\r\n精度 after")]
+    [InlineData(
+        ">     precision\r\n> outside",
+        ">     precision\r\n> outside")]
+    [InlineData(
+        "-     precision\r\n- outside",
+        "-     precision\r\n- outside")]
     public void ReplaceTerms_UsesMarkdigCodeRangesAndRewritesOutsideCode(string text, string expected)
     {
         var terms = DomainGlossaryProcessor.CreateTerms("precision => 精度");

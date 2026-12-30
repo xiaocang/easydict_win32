@@ -23,7 +23,11 @@ public static class DomainGlossaryService
             return result;
         }
 
-        return ApplyTerms(result, DomainGlossaryProcessor.CreateTerms(ReadCustomTerms(settings.CustomGlossaryTerms)));
+        var glossaryFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Easydict",
+            "glossary.txt");
+        return ApplyTerms(result, DomainGlossaryProcessor.GetTermsSnapshot(settings.CustomGlossaryTerms, glossaryFile));
     }
 
     internal static TranslationResult ApplyTerms(
@@ -34,14 +38,4 @@ public static class DomainGlossaryService
     internal static string ReplaceTerms(string text, IReadOnlyDictionary<string, string> terms)
         => DomainGlossaryProcessor.ReplaceTerms(text, terms);
 
-    private static string ReadCustomTerms(string? customTerms)
-    {
-        try
-        {
-            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Easydict", "glossary.txt");
-            if (File.Exists(file)) return (customTerms ?? string.Empty) + "\n" + File.ReadAllText(file);
-        }
-        catch { /* A locked/missing optional glossary file must never break translation. */ }
-        return customTerms ?? string.Empty;
-    }
 }

@@ -103,6 +103,8 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
 
     public string DisplayName { get; }
 
+    public bool SupportsAutomaticLanguageDirection => false;
+
     /// <summary>
     /// True if the underlying MDX file uses type-2 encryption (Salsa20/8).
     /// </summary>
@@ -334,22 +336,22 @@ public sealed class MdxDictionaryTranslationService : ITranslationService, IServ
             };
         }
 
-        if (!EnsureLoaded())
-        {
-            return new TranslationResult
-            {
-                OriginalText = request.Text,
-                TranslatedText = string.Empty,
-                TargetLanguage = request.ToLanguage,
-                DetectedLanguage = request.FromLanguage,
-                ServiceName = DisplayName,
-                ResultKind = TranslationResultKind.NoResult,
-                InfoMessage = "🔒 This dictionary is encrypted. Please configure credentials in Settings → Service Configuration."
-            };
-        }
-
         return await Task.Run(() =>
         {
+            if (!EnsureLoaded())
+            {
+                return new TranslationResult
+                {
+                    OriginalText = request.Text,
+                    TranslatedText = string.Empty,
+                    TargetLanguage = request.ToLanguage,
+                    DetectedLanguage = request.FromLanguage,
+                    ServiceName = DisplayName,
+                    ResultKind = TranslationResultKind.NoResult,
+                    InfoMessage = "🔒 This dictionary is encrypted. Please configure credentials in Settings → Service Configuration."
+                };
+            }
+
             var definition = ResolveDefinition(query);
             if (string.IsNullOrWhiteSpace(definition))
             {

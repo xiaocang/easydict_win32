@@ -106,6 +106,7 @@ public class MdxDictionaryTranslationServiceTests
         service.FilePath.Should().Be("fake.mdx");
         service.IsEncrypted.Should().BeFalse();
         service.RequiresApiKey.Should().BeFalse();
+        service.SupportsAutomaticLanguageDirection.Should().BeFalse();
         service.IsConfigured.Should().BeTrue();
     }
 

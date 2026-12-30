@@ -338,14 +338,9 @@ internal static class ThemeResourceService
         string key,
         out object? value)
     {
-        foreach (var resourceKey in resources.Keys)
+        if (resources.TryGetValue(key, out var directValue))
         {
-            if (!string.Equals(resourceKey as string, key, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            value = resources[resourceKey];
+            value = directValue;
             return true;
         }
 

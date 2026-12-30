@@ -191,7 +191,7 @@ public sealed partial class WinSpaceHotkeyHook : IDisposable
             {
                 var ks = (KBDLLHOOKSTRUCT*)lParam;
                 // Ignore our own injected (masking) keystrokes.
-                if (ks->dwExtraInfo != MouseHookService.EASYDICT_SYNTHETIC_KEY)
+                if (ks->dwExtraInfo != MouseHookService.EASYDICT_SYNTHETIC_KEY && ks->vkCode == VK_SPACE)
                 {
                     var winDown = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0
                         || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;

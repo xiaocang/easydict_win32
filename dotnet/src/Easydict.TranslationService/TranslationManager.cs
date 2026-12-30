@@ -342,8 +342,14 @@ public sealed class TranslationManager : IDisposable
         // The translation is usable before optional phonetic enrichment completes.
         // Callers that support progressive rendering can publish it immediately.
         cancellationToken.ThrowIfCancellationRequested();
-        onTranslationReady?.Invoke(request.SkipResultPostProcessing ? result : ProcessResult(request, result));
+        TranslationResult? resultForCallback = null;
+        if (onTranslationReady is not null)
+        {
+            resultForCallback = request.SkipResultPostProcessing ? result : ProcessResult(request, result);
+            onTranslationReady(resultForCallback);
+        }
 
+        var resultBeforeEnrichment = result;
         // Enrich phonetics if missing (word queries with an English side, either direction)
         if (policy.AllowPhoneticEnrichment)
         {
@@ -358,9 +364,13 @@ public sealed class TranslationManager : IDisposable
         }
 
         // Cache the raw provider result; glossary edits must also update cache hits.
-        return request.SkipResultPostProcessing
-            ? result
-            : ProcessResult(request, result);
+        if (request.SkipResultPostProcessing) return result;
+        if (resultForCallback is not null && ReferenceEquals(result, resultBeforeEnrichment))
+        {
+            return resultForCallback;
+        }
+
+        return ProcessResult(request, result);
     }
 
     private TranslationResult ProcessResult(TranslationRequest request, TranslationResult result)

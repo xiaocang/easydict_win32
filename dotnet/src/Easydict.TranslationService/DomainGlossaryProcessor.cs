@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -31,6 +32,20 @@ public static class DomainGlossaryProcessor
     private static readonly Regex ReferenceLinkRegex = new(
         @"\[(?<label>(?:\\.|[^\]\r\n])*)\](?:\[(?<id>(?:\\.|[^\]\r\n])*)\])?",
         RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
+
+    private sealed record CompiledTerm(string Source, string Target, Regex? Matcher);
+
+    private readonly record struct GlossarySnapshotIdentity(
+        string CustomTerms,
+        string FilePath,
+        string FileContents);
+
+    private static readonly object GlossarySnapshotLock = new();
+    private static GlossarySnapshotIdentity? _lastGlossarySnapshotIdentity;
+    private static IReadOnlyDictionary<string, string>? _lastGlossarySnapshotTerms;
+    private static readonly object CompiledTermsLock = new();
+    private static string? _lastCompiledTermsSignature;
+    private static CompiledTerm[] _lastCompiledTerms = [];
 
     private static readonly (string Source, string Chinese)[] BuiltInTerms =
     [
@@ -66,7 +81,46 @@ public static class DomainGlossaryProcessor
             var target = line[(separator + (line[separator] == '=' && separator + 1 < line.Length && line[separator + 1] == '>' ? 2 : 1))..].Trim();
             if (source.Length > 0 && target.Length > 0) terms[source] = target;
         }
-        return terms;
+        return terms.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Returns a cached parsed term snapshot keyed by settings text and glossary-file contents.
+    /// File read failures preserve the current behavior by falling back to settings-only terms.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> GetTermsSnapshot(string? customTerms, string filePath)
+    {
+        customTerms ??= string.Empty;
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        var fullPath = Path.GetFullPath(filePath);
+
+        lock (GlossarySnapshotLock)
+        {
+            var fileContents = string.Empty;
+            try
+            {
+                if (File.Exists(fullPath))
+                {
+                    fileContents = File.ReadAllText(fullPath);
+                }
+            }
+            catch
+            {
+                // The optional file remains best-effort, as it was before snapshot caching.
+                return CreateTerms(customTerms);
+            }
+
+            var identity = new GlossarySnapshotIdentity(customTerms, fullPath, fileContents);
+            if (_lastGlossarySnapshotIdentity == identity && _lastGlossarySnapshotTerms is not null)
+            {
+                return _lastGlossarySnapshotTerms;
+            }
+
+            var terms = CreateTerms(fileContents.Length == 0 ? customTerms : customTerms + "\n" + fileContents);
+            _lastGlossarySnapshotIdentity = identity;
+            _lastGlossarySnapshotTerms = terms;
+            return terms;
+        }
     }
 
     public static TranslationResult ApplyTerms(TranslationResult result, IReadOnlyDictionary<string, string> terms) =>
@@ -117,9 +171,7 @@ public static class DomainGlossaryProcessor
         var protectedRanges = new List<(int Start, int End)>();
         protectedRanges.AddRange(ProtectedTextRegex.Matches(text).Select(match => (match.Index, match.Index + match.Length)));
         protectedRanges.AddRange(FindExactProtectedRanges(text, exactProtectedSegments));
-        protectedRanges.AddRange(FindMarkdownLinkDestinationRanges(text));
-        protectedRanges.AddRange(FindCodeRanges(text).Select(range =>
-            (range.Start, Math.Min(text.Length, range.End + 1))));
+        protectedRanges.AddRange(FindMarkdownProtectedRanges(text));
         protectedRanges.AddRange(FindUrlRanges(text));
         protectedRanges.AddRange(FindDollarDelimitedTextMatches(text)
             .Where(match => IsFormulaLikeDollarSpan(text.Substring(match.Index, match.Length)))
@@ -177,6 +229,65 @@ public static class DomainGlossaryProcessor
                 searchStart = end;
             }
         }
+    }
+
+    private static List<(int Start, int End)> FindMarkdownProtectedRanges(string text)
+    {
+        if (!ContainsMarkdownProtectionCandidate(text)) return [];
+
+        try
+        {
+            var document = Markdown.Parse(text, CodeRangePipeline);
+            var ranges = new List<(int Start, int End)>();
+            var codeRanges = new List<(int Start, int End)>();
+            CollectCodeRanges(document, codeRanges);
+            ranges.AddRange(codeRanges.Select(range =>
+                (range.Start, Math.Min(text.Length, range.End + 1))));
+            CollectMarkdownLinkDestinationRanges(document, text, ranges);
+            return ranges;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static bool ContainsMarkdownProtectionCandidate(string text)
+    {
+        if (text.Contains('`') || text.Contains('~') || text.Contains('[')) return true;
+
+        for (var lineStart = 0; lineStart < text.Length;)
+        {
+            var lineEnd = text.IndexOfAny(['\r', '\n'], lineStart);
+            if (lineEnd < 0) lineEnd = text.Length;
+            var line = text.AsSpan(lineStart, lineEnd - lineStart);
+            if (line.StartsWith("\t", StringComparison.Ordinal) || line.StartsWith("    ", StringComparison.Ordinal))
+                return true;
+
+            var markerStart = 0;
+            while (markerStart < line.Length && markerStart < 3 && line[markerStart] == ' ')
+            {
+                markerStart++;
+            }
+
+            if (markerStart < line.Length && line[markerStart] == '>') return true;
+            if (ContainsMarkdownListMarker(line[markerStart..])) return true;
+            lineStart = lineEnd + 1;
+        }
+
+        return false;
+    }
+
+    private static bool ContainsMarkdownListMarker(ReadOnlySpan<char> line)
+    {
+        if (line.Length >= 2 && line[1] is ' ' or '\t' && line[0] is '-' or '+' or '*')
+        {
+            return true;
+        }
+
+        var index = 0;
+        while (index < line.Length && char.IsAsciiDigit(line[index])) index++;
+        return index > 0 && index + 1 < line.Length && line[index] is '.' or ')' && line[index + 1] is ' ' or '\t';
     }
 
     public static IReadOnlyList<(int Start, int End)> FindCodeRanges(string text)
@@ -255,23 +366,6 @@ public static class DomainGlossaryProcessor
 
         var scanText = scanCharacters is null ? text : new string(scanCharacters);
         return DollarDelimitedTextRegex.Matches(scanText).Cast<Match>();
-    }
-
-    private static List<(int Start, int End)> FindMarkdownLinkDestinationRanges(string text)
-    {
-        var ranges = new List<(int Start, int End)>();
-        MarkdownDocument document;
-        try
-        {
-            document = Markdown.Parse(text, CodeRangePipeline);
-        }
-        catch
-        {
-            return ranges;
-        }
-
-        CollectMarkdownLinkDestinationRanges(document, text, ranges);
-        return ranges;
     }
 
     private static void CollectMarkdownLinkDestinationRanges(
@@ -519,21 +613,51 @@ public static class DomainGlossaryProcessor
 
     private static string ReplaceUnprotectedTerms(string text, IReadOnlyDictionary<string, string> terms)
     {
-        foreach (var pair in terms.OrderByDescending(pair => pair.Key.Length))
+        foreach (var term in GetCompiledTerms(terms))
         {
-            if (pair.Key.All(character => character < 128))
-            {
-                var words = pair.Key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape);
-                var pattern = @"(?<![A-Za-z0-9_])" + string.Join(@"\s+", words) + @"(?![A-Za-z0-9_])";
-                text = Regex.Replace(
-                    text,
-                    pattern,
-                    _ => pair.Value,
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-                    TimeSpan.FromMilliseconds(200));
-            }
-            else text = text.Replace(pair.Key, pair.Value, StringComparison.OrdinalIgnoreCase);
+            text = term.Matcher is { } matcher
+                ? matcher.Replace(text, _ => term.Target)
+                : text.Replace(term.Source, term.Target, StringComparison.OrdinalIgnoreCase);
         }
+
         return text;
+    }
+
+    private static CompiledTerm[] GetCompiledTerms(IReadOnlyDictionary<string, string> terms)
+    {
+        var orderedTerms = terms.OrderByDescending(pair => pair.Key.Length).ToArray();
+        var signatureBuilder = new StringBuilder();
+        foreach (var pair in orderedTerms)
+        {
+            signatureBuilder.Append(pair.Key.Length).Append(':').Append(pair.Key)
+                .Append(pair.Value.Length).Append(':').Append(pair.Value);
+        }
+        var signature = signatureBuilder.ToString();
+
+        lock (CompiledTermsLock)
+        {
+            if (string.Equals(signature, _lastCompiledTermsSignature, StringComparison.Ordinal))
+            {
+                return _lastCompiledTerms;
+            }
+
+            _lastCompiledTerms = orderedTerms.Select(pair =>
+            {
+                Regex? matcher = null;
+                if (pair.Key.All(character => character < 128))
+                {
+                    var words = pair.Key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape);
+                    var pattern = @"(?<![A-Za-z0-9_])" + string.Join(@"\s+", words) + @"(?![A-Za-z0-9_])";
+                    matcher = new Regex(
+                        pattern,
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+                        TimeSpan.FromMilliseconds(200));
+                }
+
+                return new CompiledTerm(pair.Key, pair.Value, matcher);
+            }).ToArray();
+            _lastCompiledTermsSignature = signature;
+            return _lastCompiledTerms;
+        }
     }
 }

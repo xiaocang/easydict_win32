@@ -214,6 +214,31 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
+    public void Save_AlwaysRefreshesLanguageCombosAfterCheckboxEdits()
+    {
+        var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        save.Should().Contain("MiniWindowService.Instance.RefreshLanguageCombos();");
+        save.Should().Contain("FixedWindowService.Instance.RefreshLanguageCombos();");
+        save.Should().NotContain("originalLanguageSignature");
+        save.Should().NotContain("LanguageSignature(");
+    }
+
+    [Fact]
+    public void MainLayoutChrome_InvalidatesFluentLayoutCache()
+    {
+        var layout = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Views", "MainPage.FluentLayout.cs"));
+        var update = Extract(layout, "private void UpdateFluentLayout()");
+        update.Should().Contain("if (!modeChanged) return;");
+
+        var main = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Views", "MainPage.xaml.cs"));
+        var chrome = Extract(main, "private void ApplyMainLayoutChrome(");
+        var invalidate = chrome.IndexOf("_fluentLayoutApplied = false;", StringComparison.Ordinal);
+        var firstWrite = chrome.IndexOf("MainHeader.Margin =", StringComparison.Ordinal);
+        invalidate.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(firstWrite,
+            "chrome rewrites layout properties, so the cache must be invalidated before those writes");
+    }
+
+    [Fact]
     public void Save_RefreshesOpenWindowsAfterImmediateServiceListChanges()
     {
         var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");

@@ -8539,7 +8539,6 @@ public sealed partial class SettingsPage : Page
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
         var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
-        var originalLanguageSignature = LanguageSignature(_settings);
 
         // Capture whether any enabled hotkey was already Win+Space, so the
         // OS-override notice is shown only when the user newly selects it.
@@ -9008,11 +9007,8 @@ public sealed partial class SettingsPage : Page
         FixedWindowService.Instance.RefreshServiceResults();
 
         // Refresh language combos in open windows to pick up SelectedLanguages changes
-        if (originalLanguageSignature != LanguageSignature(_settings))
-        {
-            MiniWindowService.Instance.RefreshLanguageCombos();
-            FixedWindowService.Instance.RefreshLanguageCombos();
-        }
+        MiniWindowService.Instance.RefreshLanguageCombos();
+        FixedWindowService.Instance.RefreshLanguageCombos();
 
         // If proxy settings changed, recreate manager with new proxy (includes service configuration)
         // Otherwise, just reconfigure services with new settings (API keys, models, endpoints)
@@ -9171,10 +9167,6 @@ public sealed partial class SettingsPage : Page
             || (_settings.EnableOcrTranslateHotkey && HotkeyParser.IsWinSpace(_settings.OcrTranslateHotkey))
             || (_settings.EnableSilentOcrHotkey && HotkeyParser.IsWinSpace(_settings.SilentOcrHotkey));
     }
-
-    private static string LanguageSignature(SettingsService settings) => string.Join("|",
-        settings.FirstLanguage, settings.SecondLanguage, settings.AutoSelectTargetLanguage,
-        string.Join(",", settings.SelectedLanguages));
 
     private void OnMouseSelectionTranslateToggled(object sender, RoutedEventArgs e)
     {

@@ -344,7 +344,8 @@ public sealed partial class SettingsPage : Page
         new("Hotkeys 快捷键", SettingsTabId.Hotkeys, "hotkey shortcut key 快捷键 按键"),
         new("Plugins and dictionaries 插件词典", SettingsTabId.Plugins, "bob plugin mdx dictionary import 插件 词典 导入"),
         new("OCR and screenshots 截图识别", SettingsTabId.Advanced, "ocr screenshot image recognition model gpu threads 截图 识别 模型 线程"),
-        new("Long document / AI and labs 长文档与实验室", SettingsTabId.Labs, "long document translation queue anki hover tray 长文档 翻译 队列 悬浮"),
+        new("Long document and prompts 长文档与提示词", SettingsTabId.Advanced, "long document translation layout detection custom prompt queue 长文档 翻译 版面 检测 提示词 队列"),
+        new("Labs experiments 实验室功能", SettingsTabId.Labs, "labs experimental anki ai context word refinement 实验室 实验 Anki 词义 优化"),
         new("Languages 语言", SettingsTabId.Language, "language english chinese chinese target source 语言 英文 中文 目标 源"),
         new("About and updates 关于", SettingsTabId.About, "about version update github 关于 版本 更新"),
     ];

@@ -996,6 +996,7 @@ public sealed class TranslationManager : IDisposable
 
         if (cacheKey is not null
             && completed is { ResultKind: TranslationResultKind.Success, FromCache: false }
+            && !string.IsNullOrWhiteSpace(completed.TranslatedText)
             && (request.SkipResultPostProcessing
                 || !string.IsNullOrWhiteSpace(TranslationTextCleanup.Normalize(completed.TranslatedText))))
         {

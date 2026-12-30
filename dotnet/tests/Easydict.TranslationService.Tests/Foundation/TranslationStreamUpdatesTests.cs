@@ -153,8 +153,8 @@ public class TranslationStreamUpdatesTests : IDisposable
             new[] { " translated " });
         _manager.RegisterService(service);
 
-        var first = await CollectAsync("legacy-empty");
-        var second = await CollectAsync("legacy-empty");
+        var first = await CollectAsync("legacy-empty", Request(skipResultPostProcessing: true));
+        var second = await CollectAsync("legacy-empty", Request(skipResultPostProcessing: true));
 
         service.CallCount.Should().Be(2);
         first.OfType<TranslationStreamUpdate.TextDelta>().Select(delta => delta.Text).Should().Equal(" ", "\t");

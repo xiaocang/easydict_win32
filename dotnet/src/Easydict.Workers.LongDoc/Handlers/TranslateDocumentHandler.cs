@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
@@ -7,8 +8,7 @@ using Easydict.Workers.LongDoc.Infrastructure;
 namespace Easydict.Workers.LongDoc.Handlers;
 
 /// <summary>
-/// Handles the "translate_document" request. Streams status / progress /
-/// block_translated events back to the host during the long-running operation,
+/// Handles the "translate_document" request. Streams status and progress events,
 /// and returns the final TranslateDocumentResult on completion.
 /// </summary>
 internal sealed class TranslateDocumentHandler
@@ -59,33 +59,25 @@ internal sealed class TranslateDocumentHandler
                 new StatusEventData { Message = "Initializing translation engine..." },
                 requestId);
 
-            using var manager = WorkerTranslationManagerFactory.Build(_state.Settings!);
+            var settings = _state.Settings!;
+            await using var localAi = new WorkerLocalAiTranslationService(settings);
+            using var manager = WorkerTranslationManagerFactory.Build(settings, localAi);
 
-            // Progress callback — streams every IProgress<T> tick as a "progress" event.
-            var progress = new Progress<LongDocumentTranslationProgress>(p =>
-            {
-                _ = _writer.WriteEventAsync(LongDocEvents.Progress, new ProgressEventData
-                {
-                    Stage = p.Stage.ToString(),
-                    CurrentBlock = p.CurrentBlock,
-                    TotalBlocks = p.TotalBlocks,
-                    CurrentPage = p.CurrentPage,
-                    TotalPages = p.TotalPages,
-                    Percentage = p.Percentage,
-                    CurrentBlockPreview = p.CurrentBlockPreview,
-                }, requestId);
-            });
+            var progress = new DocumentProgress(_writer, requestId);
 
             var pipeline = new WorkerLongDocumentPipeline(
-                (request, serviceId, ct) => manager.TranslateAsync(request, ct, serviceId));
-            var result = await pipeline.TranslateAsync(
-                    p,
-                    _state.Settings!,
-                    progress,
-                    cancellationToken,
-                    (block, ct) => _writer.WriteEventAsync(LongDocEvents.BlockTranslated, block, requestId))
-                .ConfigureAwait(false);
-
+                (request, serviceId, ct) => manager.TranslateAsync(request, ct, serviceId),
+                manager);
+            TranslateDocumentResult result;
+            try
+            {
+                result = await pipeline.TranslateAsync(p, settings, progress, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                await progress.FlushAsync().ConfigureAwait(false);
+            }
             await _writer.WriteEventAsync(LongDocEvents.Status,
                 new StatusEventData { Message = "Translation worker completed." },
                 requestId);
@@ -113,4 +105,52 @@ internal sealed class TranslateDocumentHandler
         }
     }
 
+    private sealed class DocumentProgress(IpcEventWriter writer, string requestId)
+        : IProgress<LongDocumentTranslationProgress>
+    {
+        private readonly object _gate = new();
+        private Task _tail = Task.CompletedTask;
+        private LongDocumentTranslationProgress? _last;
+        private long _lastTimestamp;
+
+        public void Report(LongDocumentTranslationProgress progress)
+        {
+            lock (_gate)
+            {
+                if (_last?.Stage == progress.Stage &&
+                    progress.Percentage < 100 &&
+                    Stopwatch.GetElapsedTime(_lastTimestamp).TotalMilliseconds < 150)
+                {
+                    return;
+                }
+
+                _last = progress;
+                _lastTimestamp = Stopwatch.GetTimestamp();
+                _tail = WriteAsync(_tail, progress);
+            }
+        }
+
+        public Task FlushAsync()
+        {
+            lock (_gate)
+            {
+                return _tail;
+            }
+        }
+
+        private async Task WriteAsync(Task previous, LongDocumentTranslationProgress progress)
+        {
+            await previous.ConfigureAwait(false);
+            await writer.WriteEventAsync(LongDocEvents.Progress, new ProgressEventData
+            {
+                Stage = progress.Stage.ToString(),
+                CurrentBlock = progress.CurrentBlock,
+                TotalBlocks = progress.TotalBlocks,
+                CurrentPage = progress.CurrentPage,
+                TotalPages = progress.TotalPages,
+                Percentage = progress.Percentage,
+                CurrentBlockPreview = progress.CurrentBlockPreview,
+            }, requestId).ConfigureAwait(false);
+        }
+    }
 }

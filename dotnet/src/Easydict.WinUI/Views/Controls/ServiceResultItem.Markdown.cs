@@ -112,8 +112,6 @@ public sealed partial class ServiceResultItem
         }
 
         ShowMarkdownRendering(text, forceNewRequest: true, fixtureSuppressSizing: true);
-        _fixtureActiveRequestToken = _markdownRenderVersion;
-        _fixtureFallbackRequestToken = 0;
         return Task.CompletedTask;
     }
 

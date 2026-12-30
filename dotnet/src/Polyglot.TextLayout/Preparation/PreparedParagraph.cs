@@ -76,6 +76,43 @@ public sealed class PreparedParagraph
     /// </summary>
     public double DiscretionaryHyphenWidth { get; init; }
 
+    internal ITextMeasurer? DeferredWordMeasurer { get; init; }
+
+    internal bool EnsureWordMeasurements(int index)
+    {
+        if (DeferredWordMeasurer is not { } measurer || Segments[index].Length <= 1)
+            return GraphemePrefixSums[index] is not null;
+
+        lock (Graphemes)
+        {
+            if (Graphemes[index] is null)
+                MeasureWord(index, Segments[index], measurer, Graphemes, GraphemeWidths, GraphemePrefixSums);
+            return GraphemePrefixSums[index] is not null;
+        }
+    }
+
+    internal static void MeasureWord(
+        int index, string word, ITextMeasurer measurer,
+        string[]?[] graphemes, double[]?[] widths, double[]?[] prefixSums)
+    {
+        var elements = ScriptClassifier.EnumerateGraphemes(word).ToArray();
+        if (elements.Length <= 1)
+            return;
+
+        var measured = new double[elements.Length];
+        var sums = new double[elements.Length];
+        var total = 0.0;
+        for (var i = 0; i < elements.Length; i++)
+        {
+            measured[i] = measurer.MeasureGrapheme(elements[i]);
+            total += measured[i];
+            sums[i] = total;
+        }
+        graphemes[index] = elements;
+        widths[index] = measured;
+        prefixSums[index] = sums;
+    }
+
     /// <summary>True when there are no hard breaks — enables simplified layout path.</summary>
     public bool IsSingleChunk => HardBreakIndices.Length == 0;
 

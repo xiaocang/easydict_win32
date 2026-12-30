@@ -34,6 +34,9 @@ public sealed class GeminiService : BaseTranslationService, IStreamTranslationSe
     private string _model = DefaultModel;
     private double _temperature = 0.3;
 
+    internal (string Model, string Settings) GetDocumentCacheIdentity(string? profileRevision) =>
+        (_model, JsonSerializer.Serialize(new { Provider = ServiceId, BaseUrl, Temperature = _temperature, Profile = profileRevision }));
+
     public GeminiService(HttpClient httpClient) : base(httpClient) { }
 
     public override string ServiceId => "gemini";
@@ -127,7 +130,9 @@ public sealed class GeminiService : BaseTranslationService, IStreamTranslationSe
 
         // Gemini uses API key as query parameter, not header
         // alt=sse enables Server-Sent Events format for proper streaming
-        var endpoint = $"{BaseUrl}/models/{_model}:streamGenerateContent?alt=sse&key={_apiKey}";
+        var endpoint = request.PreferNonStreamingResponse
+            ? $"{BaseUrl}/models/{_model}:generateContent?key={_apiKey}"
+            : $"{BaseUrl}/models/{_model}:streamGenerateContent?alt=sse&key={_apiKey}";
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
         httpRequest.Content = new StringContent(
@@ -163,6 +168,22 @@ public sealed class GeminiService : BaseTranslationService, IStreamTranslationSe
             }
 
             var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            if (request.PreferNonStreamingResponse)
+            {
+                using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (json.RootElement.TryGetProperty("candidates", out var candidates) &&
+                    candidates.ValueKind == JsonValueKind.Array && candidates.GetArrayLength() > 0 &&
+                    candidates[0].TryGetProperty("content", out var content) &&
+                    content.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+                {
+                    yield return string.Concat(parts.EnumerateArray()
+                        .Where(part => !part.TryGetProperty("thought", out var thought) || thought.ValueKind != JsonValueKind.True)
+                        .Select(part => part.TryGetProperty("text", out var text) ? text.GetString() : null));
+                }
+
+                yield break;
+            }
+
             await foreach (var chunk in ParseGeminiStreamAsync(stream, cancellationToken).ConfigureAwait(false))
             {
                 yield return chunk;

@@ -63,35 +63,20 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
         return await Task.Run(async () =>
         {
             using var document = PdfPigDocument.Open(input);
+            await using var pdfRenderer = new LayoutDetectionStrategy.PdfPageRenderer(input, cancellationToken);
             var totalPages = document.NumberOfPages;
             var selectedPages = PageRangeParser.Parse(pageRange, totalPages);
+            var pageNumbers = Enumerable.Range(1, totalPages)
+                .Where(page => selectedPages is null || selectedPages.Contains(page)).ToArray();
             var pages = new List<SourceDocumentPage>();
 
-            for (var pageNumber = 1; pageNumber <= totalPages; pageNumber++)
+            for (var index = 0; index < pageNumbers.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                if (selectedPages is not null && !selectedPages.Contains(pageNumber))
-                {
-                    continue;
-                }
-
+                var pageNumber = pageNumbers[index];
+                int? nextPageIndex = index + 1 < pageNumbers.Length ? pageNumbers[index + 1] - 1 : null;
                 var page = document.GetPage(pageNumber);
-                var pageText = page.Text;
-                var scanned = string.IsNullOrWhiteSpace(pageText);
-                if (scanned)
-                {
-                    pages.Add(new SourceDocumentPage
-                    {
-                        PageNumber = pageNumber,
-                        IsScanned = true,
-                        Blocks = [],
-                    });
-                    continue;
-                }
-
-                var heuristicBlocks = LongDocumentSourceExtraction.ExtractLayoutBlocksFromPage(page).ToList();
-                if (heuristicBlocks.Count == 0)
+                if (page.Letters.Count == 0)
                 {
                     pages.Add(new SourceDocumentPage
                     {
@@ -106,13 +91,14 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
                 {
                     var enhancedBlocks = await strategy.DetectAndExtractAsync(
                         page,
-                        input,
+                        pdfRenderer,
                         pageNumber - 1,
                         layoutDetection,
                         visionEndpoint,
                         visionApiKey,
                         visionModel,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        nextPageIndex).ConfigureAwait(false);
 
                     if (enhancedBlocks.Count > 0)
                     {
@@ -125,15 +111,20 @@ internal sealed class WorkerLongDocumentSourceDocumentBuilder : IDisposable
                         continue;
                     }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception ex)
                 {
                     Debug.WriteLine($"[LongDocWorker] ML detection failed for page {pageNumber}: {ex.Message}");
                 }
 
+                var heuristicBlocks = LongDocumentSourceExtraction.ExtractLayoutBlocksFromPage(page).ToList();
                 pages.Add(new SourceDocumentPage
                 {
                     PageNumber = pageNumber,
-                    IsScanned = false,
+                    IsScanned = heuristicBlocks.Count == 0,
                     Blocks = heuristicBlocks,
                 });
             }

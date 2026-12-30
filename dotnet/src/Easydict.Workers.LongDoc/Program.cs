@@ -15,7 +15,7 @@ namespace Easydict.Workers.LongDoc;
 ///   1. Worker starts, redirects Debug/Trace output to stderr.
 ///   2. Worker writes a single "ready" event to stdout announcing protocol version + capabilities.
 ///   3. Host sends "configure" with a SettingsSnapshot. Worker stashes settings in WorkerState.
-///   4. Host sends "translate_document". Worker streams status/progress/block_translated events
+///   4. Host sends "translate_document". Worker streams status/progress events
 ///      and returns the final response.
 ///   5. Worker calls Environment.Exit(0) after the response is written (per the
 ///      "exit on completion" lifecycle the user selected). ONNX native heap is fully

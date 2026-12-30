@@ -31,8 +31,33 @@ public static class FontFitSolver
             NormalizeWhitespace = request.NormalizeWhitespace,
         };
 
+        return SolveCore(request, (double size, out int lines) =>
+            TryFit(size, request, engine, engine.Prepare(prepareRequest, measurerFactory(size)), 1, out lines));
+    }
+
+    /// <summary>Fits fonts whose advance widths are proportional to font size.</summary>
+    public static FontFitResult SolveLinear(
+        FontFitRequest request,
+        TextLayoutEngine engine,
+        ITextMeasurer startSizeMeasurer,
+        out PreparedParagraph preparedAtStartSize)
+    {
+        var prepared = engine.PrepareForFontFitting(new TextPrepareRequest
+        {
+            Text = request.Text,
+            NormalizeWhitespace = request.NormalizeWhitespace,
+        }, startSizeMeasurer);
+        preparedAtStartSize = prepared;
+        return SolveCore(request, (double size, out int lines) =>
+            TryFit(size, request, engine, prepared, request.StartFontSize / size, out lines));
+    }
+
+    private delegate bool FitAtSize(double fontSize, out int lineCount);
+
+    private static FontFitResult SolveCore(FontFitRequest request, FitAtSize tryFit)
+    {
         // Try original size first (fast path: no shrink needed)
-        if (TryFit(request.StartFontSize, request, engine, measurerFactory, prepareRequest, out var lineCount))
+        if (tryFit(request.StartFontSize, out var lineCount))
         {
             var lineHeight = request.StartFontSize * request.LineHeightMultiplier;
             return new FontFitResult(request.StartFontSize, lineHeight, WasShrunk: false, WasTruncated: false, lineCount);
@@ -48,7 +73,7 @@ public static class FontFitSolver
         while (hi - lo > Tolerance)
         {
             var mid = (lo + hi) / 2.0;
-            if (TryFit(mid, request, engine, measurerFactory, prepareRequest, out lineCount))
+            if (tryFit(mid, out lineCount))
             {
                 bestSize = mid;
                 bestLineCount = lineCount;
@@ -64,7 +89,7 @@ public static class FontFitSolver
         // Check if minimum size fits
         if (!bestFits)
         {
-            TryFit(request.MinFontSize, request, engine, measurerFactory, prepareRequest, out bestLineCount);
+            bestFits = tryFit(request.MinFontSize, out bestLineCount);
             bestSize = request.MinFontSize;
         }
 
@@ -81,18 +106,16 @@ public static class FontFitSolver
         double fontSize,
         FontFitRequest request,
         ITextLayoutEngine engine,
-        Func<double, ITextMeasurer> measurerFactory,
-        TextPrepareRequest prepareRequest,
+        PreparedParagraph prepared,
+        double widthScale,
         out int lineCount)
     {
-        var measurer = measurerFactory(fontSize);
-        var prepared = engine.Prepare(prepareRequest, measurer);
         var lineHeight = fontSize * request.LineHeightMultiplier;
 
         if (request.LineWidths is { Count: > 0 } lineWidths)
         {
             // Line rect mode — use count-only layout to avoid string allocation
-            var result = engine.Layout(prepared, lineWidths);
+            var result = engine.Layout(prepared, widthScale == 1 ? lineWidths : lineWidths.Select(w => w * widthScale).ToArray());
             lineCount = result.LineCount;
 
             var maxLineCount = request.MaxLineCount ?? lineWidths.Count;
@@ -125,7 +148,7 @@ public static class FontFitSolver
         else if (request.MaxWidth.HasValue)
         {
             // Block rect mode
-            var result = engine.Layout(prepared, request.MaxWidth.Value);
+            var result = engine.Layout(prepared, request.MaxWidth.Value * widthScale);
             lineCount = result.LineCount;
 
             if (request.MaxHeight.HasValue)

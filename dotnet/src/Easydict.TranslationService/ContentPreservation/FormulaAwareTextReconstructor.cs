@@ -605,18 +605,17 @@ public static class FormulaAwareTextReconstructor
 
     private sealed class ReconstructedLetterLine
     {
-        private double _baselineY;
-        private double _medianPointSize;
-        private bool _mediansDirty;
+        private readonly RunningMedian _baseline = new();
+        private readonly RunningMedian _pointSize = new();
 
         public ReconstructedLetterLine(LetterGeometry letter)
         {
-            Letters.Add(letter);
+            Add(letter);
             Top = letter.Top;
             Bottom = letter.Bottom;
             Left = letter.Left;
             Right = letter.Right;
-            _mediansDirty = true;
+
         }
 
         public List<LetterGeometry> Letters { get; } = [];
@@ -625,23 +624,9 @@ public static class FormulaAwareTextReconstructor
         public double Left { get; private set; }
         public double Right { get; private set; }
 
-        public double BaselineY
-        {
-            get
-            {
-                EnsureMedians();
-                return _baselineY;
-            }
-        }
+        public double BaselineY => _baseline.Value;
 
-        public double MedianPointSize
-        {
-            get
-            {
-                EnsureMedians();
-                return _medianPointSize;
-            }
-        }
+        public double MedianPointSize => _pointSize.Count == 0 ? 10d : _pointSize.Value;
 
         public void Add(LetterGeometry letter)
         {
@@ -650,29 +635,38 @@ public static class FormulaAwareTextReconstructor
             if (letter.Bottom < Bottom) Bottom = letter.Bottom;
             if (letter.Left < Left) Left = letter.Left;
             if (letter.Right > Right) Right = letter.Right;
-            _mediansDirty = true;
+            _baseline.Add(letter.BaselineY);
+            var pointSize = letter.PointSize > 0 ? letter.PointSize : letter.Height;
+            if (pointSize > 0)
+                _pointSize.Add(pointSize);
         }
+    }
 
-        private void EnsureMedians()
+    private sealed class RunningMedian
+    {
+        private readonly PriorityQueue<double, double> _lower = new();
+        private readonly PriorityQueue<double, double> _upper = new();
+
+        public int Count => _lower.Count + _upper.Count;
+        public double Value => _upper.Peek();
+
+        public void Add(double value)
         {
-            if (!_mediansDirty)
+            if (_upper.TryPeek(out var upperMedian, out _) && value < upperMedian)
+                _lower.Enqueue(value, -value);
+            else
+                _upper.Enqueue(value, value);
+
+            if (_lower.Count > _upper.Count)
             {
-                return;
+                var top = _lower.Dequeue();
+                _upper.Enqueue(top, top);
             }
-
-            var baselines = Letters
-                .Select(letter => letter.BaselineY)
-                .OrderBy(y => y)
-                .ToList();
-            _baselineY = baselines[baselines.Count / 2];
-
-            var pointSizes = Letters
-                .Select(letter => letter.PointSize > 0 ? letter.PointSize : letter.Height)
-                .Where(size => size > 0)
-                .OrderBy(size => size)
-                .ToList();
-            _medianPointSize = pointSizes.Count > 0 ? pointSizes[pointSizes.Count / 2] : 10d;
-            _mediansDirty = false;
+            else if (_upper.Count > _lower.Count + 1)
+            {
+                var top = _upper.Dequeue();
+                _lower.Enqueue(top, -top);
+            }
         }
     }
 }

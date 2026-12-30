@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Easydict.Llm.Streaming;
 using Easydict.TranslationService.Models;
 using Easydict.TranslationService.Services;
@@ -21,14 +22,15 @@ internal sealed class ChatCompletionsFormatStrategy : IOpenAIFormatStrategy
         string model,
         double temperature,
         string? reasoningEffort,
-        int? maxOutputTokens = null)
+        int? maxOutputTokens = null,
+        bool stream = true)
     {
         var body = new Dictionary<string, object?>
         {
             ["model"] = model,
             ["messages"] = messages.Select(m => new { role = m.RoleString, content = m.Content }),
             ["temperature"] = temperature,
-            ["stream"] = true,
+            ["stream"] = stream,
         };
 
         if (maxOutputTokens is { } limit)
@@ -42,6 +44,19 @@ internal sealed class ChatCompletionsFormatStrategy : IOpenAIFormatStrategy
         }
 
         return body;
+    }
+
+    public string ReadResponseText(JsonElement response)
+    {
+        if (response.TryGetProperty("choices", out var choices) &&
+            choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0 &&
+            choices[0].TryGetProperty("message", out var message) &&
+            message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
+        {
+            return content.GetString() ?? "";
+        }
+
+        return "";
     }
 
     public IAsyncEnumerable<string> ParseStreamAsync(Stream stream, CancellationToken cancellationToken)

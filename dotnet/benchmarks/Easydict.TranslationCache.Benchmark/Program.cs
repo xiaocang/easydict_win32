@@ -7,6 +7,7 @@ var workDirectory = Path.Combine(Path.GetTempPath(), $"easydict-cache-benchmark-
 Directory.CreateDirectory(workDirectory);
 var legacyPath = Path.Combine(workDirectory, "legacy.db");
 var currentPath = Path.Combine(workDirectory, "current.db");
+var evictionPath = Path.Combine(workDirectory, "eviction.db");
 
 try
 {
@@ -58,6 +59,42 @@ try
 
         Console.WriteLine($"shared transaction batch writes x{operationCount}: {batchWrite.Elapsed.TotalMilliseconds:F1} ms");
         Console.WriteLine($"shared SELECT reads x{operationCount}: {currentRead.Elapsed.TotalMilliseconds:F1} ms");
+    }
+
+    using (var evictionCache = new SqliteTranslationCache(evictionPath))
+    {
+        var context = TranslationCacheFingerprint.ComputeContextHash("benchmark-model", []);
+        var initialEntries = Enumerable.Range(0, SqliteTranslationCache.DefaultMaxEntries)
+            .Select(index =>
+            {
+                var source = $"eviction retained source {index}";
+                var key = new TranslationCacheKey(
+                    "benchmark", "English", "SimplifiedChinese",
+                    TranslationCacheFingerprint.ComputeSourceHash(source), "benchmark-model", context);
+                return new TranslationCacheEntry(key, source, $"retained {index}");
+            })
+            .ToArray();
+        await evictionCache.SetBatchAsync(initialEntries);
+
+        var timings = new List<double>();
+        for (var index = 0; index < 32; index++)
+        {
+            var source = $"eviction overflow source {index}";
+            var key = new TranslationCacheKey(
+                "benchmark", "English", "SimplifiedChinese",
+                TranslationCacheFingerprint.ComputeSourceHash(source), "benchmark-model", context);
+            var timer = Stopwatch.StartNew();
+            await evictionCache.SetAsync(new TranslationCacheEntry(key, source, $"overflow {index}"));
+            timer.Stop();
+            if (index > 0)
+            {
+                timings.Add(timer.Elapsed.TotalMilliseconds);
+            }
+        }
+
+        var sorted = timings.Order().ToArray();
+        var median = sorted[sorted.Length / 2];
+        Console.WriteLine($"shared created_utc eviction at {SqliteTranslationCache.DefaultMaxEntries:N0} entries (31 warm samples): median {median:F3} ms, count {await evictionCache.GetEntryCountAsync():N0}");
     }
 }
 finally

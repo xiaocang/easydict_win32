@@ -247,14 +247,36 @@ public class TranslationCacheServiceTests : IDisposable
         countCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_cache_lookup'";
         (await countCommand.ExecuteScalarAsync()).Should().Be(0L);
 
-        // This is the previous initializer statement. A rolled-back binary can
-        // still recreate the redundant index on the existing schema.
+        await using var planCommand = connection.CreateCommand();
+        planCommand.CommandText = "EXPLAIN QUERY PLAN SELECT id FROM translation_cache ORDER BY created_utc ASC, id ASC LIMIT 1";
+        var planRows = new List<string>();
+        await using (var reader = await planCommand.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                planRows.Add(reader.GetString(3));
+            }
+        }
+        string.Join(" | ", planRows).Should().Contain("idx_translation_cache_created_order")
+            .And.NotContain("USE TEMP B-TREE");
+
+        // Simulate an existing database from the prior version, then verify the
+        // new initializer removes the duplicate and the prior initializer can
+        // recreate it after a rollback.
         await using var rollbackCommand = connection.CreateCommand();
         rollbackCommand.CommandText = "CREATE INDEX IF NOT EXISTS idx_cache_lookup ON translation_cache(service_id, from_lang, to_lang, source_hash)";
         await rollbackCommand.ExecuteNonQueryAsync();
 
+        using (var reinitialized = new TranslationCacheService(_dbPath))
+        {
+            await reinitialized.InitializeAsync();
+        }
+
         await using var existsCommand = connection.CreateCommand();
         existsCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_cache_lookup'";
+        (await existsCommand.ExecuteScalarAsync()).Should().Be(0L);
+
+        await rollbackCommand.ExecuteNonQueryAsync();
         (await existsCommand.ExecuteScalarAsync()).Should().Be(1L);
     }
 

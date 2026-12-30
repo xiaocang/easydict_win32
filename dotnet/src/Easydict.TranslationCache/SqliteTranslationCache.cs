@@ -250,6 +250,9 @@ public sealed class SqliteTranslationCache : ITranslationCache
                     hit_count INTEGER DEFAULT 0,
                     UNIQUE(service_id, from_lang, to_lang, source_hash)
                 );
+                DROP INDEX IF EXISTS idx_cache_lookup;
+                CREATE INDEX IF NOT EXISTS idx_translation_cache_created_order
+                    ON translation_cache(created_utc, id);
                 """;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             _initialized = true;

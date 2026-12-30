@@ -89,6 +89,8 @@ public sealed class TranslationManager : IDisposable
         var handler = new SocketsHttpHandler
         {
             ConnectTimeout = DirectConnectTimeout,
+            AutomaticDecompression = DecompressionMethods.All,
+            EnableMultipleHttp2Connections = true,
             SslOptions = new SslClientAuthenticationOptions
             {
                 EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 |
@@ -122,6 +124,14 @@ public sealed class TranslationManager : IDisposable
                 System.Diagnostics.Debug.WriteLine($"[TranslationManager] Invalid proxy URI: {options.ProxyUri}");
             }
         }
+
+        // Requests are constructed manually throughout the service layer, so
+        // HttpClient.DefaultRequestVersion would not apply to most calls.
+        // RequestVersionOrLower asks for HTTP/2 while retaining HTTP/1.1 fallback.
+        pipeline = new HttpRequestVersionHandler(
+            pipeline,
+            HttpVersion.Version20,
+            HttpVersionPolicy.RequestVersionOrLower);
 
         _httpHandler = pipeline;
         _httpClient = new HttpClient(pipeline, disposeHandler: false)

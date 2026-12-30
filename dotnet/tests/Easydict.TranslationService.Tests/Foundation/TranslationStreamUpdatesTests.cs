@@ -261,6 +261,46 @@ public class TranslationStreamUpdatesTests : IDisposable
         service.CallCount.Should().Be(2);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task OrdinaryQuery_CachesSuccessfulStructuredResultWithEmptyText(
+        bool includeWordResult,
+        bool includeRawHtml)
+    {
+        var service = new PolicyTestService(
+            "query-empty-with-structured-result",
+            new ServiceExecutionPolicy(AllowPhoneticEnrichment: false))
+        {
+            ResultFactory = request => new TranslationResult
+            {
+                TranslatedText = string.Empty,
+                OriginalText = request.Text,
+                TargetLanguage = request.ToLanguage,
+                ServiceName = "Test",
+                WordResult = includeWordResult
+                    ? new WordResult
+                    {
+                        Phonetics = new[] { new Phonetic { Text = "/wɜːd/", Accent = "US" } }
+                    }
+                    : null,
+                RawHtml = includeRawHtml ? "<article>definition</article>" : null
+            }
+        };
+        _manager.RegisterService(service);
+
+        var first = await _manager.TranslateAsync(Request(), serviceId: service.ServiceId);
+        var second = await _manager.TranslateAsync(Request(), serviceId: service.ServiceId);
+
+        first.TranslatedText.Should().BeEmpty();
+        second.TranslatedText.Should().BeEmpty();
+        second.FromCache.Should().BeTrue();
+        second.WordResult?.Phonetics.Should().HaveCount(includeWordResult ? 1 : 0);
+        second.RawHtml.Should().Be(includeRawHtml ? "<article>definition</article>" : null);
+        service.CallCount.Should().Be(1);
+    }
+
     [Fact]
     public async Task OrdinaryQuery_RetriesWhenCachedRawTextNormalizesToEmpty()
     {

@@ -343,7 +343,7 @@ public sealed class TranslationManager : IDisposable
             }
 
             var normalizedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText);
-            if (!string.IsNullOrWhiteSpace(normalizedText))
+            if (HasCacheablePayload(cachedResult, skipResultPostProcessing: false))
             {
                 return ProcessResult(request, cachedResult with
                 {
@@ -385,11 +385,16 @@ public sealed class TranslationManager : IDisposable
         }
 
         // Cache the result
-        if (cacheKey is not null
-            && (request.SkipResultPostProcessing
-                || !string.IsNullOrWhiteSpace(TranslationTextCleanup.Normalize(result.TranslatedText))))
+        if (cacheKey is not null && HasCacheablePayload(resultBeforeEnrichment, request.SkipResultPostProcessing))
         {
-            _cache.Set(cacheKey, result, CreateTranslationCacheOptions(cacheKey, request, result));
+            var cacheResult = result;
+            if (string.IsNullOrWhiteSpace(TranslationTextCleanup.Normalize(resultBeforeEnrichment.TranslatedText))
+                && !HasStructuredPayload(resultBeforeEnrichment))
+            {
+                cacheResult = resultBeforeEnrichment;
+            }
+
+            _cache.Set(cacheKey, cacheResult, CreateTranslationCacheOptions(cacheKey, request, cacheResult));
         }
 
         // Cache the raw provider result; glossary edits must also update cache hits.
@@ -409,6 +414,44 @@ public sealed class TranslationManager : IDisposable
         => InstanceResultPostProcessor?.Invoke(request, result)
             ?? ResultPostProcessor?.Invoke(request, result)
             ?? result;
+
+    private static bool HasCacheablePayload(TranslationResult result, bool skipResultPostProcessing)
+    {
+        var translatedText = skipResultPostProcessing
+            ? result.TranslatedText
+            : TranslationTextCleanup.Normalize(result.TranslatedText);
+        if (!string.IsNullOrWhiteSpace(translatedText))
+        {
+            return true;
+        }
+
+        return result.ResultKind == TranslationResultKind.Success && HasStructuredPayload(result);
+    }
+
+    private static bool HasStructuredPayload(TranslationResult result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.RawHtml))
+        {
+            return true;
+        }
+
+        var wordResult = result.WordResult;
+        return wordResult?.Phonetics?.Any(phonetic =>
+                   !string.IsNullOrWhiteSpace(phonetic.Text)
+                   || !string.IsNullOrWhiteSpace(phonetic.AudioUrl)
+                   || !string.IsNullOrWhiteSpace(phonetic.Accent)) == true
+            || wordResult?.Definitions?.Any(definition =>
+                   !string.IsNullOrWhiteSpace(definition.PartOfSpeech)
+                   || definition.Meanings?.Any(meaning => !string.IsNullOrWhiteSpace(meaning)) == true) == true
+            || wordResult?.Examples?.Any(example => !string.IsNullOrWhiteSpace(example)) == true
+            || wordResult?.WordForms?.Any(form =>
+                   !string.IsNullOrWhiteSpace(form.Name)
+                   || !string.IsNullOrWhiteSpace(form.Value)) == true
+            || wordResult?.Synonyms?.Any(synonym =>
+                   !string.IsNullOrWhiteSpace(synonym.PartOfSpeech)
+                   || !string.IsNullOrWhiteSpace(synonym.Meaning)
+                   || synonym.Words?.Any(word => !string.IsNullOrWhiteSpace(word)) == true) == true;
+    }
 
     /// <summary>
     /// Enrich a translation result with an English pronunciation from Youdao when it has none.
@@ -846,7 +889,7 @@ public sealed class TranslationManager : IDisposable
             }
 
             var normalizedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText);
-            if (!string.IsNullOrWhiteSpace(normalizedText))
+            if (HasCacheablePayload(cachedResult, skipResultPostProcessing: false))
             {
                 yield return new TranslationStreamUpdate.Completed(ProcessResult(request, cachedResult with
                 {
@@ -996,9 +1039,7 @@ public sealed class TranslationManager : IDisposable
 
         if (cacheKey is not null
             && completed is { ResultKind: TranslationResultKind.Success, FromCache: false }
-            && !string.IsNullOrWhiteSpace(completed.TranslatedText)
-            && (request.SkipResultPostProcessing
-                || !string.IsNullOrWhiteSpace(TranslationTextCleanup.Normalize(completed.TranslatedText))))
+            && HasCacheablePayload(completed, request.SkipResultPostProcessing))
         {
             _cache.Set(cacheKey, completed, CreateTranslationCacheOptions(cacheKey, request, completed));
         }

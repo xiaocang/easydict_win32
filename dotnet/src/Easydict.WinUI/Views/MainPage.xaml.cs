@@ -3825,22 +3825,12 @@ namespace Easydict.WinUI.Views
                 result = result.ResolveTargetLanguage(request);
             }
 
-            // Enrich with phonetics from Youdao if missing (for word queries).
-            // Run on thread pool to avoid blocking UI thread; honors the service's execution policy.
-            try
-            {
-                using var enrichment = diagnostics.Measure(TranslationDiagnosticStage.PhoneticEnrichment);
-                result = await Task.Run(() => manager.EnrichPhoneticsIfMissingAsync(result, request, ct, serviceResult.ServiceId));
-            }
-            catch
-            {
-                // Best-effort: continue with original result if enrichment fails
-            }
+            var initialResult = result;
             snapshotDraft?.TryAddTranslation(
                 serviceResult.ServiceId,
                 serviceResult.ServiceDisplayName,
                 displayOrder,
-                result);
+                initialResult);
 
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -3849,24 +3839,53 @@ namespace Easydict.WinUI.Views
                 serviceResult.IsLoading = false;
                 serviceResult.IsStreaming = false;
                 serviceResult.StreamingText = "";
-                serviceResult.Result = result;
+                serviceResult.Result = initialResult;
                 serviceResult.ApplyAutoCollapseLogic();
                 UpdatePhoneticDeduplication();
                 ReorderResultsPanel();
                 RefreshServiceResultView(serviceResult);
 
-                if (result.ResultKind == TranslationResultKind.Success &&
+                if (initialResult.ResultKind == TranslationResultKind.Success &&
                     !_hasAutoPlayedCurrentQuery && SettingsService.Instance.AutoPlayTranslation)
                 {
-                    var targetText = result.TranslatedText;
+                    var targetText = initialResult.TranslatedText;
                     if (!string.IsNullOrEmpty(targetText))
                     {
                         _hasAutoPlayedCurrentQuery = true;
-                        var playbackTask = TextToSpeechService.Instance.SpeakAsync(targetText, result.TargetLanguage);
+                        var playbackTask = TextToSpeechService.Instance.SpeakAsync(targetText, initialResult.TargetLanguage);
                         NotifyAutoPlayTts(serviceResult, playbackTask);
                     }
                 }
             });
+
+            // Optional phonetics must not hold the completed translation behind the spinner.
+            try
+            {
+                using var enrichment = diagnostics.Measure(TranslationDiagnosticStage.PhoneticEnrichment);
+                result = await Task.Run(() => manager.EnrichPhoneticsIfMissingAsync(initialResult, request, ct, serviceResult.ServiceId));
+            }
+            catch
+            {
+                result = initialResult;
+            }
+
+            if (!ReferenceEquals(result, initialResult))
+            {
+                snapshotDraft?.TryAddTranslation(
+                    serviceResult.ServiceId,
+                    serviceResult.ServiceDisplayName,
+                    displayOrder,
+                    result);
+
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosing || ct.IsCancellationRequested || isCurrentQuery?.Invoke() == false ||
+                        !ReferenceEquals(serviceResult.Result, initialResult)) return;
+                    serviceResult.Result = result;
+                    UpdatePhoneticDeduplication();
+                    RefreshServiceResultView(serviceResult);
+                });
+            }
 
             return result;
         }
@@ -3876,18 +3895,7 @@ namespace Easydict.WinUI.Views
         /// Removes common artifacts like surrounding quotes and extra whitespace.
         /// </summary>
         private static string CleanupStreamingResult(string text)
-        {
-            var result = text.Trim();
-
-            // Remove surrounding quotes if present (LLMs sometimes wrap translations in quotes)
-            if (result.Length >= 2 &&
-                result.StartsWith('"') && result.EndsWith('"'))
-            {
-                result = result[1..^1].Trim();
-            }
-
-            return result;
-        }
+            => TranslationTextCleanup.Normalize(text);
 
         /// <summary>Rebuild the Actions menu with the current text each time it opens.</summary>
         private void OnTextActionsFlyoutOpening(object? sender, object e)

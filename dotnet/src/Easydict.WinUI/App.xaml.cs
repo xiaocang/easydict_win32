@@ -620,9 +620,6 @@ namespace Easydict.WinUI
         {
             try
             {
-                // Wait briefly for the user to release physical keys and for the mouse drag selection to finalize in the OS.
-                await Task.Delay(150);
-
                 TextInsertionService.CaptureSourceWindow();
 
                 var text = await TextSelectionService.GetSelectedTextAsync();
@@ -716,7 +713,6 @@ namespace Easydict.WinUI
                     service.ShowWithoutActivation,
                     async cancellationToken =>
                     {
-                        await Task.Delay(150, cancellationToken);
                         var text = await TextSelectionService.GetSelectedTextAsync(sourceWindow, cancellationToken);
                         CrashDiagnostics.Log($"[WindowShow] Fixed: capture complete={stopwatch.ElapsedMilliseconds}ms, hasText={!string.IsNullOrWhiteSpace(text)}");
                         return text;
@@ -770,9 +766,6 @@ namespace Easydict.WinUI
 
             try
             {
-                // Wait briefly for the user to release physical keys and for the mouse drag selection to finalize in the OS.
-                await Task.Delay(150);
-
                 await ocrService.OcrTranslateAsync();
             }
             catch (Exception ex)
@@ -792,9 +785,6 @@ namespace Easydict.WinUI
 
             try
             {
-                // Wait briefly for the user to release physical keys and for the mouse drag selection to finalize in the OS.
-                await Task.Delay(150);
-
                 await ocrService.SilentOcrAsync();
             }
             catch (Exception ex)

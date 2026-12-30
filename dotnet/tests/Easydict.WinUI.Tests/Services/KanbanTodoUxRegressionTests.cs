@@ -385,6 +385,16 @@ public class KanbanTodoUxRegressionTests
     }
 
     [Fact]
+    public void FixedWindow_StreamingFinalResultUsesSharedTextCleanup()
+    {
+        var fixedWindowCode = File.ReadAllText(FixedWindowPath);
+
+        fixedWindowCode.Should().Contain(
+            "var finalText = TranslationTextCleanup.Normalize(sb.ToString());",
+            "cold FixedWindow streams must apply the same quote and whitespace cleanup as cached results");
+    }
+
+    [Fact]
     public void AppAndWindowServices_ImplementForegroundToggleContract()
     {
         var appCode = File.ReadAllText(AppPath);

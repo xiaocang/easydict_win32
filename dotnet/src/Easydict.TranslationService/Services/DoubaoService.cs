@@ -10,8 +10,9 @@ namespace Easydict.TranslationService.Services;
 /// Doubao (豆包) translation service using Doubao's translation-specific API.
 /// ByteDance's specialized translation model with streaming support.
 /// </summary>
-public sealed class DoubaoService : BaseTranslationService, IStreamTranslationService
+public sealed class DoubaoService : BaseTranslationService, IStreamTranslationService, IServiceExecutionPolicyProvider
 {
+    public ServiceExecutionPolicy ExecutionPolicy => ServiceExecutionPolicy.Default;
     private const string DefaultEndpoint = "https://ark.cn-beijing.volces.com/api/v3/responses";
     private const string DefaultModel = "doubao-seed-translation-250915";
 

@@ -50,6 +50,8 @@ public sealed class TranslationManager : IDisposable
 
     private const long TranslationCacheLimitKb = 8 * 1024;
     private const long PhoneticCacheLimitKb = 512;
+    private static readonly TimeSpan PhoneticFetchTimeout = TimeSpan.FromSeconds(2.5);
+    private static readonly TimeSpan NegativePhoneticCacheDuration = TimeSpan.FromMinutes(5);
 
     private const int DefaultMaxRetries = 2;
 
@@ -367,9 +369,19 @@ public sealed class TranslationManager : IDisposable
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
             var cachedResult = cached with { FromCache = true };
-            return request.SkipResultPostProcessing
-                ? cachedResult
-                : ProcessResult(request, cachedResult);
+            if (request.SkipResultPostProcessing)
+            {
+                return cachedResult;
+            }
+
+            var normalizedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText);
+            if (HasCacheablePayload(cachedResult, skipResultPostProcessing: false))
+            {
+                return ProcessResult(request, cachedResult with
+                {
+                    TranslatedText = normalizedText
+                });
+            }
         }
 
         // Perform translation with retry (a conservative policy gets exactly one attempt)
@@ -387,7 +399,12 @@ public sealed class TranslationManager : IDisposable
         TranslationResult? resultForCallback = null;
         if (onTranslationReady is not null)
         {
-            resultForCallback = request.SkipResultPostProcessing ? result : ProcessResult(request, result);
+            resultForCallback = request.SkipResultPostProcessing
+                ? result
+                : ProcessResult(request, result with
+                {
+                    TranslatedText = TranslationTextCleanup.Normalize(result.TranslatedText)
+                });
             onTranslationReady(resultForCallback);
         }
 
@@ -400,9 +417,16 @@ public sealed class TranslationManager : IDisposable
         }
 
         // Cache the result
-        if (cacheKey is not null)
+        if (cacheKey is not null && HasCacheablePayload(resultBeforeEnrichment, request.SkipResultPostProcessing))
         {
-            _cache.Set(cacheKey, result, CreateTranslationCacheOptions(cacheKey, request, result));
+            var cacheResult = result;
+            if (string.IsNullOrWhiteSpace(TranslationTextCleanup.Normalize(resultBeforeEnrichment.TranslatedText))
+                && !HasStructuredPayload(resultBeforeEnrichment))
+            {
+                cacheResult = resultBeforeEnrichment;
+            }
+
+            _cache.Set(cacheKey, cacheResult, CreateTranslationCacheOptions(cacheKey, request, cacheResult));
         }
 
         // Cache the raw provider result; glossary edits must also update cache hits.
@@ -412,13 +436,54 @@ public sealed class TranslationManager : IDisposable
             return resultForCallback;
         }
 
-        return ProcessResult(request, result);
+        return ProcessResult(request, result with
+        {
+            TranslatedText = TranslationTextCleanup.Normalize(result.TranslatedText)
+        });
     }
 
     private TranslationResult ProcessResult(TranslationRequest request, TranslationResult result)
         => InstanceResultPostProcessor?.Invoke(request, result)
             ?? ResultPostProcessor?.Invoke(request, result)
             ?? result;
+
+    private static bool HasCacheablePayload(TranslationResult result, bool skipResultPostProcessing)
+    {
+        var translatedText = skipResultPostProcessing
+            ? result.TranslatedText
+            : TranslationTextCleanup.Normalize(result.TranslatedText);
+        if (!string.IsNullOrWhiteSpace(translatedText))
+        {
+            return true;
+        }
+
+        return result.ResultKind == TranslationResultKind.Success && HasStructuredPayload(result);
+    }
+
+    private static bool HasStructuredPayload(TranslationResult result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.RawHtml))
+        {
+            return true;
+        }
+
+        var wordResult = result.WordResult;
+        return wordResult?.Phonetics?.Any(phonetic =>
+                   !string.IsNullOrWhiteSpace(phonetic.Text)
+                   || !string.IsNullOrWhiteSpace(phonetic.AudioUrl)
+                   || !string.IsNullOrWhiteSpace(phonetic.Accent)) == true
+            || wordResult?.Definitions?.Any(definition =>
+                   !string.IsNullOrWhiteSpace(definition.PartOfSpeech)
+                   || definition.Meanings?.Any(meaning => !string.IsNullOrWhiteSpace(meaning)) == true) == true
+            || wordResult?.Examples?.Any(example => !string.IsNullOrWhiteSpace(example)) == true
+            || wordResult?.WordForms?.Any(form =>
+                   !string.IsNullOrWhiteSpace(form.Name)
+                   || !string.IsNullOrWhiteSpace(form.Value)) == true
+            || wordResult?.Synonyms?.Any(synonym =>
+                   !string.IsNullOrWhiteSpace(synonym.PartOfSpeech)
+                   || !string.IsNullOrWhiteSpace(synonym.Meaning)
+                   || synonym.Words?.Any(word => !string.IsNullOrWhiteSpace(word)) == true) == true;
+    }
 
     /// <summary>
     /// Enrich a translation result with an English pronunciation from Youdao when it has none.
@@ -464,9 +529,11 @@ public sealed class TranslationManager : IDisposable
         // Check phonetic cache first
         var phoneticCacheKey = GetPhoneticCacheKey(englishWord);
         if (_phoneticCache.TryGetValue(phoneticCacheKey, out IReadOnlyList<Phonetic>? cachedPhonetics)
-            && cachedPhonetics != null && cachedPhonetics.Count > 0)
+            && cachedPhonetics != null)
         {
-            return MergePhoneticsIntoResult(result, cachedPhonetics);
+            return cachedPhonetics.Count > 0
+                ? MergePhoneticsIntoResult(result, cachedPhonetics)
+                : result;
         }
 
         // Deduplicate concurrent requests for the same word using flight tracker.
@@ -489,6 +556,11 @@ public sealed class TranslationManager : IDisposable
                 _phoneticCache.Set(phoneticCacheKey, phonetics, CreatePhoneticCacheOptions(phoneticCacheKey, phonetics));
                 return MergePhoneticsIntoResult(result, phonetics);
             }
+
+            _phoneticCache.Set(
+                phoneticCacheKey,
+                Array.Empty<Phonetic>(),
+                CreateNegativePhoneticCacheOptions(phoneticCacheKey));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -499,6 +571,10 @@ public sealed class TranslationManager : IDisposable
         {
             // Best-effort: swallow errors and return original result
             System.Diagnostics.Debug.WriteLine($"[TranslationManager] Phonetic enrichment failed: {ex.Message}");
+            _phoneticCache.Set(
+                phoneticCacheKey,
+                Array.Empty<Phonetic>(),
+                CreateNegativePhoneticCacheOptions(phoneticCacheKey));
         }
         finally
         {
@@ -556,7 +632,9 @@ public sealed class TranslationManager : IDisposable
             ToLanguage = Language.SimplifiedChinese
         };
 
-        var youdaoResult = await youdaoService.TranslateAsync(request, cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(PhoneticFetchTimeout);
+        var youdaoResult = await youdaoService.TranslateAsync(request, timeout.Token);
         return youdaoResult?.WordResult?.Phonetics;
     }
 
@@ -615,6 +693,13 @@ public sealed class TranslationManager : IDisposable
             .SetSize(ToCacheKilobytes(bytes))
             .SetSlidingExpiration(TimeSpan.FromHours(2))
             .SetAbsoluteExpiration(TimeSpan.FromDays(7));
+    }
+
+    private static MemoryCacheEntryOptions CreateNegativePhoneticCacheOptions(string cacheKey)
+    {
+        return new MemoryCacheEntryOptions()
+            .SetSize(ToCacheKilobytes(EstimateUtf16Bytes(cacheKey)))
+            .SetAbsoluteExpiration(NegativePhoneticCacheDuration);
     }
 
     private static long ToCacheKilobytes(long bytes)
@@ -829,9 +914,21 @@ public sealed class TranslationManager : IDisposable
             && _cache.TryGetValue(cacheKey, out TranslationResult? cached) && cached != null)
         {
             var cachedResult = cached with { FromCache = true };
-            yield return new TranslationStreamUpdate.Completed(
-                ProcessResult(request, cachedResult));
-            yield break;
+            if (request.SkipResultPostProcessing)
+            {
+                yield return new TranslationStreamUpdate.Completed(cachedResult);
+                yield break;
+            }
+
+            var normalizedText = TranslationTextCleanup.Normalize(cachedResult.TranslatedText);
+            if (HasCacheablePayload(cachedResult, skipResultPostProcessing: false))
+            {
+                yield return new TranslationStreamUpdate.Completed(ProcessResult(request, cachedResult with
+                {
+                    TranslatedText = normalizedText
+                }));
+                yield break;
+            }
         }
 
         TranslationResult? completed = null;
@@ -887,7 +984,12 @@ public sealed class TranslationManager : IDisposable
                             // Auto on the automatic-direction path. Resolve it before it reaches
                             // language-dependent consumers such as text-to-speech.
                             completed = done.Result.ResolveTargetLanguage(request);
-                            var completedForCaller = ProcessResult(request, completed);
+                            var completedForCaller = request.SkipResultPostProcessing
+                                ? completed
+                                : ProcessResult(request, completed with
+                                {
+                                    TranslatedText = TranslationTextCleanup.Normalize(completed.TranslatedText)
+                                });
                             update = new TranslationStreamUpdate.Completed(completedForCaller);
                         }
 
@@ -911,6 +1013,7 @@ public sealed class TranslationManager : IDisposable
         }
         else if (service is IStreamTranslationService streamService)
         {
+            var streamedText = cacheKey is null ? null : new StringBuilder();
             // Enumerated by hand rather than with await foreach so a proxy failure can be
             // re-labelled; a catch cannot wrap a loop body that yields.
             var enumerator = streamService.TranslateStreamAsync(request, cancellationToken)
@@ -936,12 +1039,26 @@ public sealed class TranslationManager : IDisposable
                         break;
                     }
 
-                    yield return new TranslationStreamUpdate.TextDelta(enumerator.Current);
+                    var delta = enumerator.Current;
+                    streamedText?.Append(delta);
+                    yield return new TranslationStreamUpdate.TextDelta(delta);
                 }
             }
             finally
             {
                 await enumerator.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (streamedText is not null)
+            {
+                completed = new TranslationResult
+                {
+                    TranslatedText = streamedText.ToString(),
+                    OriginalText = request.Text,
+                    DetectedLanguage = request.FromLanguage,
+                    TargetLanguage = request.ToLanguage,
+                    ServiceName = service.DisplayName
+                }.ResolveTargetLanguage(request);
             }
         }
         else
@@ -953,7 +1070,8 @@ public sealed class TranslationManager : IDisposable
         }
 
         if (cacheKey is not null
-            && completed is { ResultKind: TranslationResultKind.Success, FromCache: false })
+            && completed is { ResultKind: TranslationResultKind.Success, FromCache: false }
+            && HasCacheablePayload(completed, request.SkipResultPostProcessing))
         {
             _cache.Set(cacheKey, completed, CreateTranslationCacheOptions(cacheKey, request, completed));
         }

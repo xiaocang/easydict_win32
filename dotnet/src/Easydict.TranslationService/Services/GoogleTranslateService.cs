@@ -14,6 +14,7 @@ namespace Easydict.TranslationService.Services;
 /// </summary>
 public sealed class GoogleTranslateService : BaseTranslationService
 {
+    private const int MaxDetectionTextLength = 200;
     private const string BaseUrl = "https://translate.googleapis.com/translate_a/single";
 
     // 429 fallback: the endpoint used by the Google Translate web frontend, called with the
@@ -111,9 +112,13 @@ public sealed class GoogleTranslateService : BaseTranslationService
         string text,
         CancellationToken cancellationToken = default)
     {
+        var detectionText = text.Length <= MaxDetectionTextLength
+            ? text
+            : text[..MaxDetectionTextLength];
+
         if (!IsGtxCoolingDown())
         {
-            var url = BuildUrl(text, "auto", "en");
+            var url = BuildDetectionUrl(detectionText);
 
             using var httpRequest = new HttpRequestMessage(HttpMethod.Get, url);
             AddBrowserHeaders(httpRequest);
@@ -129,7 +134,7 @@ public sealed class GoogleTranslateService : BaseTranslationService
         }
 
         // gtx is throttled: the web endpoint also reports the detected source language
-        var fallback = await TryCallWebEndpointAsync(text, "auto", "en", cancellationToken);
+        var fallback = await TryCallWebEndpointAsync(detectionText, "auto", "en", cancellationToken);
         if (fallback?.Detected is { } detected && detected != Language.Auto)
         {
             return detected;
@@ -184,12 +189,21 @@ public sealed class GoogleTranslateService : BaseTranslationService
             ServiceId = ServiceId
         };
 
+    private static string BuildDetectionUrl(string text)
+    {
+        var encodedText = HttpUtility.UrlEncode(text);
+
+        return $"{BaseUrl}?client=gtx&sl=auto&tl=en" +
+               $"&dt=t&dt=ld" +
+               $"&dj=1&ie=UTF-8&oe=UTF-8&q={encodedText}";
+    }
+
     private static string BuildUrl(string text, string sourceCode, string targetCode)
     {
         var encodedText = HttpUtility.UrlEncode(text);
 
         return $"{BaseUrl}?client=gtx&sl={sourceCode}&tl={targetCode}" +
-               $"&dt=t&dt=bd&dt=at&dt=ex&dt=ld&dt=md&dt=qca&dt=rw&dt=rm&dt=ss" +
+               $"&dt=t&dt=at&dt=ld&dt=rm" +
                $"&dj=1&ie=UTF-8&oe=UTF-8&q={encodedText}";
     }
 

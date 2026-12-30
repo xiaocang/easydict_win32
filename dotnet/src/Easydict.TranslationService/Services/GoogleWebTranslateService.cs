@@ -13,6 +13,7 @@ namespace Easydict.TranslationService.Services;
 /// </summary>
 public sealed class GoogleWebTranslateService : BaseTranslationService
 {
+    private const int MaxDetectionTextLength = 200;
     private const string BaseUrl = "https://translate.google.com/translate_a/single";
 
     private static readonly IReadOnlyList<Language> _googleLanguages =
@@ -73,7 +74,10 @@ public sealed class GoogleWebTranslateService : BaseTranslationService
         string text,
         CancellationToken cancellationToken = default)
     {
-        var url = BuildUrl(text, "auto", "en");
+        var detectionText = text.Length <= MaxDetectionTextLength
+            ? text
+            : text[..MaxDetectionTextLength];
+        var url = BuildUrl(detectionText, "auto", "en");
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Get, url);
         AddBrowserHeaders(httpRequest);

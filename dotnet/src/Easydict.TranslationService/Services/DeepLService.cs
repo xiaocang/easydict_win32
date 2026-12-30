@@ -78,7 +78,7 @@ public sealed class DeepLService : BaseTranslationService
     private long _lastLanguageFetchTicks; // UTC ticks of the last fetch attempt; 0 = never
     private int _languageFetchInFlight;   // 0/1 guard to avoid concurrent fetches
 
-    public DeepLService(HttpClient httpClient) : this(httpClient, DeepLAppVersionProvider.Shared)
+    public DeepLService(HttpClient httpClient) : this(httpClient, new DeepLAppVersionProvider(httpClient))
     {
     }
 
@@ -469,7 +469,8 @@ public sealed class DeepLService : BaseTranslationService
     /// </summary>
     private async Task<TranslationResult> TranslateWebAsync(
         TranslationRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool retryAfterVersionRefresh = true)
     {
         if (request.Text.Length > MaxWebTextLength)
         {
@@ -523,6 +524,15 @@ public sealed class DeepLService : BaseTranslationService
             var isOutdatedClient = response.StatusCode == HttpStatusCode.Forbidden &&
                 (errorDetail.Contains("outdated", StringComparison.OrdinalIgnoreCase) ||
                  errorDetail.Contains("client version", StringComparison.OrdinalIgnoreCase));
+            if (isOutdatedClient && retryAfterVersionRefresh)
+            {
+                var refreshedVersion = await _appVersionProvider.RefreshAfterRejectionAsync(cancellationToken);
+                if (!string.Equals(refreshedVersion, appVersion, StringComparison.Ordinal))
+                {
+                    return await TranslateWebAsync(request, cancellationToken, retryAfterVersionRefresh: false);
+                }
+            }
+
             throw new TranslationException(isOutdatedClient
                 ? $"DeepL web client version is outdated: {errorDetail}"
                 : $"DeepL web translation failed: {(int)response.StatusCode} ({errorDetail})")

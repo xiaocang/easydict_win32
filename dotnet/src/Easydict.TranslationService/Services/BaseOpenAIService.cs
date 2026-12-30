@@ -18,9 +18,10 @@ namespace Easydict.TranslationService.Services;
 /// URL inspection — the caller is responsible for ensuring the endpoint
 /// accepts the pinned format.
 /// </summary>
-public abstract partial class BaseOpenAIService : BaseTranslationService, IStreamTranslationService, IGrammarCorrectionService, IContextTranslationService, IWordRefinementService
+public abstract partial class BaseOpenAIService : BaseTranslationService, IStreamTranslationService, IGrammarCorrectionService, IContextTranslationService, IWordRefinementService, IServiceExecutionPolicyProvider
 {
     public override bool SupportsAutomaticLanguageDirection => true;
+    public ServiceExecutionPolicy ExecutionPolicy => ServiceExecutionPolicy.Default;
     /// <summary>
     /// Common set of languages supported by most LLM services.
     /// </summary>

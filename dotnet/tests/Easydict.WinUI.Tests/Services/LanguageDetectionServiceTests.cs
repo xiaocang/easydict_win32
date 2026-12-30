@@ -468,6 +468,8 @@ public class LanguageDetectionServiceTests : IDisposable
     [InlineData("熟能生巧", Language.English, Language.SimplifiedChinese, Language.SimplifiedChinese)]
     [InlineData("熟能生巧", Language.TraditionalChinese, Language.English, Language.TraditionalChinese)]
     [InlineData("我用 Python 写代码", Language.SimplifiedChinese, Language.English, Language.SimplifiedChinese)]
+    [InlineData("为什么搜索 what does this word mean 会给出这样的结果？请解释一下这个中文例句的含义。", Language.SimplifiedChinese, Language.English, Language.SimplifiedChinese)]
+    [InlineData("This would work with your result", Language.SimplifiedChinese, Language.English, Language.English)]
     public void DetectByScript_WhenScriptSettlesLanguage_ReturnsIt(
         string text, Language first, Language second, Language expected)
     {
@@ -485,9 +487,92 @@ public class LanguageDetectionServiceTests : IDisposable
     [InlineData("What does 안 mean?", Language.Korean, Language.English)]
     [InlineData("What あ汉字汉字汉字", Language.SimplifiedChinese, Language.English)]
     [InlineData("Привет 世界", Language.SimplifiedChinese, Language.English)]
+    [InlineData("Vi vil gerne have mere tid til at have det sjovt.", Language.English, Language.Danish)]
+    [InlineData("Hun vil have en from og venlig ægtefælle.", Language.English, Language.Danish)]
     public void DetectByScript_WhenScriptIsAmbiguous_ReturnsNull(string text, Language first, Language second)
     {
         LanguageDetectionService.DetectByScript(text, first, second).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("Hun vil have en from og venlig ægtefælle.")]
+    [InlineData("Hun vil have en from og venlig aegtefaelle.")]
+    public async Task DetectAsync_DanishSentenceWithDifferentSharedWords_UsesOnlineDetection(string text)
+    {
+        var originalFirst = _settings.FirstLanguage;
+        var originalSecond = _settings.SecondLanguage;
+        var calls = 0;
+        try
+        {
+            _settings.FirstLanguage = "en";
+            _settings.SecondLanguage = "da";
+            using var detector = new LanguageDetectionService(_settings, (_, _) =>
+            {
+                calls++;
+                return Task.FromResult(Language.Danish);
+            });
+
+            (await detector.DetectAsync(text)).Should().Be(Language.Danish);
+            calls.Should().Be(1, "Danish words shared with English must not trigger the English fast path");
+        }
+        finally
+        {
+            _settings.FirstLanguage = originalFirst;
+            _settings.SecondLanguage = originalSecond;
+        }
+    }
+
+    [Fact]
+    public async Task DetectAsync_DanishSentenceWithRepeatedSharedWord_UsesOnlineDetection()
+    {
+        var originalFirst = _settings.FirstLanguage;
+        var originalSecond = _settings.SecondLanguage;
+        var calls = 0;
+        try
+        {
+            _settings.FirstLanguage = "en";
+            _settings.SecondLanguage = "da";
+            using var detector = new LanguageDetectionService(_settings, (_, _) =>
+            {
+                calls++;
+                return Task.FromResult(Language.Danish);
+            });
+
+            (await detector.DetectAsync("Vi vil gerne have mere tid til at have det sjovt."))
+                .Should().Be(Language.Danish);
+            calls.Should().Be(1, "repeated shared vocabulary must not force the English fast path");
+        }
+        finally
+        {
+            _settings.FirstLanguage = originalFirst;
+            _settings.SecondLanguage = originalSecond;
+        }
+    }
+
+    [Fact]
+    public async Task DetectAsync_EnglishSentenceWithDistinctStrongWords_UsesEnglishFastPath()
+    {
+        var originalFirst = _settings.FirstLanguage;
+        var originalSecond = _settings.SecondLanguage;
+        var calls = 0;
+        try
+        {
+            _settings.FirstLanguage = "en";
+            _settings.SecondLanguage = "da";
+            using var detector = new LanguageDetectionService(_settings, (_, _) =>
+            {
+                calls++;
+                return Task.FromResult(Language.Danish);
+            });
+
+            (await detector.DetectAsync("This would work with your result")).Should().Be(Language.English);
+            calls.Should().Be(0, "a clearly English sentence should keep using the local fast path");
+        }
+        finally
+        {
+            _settings.FirstLanguage = originalFirst;
+            _settings.SecondLanguage = originalSecond;
+        }
     }
 
     [Fact]

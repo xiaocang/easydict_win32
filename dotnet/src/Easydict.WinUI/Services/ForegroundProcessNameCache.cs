@@ -37,11 +37,21 @@ internal sealed class ForegroundProcessNameCache
             if (_hasEntry && _window == window && _processId == processId)
                 return _processName;
 
+            var processName = _resolveProcessName(processId);
+            if (string.IsNullOrWhiteSpace(processName))
+            {
+                _hasEntry = false;
+                _window = IntPtr.Zero;
+                _processId = 0;
+                _processName = null;
+                return null;
+            }
+
             _window = window;
             _processId = processId;
-            _processName = _resolveProcessName(processId);
+            _processName = processName;
             _hasEntry = true;
-            return _processName;
+            return processName;
         }
     }
 

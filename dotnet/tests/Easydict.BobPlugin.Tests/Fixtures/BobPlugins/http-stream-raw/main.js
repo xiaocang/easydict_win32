@@ -12,6 +12,20 @@ function translate(query, completion) {
         return;
     }
 
+    if (query.text === 'cancel-after-stream') {
+        $http.streamRequest({
+            url: 'https://plugin.invalid/stream',
+            method: 'GET',
+            streamHandler: function (chunk) {
+                retainedChunk = chunk;
+            },
+            handler: function () {
+                $http.request({ url: 'https://plugin.invalid/hold' });
+            }
+        });
+        return;
+    }
+
     var accumulated = '';
     $http.streamRequest({
         url: 'https://plugin.invalid/stream',

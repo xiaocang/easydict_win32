@@ -101,6 +101,41 @@ public class BobTranslationServiceHttpTests
     }
 
     [Fact]
+    public async Task StreamedRawDataRemainsAvailableWhenCallIsCancelledAfterChunkDelivery()
+    {
+        using var fixture = PluginFixture.Create("http-stream-raw");
+        fixture.Http.EnqueueText("chunked body");
+        var holdRequestCancelled = new TaskCompletionSource<bool>();
+        fixture.Http.EnqueueHang(holdRequestCancelled);
+        var service = fixture.Service();
+        using var cts = new CancellationTokenSource();
+
+        var pendingTranslation = service.TranslateAsync(
+            PluginFixture.Request("cancel-after-stream"),
+            cts.Token);
+
+        var deadline = Environment.TickCount64 + 5_000;
+        while (fixture.Http.Requests.Count < 2 && Environment.TickCount64 < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        fixture.Http.Requests.Should().HaveCount(2);
+        cts.Cancel();
+
+        var act = async () => await pendingTranslation;
+        await act.Should().ThrowAsync<OperationCanceledException>();
+
+        var cancelled = await Task.WhenAny(holdRequestCancelled.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        cancelled.Should().Be(holdRequestCancelled.Task);
+
+        var retainedResult = await service.TranslateAsync(
+            PluginFixture.Request("read-retained-chunk", from: Language.Auto));
+
+        retainedResult.TranslatedText.Should().Be("chunked body");
+    }
+
+    [Fact]
     public async Task CancellingTheCallAlsoCancelsAFollowUpRequestMadeAfterAnAwait()
     {
         // A second $http call issued from inside an async translate()'s own continuation (after the

@@ -89,7 +89,7 @@ internal sealed class HttpBridge
             return string.Empty;
         }
 
-        return _streamChunks.TryGetValue((long)token, out var entry)
+        return _streamChunks.TryRemove((long)token, out var entry)
             ? Convert.ToBase64String(entry.Bytes)
             : string.Empty;
     }

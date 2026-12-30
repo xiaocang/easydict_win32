@@ -271,6 +271,9 @@
         if (typeof streamHandler === 'function') {
             streamCallback = function (json) {
                 var chunk = JSON.parse(json);
+                var rawDataBase64 = chunk.rawDataToken
+                    ? __ed_httpChunkRead(chunk.rawDataToken)
+                    : chunk.rawDataBase64 || '';
                 var rawDataLoaded = false;
                 var rawData;
                 var deliveredChunk = {
@@ -280,19 +283,12 @@
                     enumerable: true,
                     get: function () {
                         if (!rawDataLoaded) {
-                            rawData = $data.fromBase64(
-                                chunk.rawDataToken
-                                    ? __ed_httpChunkRead(chunk.rawDataToken)
-                                    : chunk.rawDataBase64 || '');
+                            rawData = $data.fromBase64(rawDataBase64);
                             rawDataLoaded = true;
                         }
                         return rawData;
                     }
                 });
-                var pending = pendingCalls[callId];
-                if (pending && pending.streamChunks) {
-                    pending.streamChunks.push(deliveredChunk);
-                }
                 streamHandler(deliveredChunk);
             };
         }
@@ -423,11 +419,6 @@
             return;   // already completed, timed out or cancelled
         }
         var pending = pendingCalls[callId];
-        if (pending.streamChunks) {
-            for (var i = 0; i < pending.streamChunks.length; i++) {
-                pending.streamChunks[i].rawData;
-            }
-        }
         delete pendingCalls[callId];
 
         // currentCallId is left pointing at this call for its whole async lifetime (see
@@ -473,8 +464,7 @@
         pendingCalls[callId] = {
             query: query,
             cancelSignal: cancelSignal,
-            previousCallId: currentCallId,
-            streamChunks: []
+            previousCallId: currentCallId
         };
 
         // Left set for the whole async lifetime of the call (reset by finishCall above), not just
@@ -504,8 +494,7 @@
         pendingCalls[callId] = {
             query: null,
             cancelSignal: new BobSignal(),
-            previousCallId: currentCallId,
-            streamChunks: []
+            previousCallId: currentCallId
         };
 
         currentCallId = callId;

@@ -320,44 +320,46 @@ public sealed class LocalDictionaryIndexService
                 return false;
             }
 
-            var indexInfo = new FileInfo(indexPath);
-            var lastWriteUtc = indexInfo.LastWriteTimeUtc;
-            var length = indexInfo.Length;
-            lock (_gate)
+            var lastWriteUtc = DateTime.MinValue;
+            var length = -1L;
+            try
             {
-                if (_failedIndexOpens.TryGetValue(serviceId, out var failed) &&
-                    failed.LastWriteUtc == lastWriteUtc &&
-                    failed.Length == length &&
-                    failed.RetryAfterUtc > DateTime.UtcNow)
+                var indexInfo = new FileInfo(indexPath);
+                lastWriteUtc = indexInfo.LastWriteTimeUtc;
+                length = indexInfo.Length;
+                lock (_gate)
                 {
-                    entry = default!;
-                    return false;
-                }
-            }
-
-            var manifest = LoadManifest(manifestPath);
-            if (manifest is null || manifest.IndexFormatVersion != CurrentIndexFormatVersion)
-            {
-                entry = default!;
-                return false;
-            }
-
-            var displayName = manifest.ServiceId;
-            lock (_gate)
-            {
-                if (_serviceDescriptors.TryGetValue(serviceId, out var descriptor))
-                {
-                    displayName = descriptor.DisplayName;
-                    if (!descriptor.IsQueryable)
+                    if (_failedIndexOpens.TryGetValue(serviceId, out var failed) &&
+                        failed.LastWriteUtc == lastWriteUtc &&
+                        failed.Length == length &&
+                        failed.RetryAfterUtc > DateTime.UtcNow)
                     {
                         entry = default!;
                         return false;
                     }
                 }
-            }
 
-            try
-            {
+                var manifest = LoadManifest(manifestPath);
+                if (manifest is null || manifest.IndexFormatVersion != CurrentIndexFormatVersion)
+                {
+                    entry = default!;
+                    return false;
+                }
+
+                var displayName = manifest.ServiceId;
+                lock (_gate)
+                {
+                    if (_serviceDescriptors.TryGetValue(serviceId, out var descriptor))
+                    {
+                        displayName = descriptor.DisplayName;
+                        if (!descriptor.IsQueryable)
+                        {
+                            entry = default!;
+                            return false;
+                        }
+                    }
+                }
+
                 var index = LexIndexFile.Open(indexPath);
                 entry = new LoadedIndexEntry(index, manifest, displayName, IsQueryable: true);
                 lock (_gate)

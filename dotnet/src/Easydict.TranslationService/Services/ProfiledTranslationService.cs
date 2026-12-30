@@ -8,7 +8,7 @@ namespace Easydict.TranslationService.Services;
 /// Adds a stable profile identity and display name around a provider implementation. The wrapped
 /// service must be owned by that profile and must not be reconfigured for another profile.
 /// </summary>
-public class ProfiledTranslationService : ITranslationService, ICacheKeyDiscriminatorProvider
+public class ProfiledTranslationService : ITranslationService, ICacheKeyDiscriminatorProvider, IServiceExecutionPolicyProvider
 {
     protected readonly ITranslationService InnerService;
     private readonly bool _isEnabled;
@@ -39,6 +39,9 @@ public class ProfiledTranslationService : ITranslationService, ICacheKeyDiscrimi
     public bool IsConfigured => _isEnabled && InnerService.IsConfigured;
     public IReadOnlyList<Language> SupportedLanguages => InnerService.SupportedLanguages;
     public string? CacheKeyDiscriminator { get; }
+    public ServiceExecutionPolicy ExecutionPolicy => InnerService is IServiceExecutionPolicyProvider provider
+        ? provider.ExecutionPolicy
+        : ServiceExecutionPolicy.Conservative;
     public IContextTranslationService? ContextTranslation => InnerService.ContextTranslation is null ? null : new RefinementProxy(this);
     public IWordRefinementService? WordRefinement => InnerService.WordRefinement is null ? null : new RefinementProxy(this);
 

@@ -444,16 +444,13 @@ public sealed partial class HoverWordLookupService : IDisposable
             Debug.WriteLine($"[HoverLookup] Word '{word.Text}' via {word.Source} at {word.ScreenRect}");
 
             var foundWord = word;
-            // Focus completion is part of the workflow: do not start a dictionary request
-            // until the recognized word has passed the success animation.
-            await ShowQueryingOnUiThreadAsync(foundWord, generation, ct);
-            ct.ThrowIfCancellationRequested();
-
             using var handle = TranslationManagerService.Instance.AcquireHandle();
             var manager = handle.Manager;
             var serviceIds = ResolveServiceIds(options.ServiceId, manager);
             if (serviceIds.Count == 0)
             {
+                await ShowQueryingOnUiThreadAsync(foundWord, generation, ct);
+                ct.ThrowIfCancellationRequested();
                 Debug.WriteLine("[HoverLookup] No usable translation service enabled");
                 _dispatcherQueue.TryEnqueue(() => ShowMessageOnUiThread(foundWord, "HoverLookupNoResult", generation));
                 return;
@@ -472,12 +469,16 @@ public sealed partial class HoverWordLookupService : IDisposable
                 TimeoutMs = TranslationTimeoutMs,
             };
 
-            var result = await HoverLookupFallback.TranslateAsync(
+            var translationTask = HoverLookupFallback.TranslateAsync(
                 serviceIds,
                 (serviceId, attemptToken) => manager.TranslateAsync(request, attemptToken, serviceId),
                 TimeSpan.FromMilliseconds(TranslationTimeoutMs),
                 ct,
                 HoverLookupRules.IsNetworkFree);
+
+            await ShowQueryingOnUiThreadAsync(foundWord, generation, ct);
+            ct.ThrowIfCancellationRequested();
+            var result = await translationTask;
             ct.ThrowIfCancellationRequested();
 
             if (result is null)

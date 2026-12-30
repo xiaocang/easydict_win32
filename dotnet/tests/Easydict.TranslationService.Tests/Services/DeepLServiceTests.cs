@@ -53,6 +53,34 @@ public class DeepLServiceTests
     }
 
     [Fact]
+    public async Task TranslateAsync_OneShotVersionLookupRunsInBackground()
+    {
+        var handler = new BlockingVersionLookupHandler();
+        using var httpClient = new HttpClient(handler);
+        var service = new DeepLService(httpClient);
+        var request = new TranslationRequest
+        {
+            Text = "你好世界",
+            FromLanguage = Language.SimplifiedChinese,
+            ToLanguage = Language.English
+        };
+
+        try
+        {
+            var result = await service.TranslateAsync(request).WaitAsync(TimeSpan.FromSeconds(2));
+
+            result.TranslatedText.Should().Be("Hello");
+            await handler.VersionLookupStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            handler.ReleaseVersionLookup.TrySetResult();
+        }
+
+        await handler.VersionLookupCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
     public async Task TranslateAsync_OneShotOutdatedClient_ThrowsServiceUnavailable()
     {
         var handler = new DeepLProtocolHandler(
@@ -162,6 +190,43 @@ public class DeepLServiceTests
             {
                 Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
             };
+    }
+
+    private sealed class BlockingVersionLookupHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource VersionLookupStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseVersionLookup { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource VersionLookupCompleted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                VersionLookupStarted.TrySetResult();
+                await ReleaseVersionLookup.Task.WaitAsync(cancellationToken);
+                VersionLookupCompleted.TrySetResult();
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"resultCount":1,"results":[{"trackId":1552407475,"bundleId":"com.linguee.DeepLMobileTranslator","artistName":"DeepL SE","version":"26.59"}]}""",
+                        System.Text.Encoding.UTF8,
+                        "application/json")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"translations":[{"text":"Hello","detected_source_language":"ZH"}]}""",
+                    System.Text.Encoding.UTF8,
+                    "application/json")
+            };
+        }
     }
 
     [Fact]

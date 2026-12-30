@@ -16,6 +16,13 @@ public sealed class LanguageDetectionService : IDisposable
     private readonly SettingsService _settings;
     private readonly Func<string, CancellationToken, Action?, Task<Language>> _detectLanguage;
     private static readonly string[] DetectionServiceIds = ["google", "bing"];
+    private static readonly string[] DomesticDetectionServiceIds = ["bing"];
+    private static readonly HashSet<string> StrongEnglishWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "about", "because", "could", "does", "from", "have", "their", "there", "these",
+        "they", "this", "those", "through", "what", "when", "where", "which", "while",
+        "with", "would", "your"
+    };
 
     /// <summary>
     /// Shared across windows so one window learning that a provider is unreachable spares
@@ -29,6 +36,7 @@ public sealed class LanguageDetectionService : IDisposable
     /// that follows (detection failure degrades to Language.Auto, not to an error).
     /// </summary>
     private static readonly TimeSpan DetectionAttemptTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan GoogleDetectionTimeout = TimeSpan.FromMilliseconds(550);
 
     /// <summary>
     /// Deadline for the whole fallback chain, so an unreachable network cannot cost the
@@ -46,7 +54,8 @@ public sealed class LanguageDetectionService : IDisposable
     private int _disposed;
 
     public LanguageDetectionService(SettingsService settings)
-        : this(settings, DetectWithSharedServicesAsync)
+        : this(settings, (text, cancellationToken, onRateLimited) =>
+            DetectWithSharedServicesAsync(text, cancellationToken, onRateLimited, settings.EnableInternationalServices))
     {
     }
 
@@ -201,7 +210,7 @@ public sealed class LanguageDetectionService : IDisposable
     }
 
     private static async Task<Language> DetectWithSharedServicesAsync(
-        string text, CancellationToken cancellationToken, Action? onRateLimited)
+        string text, CancellationToken cancellationToken, Action? onRateLimited, bool enableInternationalServices)
     {
 #if WINUI_TEST
         // Deterministic UI regression coverage; excluded from production builds.
@@ -216,7 +225,12 @@ public sealed class LanguageDetectionService : IDisposable
         // Keep both providers alive if proxy settings change during detection.
         using var handle = TranslationManagerService.Instance.AcquireHandle();
         return await DetectWithFallbackAsync(
-            text, handle.Manager.Services, cancellationToken, onRateLimited, health: SharedProviderHealth);
+            text,
+            handle.Manager.Services,
+            cancellationToken,
+            onRateLimited,
+            health: SharedProviderHealth,
+            providerIds: enableInternationalServices ? DetectionServiceIds : DomesticDetectionServiceIds);
     }
 
     /// <summary>
@@ -260,6 +274,13 @@ public sealed class LanguageDetectionService : IDisposable
         if (hangul > 0 && kana == 0 && han == 0)
             return hangul * 3 >= latin ? Language.Korean : null;
 
+        if (latin >= 12
+            && (firstLanguage == Language.English || secondLanguage == Language.English)
+            && ContainsStrongEnglishPattern(text))
+        {
+            return Language.English;
+        }
+
         // Han text often embeds Latin terms ("我用 Python 写代码"), but a Han word quoted in
         // a Latin sentence must not flip the sentence to Chinese. One Han character carries
         // roughly a word, a Latin word averages a few letters.
@@ -280,6 +301,34 @@ public sealed class LanguageDetectionService : IDisposable
         return firstIsChinese ? firstLanguage : secondLanguage;
     }
 
+    private static bool ContainsStrongEnglishPattern(string text)
+    {
+        var matches = 0;
+        var wordStart = -1;
+        for (var index = 0; index <= text.Length; index++)
+        {
+            var isAsciiLetter = index < text.Length
+                && (text[index] is >= 'A' and <= 'Z' or >= 'a' and <= 'z');
+            if (isAsciiLetter)
+            {
+                wordStart = wordStart < 0 ? index : wordStart;
+                continue;
+            }
+
+            if (wordStart >= 0)
+            {
+                if (StrongEnglishWords.Contains(text[wordStart..index]) && ++matches >= 2)
+                {
+                    return true;
+                }
+
+                wordStart = -1;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Try each detection provider in order until one returns a language.
     /// <paramref name="attemptTimeout"/> and <paramref name="totalTimeout"/> default to
@@ -295,14 +344,16 @@ public sealed class LanguageDetectionService : IDisposable
         Action? onRateLimited = null,
         TimeSpan? attemptTimeout = null,
         TimeSpan? totalTimeout = null,
-        DetectionProviderHealth? health = null)
+        DetectionProviderHealth? health = null,
+        IReadOnlyList<string>? providerIds = null)
     {
         // Bound the whole chain, not just each attempt: with every provider unreachable the
         // per-attempt timeouts otherwise add up in front of the translation.
         using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budgetCts.CancelAfter(totalTimeout ?? DetectionTotalTimeout);
 
-        var serviceIds = health?.Order(DetectionServiceIds) ?? DetectionServiceIds;
+        var configuredProviders = providerIds ?? DetectionServiceIds;
+        var serviceIds = health?.Order(configuredProviders) ?? configuredProviders;
         foreach (var serviceId in serviceIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -318,7 +369,10 @@ public sealed class LanguageDetectionService : IDisposable
             // Bound each attempt so an unreachable primary can reach the fallback.
             // A window's shorter deadline or user cancellation still takes precedence.
             using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(budgetCts.Token);
-            attemptCts.CancelAfter(attemptTimeout ?? DetectionAttemptTimeout);
+            attemptCts.CancelAfter(attemptTimeout
+                ?? (string.Equals(serviceId, "google", StringComparison.Ordinal)
+                    ? GoogleDetectionTimeout
+                    : DetectionAttemptTimeout));
             try
             {
                 var detected = await service.DetectLanguageAsync(text, attemptCts.Token);

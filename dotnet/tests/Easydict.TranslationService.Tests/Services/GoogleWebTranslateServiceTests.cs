@@ -275,6 +275,18 @@ public class GoogleWebTranslateServiceTests
     }
 
     [Fact]
+    public async Task DetectLanguageAsync_TruncatesLongText()
+    {
+        _mockHandler.EnqueueJsonResponse("""[[],null,"en"]""");
+        var text = new string('a', 240);
+
+        await _service.DetectLanguageAsync(text);
+
+        _mockHandler.LastRequest!.RequestUri!.Query
+            .Should().Contain($"q={new string('a', 200)}");
+    }
+
+    [Fact]
     public async Task TranslateAsync_ConcatenatesMultipleSentences()
     {
         var response = """

@@ -11,11 +11,12 @@ public class TranslationStreamUpdatesTests : IDisposable
 {
     private readonly TranslationManager _manager = new();
 
-    private static TranslationRequest Request() => new()
+    private static TranslationRequest Request(bool bypassCache = false) => new()
     {
         Text = "hello",
         FromLanguage = Language.English,
-        ToLanguage = Language.SimplifiedChinese
+        ToLanguage = Language.SimplifiedChinese,
+        BypassCache = bypassCache
     };
 
     private static TranslationResult Completed(string text, TranslationResultKind kind = TranslationResultKind.Success) => new()
@@ -27,10 +28,10 @@ public class TranslationStreamUpdatesTests : IDisposable
         InfoMessage = kind == TranslationResultKind.NoResult ? "nothing" : null
     };
 
-    private async Task<List<TranslationStreamUpdate>> CollectAsync(string serviceId)
+    private async Task<List<TranslationStreamUpdate>> CollectAsync(string serviceId, TranslationRequest? request = null)
     {
         var list = new List<TranslationStreamUpdate>();
-        await foreach (var u in _manager.TranslateStreamUpdatesAsync(Request(), serviceId: serviceId))
+        await foreach (var u in _manager.TranslateStreamUpdatesAsync(request ?? Request(), serviceId: serviceId))
         {
             list.Add(u);
         }
@@ -119,6 +120,24 @@ public class TranslationStreamUpdatesTests : IDisposable
         service.StreamCallCount.Should().Be(1);
         second.Should().ContainSingle().Which.Should().BeOfType<TranslationStreamUpdate.Completed>()
             .Which.Result.FromCache.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task LegacyStreamingService_CachingPolicyCachesCompletedTextAndHonorsBypass()
+    {
+        var service = new LegacyStreamTestService("legacy-cache", ServiceExecutionPolicy.Default, "你", "好");
+        _manager.RegisterService(service);
+
+        await CollectAsync("legacy-cache");
+        var cached = await CollectAsync("legacy-cache");
+        var retried = await CollectAsync("legacy-cache", Request(bypassCache: true));
+
+        service.CallCount.Should().Be(2);
+        cached.OfType<TranslationStreamUpdate.Completed>().Single().Result.FromCache.Should().BeTrue();
+        cached.OfType<TranslationStreamUpdate.Completed>().Single().Result.TranslatedText.Should().Be("你好");
+        retried.OfType<TranslationStreamUpdate.Completed>()
+            .Should()
+            .NotContain(update => update.Result.FromCache);
     }
 
     [Fact]

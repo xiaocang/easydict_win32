@@ -9,9 +9,10 @@ namespace Easydict.TranslationService.Services;
 /// Google Gemini translation service.
 /// Uses the Gemini API with different protocol than OpenAI-compatible services.
 /// </summary>
-public sealed class GeminiService : BaseTranslationService, IStreamTranslationService, IGrammarCorrectionService
+public sealed class GeminiService : BaseTranslationService, IStreamTranslationService, IGrammarCorrectionService, IServiceExecutionPolicyProvider
 {
     public override bool SupportsAutomaticLanguageDirection => true;
+    public ServiceExecutionPolicy ExecutionPolicy => ServiceExecutionPolicy.Default;
     private const string DefaultModel = "gemini-2.5-flash";
     private const string BaseUrl = "https://generativelanguage.googleapis.com/v1beta";
 

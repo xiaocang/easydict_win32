@@ -50,6 +50,8 @@ public sealed class TranslationManager : IDisposable
 
     private const long TranslationCacheLimitKb = 8 * 1024;
     private const long PhoneticCacheLimitKb = 512;
+    private static readonly TimeSpan PhoneticFetchTimeout = TimeSpan.FromSeconds(2.5);
+    private static readonly TimeSpan NegativePhoneticCacheDuration = TimeSpan.FromMinutes(5);
 
     private const int DefaultMaxRetries = 2;
 
@@ -412,9 +414,11 @@ public sealed class TranslationManager : IDisposable
         // Check phonetic cache first
         var phoneticCacheKey = GetPhoneticCacheKey(englishWord);
         if (_phoneticCache.TryGetValue(phoneticCacheKey, out IReadOnlyList<Phonetic>? cachedPhonetics)
-            && cachedPhonetics != null && cachedPhonetics.Count > 0)
+            && cachedPhonetics != null)
         {
-            return MergePhoneticsIntoResult(result, cachedPhonetics);
+            return cachedPhonetics.Count > 0
+                ? MergePhoneticsIntoResult(result, cachedPhonetics)
+                : result;
         }
 
         // Deduplicate concurrent requests for the same word using flight tracker.
@@ -437,6 +441,11 @@ public sealed class TranslationManager : IDisposable
                 _phoneticCache.Set(phoneticCacheKey, phonetics, CreatePhoneticCacheOptions(phoneticCacheKey, phonetics));
                 return MergePhoneticsIntoResult(result, phonetics);
             }
+
+            _phoneticCache.Set(
+                phoneticCacheKey,
+                Array.Empty<Phonetic>(),
+                CreateNegativePhoneticCacheOptions(phoneticCacheKey));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -447,6 +456,10 @@ public sealed class TranslationManager : IDisposable
         {
             // Best-effort: swallow errors and return original result
             System.Diagnostics.Debug.WriteLine($"[TranslationManager] Phonetic enrichment failed: {ex.Message}");
+            _phoneticCache.Set(
+                phoneticCacheKey,
+                Array.Empty<Phonetic>(),
+                CreateNegativePhoneticCacheOptions(phoneticCacheKey));
         }
         finally
         {
@@ -504,7 +517,9 @@ public sealed class TranslationManager : IDisposable
             ToLanguage = Language.SimplifiedChinese
         };
 
-        var youdaoResult = await youdaoService.TranslateAsync(request, cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(PhoneticFetchTimeout);
+        var youdaoResult = await youdaoService.TranslateAsync(request, timeout.Token);
         return youdaoResult?.WordResult?.Phonetics;
     }
 
@@ -563,6 +578,13 @@ public sealed class TranslationManager : IDisposable
             .SetSize(ToCacheKilobytes(bytes))
             .SetSlidingExpiration(TimeSpan.FromHours(2))
             .SetAbsoluteExpiration(TimeSpan.FromDays(7));
+    }
+
+    private static MemoryCacheEntryOptions CreateNegativePhoneticCacheOptions(string cacheKey)
+    {
+        return new MemoryCacheEntryOptions()
+            .SetSize(ToCacheKilobytes(EstimateUtf16Bytes(cacheKey)))
+            .SetAbsoluteExpiration(NegativePhoneticCacheDuration);
     }
 
     private static long ToCacheKilobytes(long bytes)
@@ -859,6 +881,7 @@ public sealed class TranslationManager : IDisposable
         }
         else if (service is IStreamTranslationService streamService)
         {
+            var streamedText = cacheKey is null ? null : new StringBuilder();
             // Enumerated by hand rather than with await foreach so a proxy failure can be
             // re-labelled; a catch cannot wrap a loop body that yields.
             var enumerator = streamService.TranslateStreamAsync(request, cancellationToken)
@@ -884,12 +907,26 @@ public sealed class TranslationManager : IDisposable
                         break;
                     }
 
-                    yield return new TranslationStreamUpdate.TextDelta(enumerator.Current);
+                    var delta = enumerator.Current;
+                    streamedText?.Append(delta);
+                    yield return new TranslationStreamUpdate.TextDelta(delta);
                 }
             }
             finally
             {
                 await enumerator.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (streamedText is not null)
+            {
+                completed = new TranslationResult
+                {
+                    TranslatedText = streamedText.ToString(),
+                    OriginalText = request.Text,
+                    DetectedLanguage = request.FromLanguage,
+                    TargetLanguage = request.ToLanguage,
+                    ServiceName = service.DisplayName
+                }.ResolveTargetLanguage(request);
             }
         }
         else

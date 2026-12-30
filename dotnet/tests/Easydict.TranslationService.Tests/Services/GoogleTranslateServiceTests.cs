@@ -255,6 +255,47 @@ public class GoogleTranslateServiceTests
     }
 
     [Fact]
+    public async Task DetectLanguageAsync_TruncatesTextAndRequestsOnlyParsedFields()
+    {
+        _mockHandler.EnqueueJsonResponse("""{"src":"en"}""");
+        var text = new string('a', 240);
+
+        await _service.DetectLanguageAsync(text);
+
+        var query = _mockHandler.LastRequest!.RequestUri!.Query;
+        query.Should().Contain($"q={new string('a', 200)}");
+        query.Should().Contain("dt=t&dt=ld");
+        query.Should().NotContain("dt=at");
+        query.Should().NotContain("dt=ex");
+        query.Should().NotContain("dt=md");
+        query.Should().NotContain("dt=qca");
+        query.Should().NotContain("dt=rw");
+        query.Should().NotContain("dt=ss");
+    }
+
+    [Fact]
+    public async Task TranslateAsync_KeepsDetailedResponseFields()
+    {
+        _mockHandler.EnqueueJsonResponse("""{"sentences":[{"trans":"hello"}],"src":"en"}""");
+
+        await _service.TranslateAsync(new TranslationRequest
+        {
+            Text = "你好",
+            FromLanguage = Language.SimplifiedChinese,
+            ToLanguage = Language.English
+        });
+
+        var query = _mockHandler.LastRequest!.RequestUri!.Query;
+        query.Should().Contain("dt=t&dt=at&dt=ld&dt=rm");
+        query.Should().NotContain("dt=bd");
+        query.Should().NotContain("dt=ex");
+        query.Should().NotContain("dt=md");
+        query.Should().NotContain("dt=qca");
+        query.Should().NotContain("dt=rw");
+        query.Should().NotContain("dt=ss");
+    }
+
+    [Fact]
     public async Task TranslateAsync_IncludesAlternatives_WhenAvailable()
     {
         // Arrange

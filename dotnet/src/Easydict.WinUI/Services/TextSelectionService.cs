@@ -597,7 +597,7 @@ public static class TextSelectionService
             string? selectedText = null;
             var outcome = await SelectionCaptureSession.WithCleanupAsync(async () =>
             {
-                await Task.Delay(100, cancellationToken);
+                await WaitForModifierKeysReleasedAsync(cancellationToken);
                 // The source is already foreground. Attaching input queues here can move
                 // keyboard focus into the now-visible Easydict window and lose the selection.
                 await RunOnDispatcherAsync(dispatcherQueue, () =>
@@ -961,6 +961,18 @@ public static class TextSelectionService
         if (GetAsyncKeyState(VK_RWIN) < 0) heldModifiers |= HeldModifierKeys.RightWin;
 
         return heldModifiers;
+    }
+
+    internal static async Task WaitForModifierKeysReleasedAsync(CancellationToken cancellationToken)
+    {
+        const int pollIntervalMs = 5;
+        const int timeoutMs = 40;
+        var elapsedMs = 0;
+        while (GetHeldModifierKeys() != HeldModifierKeys.None && elapsedMs < timeoutMs)
+        {
+            await Task.Delay(pollIntervalMs, cancellationToken).ConfigureAwait(false);
+            elapsedMs += pollIntervalMs;
+        }
     }
 
     internal static INPUT[] BuildCtrlCInputs(HeldModifierKeys heldModifiers)

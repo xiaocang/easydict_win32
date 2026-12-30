@@ -122,6 +122,32 @@ public class PhoneticCacheStampedeTests : IDisposable
     }
 
     [Fact]
+    public async Task EnrichPhonetics_NoPronunciation_UsesShortNegativeCache()
+    {
+        var trackingYoudao = new TrackingYoudaoService(returnPhonetics: false);
+        _manager.RegisterService(trackingYoudao);
+        var request = new TranslationRequest
+        {
+            Text = "hello",
+            FromLanguage = Language.English,
+            ToLanguage = Language.SimplifiedChinese
+        };
+        var result = new TranslationResult
+        {
+            TranslatedText = "你好",
+            OriginalText = "hello",
+            ServiceName = "test-service",
+            TargetLanguage = Language.SimplifiedChinese,
+            DetectedLanguage = Language.English
+        };
+
+        await _manager.EnrichPhoneticsIfMissingAsync(result, request);
+        await _manager.EnrichPhoneticsIfMissingAsync(result, request);
+
+        trackingYoudao.CallCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task EnrichPhonetics_EnglishSource_EnrichesFromTheQueriedWord()
     {
         var trackingYoudao = new TrackingYoudaoService();
@@ -358,6 +384,13 @@ public class PhoneticCacheStampedeTests : IDisposable
     private class TrackingYoudaoService : ITranslationService
     {
         private int _callCount;
+        private readonly bool _returnPhonetics;
+
+        public TrackingYoudaoService(bool returnPhonetics = true)
+        {
+            _returnPhonetics = returnPhonetics;
+        }
+
         public int CallCount => _callCount;
 
         /// <summary>Text of the most recent lookup, so tests can assert which side was used.</summary>
@@ -387,11 +420,12 @@ public class PhoneticCacheStampedeTests : IDisposable
                 TargetLanguage = request.ToLanguage,
                 WordResult = new WordResult
                 {
-                    Phonetics =
-                    [
-                        new Phonetic { Text = "həˈloʊ", Accent = "US" },
-                        new Phonetic { Text = "həˈləʊ", Accent = "UK" }
-                    ]
+                    Phonetics = _returnPhonetics
+                        ? [
+                            new Phonetic { Text = "həˈloʊ", Accent = "US" },
+                            new Phonetic { Text = "həˈləʊ", Accent = "UK" }
+                        ]
+                        : []
                 }
             });
         }

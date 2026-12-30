@@ -62,12 +62,18 @@ internal sealed class PolicyTestService : ITranslationService, IServiceExecution
 }
 
 /// <summary>Legacy delta-only streaming fake.</summary>
-internal sealed class LegacyStreamTestService : ITranslationService, IStreamTranslationService
+internal sealed class LegacyStreamTestService : ITranslationService, IStreamTranslationService, IServiceExecutionPolicyProvider
 {
     public LegacyStreamTestService(string serviceId, params string[] chunks)
+        : this(serviceId, ServiceExecutionPolicy.Conservative, chunks)
+    {
+    }
+
+    public LegacyStreamTestService(string serviceId, ServiceExecutionPolicy policy, params string[] chunks)
     {
         ServiceId = serviceId;
         Chunks = chunks;
+        ExecutionPolicy = policy;
     }
 
     public string ServiceId { get; }
@@ -77,6 +83,8 @@ internal sealed class LegacyStreamTestService : ITranslationService, IStreamTran
     public IReadOnlyList<Language> SupportedLanguages => new[] { Language.English };
     public bool IsStreaming => true;
     public string[] Chunks { get; }
+    public ServiceExecutionPolicy ExecutionPolicy { get; }
+    public int CallCount { get; private set; }
 
     public bool SupportsLanguagePair(Language from, Language to) => true;
 
@@ -91,6 +99,7 @@ internal sealed class LegacyStreamTestService : ITranslationService, IStreamTran
         TranslationRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        CallCount++;
         foreach (var chunk in Chunks)
         {
             await Task.Yield();

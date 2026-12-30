@@ -320,4 +320,40 @@ public class SseParserTests
         chunks[1].Should().Be("世界");
         chunks[2].Should().Be("🌍");
     }
+
+    [Fact]
+    public async Task ParseStreamAsync_HandlesUtf8AndLineBoundariesAcrossReads()
+    {
+        var sseContent = "data: {\"choices\":[{\"delta\":{\"content\":\"你好🌍\"}}]}\r\n\r\ndata: [DONE]\r\n";
+        using var stream = new OneByteReadStream(Encoding.UTF8.GetBytes(sseContent));
+
+        var chunks = new List<string>();
+        await foreach (var chunk in SseParser.ParseStreamAsync(stream))
+        {
+            chunks.Add(chunk);
+        }
+
+        chunks.Should().Equal("你好🌍");
+    }
+
+    private sealed class OneByteReadStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, Math.Min(count, 1));
+
+        public override int Read(Span<byte> buffer) =>
+            base.Read(buffer[..Math.Min(buffer.Length, 1)]);
+
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken) =>
+            base.ReadAsync(buffer, offset, Math.Min(count, 1), cancellationToken);
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(buffer.Length, 1)], cancellationToken);
+    }
 }

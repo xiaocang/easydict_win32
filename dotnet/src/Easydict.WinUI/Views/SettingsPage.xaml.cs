@@ -8539,7 +8539,6 @@ public sealed partial class SettingsPage : Page
         var originalProxyBypassLocal = _settings.ProxyBypassLocal;
         var originalProxyBypassChina = _settings.ProxyBypassChina;
         var originalAppIconId = TrayIconCatalog.Normalize(_settings.AppIconId);
-        var originalHotkeySignature = HotkeySignature(_settings);
         var originalWindowServiceSignature = WindowServiceSignature(_settings);
         var originalLanguageSignature = LanguageSignature(_settings);
 
@@ -9000,8 +8999,7 @@ public sealed partial class SettingsPage : Page
 
         // Reload hotkeys immediately
         CrashDiagnostics.Log("[SettingsPage] Triggering hotkey reload");
-        var hotkeysChanged = originalHotkeySignature != HotkeySignature(_settings);
-        var hotkeyFailures = hotkeysChanged ? App.HotkeyService?.ReloadHotkeys() : null;
+        var hotkeyFailures = App.HotkeyService?.ReloadHotkeys();
         if (hotkeyFailures is { Count: 0 })
         {
             HotkeyWarningPolicy.ResetIfNoFailures(hotkeyFailures);
@@ -9178,14 +9176,6 @@ public sealed partial class SettingsPage : Page
             || (_settings.EnableOcrTranslateHotkey && HotkeyParser.IsWinSpace(_settings.OcrTranslateHotkey))
             || (_settings.EnableSilentOcrHotkey && HotkeyParser.IsWinSpace(_settings.SilentOcrHotkey));
     }
-
-    private static string HotkeySignature(SettingsService settings) => string.Join("|",
-        settings.ShowWindowHotkey, settings.EnableShowWindowHotkey,
-        settings.TranslateSelectionHotkey, settings.EnableTranslateSelectionHotkey,
-        settings.ShowMiniWindowHotkey, settings.EnableShowMiniWindowHotkey,
-        settings.ShowFixedWindowHotkey, settings.EnableShowFixedWindowHotkey,
-        settings.OcrTranslateHotkey, settings.EnableOcrTranslateHotkey,
-        settings.SilentOcrHotkey, settings.EnableSilentOcrHotkey);
 
     private static string WindowServiceSignature(SettingsService settings) => string.Join("|",
         string.Join(",", settings.MainWindowEnabledServices),

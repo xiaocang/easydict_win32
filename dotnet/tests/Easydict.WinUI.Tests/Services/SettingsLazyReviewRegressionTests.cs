@@ -201,6 +201,19 @@ public class SettingsLazyReviewRegressionTests
     }
 
     [Fact]
+    public void Save_AlwaysRequestsHotkeyReloadSoFailedRegistrationsCanRetry()
+    {
+        var save = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");
+        var service = File.ReadAllText(Path.Combine(Root, "src", "Easydict.WinUI", "Services", "HotkeyService.cs"));
+        var reload = Extract(service, "public IReadOnlyList<HotkeyRegistrationFailure> ReloadHotkeys");
+
+        save.Should().Contain("var hotkeyFailures = App.HotkeyService?.ReloadHotkeys();");
+        save.Should().NotContain("originalHotkeySignature");
+        reload.Should().Contain("if (signature == _registeredHotkeySignature)");
+        reload.Should().Contain("_registeredHotkeySignature = failures.Count == 0 ? signature : null;");
+    }
+
+    [Fact]
     public void SuccessfulHotkeyReload_ClearsAcknowledgedWarningsOnlyWhenServiceExists()
     {
         var method = Extract(Page, "private async Task<bool> SaveSettingsCoreAsync");

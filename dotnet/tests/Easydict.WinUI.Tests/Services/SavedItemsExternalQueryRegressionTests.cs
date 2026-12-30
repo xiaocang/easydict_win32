@@ -15,6 +15,22 @@ public class SavedItemsExternalQueryRegressionTests
     private static readonly string SavedItemsInteractionPath = Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "SavedItemsPage.Interaction.cs");
 
     [Fact]
+    public void PageMutations_DoNotSuppressUnrelatedStoreNotifications()
+    {
+        var page = File.ReadAllText(Path.Combine(ProjectRoot, "src", "Easydict.WinUI", "Views", "SavedItemsPage.xaml.cs"));
+        var notificationStart = page.IndexOf("private void OnSavedItemsChanged", StringComparison.Ordinal);
+        notificationStart.Should().BeGreaterOrEqualTo(0);
+        var notificationEnd = page.IndexOf("\n    private ", notificationStart + 1, StringComparison.Ordinal);
+        notificationEnd.Should().BeGreaterThan(notificationStart);
+        var notification = page[notificationStart..notificationEnd];
+
+        page.Should().NotContain("_selfMutationInProgress");
+        notification.Should().Contain("DispatcherQueue.TryEnqueue");
+        notification.Should().Contain("_isPageLoaded && !_savingFavoriteMetadata && !HasUnsavedFavoriteChanges");
+        notification.Should().Contain("RestoreSectionAsync");
+    }
+
+    [Fact]
     public void ExternalQueryDuringSavedItemsPrompt_IsQueuedAndLatestArrivalReplacesIt()
     {
         var app = File.ReadAllText(AppPath);

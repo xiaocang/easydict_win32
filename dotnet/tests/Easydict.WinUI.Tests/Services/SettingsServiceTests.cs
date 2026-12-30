@@ -1493,7 +1493,7 @@ public class SettingsServiceTests
     {
         var services = SettingsService.GetDefaultEnabledServices(state);
 
-        services.Should().Equal("google", "windows-local-ai");
+        services.Should().Equal("youdao", "windows-local-ai");
     }
 
     [Theory]
@@ -1507,7 +1507,7 @@ public class SettingsServiceTests
     {
         var services = SettingsService.GetDefaultEnabledServices(state);
 
-        services.Should().Equal("google");
+        services.Should().Equal("youdao");
     }
 
     [Fact]
@@ -1523,7 +1523,7 @@ public class SettingsServiceTests
                 return WindowsAIReadyState.NotReady;
             });
 
-        services.Should().Equal("google", "windows-local-ai");
+        services.Should().Equal("youdao", "windows-local-ai");
         probed.Should().BeTrue();
     }
 

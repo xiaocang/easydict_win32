@@ -267,7 +267,7 @@ public class DarkModeTests : IDisposable
                 _settingsSnapshots[path] = File.Exists(path) ? File.ReadAllText(path) : null;
             }
 
-            if (File.Exists(path))
+            if (File.Exists(path) || string.Equals(path, UiaSettingsIsolation.TryGetSettingsFilePath(), StringComparison.OrdinalIgnoreCase))
             {
                 WriteAppTheme(path, theme);
             }
@@ -294,6 +294,10 @@ public class DarkModeTests : IDisposable
         }
 
         root["AppTheme"] = theme;
+        // These onboarding screenshots exercise the Mini/Fixed shortcuts explicitly;
+        // new profiles otherwise keep global hotkeys opt-in and disabled.
+        root["EnableShowMiniWindowHotkey"] = true;
+        root["EnableShowFixedWindowHotkey"] = true;
         File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 

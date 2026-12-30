@@ -520,12 +520,13 @@ public sealed class SettingsService
     public string SilentOcrHotkey { get; set; } = "Ctrl+Alt+Shift+S";
 
     // Per-hotkey enable flags. When false, the corresponding RegisterHotKey call is skipped at startup.
-    public bool EnableShowWindowHotkey { get; set; } = true;
-    public bool EnableTranslateSelectionHotkey { get; set; } = true;
-    public bool EnableShowMiniWindowHotkey { get; set; } = true;
-    public bool EnableShowFixedWindowHotkey { get; set; } = true;
-    public bool EnableOcrTranslateHotkey { get; set; } = true;
-    public bool EnableSilentOcrHotkey { get; set; } = true;
+    // Global hotkeys are opt-in so first run never binds or warns about conflicts.
+    public bool EnableShowWindowHotkey { get; set; } = false;
+    public bool EnableTranslateSelectionHotkey { get; set; } = false;
+    public bool EnableShowMiniWindowHotkey { get; set; } = false;
+    public bool EnableShowFixedWindowHotkey { get; set; } = false;
+    public bool EnableOcrTranslateHotkey { get; set; } = false;
+    public bool EnableSilentOcrHotkey { get; set; } = false;
 
     private bool _hideEmptyServiceResults = true;
 
@@ -1141,12 +1142,14 @@ public sealed class SettingsService
         TranslateSelectionHotkey = GetValue(nameof(TranslateSelectionHotkey), "Ctrl+Alt+D");
         OcrTranslateHotkey = GetValue(nameof(OcrTranslateHotkey), "Ctrl+Alt+S");
         SilentOcrHotkey = GetValue(nameof(SilentOcrHotkey), "Ctrl+Alt+Shift+S");
-        EnableShowWindowHotkey = GetValue(nameof(EnableShowWindowHotkey), true);
-        EnableTranslateSelectionHotkey = GetValue(nameof(EnableTranslateSelectionHotkey), true);
-        EnableShowMiniWindowHotkey = GetValue(nameof(EnableShowMiniWindowHotkey), true);
-        EnableShowFixedWindowHotkey = GetValue(nameof(EnableShowFixedWindowHotkey), true);
-        EnableOcrTranslateHotkey = GetValue(nameof(EnableOcrTranslateHotkey), true);
-        EnableSilentOcrHotkey = GetValue(nameof(EnableSilentOcrHotkey), true);
+        // Existing profiles without the opt-in flags keep their historical enabled behavior.
+        var legacyHotkeyEnabled = _settingsFileExistedAtStartup;
+        EnableShowWindowHotkey = GetValue(nameof(EnableShowWindowHotkey), legacyHotkeyEnabled);
+        EnableTranslateSelectionHotkey = GetValue(nameof(EnableTranslateSelectionHotkey), legacyHotkeyEnabled);
+        EnableShowMiniWindowHotkey = GetValue(nameof(EnableShowMiniWindowHotkey), legacyHotkeyEnabled);
+        EnableShowFixedWindowHotkey = GetValue(nameof(EnableShowFixedWindowHotkey), legacyHotkeyEnabled);
+        EnableOcrTranslateHotkey = GetValue(nameof(EnableOcrTranslateHotkey), legacyHotkeyEnabled);
+        EnableSilentOcrHotkey = GetValue(nameof(EnableSilentOcrHotkey), legacyHotkeyEnabled);
         HideEmptyServiceResults = GetValue(nameof(HideEmptyServiceResults), true);
         OcrLanguage = GetValue(nameof(OcrLanguage), "auto");
 

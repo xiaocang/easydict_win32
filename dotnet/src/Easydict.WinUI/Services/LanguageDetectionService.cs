@@ -23,6 +23,10 @@ public sealed class LanguageDetectionService : IDisposable
         "they", "this", "those", "through", "what", "when", "where", "which", "while",
         "with", "would", "your"
     };
+    private static readonly HashSet<string> DanishSharedEnglishWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "from", "have"
+    };
 
     /// <summary>
     /// Shared across windows so one window learning that a provider is unreachable spares
@@ -296,7 +300,7 @@ public sealed class LanguageDetectionService : IDisposable
         // Do not let a quoted English phrase override a sentence that is mostly Han text.
         if (latin >= 12
             && (firstLanguage == Language.English || secondLanguage == Language.English)
-            && ContainsStrongEnglishPattern(text))
+            && ContainsStrongEnglishPattern(text, firstLanguage, secondLanguage))
         {
             return Language.English;
         }
@@ -304,9 +308,11 @@ public sealed class LanguageDetectionService : IDisposable
         return null;
     }
 
-    private static bool ContainsStrongEnglishPattern(string text)
+    private static bool ContainsStrongEnglishPattern(string text, Language firstLanguage, Language secondLanguage)
     {
+        var hasDanish = firstLanguage == Language.Danish || secondLanguage == Language.Danish;
         var matches = 0;
+        string? firstMatch = null;
         var wordStart = -1;
         for (var index = 0; index <= text.Length; index++)
         {
@@ -320,9 +326,22 @@ public sealed class LanguageDetectionService : IDisposable
 
             if (wordStart >= 0)
             {
-                if (StrongEnglishWords.Contains(text[wordStart..index]) && ++matches >= 2)
+                var word = text[wordStart..index];
+                if (StrongEnglishWords.Contains(word)
+                    && !(hasDanish && DanishSharedEnglishWords.Contains(word)))
                 {
-                    return true;
+                    if (!hasDanish && ++matches >= 2)
+                    {
+                        return true;
+                    }
+                    if (hasDanish && firstMatch is null)
+                    {
+                        firstMatch = word;
+                    }
+                    else if (hasDanish && !string.Equals(firstMatch, word, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
                 }
 
                 wordStart = -1;

@@ -59,5 +59,11 @@ public class SidecarProcessExitedException : SidecarException
     {
         ExitCode = exitCode;
     }
+
+    internal SidecarProcessExitedException(int? exitCode, IOException innerException)
+        : base($"Sidecar process IPC pipe closed with exit code {exitCode?.ToString() ?? "unknown"}.", innerException)
+    {
+        ExitCode = exitCode;
+    }
 }
 

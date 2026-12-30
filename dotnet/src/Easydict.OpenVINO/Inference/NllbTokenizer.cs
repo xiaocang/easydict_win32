@@ -192,51 +192,101 @@ public sealed class NllbTokenizer : INllbTokenizer
             $"NLLB tokenizer is missing required special token '{token}'. The tokenizer.json file may be corrupt or from a different model.");
     }
 
-    private static IReadOnlyDictionary<string, int> ParseAddedTokens(string tokenizerJsonPath)
+    internal static IReadOnlyDictionary<string, int> ParseAddedTokens(string tokenizerJsonPath)
     {
-        // tokenizer.json schema (HuggingFace fast tokenizers):
-        //   {
-        //     "added_tokens": [
-        //       { "id": 0, "content": "<s>", "special": true, ... },
-        //       { "id": 256047, "content": "eng_Latn", "special": true, ... },
-        //       ...
-        //     ],
-        //     ...
-        //   }
-        // We only need the (content, id) pairs.
+        // The vocabulary can be tens of megabytes. Materialize only the root added_tokens array.
+        using var stream = File.OpenRead(tokenizerJsonPath);
+        var buffer = new byte[64 * 1024];
+        var buffered = stream.ReadAtLeast(buffer, buffer.Length, false);
+        var offset = buffer.AsSpan(0, buffered).StartsWith(Encoding.UTF8.Preamble)
+            ? Encoding.UTF8.Preamble.Length
+            : 0;
+        var finalBlock = buffered < buffer.Length;
+        var state = new JsonReaderState();
+        var awaitingArray = false;
 
-        using var fs = File.OpenRead(tokenizerJsonPath);
-        using var doc = JsonDocument.Parse(fs);
-
-        if (!doc.RootElement.TryGetProperty("added_tokens", out var addedTokensElement)
-            || addedTokensElement.ValueKind != JsonValueKind.Array)
+        while (true)
         {
-            throw new InvalidDataException(
-                $"tokenizer.json at '{tokenizerJsonPath}' has no 'added_tokens' array.");
-        }
-
-        var dict = new Dictionary<string, int>(addedTokensElement.GetArrayLength());
-        foreach (var token in addedTokensElement.EnumerateArray())
-        {
-            if (token.TryGetProperty("content", out var contentEl)
-                && token.TryGetProperty("id", out var idEl)
-                && contentEl.ValueKind == JsonValueKind.String
-                && idEl.TryGetInt32(out var id))
+            var reader = new Utf8JsonReader(buffer.AsSpan(offset, buffered - offset), finalBlock, state);
+            while (true)
             {
-                var content = contentEl.GetString();
-                if (!string.IsNullOrEmpty(content))
+                var beforeToken = reader;
+                if (!reader.Read())
                 {
-                    dict[content] = id;
+                    break;
                 }
+
+                if (awaitingArray)
+                {
+                    if (reader.TokenType != JsonTokenType.StartArray)
+                    {
+                        throw new InvalidDataException(
+                            $"tokenizer.json at '{tokenizerJsonPath}' has a non-array 'added_tokens'.");
+                    }
+
+                    if (JsonDocument.TryParseValue(ref reader, out var array))
+                    {
+                        using (array)
+                        {
+                            return ReadAddedTokenPairs(array.RootElement, tokenizerJsonPath);
+                        }
+                    }
+
+                    // Preserve the opening bracket and reader state for the next refill.
+                    reader = beforeToken;
+                    break;
+                }
+
+                awaitingArray = reader.CurrentDepth == 1
+                    && reader.TokenType == JsonTokenType.PropertyName
+                    && reader.ValueTextEquals("added_tokens"u8);
+            }
+
+            if (finalBlock)
+            {
+                throw new InvalidDataException(
+                    $"tokenizer.json at '{tokenizerJsonPath}' has no 'added_tokens' array.");
+            }
+
+            var consumed = offset + (int)reader.BytesConsumed;
+            var remaining = buffered - consumed;
+            buffer.AsSpan(consumed, remaining).CopyTo(buffer);
+            if (remaining == buffer.Length)
+            {
+                Array.Resize(ref buffer, checked(buffer.Length * 2));
+            }
+
+            state = reader.CurrentState;
+            offset = 0;
+            var read = stream.ReadAtLeast(buffer.AsSpan(remaining), buffer.Length - remaining, false);
+            buffered = remaining + read;
+            finalBlock = buffered < buffer.Length;
+        }
+    }
+
+    private static IReadOnlyDictionary<string, int> ReadAddedTokenPairs(JsonElement array, string tokenizerJsonPath)
+    {
+        var tokens = new Dictionary<string, int>(array.GetArrayLength());
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Object
+                && item.TryGetProperty("content", out var contentElement)
+                && contentElement.ValueKind == JsonValueKind.String
+                && contentElement.GetString() is { Length: > 0 } content
+                && item.TryGetProperty("id", out var idElement)
+                && idElement.ValueKind == JsonValueKind.Number
+                && idElement.TryGetInt32(out var id))
+            {
+                tokens[content] = id;
             }
         }
 
-        if (dict.Count == 0)
+        if (tokens.Count == 0)
         {
             throw new InvalidDataException(
                 $"tokenizer.json at '{tokenizerJsonPath}' has no usable entries in 'added_tokens'.");
         }
 
-        return dict;
+        return tokens;
     }
 }

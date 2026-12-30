@@ -46,7 +46,8 @@ internal sealed class GrammarStreamHandler
 
         for (var i = 0; i < orderedCandidates.Count; i++)
         {
-            var (svc, displayName) = orderedCandidates[i];
+            var (resolve, displayName) = orderedCandidates[i];
+            var svc = resolve();
             if (svc is not IGrammarCorrectionService grammar)
             {
                 Trace.WriteLine($"[LocalAiWorker] grammar_stream provider skipped. requestId={requestId}, provider={displayName}, reason=no grammar interface");

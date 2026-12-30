@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using Easydict.SidecarClient;
 using Easydict.SidecarClient.Protocol;
 
 namespace Easydict.Workers.LocalAi.Infrastructure;
@@ -14,10 +15,12 @@ internal sealed class RequestDispatcher
     private readonly IpcEventWriter _writer;
     private readonly ConcurrentDictionary<string, HandlerDelegate> _handlers = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _inflight = new();
+    private readonly WorkerIdleExit? _idleExit;
 
-    public RequestDispatcher(IpcEventWriter writer)
+    public RequestDispatcher(IpcEventWriter writer, WorkerIdleExit? idleExit = null)
     {
         _writer = writer;
+        _idleExit = idleExit;
     }
 
     public delegate Task<object?> HandlerDelegate(string requestId, JsonElement? parameters, CancellationToken cancellationToken);
@@ -74,6 +77,7 @@ internal sealed class RequestDispatcher
 
         var cts = new CancellationTokenSource();
         _inflight[request.Id] = cts;
+        _idleExit?.RequestStarted();
 
         try
         {
@@ -104,6 +108,7 @@ internal sealed class RequestDispatcher
         {
             _inflight.TryRemove(request.Id, out _);
             cts.Dispose();
+            _idleExit?.RequestCompleted();
         }
     }
 }

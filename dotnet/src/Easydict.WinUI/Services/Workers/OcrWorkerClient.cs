@@ -272,7 +272,7 @@ internal sealed class OcrWorkerClient : IOcrService, IDisposable, IAsyncDisposab
             return await _spawnOverride(cancellationToken).ConfigureAwait(false);
         }
 
-        var snapshot = WorkerSpawner.BuildSnapshot(_settings);
+        var snapshot = WorkerSpawner.BuildOcrSnapshot(_settings);
         return await _spawner.StartAndConfigureAsync(
             WorkerKinds.Ocr,
             WorkerSubdir,

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Easydict.SidecarClient.Protocol;
+using System.Text;
 
 namespace Easydict.Workers.LocalAi.Infrastructure;
 
@@ -10,6 +11,7 @@ namespace Easydict.Workers.LocalAi.Infrastructure;
 internal sealed class IpcEventWriter
 {
     private readonly TextWriter _writer;
+    private readonly Stream? _stream;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
     public IpcEventWriter(TextWriter writer)
@@ -17,10 +19,16 @@ internal sealed class IpcEventWriter
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
     }
 
+    public IpcEventWriter(Stream stream)
+    {
+        _stream = stream ?? throw new ArgumentNullException(nameof(stream));
+        _writer = TextWriter.Null;
+    }
+
     public async Task WriteResponseAsync(string requestId, object? result)
     {
-        var response = new IpcResponse { Id = requestId, Result = SerializeToElement(result) };
-        await WriteLineAsync(JsonLineSerializer.SerializeLine(response));
+        var response = new IpcResponse { Id = requestId, Result = WorkerProtocolJson.SerializeToElement(result) };
+        await WriteLineAsync(response);
     }
 
     public async Task WriteErrorAsync(string requestId, string code, string message, object? details = null)
@@ -32,10 +40,10 @@ internal sealed class IpcEventWriter
             {
                 Code = code,
                 Message = message,
-                Details = details is null ? null : SerializeToElement(details),
+                Details = details is null ? null : WorkerProtocolJson.SerializeToElement(details),
             },
         };
-        await WriteLineAsync(JsonLineSerializer.SerializeLine(response));
+        await WriteLineAsync(response);
     }
 
     public async Task WriteEventAsync(string eventName, object? data, string? requestId = null)
@@ -44,18 +52,27 @@ internal sealed class IpcEventWriter
         {
             Event = eventName,
             Id = requestId,
-            Data = data is null ? null : SerializeToElement(data),
+            Data = data is null ? null : WorkerProtocolJson.SerializeToElement(data),
         };
-        await WriteLineAsync(JsonLineSerializer.SerializeLine(evt));
+        await WriteLineAsync(evt);
     }
 
-    private async Task WriteLineAsync(string line)
+    private async Task WriteLineAsync<T>(T message)
     {
+        var bytes = JsonLineSerializer.SerializeLineUtf8Bytes(message);
         await _lock.WaitAsync();
         try
         {
-            await _writer.WriteAsync(line);
-            await _writer.FlushAsync();
+            if (_stream is not null)
+            {
+                await _stream.WriteAsync(bytes);
+                await _stream.FlushAsync();
+            }
+            else
+            {
+                await _writer.WriteAsync(Encoding.UTF8.GetString(bytes));
+                await _writer.FlushAsync();
+            }
         }
         finally
         {
@@ -63,9 +80,4 @@ internal sealed class IpcEventWriter
         }
     }
 
-    private static JsonElement SerializeToElement(object? value)
-    {
-        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(value));
-        return doc.RootElement.Clone();
-    }
 }

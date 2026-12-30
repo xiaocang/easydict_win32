@@ -25,8 +25,7 @@ internal sealed class ConfigureHandler
         ConfigureParams? typed;
         try
         {
-            typed = parameters.Value.Deserialize<ConfigureParams>(
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            typed = parameters.Value.Deserialize(WorkerProtocolJsonContext.Default.ConfigureParams);
         }
         catch (JsonException ex)
         {

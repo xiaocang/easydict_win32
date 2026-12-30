@@ -11,14 +11,14 @@ namespace Easydict.Workers.Ocr;
 
 internal static class Program
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
+    private static readonly JsonSerializerOptions JsonOptions = WorkerProtocolJson.Options;
+    private static readonly SemaphoreSlim StdoutLock = new(1, 1);
+    private static readonly Stream Stdout = Console.OpenStandardOutput();
 
     private static bool _configured;
     private static PpOcrV6Pipeline? _ppOcrV6Pipeline;
     private static PpOcrV6PipelineKey? _ppOcrV6PipelineKey;
+    private static WorkerIdleExit? _idleExit;
 
     public static async Task<int> Main(string[] args)
     {
@@ -27,6 +27,8 @@ internal static class Program
         Trace.Listeners.Clear();
         Trace.Listeners.Add(new TextWriterTraceListener(Console.Error));
         Trace.AutoFlush = true;
+        using var idleExit = new WorkerIdleExit();
+        _idleExit = idleExit;
 
         await WriteEventAsync(WorkerEvents.Ready, new ReadyEventData
         {
@@ -40,6 +42,7 @@ internal static class Program
                 WorkerMethods.Shutdown,
             ],
         });
+        idleExit.RequestCompleted();
 
         try
         {
@@ -85,6 +88,7 @@ internal static class Program
             return false;
         }
 
+        _idleExit?.RequestStarted();
         try
         {
             switch (request.Method)
@@ -110,7 +114,7 @@ internal static class Program
                     var parameters = ParseParams<OcrRecognizeParams>(request.Params);
                     var result = await RecognizeAsync(parameters);
                     await WriteResponseAsync(request.Id, result);
-                    return !string.Equals(parameters.Engine, OcrEngines.PpOcrV6, StringComparison.OrdinalIgnoreCase);
+                    return false;
 
                 default:
                     await WriteErrorAsync(request.Id, IpcErrorCodes.MethodNotFound,
@@ -134,6 +138,10 @@ internal static class Program
             Trace.WriteLine($"[OcrWorker] Unhandled exception in {request.Method}: {ex}");
             await WriteErrorAsync(request.Id, WorkerErrorCodes.Internal, ex.Message);
             return true;
+        }
+        finally
+        {
+            _idleExit?.RequestCompleted();
         }
     }
 
@@ -456,7 +464,16 @@ internal static class Program
 
     private static async Task WriteLineAsync(object value)
     {
-        await Console.Out.WriteLineAsync(JsonLineSerializer.Serialize(value));
-        await Console.Out.FlushAsync();
+        var bytes = WorkerProtocolJson.SerializeLineUtf8Bytes(value, value.GetType());
+        await StdoutLock.WaitAsync();
+        try
+        {
+            await Stdout.WriteAsync(bytes);
+            await Stdout.FlushAsync();
+        }
+        finally
+        {
+            StdoutLock.Release();
+        }
     }
 }

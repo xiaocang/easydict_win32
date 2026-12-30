@@ -40,12 +40,13 @@ internal sealed class TranslateStreamHandler
 
         for (var i = 0; i < candidates.Count; i++)
         {
-            var (svc, displayName) = candidates[i];
+            var (resolve, displayName) = candidates[i];
             var emittedAny = false;
             aggregated.Clear();
             var sw = Stopwatch.StartNew();
             try
             {
+                var svc = resolve();
                 Trace.WriteLine($"[LocalAiWorker] translate_stream provider enter. requestId={requestId}, provider={displayName}, serviceId={svc.ServiceId}");
                 await foreach (var chunk in svc.TranslateStreamAsync(request, cancellationToken).ConfigureAwait(false))
                 {

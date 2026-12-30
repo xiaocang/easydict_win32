@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Threading.Channels;
 using Easydict.SidecarClient;
 using Easydict.SidecarClient.Protocol;
 using Easydict.TranslationService;
@@ -11,22 +10,19 @@ using Easydict.TranslationService.Models;
 namespace Easydict.WinUI.Services.Workers;
 
 /// <summary>
-/// Host-side adapter that runs local AI translation in a child worker process.
-/// Drop-in replacement for LocalAITranslationService when SettingsService.UseLocalAiWorker
-/// is true. Implements the same interface set, so TranslationManager.RegisterService
-/// accepts it as the "local" service.
-///
-/// Lifecycle: each TranslateAsync / TranslateStreamAsync spawns a fresh worker
-/// (the worker exits on completion). Cancellation propagates to the worker via a
-/// "cancel" request.
+/// Host-side adapter that runs local AI translation in a reusable child
+/// worker process. All requests share one <see cref="SidecarSession"/>; the
+/// session reconnects at most once after an unexpected worker exit, routing
+/// streaming chunks by request id. Requests that already delivered a chunk
+/// fail on disconnect instead of replaying the prefix. Cancellation never
+/// respawns the worker.
 /// </summary>
 internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarCorrectionService, ILocalModelProvider, IDisposable
 {
     private const string WorkerSubdir = "localai";
     private const string WorkerExeName = "Easydict.Workers.LocalAi.exe";
+    private const int ConfigureTimeoutMs = 10_000;
 
-    // Reuse the same service id as the in-proc service so the rest of the app
-    // (Settings UI, history, etc.) treats this as the same service.
     internal const string ServiceIdValue = "windows-local-ai";
     internal const string DisplayNameValue = "Windows Local AI";
 
@@ -36,6 +32,9 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
     private readonly IGrammarCorrectionService? _fallbackGrammarService;
     private readonly ILocalModelProvider? _fallbackModelProvider;
     private readonly Func<CancellationToken, Task<SidecarClient.SidecarClient>>? _spawnOverride;
+    private readonly SidecarSession _session;
+    private readonly SemaphoreSlim _configureLock = new(1, 1);
+    private string? _configuredSnapshotKey;
     private bool _disposed;
 
     public LocalAiWorkerClient(
@@ -48,6 +47,7 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
         _fallbackTranslationService = fallbackTranslationService;
         _fallbackGrammarService = fallbackGrammarService;
         _fallbackModelProvider = fallbackModelProvider;
+        _session = new SidecarSession(SpawnConfiguredAsync);
     }
 
     internal LocalAiWorkerClient(
@@ -99,21 +99,10 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
     {
         if (_disposed) throw new ObjectDisposedException(nameof(LocalAiWorkerClient));
 
-        SidecarClient.SidecarClient client;
         try
         {
-            client = await SpawnConfiguredAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && _fallbackTranslationService is not null)
-        {
-            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateAsync: {ex.Message}");
-            return await _fallbackTranslationService.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
-        }
-
-        await using var clientLease = client.ConfigureAwait(false);
-        try
-        {
-            var result = await client.SendRequestAsync<LocalAiTranslateResult>(
+            await EnsureConfiguredAsync(cancellationToken).ConfigureAwait(false);
+            var result = await _session.SendRequestAsync<LocalAiTranslateResult>(
                 LocalAiMethods.Translate,
                 BuildParams(request),
                 timeoutMs: 0,
@@ -138,14 +127,14 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
                 TargetLanguage = request.ToLanguage,
             };
         }
+        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && _fallbackTranslationService is not null)
+        {
+            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateAsync: {ex.Message}");
+            return await _fallbackTranslationService.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
+        }
         catch (SidecarErrorException sex)
         {
             throw MapError(sex);
-        }
-        catch (SidecarProcessExitedException pex) when (CanFallbackToInProc(pex) && CanFallbackToInProcForCurrentProvider() && _fallbackTranslationService is not null)
-        {
-            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateAsync after worker exit: {pex.Message}");
-            return await _fallbackTranslationService.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch (SidecarProcessExitedException pex)
         {
@@ -164,149 +153,84 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
     {
         if (_disposed) throw new ObjectDisposedException(nameof(LocalAiWorkerClient));
 
-        var fallbackTranslationService = _fallbackTranslationService;
-        SidecarClient.SidecarClient? client = null;
-        Exception? fallbackException = null;
-        try
-        {
-            client = await SpawnConfiguredAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallbackTranslationService is not null)
-        {
-            fallbackException = ex;
-        }
-
-        if (client is null)
-        {
-            if (fallbackTranslationService is null)
-            {
-                throw fallbackException ?? new WorkerStartFailedException("Local AI worker did not start.");
-            }
-
-            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateStreamAsync: {fallbackException?.Message}");
-            await foreach (var chunk in fallbackTranslationService
-                               .TranslateStreamAsync(request, cancellationToken)
-                               .WithCancellation(cancellationToken)
-                               .ConfigureAwait(false))
-            {
-                yield return chunk;
-            }
-
-            yield break;
-        }
-
-        await using var clientLease = client.ConfigureAwait(false);
-
-        var channel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
-        {
-            SingleReader = true,
-            SingleWriter = true,
-            AllowSynchronousContinuations = false,
-        });
-
-        void OnEvent(IpcEvent evt)
-        {
-            if (evt.Event != LocalAiEvents.Chunk || evt.Data is null) return;
-            try
-            {
-                var chunk = evt.Data.Value.Deserialize<ChunkEventData>(JsonOptions);
-                if (chunk is not null && !string.IsNullOrEmpty(chunk.Text))
-                {
-                    channel.Writer.TryWrite(chunk.Text);
-                }
-            }
-            catch (JsonException ex)
-            {
-                Debug.WriteLine($"[LocalAiWorker] malformed chunk: {ex.Message}");
-            }
-        }
-
-        client.OnEvent += OnEvent;
-
-        // Drive the request in the background; the foreground loop pulls from the channel.
-        var requestTask = Task.Run(async () =>
-        {
-            try
-            {
-                    _ = await client.SendRequestAsync<TranslateStreamResult>(
-                        LocalAiMethods.TranslateStream,
-                        BuildParams(request),
-                        timeoutMs: 0,
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
-                channel.Writer.TryComplete();
-            }
-            catch (Exception ex)
-            {
-                channel.Writer.TryComplete(ex);
-            }
-        }, cancellationToken);
-
-        var emittedAnyChunk = false;
+        var fallback = _fallbackTranslationService;
+        var emittedAny = false;
         var fallbackAfterWorkerExit = false;
+
         try
         {
-            while (true)
+            await EnsureConfiguredAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallback is not null && !cancellationToken.IsCancellationRequested)
+        {
+            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateStreamAsync before start: {ex.Message}");
+            fallbackAfterWorkerExit = true;
+        }
+
+        if (!fallbackAfterWorkerExit)
+        {
+            IAsyncEnumerator<string>? enumerator = null;
+            try
             {
-                string? textToYield;
-                try
-                {
-                    if (!await channel.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        break;
-                    }
-
-                    if (!channel.Reader.TryRead(out textToYield))
-                    {
-                        continue;
-                    }
-
-                    emittedAnyChunk = true;
-                }
-                catch (SidecarProcessExitedException pex) when (CanFallbackToInProc(pex) && CanFallbackToInProcForCurrentProvider() && fallbackTranslationService is not null && !emittedAnyChunk)
-                {
-                    Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateStreamAsync after worker exit: {pex.Message}");
-                    fallbackAfterWorkerExit = true;
-                    break;
-                }
-                catch (SidecarProcessExitedException pex)
-                {
-                    throw new TranslationException(
-                        $"Local AI worker exited unexpectedly (code={pex.ExitCode})", pex)
-                    {
-                        ErrorCode = TranslationErrorCode.ServiceUnavailable,
-                        ServiceId = ServiceId,
-                    };
-                }
-
-                yield return textToYield;
+                enumerator = _session.StreamChunksAsync<TranslateStreamResult>(
+                    LocalAiMethods.TranslateStream,
+                    BuildParams(request),
+                    timeoutMs: 0,
+                    cancellationToken: cancellationToken).GetAsyncEnumerator(cancellationToken);
             }
-
-            // Surface any background exception (e.g. SidecarErrorException → TranslationException).
-            try { await requestTask.ConfigureAwait(false); }
-            catch (SidecarErrorException sex) { throw MapError(sex); }
-            catch (SidecarProcessExitedException pex) when (CanFallbackToInProc(pex) && CanFallbackToInProcForCurrentProvider() && fallbackTranslationService is not null && !emittedAnyChunk)
+            catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallback is not null && !cancellationToken.IsCancellationRequested)
             {
-                Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateStreamAsync after worker exit: {pex.Message}");
                 fallbackAfterWorkerExit = true;
             }
-            catch (SidecarProcessExitedException pex)
+
+            if (enumerator is not null)
             {
-                throw new TranslationException(
-                    $"Local AI worker exited unexpectedly (code={pex.ExitCode})", pex)
+                try
                 {
-                    ErrorCode = TranslationErrorCode.ServiceUnavailable,
-                    ServiceId = ServiceId,
-                };
+                    while (true)
+                    {
+                        bool hasNext;
+                        string? chunk = null;
+                        try
+                        {
+                            hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                            if (hasNext) chunk = enumerator.Current;
+                        }
+                        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallback is not null && !emittedAny && !cancellationToken.IsCancellationRequested)
+                        {
+                            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc TranslateStreamAsync after worker exit: {ex.Message}");
+                            fallbackAfterWorkerExit = true;
+                            break;
+                        }
+                        catch (SidecarErrorException sex)
+                        {
+                            throw MapError(sex);
+                        }
+                        catch (SidecarProcessExitedException pex)
+                        {
+                            throw new TranslationException(
+                                $"Local AI worker exited unexpectedly (code={pex.ExitCode})", pex)
+                            {
+                                ErrorCode = TranslationErrorCode.ServiceUnavailable,
+                                ServiceId = ServiceId,
+                            };
+                        }
+
+                        if (!hasNext) break;
+                        emittedAny = true;
+                        yield return chunk!;
+                    }
+                }
+                finally
+                {
+                    await enumerator.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
-        finally
-        {
-            client.OnEvent -= OnEvent;
-        }
 
-        if (fallbackAfterWorkerExit && fallbackTranslationService is not null)
+        if (fallbackAfterWorkerExit && fallback is not null)
         {
-            await foreach (var chunk in fallbackTranslationService
+            await foreach (var chunk in fallback
                                .TranslateStreamAsync(request, cancellationToken)
                                .WithCancellation(cancellationToken)
                                .ConfigureAwait(false))
@@ -320,71 +244,28 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
         GrammarCorrectionRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        // Reuses the same channel/event pattern as translation streaming with a
-        // different method name.
         if (_disposed) throw new ObjectDisposedException(nameof(LocalAiWorkerClient));
 
-        var fallbackGrammarService = _fallbackGrammarService;
-        SidecarClient.SidecarClient? client = null;
-        Exception? fallbackException = null;
+        var fallback = _fallbackGrammarService;
+        var emittedAny = false;
+        var fallbackAfterWorkerExit = false;
+
         try
         {
-            client = await SpawnConfiguredAsync(cancellationToken).ConfigureAwait(false);
+            await EnsureConfiguredAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallbackGrammarService is not null)
+        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallback is not null && !cancellationToken.IsCancellationRequested)
         {
-            fallbackException = ex;
-        }
-
-        if (client is null)
-        {
-            if (fallbackGrammarService is null)
-            {
-                throw fallbackException ?? new WorkerStartFailedException("Local AI worker did not start.");
-            }
-
-            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc CorrectGrammarStreamAsync: {fallbackException?.Message}");
-            await foreach (var chunk in fallbackGrammarService
-                               .CorrectGrammarStreamAsync(request, cancellationToken)
-                               .WithCancellation(cancellationToken)
-                               .ConfigureAwait(false))
-            {
-                yield return chunk;
-            }
-
-            yield break;
+            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc CorrectGrammarStreamAsync before start: {ex.Message}");
+            fallbackAfterWorkerExit = true;
         }
 
-        await using var clientLease = client.ConfigureAwait(false);
-
-        var channel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
+        if (!fallbackAfterWorkerExit)
         {
-            SingleReader = true,
-            SingleWriter = true,
-            AllowSynchronousContinuations = false,
-        });
-
-        void OnEvent(IpcEvent evt)
-        {
-            if (evt.Event != LocalAiEvents.Chunk || evt.Data is null) return;
+            IAsyncEnumerator<string>? enumerator = null;
             try
             {
-                var chunk = evt.Data.Value.Deserialize<ChunkEventData>(JsonOptions);
-                if (chunk is not null && !string.IsNullOrEmpty(chunk.Text))
-                {
-                    channel.Writer.TryWrite(chunk.Text);
-                }
-            }
-            catch (JsonException) { }
-        }
-
-        client.OnEvent += OnEvent;
-
-        var requestTask = Task.Run(async () =>
-        {
-            try
-            {
-                _ = await client.SendRequestAsync<TranslateStreamResult>(
+                enumerator = _session.StreamChunksAsync<TranslateStreamResult>(
                     LocalAiMethods.GrammarStream,
                     new LocalAiTranslateParams
                     {
@@ -394,80 +275,61 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
                         ProviderMode = _settings.LocalAIProvider ?? LocalAiProviderModes.Auto,
                     },
                     timeoutMs: 0,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-                channel.Writer.TryComplete();
+                    cancellationToken: cancellationToken).GetAsyncEnumerator(cancellationToken);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallback is not null && !cancellationToken.IsCancellationRequested)
             {
-                channel.Writer.TryComplete(ex);
-            }
-        }, cancellationToken);
-
-        var emittedAnyChunk = false;
-        var fallbackAfterWorkerExit = false;
-        try
-        {
-            while (true)
-            {
-                string? textToYield;
-                try
-                {
-                    if (!await channel.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        break;
-                    }
-
-                    if (!channel.Reader.TryRead(out textToYield))
-                    {
-                        continue;
-                    }
-
-                    emittedAnyChunk = true;
-                }
-                catch (SidecarProcessExitedException pex) when (CanFallbackToInProc(pex) && CanFallbackToInProcForCurrentProvider() && fallbackGrammarService is not null && !emittedAnyChunk)
-                {
-                    Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc CorrectGrammarStreamAsync after worker exit: {pex.Message}");
-                    fallbackAfterWorkerExit = true;
-                    break;
-                }
-                catch (SidecarProcessExitedException pex)
-                {
-                    throw new TranslationException(
-                        $"Local AI worker exited unexpectedly (code={pex.ExitCode})", pex)
-                    {
-                        ErrorCode = TranslationErrorCode.ServiceUnavailable,
-                        ServiceId = ServiceId,
-                    };
-                }
-
-                yield return textToYield;
-            }
-
-            try { await requestTask.ConfigureAwait(false); }
-            catch (SidecarErrorException sex) { throw MapError(sex); }
-            catch (SidecarProcessExitedException pex) when (CanFallbackToInProc(pex) && CanFallbackToInProcForCurrentProvider() && fallbackGrammarService is not null && !emittedAnyChunk)
-            {
-                Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc CorrectGrammarStreamAsync after worker exit: {pex.Message}");
                 fallbackAfterWorkerExit = true;
             }
-            catch (SidecarProcessExitedException pex)
+
+            if (enumerator is not null)
             {
-                throw new TranslationException(
-                    $"Local AI worker exited unexpectedly (code={pex.ExitCode})", pex)
+                try
                 {
-                    ErrorCode = TranslationErrorCode.ServiceUnavailable,
-                    ServiceId = ServiceId,
-                };
+                    while (true)
+                    {
+                        bool hasNext;
+                        string? chunk = null;
+                        try
+                        {
+                            hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                            if (hasNext) chunk = enumerator.Current;
+                        }
+                        catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && fallback is not null && !emittedAny && !cancellationToken.IsCancellationRequested)
+                        {
+                            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc CorrectGrammarStreamAsync after worker exit: {ex.Message}");
+                            fallbackAfterWorkerExit = true;
+                            break;
+                        }
+                        catch (SidecarErrorException sex)
+                        {
+                            throw MapError(sex);
+                        }
+                        catch (SidecarProcessExitedException pex)
+                        {
+                            throw new TranslationException(
+                                $"Local AI worker exited unexpectedly (code={pex.ExitCode})", pex)
+                            {
+                                ErrorCode = TranslationErrorCode.ServiceUnavailable,
+                                ServiceId = ServiceId,
+                            };
+                        }
+
+                        if (!hasNext) break;
+                        emittedAny = true;
+                        yield return chunk!;
+                    }
+                }
+                finally
+                {
+                    await enumerator.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
-        finally
-        {
-            client.OnEvent -= OnEvent;
-        }
 
-        if (fallbackAfterWorkerExit && fallbackGrammarService is not null)
+        if (fallbackAfterWorkerExit && fallback is not null)
         {
-            await foreach (var chunk in fallbackGrammarService
+            await foreach (var chunk in fallback
                                .CorrectGrammarStreamAsync(request, cancellationToken)
                                .WithCancellation(cancellationToken)
                                .ConfigureAwait(false))
@@ -480,50 +342,72 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
     public bool SupportsGrammarCorrection(Language language) => true;
 
     public LocalModelStatus GetStatus()
-    {
-        // Synchronous call would block on a worker spawn; we conservatively report
-        // Ready so the Settings UI doesn't gray out. Real availability comes via
-        // PrepareAsync which spawns the worker async.
-        return new LocalModelStatus(LocalModelState.Ready, ResourceKey: string.Empty);
-    }
+        => new(LocalModelState.Ready, ResourceKey: string.Empty);
 
     public async Task<LocalModelStatus> PrepareAsync(CancellationToken cancellationToken)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(LocalAiWorkerClient));
 
-        SidecarClient.SidecarClient client;
+        var providerMode = _settings.LocalAIProvider ?? LocalAiProviderModes.Auto;
+        var provider = providerMode == LocalAiProviderModes.Auto
+            ? LocalAiProviderModes.WindowsAI
+            : providerMode;
+
         try
         {
-            client = await SpawnConfiguredAsync(cancellationToken).ConfigureAwait(false);
+            await EnsureConfiguredAsync(cancellationToken).ConfigureAwait(false);
+            var status = await _session.SendRequestAsync<LocalModelStatusDto>(
+                LocalAiMethods.PrepareModel,
+                new PrepareModelParams { Provider = provider },
+                timeoutMs: 0,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return MapStatus(status);
         }
         catch (Exception ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && _fallbackModelProvider is not null)
         {
             Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc PrepareAsync: {ex.Message}");
             return await _fallbackModelProvider.PrepareAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
 
-        await using var clientLease = client.ConfigureAwait(false);
-        var providerMode = _settings.LocalAIProvider ?? LocalAiProviderModes.Auto;
-        var provider = providerMode == LocalAiProviderModes.Auto
-            ? LocalAiProviderModes.WindowsAI // pick a concrete one for prepare
-            : providerMode;
+    private async Task EnsureConfiguredAsync(CancellationToken cancellationToken)
+    {
+        var snapshot = WorkerSpawner.BuildSnapshot(_settings);
+        var key = JsonSerializer.Serialize(snapshot, WorkerProtocolJson.Options);
+        if (string.Equals(key, _configuredSnapshotKey, StringComparison.Ordinal))
+        {
+            return;
+        }
 
-        LocalModelStatusDto? status;
+        await _configureLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            status = await client.SendRequestAsync<LocalModelStatusDto>(
-                LocalAiMethods.PrepareModel,
-                new PrepareModelParams { Provider = provider },
-                timeoutMs: 0,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-        catch (SidecarProcessExitedException ex) when (CanFallbackToInProc(ex) && CanFallbackToInProcForCurrentProvider() && _fallbackModelProvider is not null)
-        {
-            Debug.WriteLine($"[LocalAiWorker] Falling back to in-proc PrepareAsync after worker exit: {ex.Message}");
-            return await _fallbackModelProvider.PrepareAsync(cancellationToken).ConfigureAwait(false);
-        }
+            if (string.Equals(key, _configuredSnapshotKey, StringComparison.Ordinal))
+            {
+                return;
+            }
 
-        return MapStatus(status);
+            if (_session.HasRunningClient)
+            {
+                var result = await _session.SendRequestAsync<ConfigureResult>(
+                    WorkerMethods.Configure,
+                    new ConfigureParams { Settings = snapshot },
+                    ConfigureTimeoutMs,
+                    cancellationToken).ConfigureAwait(false);
+                if (result?.Ok != true)
+                {
+                    throw new WorkerStartFailedException("Local AI worker configure request did not return ok=true");
+                }
+            }
+
+            // If no worker is running yet, the factory configures the fresh
+            // worker with the same current snapshot.
+            _configuredSnapshotKey = key;
+        }
+        finally
+        {
+            _configureLock.Release();
+        }
     }
 
     private async Task<SidecarClient.SidecarClient> SpawnConfiguredAsync(CancellationToken ct)
@@ -534,8 +418,10 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
         }
 
         var snapshot = WorkerSpawner.BuildSnapshot(_settings);
-        return await _spawner.StartAndConfigureAsync(
+        var client = await _spawner.StartAndConfigureAsync(
             WorkerKinds.LocalAi, WorkerSubdir, WorkerExeName, snapshot, ct).ConfigureAwait(false);
+        _configuredSnapshotKey = JsonSerializer.Serialize(snapshot, WorkerProtocolJson.Options);
+        return client;
     }
 
     private bool CanFallbackToInProcForCurrentProvider()
@@ -588,13 +474,11 @@ internal sealed class LocalAiWorkerClient : IStreamTranslationService, IGrammarC
         return new LocalModelStatus(state, dto.StatusKey ?? string.Empty, DetailMessage: dto.Detail);
     }
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
+        _session.Dispose();
+        _configureLock.Dispose();
     }
 }

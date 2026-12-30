@@ -43,8 +43,7 @@ internal sealed class IsAvailableHandler
             throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "is_available requires params");
         try
         {
-            return parameters.Value.Deserialize<IsAvailableParams>(
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+            return parameters.Value.Deserialize(WorkerProtocolJsonContext.Default.IsAvailableParams)
                 ?? throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "is_available params null");
         }
         catch (JsonException ex)

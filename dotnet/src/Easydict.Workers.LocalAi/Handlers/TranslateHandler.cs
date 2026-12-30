@@ -34,10 +34,11 @@ internal sealed class TranslateHandler
         Trace.WriteLine(
             $"[LocalAiWorker] translate start. requestId={requestId}, providerMode={p.ProviderMode}, from={request.FromLanguage}, to={request.ToLanguage}, textLength={p.Text?.Length ?? 0}, candidates={string.Join(">", candidates.Select(c => c.DisplayName))}");
         TranslationException? lastError = null;
-        foreach (var (svc, displayName) in candidates)
+        foreach (var (resolve, displayName) in candidates)
         {
             try
             {
+                var svc = resolve();
                 Trace.WriteLine($"[LocalAiWorker] translate provider enter. requestId={requestId}, provider={displayName}, serviceId={svc.ServiceId}");
                 var result = await svc.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
                 sw.Stop();
@@ -84,8 +85,7 @@ internal sealed class TranslateHandler
             throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "translate requires params");
         try
         {
-            return parameters.Value.Deserialize<LocalAiTranslateParams>(
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+            return parameters.Value.Deserialize(WorkerProtocolJsonContext.Default.LocalAiTranslateParams)
                 ?? throw new WorkerHandlerException(WorkerErrorCodes.InvalidParams, "translate params was null");
         }
         catch (JsonException ex)
@@ -109,22 +109,24 @@ internal sealed class TranslateHandler
         };
     }
 
-    internal IEnumerable<(IStreamTranslationService Svc, string DisplayName)> ResolveCandidates(string providerMode)
+    internal IEnumerable<(Func<IStreamTranslationService> Resolve, string DisplayName)> ResolveCandidates(string providerMode)
     {
         return providerMode switch
         {
-            LocalAiProviderModes.WindowsAI => new[] { (Cast(_state.GetPhiSilica()), "Phi Silica") },
-            LocalAiProviderModes.FoundryLocal => new[] { (Cast(_state.GetFoundryLocal()), "Foundry Local") },
-            LocalAiProviderModes.OpenVINO => new[] { (Cast(_state.GetOpenVino()), "OpenVINO") },
+            LocalAiProviderModes.WindowsAI => new[] { (ResolvePhiSilica(), "Phi Silica") },
+            LocalAiProviderModes.FoundryLocal => new[] { (ResolveFoundryLocal(), "Foundry Local") },
+            LocalAiProviderModes.OpenVINO => new[] { (ResolveOpenVino(), "OpenVINO") },
             _ => new[]
             {
-                (Cast(_state.GetPhiSilica()), "Phi Silica"),
-                (Cast(_state.GetFoundryLocal()), "Foundry Local"),
-                (Cast(_state.GetOpenVino()), "OpenVINO"),
+                (ResolvePhiSilica(), "Phi Silica"),
+                (ResolveFoundryLocal(), "Foundry Local"),
+                (ResolveOpenVino(), "OpenVINO"),
             }
         };
 
-        static IStreamTranslationService Cast(IStreamTranslationService svc) => svc;
+        Func<IStreamTranslationService> ResolvePhiSilica() => () => _state.GetPhiSilica();
+        Func<IStreamTranslationService> ResolveFoundryLocal() => () => _state.GetFoundryLocal();
+        Func<IStreamTranslationService> ResolveOpenVino() => () => _state.GetOpenVino();
     }
 
     private static bool CanFallback(string mode, TranslationException ex)

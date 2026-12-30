@@ -6,7 +6,7 @@ namespace Easydict.SidecarClient.Protocol;
 /// <summary>
 /// Raw IPC message for initial parsing (to determine if it's a response or event).
 /// </summary>
-internal sealed class IpcMessage
+public sealed class IpcMessage
 {
     [JsonPropertyName("id")]
     public string? Id { get; init; }

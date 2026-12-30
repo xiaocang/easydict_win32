@@ -123,10 +123,7 @@ public sealed class GeminiService : BaseTranslationService, IStreamTranslationSe
                     }
                 }
             },
-            generationConfig = new
-            {
-                temperature = _temperature
-            }
+            generationConfig = BuildGenerationConfig()
         };
 
         // Gemini uses API key as query parameter, not header
@@ -260,10 +257,7 @@ public sealed class GeminiService : BaseTranslationService, IStreamTranslationSe
             {
                 parts = new[] { new { text = GrammarCorrectionPromptResources.GetSystemPrompt(request.IncludeExplanations) } }
             },
-            generationConfig = new
-            {
-                temperature = _temperature
-            }
+            generationConfig = BuildGenerationConfig()
         };
 
         var endpoint = $"{BaseUrl}/models/{_model}:streamGenerateContent?alt=sse&key={_apiKey}";
@@ -307,6 +301,33 @@ public sealed class GeminiService : BaseTranslationService, IStreamTranslationSe
                 yield return chunk;
             }
         }
+    }
+
+    private object BuildGenerationConfig()
+    {
+        // Gemini 2.5 Flash supports disabling its thinking phase. Lite already
+        // defaults to no thinking; Pro and Gemini 3 use different controls, so
+        // leave their request payloads untouched here.
+        if (SupportsDisabledThinking(_model))
+        {
+            return new
+            {
+                temperature = _temperature,
+                thinkingConfig = new { thinkingBudget = 0 }
+            };
+        }
+
+        return new { temperature = _temperature };
+    }
+
+    internal static bool SupportsDisabledThinking(string model)
+    {
+        const string versionedModelPrefix = "gemini-2.5-flash-";
+        var normalized = model.Trim();
+        return string.Equals(normalized, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase)
+            || (normalized.StartsWith(versionedModelPrefix, StringComparison.OrdinalIgnoreCase)
+                && normalized.Length > versionedModelPrefix.Length
+                && char.IsAsciiDigit(normalized[versionedModelPrefix.Length]));
     }
 
     private void ValidateConfiguration()

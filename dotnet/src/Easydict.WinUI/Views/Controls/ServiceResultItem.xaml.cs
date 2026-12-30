@@ -4268,28 +4268,38 @@ public sealed partial class ServiceResultItem : UserControl, IServiceResultView
         }
     }
 
-    private void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
+    private async void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
-        if (_currentMdxService == null)
+        var mdxService = _currentMdxService;
+        if (mdxService == null)
             return;
 
-        var uri = new Uri(args.Request.Uri);
-        var resourceKey = Uri.UnescapeDataString(uri.AbsolutePath);
-
-        // Try MDD lookup
-        var bytes = _currentMdxService.LookupResource(resourceKey);
-        if (bytes != null)
+        using var deferral = args.GetDeferral();
+        try
         {
+            var uri = new Uri(args.Request.Uri);
+            var resourceKey = Uri.UnescapeDataString(uri.AbsolutePath);
+
+            // MDD file opening, lookup and base64 decoding can be expensive. Keep it
+            // off the WebView event thread while the deferral holds the request open.
+            var bytes = await Task.Run(() => mdxService.LookupResource(resourceKey));
+            if (bytes == null)
+                return;
+
             var mimeType = GetMimeType(resourceKey);
             var stream = new InMemoryRandomAccessStream();
-            var writer = new DataWriter(stream);
+            using var writer = new DataWriter(stream);
             writer.WriteBytes(bytes);
-            writer.StoreAsync().AsTask().GetAwaiter().GetResult();
+            await writer.StoreAsync();
             writer.DetachStream();
             stream.Seek(0);
 
             args.Response = sender.Environment.CreateWebResourceResponse(
                 stream, 200, "OK", $"Content-Type: {mimeType}");
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ServiceResultItem] MDD resource request failed: {ex.Message}");
         }
     }
 

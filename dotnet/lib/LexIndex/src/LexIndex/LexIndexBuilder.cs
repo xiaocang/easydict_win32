@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Text;
 
 namespace LexIndex;
@@ -34,7 +35,7 @@ public static class LexIndexBuilder
         }
 
         var frozen = builder.Freeze();
-        Serialize(frozen, groupedKeys, options, output);
+        await SerializeAsync(frozen, groupedKeys, options, output, ct).ConfigureAwait(false);
         await output.FlushAsync(ct).ConfigureAwait(false);
     }
 
@@ -122,11 +123,12 @@ public static class LexIndexBuilder
         return sorted;
     }
 
-    private static void Serialize(
+    private static async Task SerializeAsync(
         FrozenDawg dawg,
         IReadOnlyList<GroupedKey> groupedKeys,
         LexIndexBuildOptions options,
-        Stream output)
+        Stream output,
+        CancellationToken ct)
     {
         var uniqueStrings = new List<string>();
         var stringToIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -162,50 +164,134 @@ public static class LexIndexBuilder
 
         stringOffsets[^1] = stringBytes.WrittenCount;
 
-        using var writer = new BinaryWriter(output, options.StringEncoding, leaveOpen: true);
+        using var writer = new AsyncBufferedStreamWriter(output);
 
-        writer.Write(Magic);
-        writer.Write(FormatVersion);
-        writer.Write(CurrentNormalizationKind);
-        writer.Write(dawg.States.Length);
-        writer.Write(dawg.Edges.Length);
-        writer.Write(groupedKeys.Count);
-        writer.Write(payloads.Count);
-        writer.Write(valueRefs.Count);
-        writer.Write(uniqueStrings.Count);
-        writer.Write(stringBytes.WrittenCount);
+        await writer.EnsureCapacityAsync(4 + (sizeof(int) * 9), ct).ConfigureAwait(false);
+        writer.WriteBytes(Magic);
+        writer.WriteInt32(FormatVersion);
+        writer.WriteInt32(CurrentNormalizationKind);
+        writer.WriteInt32(dawg.States.Length);
+        writer.WriteInt32(dawg.Edges.Length);
+        writer.WriteInt32(groupedKeys.Count);
+        writer.WriteInt32(payloads.Count);
+        writer.WriteInt32(valueRefs.Count);
+        writer.WriteInt32(uniqueStrings.Count);
+        writer.WriteInt32(stringBytes.WrittenCount);
 
         foreach (var state in dawg.States)
         {
-            writer.Write(state.FirstEdgeIndex);
-            writer.Write(state.EdgeCount);
-            writer.Write(state.PayloadIndex);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int) * 3, ct).ConfigureAwait(false);
+            writer.WriteInt32(state.FirstEdgeIndex);
+            writer.WriteInt32(state.EdgeCount);
+            writer.WriteInt32(state.PayloadIndex);
         }
 
         foreach (var edge in dawg.Edges)
         {
-            writer.Write(edge.Label);
-            writer.Write(edge.TargetStateId);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int) * 2, ct).ConfigureAwait(false);
+            writer.WriteInt32(edge.Label);
+            writer.WriteInt32(edge.TargetStateId);
         }
 
         foreach (var payload in payloads)
         {
-            writer.Write(payload.FirstValueRefIndex);
-            writer.Write(payload.ValueCount);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int) * 2, ct).ConfigureAwait(false);
+            writer.WriteInt32(payload.FirstValueRefIndex);
+            writer.WriteInt32(payload.ValueCount);
         }
 
         foreach (var valueRef in valueRefs)
         {
-            writer.Write(valueRef);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int), ct).ConfigureAwait(false);
+            writer.WriteInt32(valueRef);
         }
 
         foreach (var offset in stringOffsets)
         {
-            writer.Write(offset);
+            ct.ThrowIfCancellationRequested();
+            await writer.EnsureCapacityAsync(sizeof(int), ct).ConfigureAwait(false);
+            writer.WriteInt32(offset);
         }
 
-        writer.Write(stringBytes.WrittenSpan);
-        writer.Flush();
+        await writer.WriteBytesAsync(stringBytes.WrittenMemory, ct).ConfigureAwait(false);
+        await writer.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private sealed class AsyncBufferedStreamWriter : IDisposable
+    {
+        private const int BufferSize = 64 * 1024;
+
+        private readonly Stream _output;
+        private readonly byte[] _buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        private int _position;
+
+        public AsyncBufferedStreamWriter(Stream output)
+        {
+            _output = output;
+        }
+
+        public async ValueTask EnsureCapacityAsync(int byteCount, CancellationToken ct)
+        {
+            if (byteCount > _buffer.Length)
+            {
+                throw new ArgumentOutOfRangeException(nameof(byteCount));
+            }
+
+            if (_buffer.Length - _position < byteCount)
+            {
+                await FlushAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        public void WriteInt32(int value)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(_position, sizeof(int)), value);
+            _position += sizeof(int);
+        }
+
+        public void WriteBytes(ReadOnlySpan<byte> bytes)
+        {
+            bytes.CopyTo(_buffer.AsSpan(_position));
+            _position += bytes.Length;
+        }
+
+        public async ValueTask WriteBytesAsync(ReadOnlyMemory<byte> bytes, CancellationToken ct)
+        {
+            var offset = 0;
+            while (offset < bytes.Length)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_position == _buffer.Length)
+                {
+                    await FlushAsync(ct).ConfigureAwait(false);
+                }
+
+                var count = Math.Min(_buffer.Length - _position, bytes.Length - offset);
+                bytes.Span.Slice(offset, count).CopyTo(_buffer.AsSpan(_position, count));
+                _position += count;
+                offset += count;
+            }
+        }
+
+        public async ValueTask FlushAsync(CancellationToken ct)
+        {
+            if (_position == 0)
+            {
+                return;
+            }
+
+            await _output.WriteAsync(_buffer.AsMemory(0, _position), ct).ConfigureAwait(false);
+            _position = 0;
+        }
+
+        public void Dispose()
+        {
+            ArrayPool<byte>.Shared.Return(_buffer);
+        }
     }
 
     private sealed record GroupedKey(int PayloadIndex, string Normalized, IReadOnlyList<string> Originals);

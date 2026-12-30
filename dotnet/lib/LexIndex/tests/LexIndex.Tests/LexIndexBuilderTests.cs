@@ -132,6 +132,42 @@ public sealed class LexIndexBuilderTests
     }
 
     [Fact]
+    public async Task BuildAsync_WritesToAsyncOnlyStreamAndPreservesIndexBytes()
+    {
+        var keys = new[] { "Apple", "apple", "application", "café", "CAFÉ", "Ａｐｐｌｅ" };
+        using var expected = new MemoryStream();
+        await LexIndexBuilder.BuildAsync(keys, expected);
+
+        await using var output = new AsyncOnlyWriteStream();
+        await LexIndexBuilder.BuildAsync(keys, output);
+
+        output.SynchronousWriteCount.Should().Be(0);
+        output.ToArray().Should().Equal(expected.ToArray());
+        LexIndex.Open(new MemoryStream(output.ToArray())).Complete("app", 10)
+            .Should().Equal("Apple", "apple", "Ａｐｐｌｅ", "application");
+    }
+
+    [Fact]
+    public async Task BuildAsync_CancellationDuringAsyncWriteLeavesIncompleteOutput()
+    {
+        var keys = Enumerable.Range(0, 10_000)
+            .Select(index => $"word-{index:D5}-suffix");
+        await using var output = new AsyncOnlyWriteStream(blockWriteNumber: 2);
+        using var cancellation = new CancellationTokenSource();
+
+        var build = LexIndexBuilder.BuildAsync(keys, output, ct: cancellation.Token);
+        await output.BlockedWriteStarted.WaitAsync(TimeSpan.FromSeconds(10));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => build);
+
+        output.WriteCallCount.Should().Be(2);
+        output.BytesWritten.Should().BeGreaterThan(0);
+        var openPartialIndex = () => LexIndex.Open(new MemoryStream(output.ToArray()));
+        openPartialIndex.Should().Throw<EndOfStreamException>();
+    }
+
+    [Fact]
     public async Task Open_UnsupportedVersionThrows()
     {
         using var stream = new MemoryStream();
@@ -156,5 +192,83 @@ public sealed class LexIndexBuilderTests
         var action = () => LexIndex.Open(new MemoryStream(bytes));
 
         action.Should().Throw<InvalidDataException>().WithMessage("*edge bounds*");
+    }
+
+    private sealed class AsyncOnlyWriteStream : Stream
+    {
+        private readonly MemoryStream _written = new();
+        private readonly int? _blockWriteNumber;
+        private readonly TaskCompletionSource _blockedWriteStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public AsyncOnlyWriteStream(int? blockWriteNumber = null)
+        {
+            _blockWriteNumber = blockWriteNumber;
+        }
+
+        public int SynchronousWriteCount { get; private set; }
+
+        public int WriteCallCount { get; private set; }
+
+        public long BytesWritten => _written.Length;
+
+        public Task BlockedWriteStarted => _blockedWriteStarted.Task;
+
+        public override bool CanRead => false;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public byte[] ToArray() => _written.ToArray();
+
+        public override void Flush() => throw new NotSupportedException();
+
+        public override Task FlushAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            SynchronousWriteCount++;
+            throw new NotSupportedException();
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            SynchronousWriteCount++;
+            throw new NotSupportedException();
+        }
+
+        public override async ValueTask WriteAsync(
+            ReadOnlyMemory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            var writeNumber = ++WriteCallCount;
+            if (writeNumber == _blockWriteNumber)
+            {
+                _blockedWriteStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await _written.WriteAsync(buffer, cancellationToken);
+        }
     }
 }

@@ -11,6 +11,7 @@ internal sealed class XGraphicsMeasurer : ITextMeasurer
 {
     private readonly XGraphics _gfx;
     private readonly XFont _font;
+    private readonly Dictionary<string, double> _widths = new(StringComparer.Ordinal);
 
     public XGraphicsMeasurer(XGraphics gfx, XFont font)
     {
@@ -18,9 +19,15 @@ internal sealed class XGraphicsMeasurer : ITextMeasurer
         _font = font;
     }
 
-    public double MeasureSegment(string text) =>
-        _gfx.MeasureString(text, _font).Width;
+    public double MeasureSegment(string text)
+    {
+        if (!_widths.TryGetValue(text, out var width))
+        {
+            width = _gfx.MeasureString(text, _font).Width;
+            _widths.Add(text, width);
+        }
+        return width;
+    }
 
-    public double MeasureGrapheme(string grapheme) =>
-        _gfx.MeasureString(grapheme, _font).Width;
+    public double MeasureGrapheme(string grapheme) => MeasureSegment(grapheme);
 }

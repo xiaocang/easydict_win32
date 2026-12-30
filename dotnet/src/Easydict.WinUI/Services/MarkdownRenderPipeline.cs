@@ -62,6 +62,8 @@ internal interface IMarkdownRenderSurface
 /// </summary>
 internal sealed class MarkdownRenderPipeline
 {
+    private static readonly TimeSpan InitializationTimeout = TimeSpan.FromSeconds(20);
+
     public MarkdownRenderRequestTracker Tracker { get; } = new();
 
     public bool IsDisposed { get; private set; }
@@ -87,7 +89,9 @@ internal sealed class MarkdownRenderPipeline
 
             var prepareStarted = Environment.TickCount64;
 
-            if (!await surface.PrepareAsync())
+            // WebView2 initialization can stall before there is a page to size.
+            // Bound that wait independently of the document's sizing timeout.
+            if (!await surface.PrepareAsync().WaitAsync(InitializationTimeout))
             {
                 MarkdownRenderDiagnostics.Write(
                     $"pipeline prepare failed token={token} after={Environment.TickCount64 - prepareStarted}ms");

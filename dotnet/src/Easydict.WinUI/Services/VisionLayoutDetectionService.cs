@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
@@ -68,7 +67,7 @@ public sealed class VisionLayoutDetectionService
         string model,
         CancellationToken ct = default)
     {
-        var base64Image = ConvertBgraToBase64Bmp(imagePixels, width, height);
+        var base64Image = await EncodePngAsync(imagePixels, width, height, ct);
 
         var requestBody = BuildVisionRequest(base64Image, model);
         var jsonContent = JsonSerializer.Serialize(requestBody);
@@ -100,7 +99,7 @@ public sealed class VisionLayoutDetectionService
                         new
                         {
                             type = "image_url",
-                            image_url = new { url = $"data:image/bmp;base64,{base64Image}" }
+                            image_url = new { url = $"data:image/png;base64,{base64Image}" }
                         }
                     }
                 }
@@ -183,67 +182,20 @@ public sealed class VisionLayoutDetectionService
         return results;
     }
 
-    /// <summary>
-    /// Convert BGRA8 pixel data to a base64-encoded BMP string.
-    /// Uses a simple uncompressed BMP → base64 approach for portability.
-    /// </summary>
-    private static string ConvertBgraToBase64Bmp(ReadOnlyMemory<byte> bgraMemory, int width, int height)
+    private static async Task<string> EncodePngAsync(ReadOnlyMemory<byte> pixels, int width, int height, CancellationToken ct)
     {
-        var bgra = bgraMemory.Span;
-        // Create a BMP file in memory (simpler than PNG, widely supported by vision APIs)
-        var bmpHeaderSize = 54;
-        var rowStride = ((width * 3 + 3) / 4) * 4; // BMP rows are 4-byte aligned
-        var imageDataSize = rowStride * height;
-        var bmpSize = bmpHeaderSize + imageDataSize;
-
-        var bmp = ArrayPool<byte>.Shared.Rent(bmpSize);
-        try
-        {
-            bmp.AsSpan(0, bmpHeaderSize).Clear();
-
-            // BMP file header
-            bmp[0] = 0x42; bmp[1] = 0x4D; // 'BM'
-            BitConverter.GetBytes(bmpSize).CopyTo(bmp, 2);
-            BitConverter.GetBytes(bmpHeaderSize).CopyTo(bmp, 10);
-
-            // DIB header (BITMAPINFOHEADER)
-            BitConverter.GetBytes(40).CopyTo(bmp, 14); // header size
-            BitConverter.GetBytes(width).CopyTo(bmp, 18);
-            BitConverter.GetBytes(height).CopyTo(bmp, 22); // positive = bottom-up
-            BitConverter.GetBytes((short)1).CopyTo(bmp, 26); // planes
-            BitConverter.GetBytes((short)24).CopyTo(bmp, 28); // bpp
-            BitConverter.GetBytes(imageDataSize).CopyTo(bmp, 34);
-
-            // Pixel data (BGRA8 → BGR24, bottom-up)
-            for (var y = 0; y < height; y++)
-            {
-                var srcRow = y * width * 4;
-                var dstRow = bmpHeaderSize + (height - 1 - y) * rowStride;
-                var paddingStart = dstRow + width * 3;
-                var paddingLength = rowStride - width * 3;
-                if (paddingLength > 0)
-                {
-                    bmp.AsSpan(paddingStart, paddingLength).Clear();
-                }
-
-                for (var x = 0; x < width; x++)
-                {
-                    var srcIdx = srcRow + x * 4;
-                    var dstIdx = dstRow + x * 3;
-                    if (srcIdx + 2 < bgra.Length && dstIdx + 2 < bmpSize)
-                    {
-                        bmp[dstIdx] = bgra[srcIdx];         // B
-                        bmp[dstIdx + 1] = bgra[srcIdx + 1]; // G
-                        bmp[dstIdx + 2] = bgra[srcIdx + 2]; // R
-                    }
-                }
-            }
-
-            return Convert.ToBase64String(bmp, 0, bmpSize);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(bmp, clearArray: true);
-        }
+        using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+            Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream).AsTask(ct);
+        encoder.SetPixelData(
+            Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+            Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+            (uint)width, (uint)height, 96, 96, pixels.ToArray());
+        await encoder.FlushAsync().AsTask(ct);
+        using var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0));
+        var bytes = new byte[checked((int)stream.Size)];
+        await reader.LoadAsync((uint)bytes.Length).AsTask(ct);
+        reader.ReadBytes(bytes);
+        return Convert.ToBase64String(bytes);
     }
 }

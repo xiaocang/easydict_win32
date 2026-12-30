@@ -17,8 +17,8 @@ namespace Easydict.Workers.LocalAi;
 ///   2. Host sends "configure" with a SettingsSnapshot.
 ///   3. Host optionally sends "prepare_model" / "is_available" / "list_models".
 ///   4. Host sends one of "translate" / "translate_stream" / "grammar_stream".
-///   5. After the translate request completes (or stdin EOF / shutdown), the
-///      worker calls Environment.Exit(0).
+///   5. Single-request callers exit after translation. Long documents opt in to
+///      retaining the worker until stdin EOF or shutdown.
 /// </summary>
 internal static class Program
 {
@@ -26,6 +26,7 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        var documentSession = args.Contains("--long-document", StringComparer.Ordinal);
         WorkerSharedAssemblyResolver.Install();
 
         Trace.Listeners.Clear();
@@ -82,7 +83,7 @@ internal static class Program
                 if (_shutdownRequested.Task.IsCompleted) break;
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 Trace.WriteLine($"[LocalAiWorker] Received stdin message. chars={line.Length}");
-                _ = dispatcher.DispatchAsync(line, OnRequestCompleted);
+                _ = dispatcher.DispatchAsync(line, documentSession ? null : OnRequestCompleted);
             }
             Trace.WriteLine("[LocalAiWorker] Stdin loop ending.");
             _shutdownRequested.TrySetResult();

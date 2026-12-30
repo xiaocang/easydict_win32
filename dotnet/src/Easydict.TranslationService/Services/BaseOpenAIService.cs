@@ -204,10 +204,12 @@ public abstract partial class BaseOpenAIService : BaseTranslationService, IStrea
             Model,
             GetEffectiveTemperature(detectedFormat),
             GetReasoningEffort(detectedFormat),
-            GetMaxOutputTokens(request.Text));
+            GetMaxOutputTokens(request.Text),
+            stream: !request.PreferNonStreamingResponse);
 
         promptPreparation?.Dispose();
-        await foreach (var chunk in SendAndParseAsync(strategy, requestBody, cancellationToken, request.Diagnostics).ConfigureAwait(false))
+        await foreach (var chunk in SendAndParseAsync(
+            strategy, requestBody, cancellationToken, request.Diagnostics, request.PreferNonStreamingResponse).ConfigureAwait(false))
         {
             yield return chunk;
         }
@@ -272,6 +274,24 @@ public abstract partial class BaseOpenAIService : BaseTranslationService, IStrea
     /// </summary>
     protected virtual string GetTranslationSystemPrompt(TranslationRequest request) => TranslationSystemPrompt;
 
+    internal (string Model, string Settings)? GetDocumentCacheIdentity(TranslationRequest request, string? profileRevision)
+    {
+        // Some custom endpoints embed secrets. Cache only endpoints we can identify without them.
+        var endpoint = Endpoint;
+        var model = Model;
+        if (string.IsNullOrWhiteSpace(model) || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
+            uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            return null;
+
+        var format = DetectedFormat;
+        return (model, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Provider = GetType().Name, Endpoint = endpoint, Format = format, Profile = profileRevision,
+            Temperature = GetEffectiveTemperature(format), ReasoningEffort = GetReasoningEffort(format),
+            SystemPrompt = GetTranslationSystemPrompt(request),
+        }));
+    }
+
     /// <summary>
     /// Build chat messages for grammar correction request.
     /// Override to customize prompts.
@@ -327,7 +347,8 @@ public abstract partial class BaseOpenAIService : BaseTranslationService, IStrea
         IOpenAIFormatStrategy strategy,
         object requestBody,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        TranslationDiagnostics? diagnostics = null)
+        TranslationDiagnostics? diagnostics = null,
+        bool completeResponse = false)
     {
         using var preparation = diagnostics?.Measure(TranslationDiagnosticStage.RequestPreparation);
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, Endpoint);
@@ -374,6 +395,23 @@ public abstract partial class BaseOpenAIService : BaseTranslationService, IStrea
             catch (Exception ex) when (IsNetworkException(ex))
             {
                 throw CreateNetworkException(ex);
+            }
+
+            if (completeResponse)
+            {
+                string text;
+                try
+                {
+                    using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    text = strategy.ReadResponseText(json.RootElement);
+                }
+                catch (Exception ex) when (IsNetworkException(ex))
+                {
+                    throw CreateNetworkException(ex);
+                }
+
+                yield return text;
+                yield break;
             }
 
             await using var enumerator = strategy

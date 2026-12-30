@@ -747,6 +747,28 @@ public class LongDocumentTranslationServiceReviewFixTests
     }
 
     [Fact]
+    public void TryPatchPdfLiteralToken_ShouldKeepGraphicsOperatorsBeforeTextArray()
+    {
+        const string graphics = "q []0 d 0 0 m 20 20 l S Q\nBT /F1 11 Tf ";
+        const string textOperator = "[(P)10(arser)]TJ";
+        const string content = graphics + textOperator + " ET";
+
+        PdfExportService.FindTextOperatorRanges(content, "Parser").Should().Equal(
+            (graphics.Length, graphics.Length + textOperator.Length));
+        PdfExportService.TryPatchPdfLiteralToken(content, "Parser", "Reader", out var patched).Should().BeTrue();
+        patched.Should().Be(graphics + "(Reader) Tj ET");
+    }
+
+    [Fact]
+    public void FindTextOperatorRanges_ShouldSkipArraysWithUnsupportedHexStrings()
+    {
+        const string content = "BT [(Hello) 0 <0001>] TJ (Hello) Tj ET";
+        var start = content.IndexOf("(Hello) Tj", StringComparison.Ordinal);
+
+        PdfExportService.FindTextOperatorRanges(content, "Hello").Should().Equal((start, start + "(Hello) Tj".Length));
+    }
+
+    [Fact]
     public void TryHideSourceTextInStream_PersistsInvisibleRenderingModeOnPageContent()
     {
         using var document = new PdfDocument();

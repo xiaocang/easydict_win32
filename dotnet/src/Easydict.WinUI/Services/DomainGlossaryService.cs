@@ -17,17 +17,8 @@ public static class DomainGlossaryService
 
     internal static TranslationResult Apply(TranslationRequest request, TranslationResult result)
     {
-        var settings = SettingsService.Instance;
-        if (!settings.DomainGlossaryEnabled || result.TargetLanguage != Language.SimplifiedChinese)
-        {
-            return result;
-        }
-
-        var glossaryFile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Easydict",
-            "glossary.txt");
-        return ApplyTerms(result, DomainGlossaryProcessor.GetTermsSnapshot(settings.CustomGlossaryTerms, glossaryFile));
+        var terms = GetDocumentTerms(result.TargetLanguage);
+        return terms is null ? result : ApplyTerms(result, terms);
     }
 
     internal static TranslationResult ApplyTerms(
@@ -38,4 +29,16 @@ public static class DomainGlossaryService
     internal static string ReplaceTerms(string text, IReadOnlyDictionary<string, string> terms)
         => DomainGlossaryProcessor.ReplaceTerms(text, terms);
 
+    internal static IReadOnlyDictionary<string, string>? GetDocumentTerms(Language targetLanguage)
+    {
+        var settings = SettingsService.Instance;
+        if (!settings.DomainGlossaryEnabled || targetLanguage != Language.SimplifiedChinese)
+            return null;
+
+        var glossaryFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Easydict",
+            "glossary.txt");
+        return DomainGlossaryProcessor.GetTermsSnapshot(settings.CustomGlossaryTerms, glossaryFile);
+    }
 }

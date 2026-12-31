@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "branchName": "scratch/memory-nightly",
+  "outputRoot": "memory-nightly",
+  "runKey": "20261231T003536Z-d036471-run52870498500-attempt1",
+  "runId": "52870498500",
+  "runAttempt": "1",
+  "sourceSha": "d03647141dc2ba1667a3d03181efe9fe25eafecb",
+  "sourceRef": "master",
+  "capturedAtUtc": "2026-12-31T00:35:36.6070391Z",
+  "retentionDays": 60,
+  "retentionRuns": 60,
+  "copiedArtifacts": [
+    {
+      "path": "summary.json",
+      "bytes": 639
+    },
+    {
+      "path": "typeperf.csv",
+      "bytes": 12342
+    },
+    {
+      "path": "dotnet-counters.json",
+      "bytes": 1306648
+    },
+    {
+      "path": "dotnet-counters.err.log",
+      "bytes": 0
+    },
+    {
+      "path": "dotnet-counters.out.log",
+      "bytes": 46
+    },
+    {
+      "path": "dotnet-trace.err.log",
+      "bytes": 0
+    },
+    {
+      "path": "dotnet-trace.out.log",
+      "bytes": 529
+    },
+    {
+      "path": "typeperf.err.log",
+      "bytes": 0
+    },
+    {
+      "path": "typeperf.out.log",
+      "bytes": 294
+    }
+  ],
+  "skippedHeavyArtifacts": [
+    {
+      "path": "gc-verbose.nettrace",
+      "bytes": 4787614
+    },
+    {
+      "path": "wpr-reference-set.etl",
+      "bytes": 1046478848
+    }
+  ]
+}

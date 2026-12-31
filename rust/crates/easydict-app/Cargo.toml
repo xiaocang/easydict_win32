@@ -1,0 +1,13 @@
+[package]
+name = "easydict-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "easydict-rust"
+path = "src/main.rs"
+
+[dependencies]
+easydict-core = { path = "../easydict-core" }
+slint = "1.8"

@@ -1,0 +1,29 @@
+# Easydict Rust rewrite
+
+This workspace is the isolated destination for the Rust implementation. The
+existing .NET/WinUI application remains the behavioral reference and rollback
+target while the migration is incomplete; none of its files are removed here.
+
+## Current bootstrap
+
+- `easydict-core`: platform-independent domain models, settings defaults and
+  compatibility reader for existing PascalCase `settings.json`.
+- `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView).
+
+## Migration phases
+
+1. Bootstrap native workspace, settings compatibility and translation gateway.
+2. Port translation manager, HTTP providers, streaming and caches.
+3. Port storage/dictionary/glossary and long-document worker.
+4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
+5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.
+6. Package signed MSIX/installer; retire .NET runtime from shipped build.
+
+The phases above are the roadmap, not a claim of completed parity.
+
+## Local toolchain used
+
+The workspace is compiled using isolated rustup/cargo-xwin under
+`../rust-tooling` (Windows SDK libraries are provided by cargo-xwin because
+the host has no Visual Studio Build Tools). This tooling directory is not part
+of the source deliverable.

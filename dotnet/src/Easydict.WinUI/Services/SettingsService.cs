@@ -2459,7 +2459,8 @@ public sealed class SettingsService
     /// </summary>
     internal static List<string> GetDefaultEnabledServices(WindowsAIReadyState phiSilicaReadyState)
     {
-        var services = new List<string> { GoogleServiceId };
+        // New profiles default to Youdao; Google remained unreachable for many users.
+        var services = new List<string> { "youdao" };
         if (IsPhiSilicaSupportedForDefaultEnable(phiSilicaReadyState))
         {
             services.Add(LocalAITranslationService.ServiceIdValue);

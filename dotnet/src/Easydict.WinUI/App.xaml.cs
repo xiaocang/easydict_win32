@@ -345,16 +345,25 @@ namespace Easydict.WinUI
             _window.Activate();
             CrashDiagnostics.Log("[OnLaunched] Window activated");
 
-            // Initialize services
-            CrashDiagnostics.Log("[OnLaunched] Initializing services...");
-            InitializeServices();
+            // Only first-frame appearance is critical here. Tray/hotkeys/clipboard
+            // listeners/global mouse hooks are scheduled after the UI queue has had a
+            // chance to render, instead of delaying the first frame by ~100 ms.
+            var startupSettings = SettingsService.Instance;
+            ApplyAlwaysOnTop(startupSettings.AlwaysOnTop);
+            RegisterSystemMessageHandlers();
+            ApplyTheme(startupSettings.AppTheme);
             _ = InitializeSavedItemsAsync();
-            _servicesInitialized = true;
+            CrashDiagnostics.Log("[OnLaunched] Scheduling background services...");
+            if (!_window.DispatcherQueue.TryEnqueue(
+                    Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                    CompleteDeferredStartupServices))
+            {
+                CompleteDeferredStartupServices();
+            }
             CrashDiagnostics.Log("[OnLaunched] Launch complete!");
 
             // If "minimize to tray on startup" is enabled, hide the window immediately
             // after activation (window must be activated first for services to initialize properly)
-            var startupSettings = SettingsService.Instance;
             var launchedByStartup = Program.IsStartupLaunch();
             if (launchedByStartup && startupSettings.MinimizeToTrayOnStartup && startupSettings.MinimizeToTray)
             {
@@ -568,13 +577,6 @@ namespace Easydict.WinUI
                 }
             }
 
-            // Apply always-on-top setting
-            ApplyAlwaysOnTop(settings.AlwaysOnTop);
-
-            // Apply saved theme setting
-            RegisterSystemMessageHandlers();
-            ApplyTheme(settings.AppTheme);
-
             // Pre-warm TTS service to avoid first-use delay, but only when the user
             // is likely to use it. If AutoPlayTranslation is off the user clicks Speak
             // explicitly — first-click latency is acceptable, and skipping warmup keeps
@@ -594,6 +596,17 @@ namespace Easydict.WinUI
                 });
             }
 
+        }
+
+        private void CompleteDeferredStartupServices()
+        {
+            if (_servicesInitialized || _window is null) return;
+
+            CrashDiagnostics.Log("[OnLaunched] Initializing background services...");
+            InitializeServices();
+            _servicesInitialized = true;
+            CrashDiagnostics.Log("[OnLaunched] Background services ready!");
+            DrainRedirectedOcrTranslateIfReady();
         }
 
         private void OnShowWindowHotkey()

@@ -84,8 +84,12 @@ public sealed class TrayIconService : IDisposable
         };
 
         // Set up context menu
-        var contextMenu = CreateContextMenu();
-        _taskbarIcon.ContextFlyout = contextMenu;
+        // Building/assigning the SecondWindow menu creates a hidden WinUI window
+        // and lays out all items (~75 ms on this machine). Defer it until the menu
+        // is actually requested.
+        // RightClickCommand runs before H.NotifyIcon's normal right-click menu
+        // display below it, so the menu exists by the time the library checks it.
+        _taskbarIcon.RightClickCommand = new RelayCommand(EnsureContextMenu);
 
         // Handle left click to show window
         _taskbarIcon.LeftClickCommand = new RelayCommand(ShowWindow);
@@ -321,7 +325,18 @@ public sealed class TrayIconService : IDisposable
         var presenterStyle = new Style(typeof(MenuFlyoutPresenter));
         presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 300d));
         menu.MenuFlyoutPresenterStyle = presenterStyle;
+        PopulateContextMenu(menu);
+        return menu;
+    }
 
+    private void EnsureContextMenu()
+    {
+        if (_taskbarIcon is null || _taskbarIcon.ContextFlyout is not null) return;
+        _taskbarIcon.ContextFlyout = CreateContextMenu();
+    }
+
+    private void PopulateContextMenu(MenuFlyout menu)
+    {
         var showItem = new MenuFlyoutItem { Text = L("TrayShow") };
         showItem.Click += (_, _) => ShowWindow();
         SetTip(showItem);
@@ -373,7 +388,6 @@ public sealed class TrayIconService : IDisposable
         SetTip(exitItem);
         menu.Items.Add(exitItem);
 
-        return menu;
     }
 
     private MenuFlyoutSubItem CreateBrowserSupportSubmenu()

@@ -271,7 +271,11 @@ mod tests {
         let database = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap())
             .join("Easydict")
             .join("saved_items.db");
-        println!("database={} exists={}", database.display(), database.exists());
+        println!(
+            "database={} exists={}",
+            database.display(),
+            database.exists()
+        );
         match import_legacy_history(&database, 1000) {
             Ok(items) => println!("live import count={}", items.len()),
             Err(error) => panic!("live import failed: {error}"),

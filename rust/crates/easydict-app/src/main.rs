@@ -7,7 +7,7 @@ use easydict_openai::OpenAiCompatibleProvider;
 use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::slint! {
@@ -26,6 +26,8 @@ slint::slint! {
         in-out property <string> target-language: "中文";
         in-out property <bool> pin-window;
         in-out property <string> theme-label: "System";
+        in-out property <string> history-label: "历史";
+        in-out property <string> history-text;
         always-on-top: root.pin-window;
         callback translate();
         callback switch-service();
@@ -34,6 +36,7 @@ slint::slint! {
         callback copy-result();
         callback toggle-pin();
         callback cycle-theme();
+        callback show-history();
 
         VerticalBox {
             padding: 24px;
@@ -77,6 +80,21 @@ slint::slint! {
                 Button {
                     text: "主题 · " + root.theme-label;
                     clicked => { root.cycle-theme(); }
+                }
+            }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
+                    text: root.history-label;
+                    clicked => { root.show-history(); }
+                }
+                Text {
+                    text: root.history-text;
+                    font-size: 12px;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                    horizontal-alignment: left;
+                    vertical-alignment: center;
                 }
             }
             GroupBox {
@@ -171,6 +189,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let history_store = Arc::new(Mutex::new(history));
+    let history_count = history_store.lock().map(|store| store.len()).unwrap_or(0);
+    ui.set_history_label(format!("历史 · {history_count}").into());
+    let history_cursor = Arc::new(AtomicUsize::new(0));
     let legacy_deepseek_key = settings_file
         .raw_string("DeepSeekApiKey")
         .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())
@@ -380,12 +401,43 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("主题已切换为：{label} · saved={saved}").into());
         }
     });
+    ui.on_show_history({
+        let weak = weak.clone();
+        let history_store = Arc::clone(&history_store);
+        let history_cursor = Arc::clone(&history_cursor);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(store) = history_store.lock() else {
+                return;
+            };
+            if store.is_empty() {
+                ui.set_history_text("暂无历史记录".into());
+                return;
+            }
+            let index = history_cursor.fetch_add(1, Ordering::Relaxed) % store.len();
+            let entry = &store.entries()[index];
+            ui.set_source_text(entry.source.clone().into());
+            ui.set_result_text(entry.translation.clone().into());
+            ui.set_history_text(
+                format!(
+                    "历史 {}/{} · {} · {} → {}",
+                    index + 1,
+                    store.len(),
+                    entry.service,
+                    entry.from,
+                    entry.to
+                )
+                .into(),
+            );
+        }
+    });
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
         let deepseek_api_key = Arc::clone(&deepseek_api_key);
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
+        let history_cursor = Arc::clone(&history_cursor);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
@@ -412,6 +464,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     &result.from,
                     target,
                 );
+                if let Ok(shared_history) = history_store.lock() {
+                    ui.set_history_label(format!("历史 · {}", shared_history.len()).into());
+                }
+                history_cursor.store(0, Ordering::Relaxed);
                 ui.set_result_text(result.text.into());
                 ui.set_status_text(format!("{engine} · Rust cache hit").into());
                 return;
@@ -422,6 +478,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let deepseek_api_key_for_request = Arc::clone(&deepseek_api_key);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
             let history_store_for_request = Arc::clone(&history_store);
+            let history_cursor_for_request = Arc::clone(&history_cursor);
             let history_source = input.clone();
             let history_target = target.to_owned();
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
@@ -470,6 +527,12 @@ fn main() -> Result<(), slint::PlatformError> {
                             &result.from,
                             &history_target,
                         );
+                        if let Ok(shared_history) = history_store_for_request.lock() {
+                            ui.set_history_label(
+                                format!("历史 · {}", shared_history.len()).into(),
+                            );
+                        }
+                        history_cursor_for_request.store(0, Ordering::Relaxed);
                         ui.set_result_text(result.text.into());
                         ui.set_status_text(
                             format!("{engine} · Rust provider 翻译成功 · cache={persisted} · history={history_saved}").into(),

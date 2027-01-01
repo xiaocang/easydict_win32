@@ -815,3 +815,30 @@ fn native_columns_use_original_text_and_restore_order() {
         std::fs::remove_file(out).unwrap();
     }
 }
+
+#[test]
+#[ignore = "requires EASYDICT_TEST_BINARY"]
+fn pdf_formula_rules_across_workers() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-columns.pdf");
+    let cancel = AtomicBool::new(false);
+    let options = easydict_core::AppSettings {
+        layout_detection_mode: "Heuristic".into(),
+        formula_char_pattern: ".".into(),
+        ..Default::default()
+    };
+    let input = worker::import(&path, "", &options, &cancel, |_| {}).unwrap();
+    assert!(input.text.contains("Second group 01"));
+    let report = worker::translation::translate(
+        &input.text,
+        Format::Text,
+        &cancel,
+        2,
+        document::Completed::for_import(input.origin.as_ref()),
+        |_| Err("formula leaked".into()),
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(report.progress.total, 0);
+    assert_eq!(report.text, input.text);
+}

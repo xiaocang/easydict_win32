@@ -1,9 +1,11 @@
 //! Native document import, structural translation and export.
 pub mod context;
 pub mod export;
+mod formula;
 pub mod jobs;
 pub mod pdf;
 mod plan;
+pub use formula::{FormulaRules, Protected};
 pub use plan::{Completed, Progress, Report, translate};
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -53,9 +55,27 @@ pub fn import(
 pub fn import_with_layout(
     path: &Path,
     pages: &str,
+    proceed: impl FnMut(u32) -> bool,
+    ocr: impl FnMut(u32) -> Result<String, String>,
+    detect: impl FnMut(u32, bool) -> Option<pdf::TextLayout>,
+) -> Result<Imported, String> {
+    import_with_rules(
+        path,
+        pages,
+        proceed,
+        ocr,
+        detect,
+        &FormulaRules::new("", "")?,
+    )
+}
+
+pub fn import_with_rules(
+    path: &Path,
+    pages: &str,
     mut proceed: impl FnMut(u32) -> bool,
     mut ocr: impl FnMut(u32) -> Result<String, String>,
     mut detect: impl FnMut(u32, bool) -> Option<pdf::TextLayout>,
+    rules: &FormulaRules,
 ) -> Result<Imported, String> {
     let mut origin = None;
     let format = match path
@@ -77,6 +97,7 @@ pub fn import_with_layout(
             return Err("请先解锁 PDF".into());
         }
         let page_ids = pdf.get_pages();
+        const BREAK: &str = "\n\n\x0c\n\n";
         let selected = page_numbers(pages, page_ids.len() as u32)?;
         let mut text = String::new();
         let mut layout = pdf::Origin::new(&bytes);
@@ -87,9 +108,16 @@ pub fn import_with_layout(
             }
             // Geometry already decodes supported text runs. Only fall back to
             // lopdf's generic extractor (which walks the page tree) when needed.
-            let layer = layout
-                .extract(&pdf, page_ids[&page], page, &mut detect)
-                .or_else(|| pdf.extract_text(&[page]).ok());
+            let layer = layout.extract(
+                &pdf,
+                page_ids[&page],
+                page,
+                &mut detect,
+                rules,
+                text.len() + if text.is_empty() { 0 } else { BREAK.len() },
+            );
+            let native = layer.is_some();
+            let layer = layer.or_else(|| pdf.extract_text(&[page]).ok());
             let chunk = match layer {
                 Some(s) if !s.trim().is_empty() => s,
                 _ => ocr(page).map_err(|error| format!("第 {page} 页 OCR 失败：{error}"))?,
@@ -97,7 +125,19 @@ pub fn import_with_layout(
             let chunk = chunk.trim();
             if !chunk.is_empty() {
                 if !text.is_empty() {
-                    text.push_str("\n\n\x0c\n\n");
+                    text.push_str(BREAK);
+                }
+                if !native {
+                    let mut pos = text.len();
+                    let mut separator = 0;
+                    for line in chunk.split_inclusive('\n') {
+                        let part = line.trim_end_matches(['\r', '\n']);
+                        if !part.is_empty() && rules.block(part) {
+                            layout.protected.add(pos..pos + part.len(), separator);
+                        }
+                        separator = line.len() - part.len();
+                        pos += line.len();
+                    }
                 }
                 text.push_str(chunk);
                 layout.pages.push(page);

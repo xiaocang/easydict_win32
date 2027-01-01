@@ -189,6 +189,8 @@ pub(super) fn install(
                 accounts::populate(window, &file);
                 profiles::populate(window, &file);
                 super::mdx::manage::populate(window, &file);
+                window.set_formula_font(file.settings().formula_font_pattern.as_str().into());
+                window.set_formula_char(file.settings().formula_char_pattern.as_str().into());
                 mt_settings::populate(window, &file);
                 agent_cli::populate(window, &file);
                 foundry::populate(window, &file);
@@ -385,6 +387,14 @@ fn create(
                 .map_err(|_| ())
                 .and_then(|mut guard| {
                     let mut file = guard.clone();
+                    let font = window.get_formula_font().trim().to_owned();
+                    let chars = window.get_formula_char().trim().to_owned();
+                    if let Err(e) = easydict_document::FormulaRules::new(&font, &chars) {
+                        window.set_settings_status(e.into());
+                        return Err(());
+                    }
+                    file.settings_mut().formula_font_pattern = font;
+                    file.settings_mut().formula_char_pattern = chars;
                     if let Err(e) = vision::apply(&window, &mut file) {
                         window.set_settings_status(e.into());
                         return Err(());

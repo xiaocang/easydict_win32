@@ -161,6 +161,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub enable_tatr_table_structure: bool,
     pub layout_detection_mode: String,
+    pub formula_font_pattern: String,
+    pub formula_char_pattern: String,
     pub long_doc_enable_document_context_pass: bool,
     pub long_doc_custom_prompt: String,
     pub document_output_mode: String,
@@ -319,7 +321,7 @@ impl Default for AppSettings {
             enable_translation_cache:true,
             long_doc_max_concurrency: 4,
             enable_tatr_table_structure:true,
-            layout_detection_mode:"Auto".into(),
+            layout_detection_mode:"Auto".into(),formula_font_pattern:String::new(),formula_char_pattern:String::new(),
             long_doc_enable_document_context_pass:true,
             long_doc_custom_prompt:String::new(),
             document_output_mode: "Monolingual".into(),

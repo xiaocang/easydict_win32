@@ -188,6 +188,8 @@ impl Batch {
                 (
                     &options.layout_detection_mode,
                     options.enable_tatr_table_structure,
+                    &options.formula_font_pattern,
+                    &options.formula_char_pattern,
                     self.vision.as_ref().map(|v| v.target()),
                 ),
                 path,
@@ -295,7 +297,12 @@ impl Batch {
                 origin.as_ref(),
             )
             .map_err(|e| e.to_string())?;
-        let outcome = run.translate(id, &text, format, document::Completed::default());
+        let outcome = run.translate(
+            id,
+            &text,
+            format,
+            document::Completed::for_import(origin.as_ref()),
+        );
         if let Some(e) = outcome.save_error {
             return Err(e);
         }

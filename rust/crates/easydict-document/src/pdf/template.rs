@@ -14,6 +14,8 @@ pub struct Origin {
     pub(crate) pages: Vec<u32>,
     #[serde(default, skip_serializing_if = "ScanMap::empty")]
     pub scans: ScanMap,
+    #[serde(default, skip_serializing_if = "crate::Protected::empty")]
+    pub protected: crate::Protected,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     order: std::collections::BTreeMap<u32, Vec<u16>>,
 }
@@ -24,6 +26,7 @@ impl Origin {
             digest: Sha256::digest(bytes).into(),
             pages: vec![],
             scans: ScanMap::default(),
+            protected: Default::default(),
             order: Default::default(),
         }
     }
@@ -33,8 +36,10 @@ impl Origin {
         id: lopdf::ObjectId,
         page: u32,
         detect: &mut impl FnMut(u32, bool) -> Option<TextLayout>,
+        rules: &crate::FormulaRules,
+        mut offset: usize,
     ) -> Option<String> {
-        let mut geometry = geometry::analyze(doc, id)?;
+        let mut geometry = geometry::analyze_fonts(doc, id, Some(rules))?;
         // Bound extra serialized data in the import/render worker control frame.
         if geometry.rows.len() >= 2
             && self.order.len() < 1500
@@ -44,6 +49,13 @@ impl Origin {
             && geometry.reorder(&indices).is_some()
         {
             self.order.insert(page, indices);
+        }
+        for row in &geometry.rows {
+            let end = offset + row.text.len();
+            if row.math_chars * 10 > row.font_chars * 3 || rules.block(&row.text) {
+                self.protected.add(offset..end, 2);
+            }
+            offset = end + 2;
         }
         Some(geometry.text())
     }
@@ -440,6 +452,72 @@ mod tests {
             .into_iter()
             .map(|e| (e.level, e.title, e.page))
             .collect()
+    }
+
+    #[test]
+    fn formula_font_keeps_one_occurrence_after_resume() {
+        let file = std::env::temp_dir().join(format!("{}.pdf", uuid::Uuid::new_v4()));
+        fixture(&file);
+        let mut doc = Doc::load(&file).unwrap();
+        let normal=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"});
+        let math=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"ABCDXY+Special","Encoding"=>"WinAnsiEncoding"});
+        let id = doc.get_pages()[&2];
+        doc.get_dictionary_mut(id).unwrap().set(
+            "Resources",
+            dictionary! {"Font"=>dictionary!{"F1"=>normal,"F2"=>math}},
+        );
+        doc.change_page_content(
+            id,
+            b"BT /F2 14 Tf 30 200 Td (Va) Tj /F1 14 Tf (lue) Tj /F2 14 Tf 0 -50 Td (V) Tj /F1 14 Tf (alue) Tj 0 -50 Td (ABC) Tj ET"
+                .to_vec(),
+        )
+        .unwrap();
+        doc.save(&file).unwrap();
+        let input = crate::import_with_rules(
+            &file,
+            "",
+            |_| true,
+            |_| panic!(),
+            |_, _| None,
+            &crate::FormulaRules::new("^special$", "[ABC]").unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(file).unwrap();
+        assert_eq!(input.text, "Excluded\n\n\x0c\n\nValue\n\nValue\n\nABC");
+        let mut store = Store::session().unwrap();
+        let id = store
+            .begin_with_origin(
+                &input.text,
+                crate::Format::Text,
+                None,
+                "",
+                "test",
+                input.origin.as_ref(),
+            )
+            .unwrap();
+        store.save_span(id, "Value", "数值").unwrap();
+        let job = store.load(id).unwrap();
+        let context = job.completed.protected.context(&job.source);
+        assert_eq!(context.matches("Value").count(), 1);
+        assert!(!context.contains("ABC"));
+        assert_eq!(
+            job.completed.preview(&job.source, job.format),
+            ("Excluded\n\n\x0c\n\nValue\n\n数值\n\nABC".into(), 1)
+        );
+        let report = crate::translate(
+            &job.source,
+            job.format,
+            &AtomicBool::new(false),
+            2,
+            job.completed,
+            |part| {
+                assert_eq!(part, "Excluded");
+                Ok("排除".into())
+            },
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(report.text, "排除\n\n\x0c\n\nValue\n\n数值\n\nABC");
     }
 
     #[test]

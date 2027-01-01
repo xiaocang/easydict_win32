@@ -38,6 +38,10 @@ struct Request {
     layout_mode: String,
     #[serde(default)]
     tatr: bool,
+    #[serde(default)]
+    formula_font: String,
+    #[serde(default)]
+    formula_char: String,
 }
 #[derive(Serialize, Deserialize)]
 enum Event {
@@ -80,7 +84,11 @@ pub fn run() -> io::Result<()> {
             .is_some_and(|p| p.join("doclayout_yolo.onnx").is_file());
     let mut windows = None;
     let mut scans = document::pdf::ScanMap::default();
-    let result = document::import_with_layout(
+    let rules = match document::FormulaRules::new(&req.formula_font, &req.formula_char) {
+        Ok(r) => r,
+        Err(e) => return emit(&mut *output.borrow_mut(), Event::Error(e.into())),
+    };
+    let result = document::import_with_rules(
         &req.path,
         &req.pages,
         |page| emit(&mut *output.borrow_mut(), Event::Page(page)).is_ok(),
@@ -179,6 +187,7 @@ pub fn run() -> io::Result<()> {
                 regions: layout.borrow_mut().regions(&image)?,
             })
         },
+        &rules,
     );
     let mut out = output.into_inner();
     match result {
@@ -319,6 +328,8 @@ pub(super) fn import_with_vision(
         path: path.to_owned(),
         pages: pages.to_owned(),
         tatr: options.enable_tatr_table_structure,
+        formula_font: options.formula_font_pattern.clone(),
+        formula_char: options.formula_char_pattern.clone(),
         layout_mode: options.layout_detection_mode.clone(),
         windows_language: (options.ocr_engine != 3).then(|| options.ocr_language.clone()),
     };
@@ -394,6 +405,8 @@ mod tests {
             path: "sample.pdf".into(),
             pages: String::new(),
             tatr: true,
+            formula_font: String::new(),
+            formula_char: String::new(),
             layout_mode: "Auto".into(),
             windows_language: None,
         };
@@ -465,6 +478,8 @@ mod tests {
             path: "中文.pdf".into(),
             pages: "2".into(),
             tatr: true,
+            formula_font: String::new(),
+            formula_char: String::new(),
             layout_mode: "Auto".into(),
             windows_language: None,
         };

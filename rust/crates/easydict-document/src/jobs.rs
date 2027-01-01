@@ -326,7 +326,10 @@ impl Store {
         let mut stmt = self
             .0
             .prepare("SELECT source,translated FROM spans WHERE job=?")?;
-        job.completed.0 = stmt
+        if let Some(origin) = &job.origin {
+            job.completed.protected = origin.protected.clone()
+        }
+        job.completed.spans = stmt
             .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_>>()?;
         Ok(job)

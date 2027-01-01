@@ -28,6 +28,7 @@ struct Header {
     concurrency: usize,
     source_len: u64,
     completed: usize,
+    protected: document::Protected,
 }
 #[derive(Serialize, Deserialize)]
 enum Event {
@@ -84,9 +85,10 @@ fn serve(mut input: impl Read + Send, output: impl Write + Send) -> io::Result<(
     } else {
         Format::Text
     };
-    let completed = (0..header.completed)
+    let mut completed = (0..header.completed)
         .map(|_| receive::<(String, String)>(&mut input, FRAME))
         .collect::<io::Result<Completed>>()?;
+    completed.protected = header.protected;
     let cancel = AtomicBool::new(false);
     let output = Mutex::new(output);
     let emit = |event| -> io::Result<()> {
@@ -199,6 +201,8 @@ impl Job<'_> {
                         mut output: &mut dyn Read,
                         heartbeat: &dyn Fn()|
          -> Result<Output, String> {
+            let mut completed = completed;
+            let protected = std::mem::take(&mut completed.protected);
             let completed = completed.into_iter();
             let header = Header {
                 analyze,
@@ -206,6 +210,7 @@ impl Job<'_> {
                 concurrency: limit,
                 source_len: source.len() as u64,
                 completed: completed.len(),
+                protected,
             };
             send(&mut input, &header, FRAME)
                 .and_then(|_| input.write_all(source.as_bytes()))

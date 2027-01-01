@@ -1049,6 +1049,9 @@ slint::slint! {
         in-out property <[PresetRow]> preset-rows;
         in-out property <[MtKey]> mt-keys;
         in-out property <bool> youdao-official;
+        in-out property <string> formula-font;
+        in-out property <string> formula-char;
+        in-out property <bool> edit-formula;
         callback test-mt(int);
         in-out property <string> doubao-endpoint;
         in-out property <string> openai-model: "gpt-6-luna";
@@ -1474,6 +1477,17 @@ slint::slint! {
                         CheckBox {text:"允许模型思考";checked <=> root.vision-think;}
                         CheckBox {text:"允许将框选图像发送到上述端点（含静默识别）";checked <=> root.allow-image;}
                         Text {text:"未勾选时使用 Windows 本地识别。文档 OCR 始终在本机运行。";wrap:word-wrap;font-size:12px;}
+                    }
+                }
+            }
+            GroupBox {
+                title:"PDF 公式保护";
+                VerticalBox {
+                    Button {text:root.edit-formula?"收起公式检测规则":"自定义公式检测规则";clicked=>{root.edit-formula=!root.edit-formula;}}
+                    if root.edit-formula: VerticalBox {
+                        Text {text:"留空使用默认规则。保存后重新导入 PDF 生效，历史任务沿用导入时的规则。";wrap:word-wrap;font-size:12px;}
+                        LineEdit {text <=> root.formula-font;placeholder-text:"数学字体正则表达式（忽略大小写）";}
+                        LineEdit {text <=> root.formula-char;placeholder-text:"数学字符正则表达式";}
                     }
                 }
             }

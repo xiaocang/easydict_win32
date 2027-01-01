@@ -146,6 +146,14 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   If line counts disagree, the importer retries the whole page and discards the cell map. Original rules remain visible.
   Broken or unruled tables, side-by-side tables and text touching rules
   are outside this detector's supported layouts.
+  Settings → PDF 公式保护 accepts FormulaFontPattern and FormulaCharPattern
+  using Rust regex syntax. Blank fields use the WinUI defaults. On import,
+  supported text rows with over 30% of characters in matching fonts, lines with over
+  20% math matches, and mostly numeric data are excluded from translation
+  and context requests. Scans and fallback text use line content only.
+  Jobs retain protected positions on resume. Reimport after changing the
+  rules. Editing the source discards the PDF mapping. Lookaround and
+  backreferences are unsupported.
   The document window's PDF 版面 selector persists LayoutDetectionMode.
   For supported selectable text, 自动 checks for text on both sides of the
   page before rasterization. With a local detector, the worker renders a

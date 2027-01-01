@@ -36,6 +36,9 @@ static PROTECTED: LazyLock<Regex> = LazyLock::new(|| {
 static PARAGRAPH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r?\n[ \t]*\r?\n").unwrap());
 
 pub(crate) fn pieces(source: &str, format: Format) -> Vec<Range<usize>> {
+    planned(source, format, &Default::default())
+}
+fn planned(source: &str, format: Format, protected: &crate::Protected) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     if format == Format::Markdown {
         let flags = Options::ENABLE_MATH
@@ -60,7 +63,7 @@ pub(crate) fn pieces(source: &str, format: Format) -> Vec<Range<usize>> {
             }
         }
     } else {
-        ranges.push(0..source.len());
+        ranges = protected.gaps(source);
     }
     let mut result = Vec::new();
     for range in ranges {
@@ -118,28 +121,41 @@ fn split(mut text: &str, mut offset: usize, out: &mut Vec<Range<usize>>) {
 
 /// Successful spans from a single job, scoped to that input and language pair.
 #[derive(Default, Debug, Clone)]
-pub struct Completed(pub(crate) HashMap<String, String>);
+pub struct Completed {
+    pub(crate) spans: HashMap<String, String>,
+    pub protected: crate::Protected,
+}
 
 impl IntoIterator for Completed {
     type Item = (String, String);
     type IntoIter = std::collections::hash_map::IntoIter<String, String>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.spans.into_iter()
     }
 }
 impl FromIterator<(String, String)> for Completed {
     fn from_iter<I: IntoIterator<Item = (String, String)>>(items: I) -> Self {
-        Self(items.into_iter().collect())
+        Self {
+            spans: items.into_iter().collect(),
+            ..Default::default()
+        }
     }
 }
 impl Completed {
+    pub fn for_import(origin: Option<&crate::pdf::Origin>) -> Self {
+        let mut result = Self::default();
+        if let Some(origin) = origin {
+            result.protected = origin.protected.clone()
+        }
+        result
+    }
     /// Rebuild a draft locally; missing spans retain their original text.
     pub fn preview(&self, source: &str, format: Format) -> (String, usize) {
-        let spans = pieces(source, format);
+        let spans = planned(source, format, &self.protected);
         let remaining = spans
             .iter()
             .map(|r| &source[r.clone()])
-            .filter(|s| !self.0.contains_key(*s))
+            .filter(|s| !self.spans.contains_key(*s))
             .collect::<std::collections::HashSet<_>>()
             .len();
         (self.assemble(source, spans), remaining)
@@ -152,7 +168,7 @@ impl Completed {
             output.push_str(&source[cursor..span.start]);
             cursor = span.end;
             let text = &source[span];
-            output.push_str(self.0.get(text).map(String::as_str).unwrap_or(text));
+            output.push_str(self.spans.get(text).map(String::as_str).unwrap_or(text));
         }
         output.push_str(&source[cursor..]);
 
@@ -174,12 +190,12 @@ pub fn translate(
     if cancel.load(Ordering::Acquire) {
         return None;
     }
-    let pieces = pieces(source, format);
+    let pieces = planned(source, format, &completed.protected);
     let mut unique = std::collections::HashSet::new();
     let pending: Vec<_> = pieces
         .iter()
         .map(|span| &source[span.clone()])
-        .filter(|text| unique.insert(*text) && !completed.0.contains_key(*text))
+        .filter(|text| unique.insert(*text) && !completed.spans.contains_key(*text))
         .collect();
     let mut state = Progress {
         total: unique.len(),
@@ -230,7 +246,7 @@ pub fn translate(
         for (text, result) in rx {
             let saved = match result {
                 Ok(value) => {
-                    let stored = completed.0.entry(text.to_owned()).or_insert(value);
+                    let stored = completed.spans.entry(text.to_owned()).or_insert(value);
                     Some((text, stored.as_str()))
                 }
                 Err(error) => {

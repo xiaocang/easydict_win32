@@ -59,6 +59,8 @@ pub(super) struct Row {
     pub color: [u8; 3],
     pub right: f32,
     operators: Vec<usize>,
+    pub math_chars: usize,
+    pub font_chars: usize,
 }
 pub(super) struct Geometry {
     pub rows: Vec<Row>,
@@ -123,12 +125,30 @@ fn rotated(doc: &Document, mut id: ObjectId) -> Option<bool> {
 }
 
 pub(super) fn analyze(doc: &Document, id: ObjectId) -> Option<Geometry> {
+    analyze_fonts(doc, id, None)
+}
+pub(super) fn analyze_fonts(
+    doc: &Document,
+    id: ObjectId,
+    rules: Option<&crate::FormulaRules>,
+) -> Option<Geometry> {
     if rotated(doc, id)? {
         return None;
     }
     let bytes = doc.get_page_content_with_limit(id, 64 * 1024 * 1024).ok()?;
     let content = Content::decode(&bytes).ok()?;
     let fonts = doc.get_page_fonts(id).ok()?;
+    let math_fonts = fonts
+        .iter()
+        .filter_map(|(key, font)| {
+            let rules = rules?;
+            let name = font.get(b"BaseFont").ok()?.as_name().ok()?;
+            if name.is_empty() {
+                return None;
+            }
+            Some((key.as_slice(), rules.font(&String::from_utf8_lossy(name))))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
     let mut encodings = std::collections::HashMap::new();
     let mut rows = Vec::<Row>::new();
     let mut state = State {
@@ -264,6 +284,15 @@ pub(super) fn analyze(doc: &Document, id: ObjectId) -> Option<Geometry> {
                 {
                     return None;
                 }
+                // A single Tj can paint a whole sentence. Count decoded characters,
+                // not PDF operators, when combining runs with different fonts.
+                let (weight, math) = match math_fonts.get(state.font.as_slice()) {
+                    Some(&is_math) => {
+                        let n = text.chars().count();
+                        (n, if is_math { n } else { 0 })
+                    }
+                    None => (0, 0),
+                };
                 if positioned {
                     rows.push(Row {
                         text,
@@ -273,6 +302,8 @@ pub(super) fn analyze(doc: &Document, id: ObjectId) -> Option<Geometry> {
                         color: state.color,
                         right: f32::INFINITY,
                         operators: vec![index],
+                        math_chars: math,
+                        font_chars: weight,
                     });
                 } else {
                     let row = rows.last_mut()?;
@@ -281,6 +312,8 @@ pub(super) fn analyze(doc: &Document, id: ObjectId) -> Option<Geometry> {
                     }
                     row.text.push_str(&text);
                     row.operators.push(index);
+                    row.math_chars += math;
+                    row.font_chars += weight;
                 }
                 positioned = false;
             }

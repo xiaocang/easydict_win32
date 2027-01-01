@@ -606,7 +606,13 @@ pub(super) fn install(
                 let mut journal = history.lock().unwrap();
                 if retry {
                     if let Some(id) = journal.active {
-                        let compatible = journal.store().guide_matches(id, &pass.key, &source);
+                        let metadata = origin.lock().unwrap();
+                        let filtered = metadata.as_ref().map(|o| o.protected.context(&source));
+                        let compatible = journal.store().guide_matches(
+                            id,
+                            &pass.key,
+                            filtered.as_deref().unwrap_or(&source),
+                        );
                         if !matches!(
                             (compatible, pass.active()),
                             (Ok(Some(true)), true) | (Ok(None), false)
@@ -627,19 +633,20 @@ pub(super) fn install(
                     }
                 } else {
                     let file = path.lock().unwrap();
+                    let metadata = origin.lock().unwrap();
                     match journal.store().begin_with_origin(
                         &source,
                         format,
                         file.as_deref(),
                         &ui.get_pages(),
                         &service,
-                        origin.lock().unwrap().as_ref(),
+                        metadata.as_ref(),
                     ) {
                         Ok(id) => {
                             journal.active = Some(id);
                             ui.set_translation("".into());
                             ui.set_retryable(false);
-                            (id, document::Completed::default())
+                            (id, document::Completed::for_import(metadata.as_ref()))
                         }
                         Err(e) => {
                             ui.set_status(format!("创建任务失败：{e}").into());
@@ -895,6 +902,8 @@ impl Run {
         let mut guide = document::context::Guide::default();
         let mut scope = reuse.then_some(base);
         if pass.active() {
+            let filtered = completed.protected.context(source);
+            let source = filtered.as_ref();
             let prior = history
                 .lock()
                 .unwrap()

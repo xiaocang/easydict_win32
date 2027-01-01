@@ -1234,6 +1234,27 @@ with a warm file cache and does not measure first paint or cold disk access.
 
 The phases above are the roadmap, not a claim of completed parity.
 
+## Bob translation plugins
+
+The Rust host recognizes WinUI `InstalledBobPlugins` entries in settings.json
+and the corresponding `plugins/bob/<identifier>/<version>` directories.
+Select an installed service under 翻译服务 in the main, Mini or fixed profile.
+The registry uses the full `bob:<identifier>:<instance>` ID. It reads ordinary
+options and only that instance's protected `BobOption:` values. The original
+Bob SDK prelude runs in Boa, inside a disposable worker with a 384 MiB process
+limit and a 30-second deadline. It handles CommonJS modules, callbacks,
+promises, timers, $data, read-only package files, partial results and dictionaries.
+The host honors the instance's cache and retry flags. Completed document spans
+are still stored for manual resume.
+
+Network access starts off. Enabling Bob HTTPS under 翻译服务 allows **all**
+installed plugins to send text and their own options to HTTPS endpoints they
+choose, including private hosts. Only enable this for trusted installations.
+GET and POST have a 4 MiB response cap, no redirects and up to 16 calls per
+translation. HTTP streams are delivered as one buffered chunk. No package
+installer, writable sandbox, CryptoJS or persistent script state yet.
+This preview uses the built-in engine and needs no Node or .NET runtime.
+
 ## Local toolchain used
 
 The workspace is compiled using isolated rustup/cargo-xwin under

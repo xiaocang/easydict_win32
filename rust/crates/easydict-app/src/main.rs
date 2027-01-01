@@ -4,6 +4,7 @@ mod accounts;
 mod actions;
 mod agent_cli;
 mod anki;
+mod bob;
 mod clipboard_monitor;
 mod diagnostics;
 mod documents;
@@ -994,6 +995,8 @@ slint::slint! {
         in-out property <string> mini-key;
         in-out property <string> fixed-key;
         in-out property <bool> edit-services;
+        in-out property <bool> bob-network;
+        in-out property <bool> has-bob;
         in-out property <bool> international-enabled: true;
         in-out property <bool> proxy-enabled;
         in-out property <string> proxy-uri;
@@ -1283,6 +1286,7 @@ slint::slint! {
                     }
                     Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
                     if root.edit-services: VerticalBox {
+                        if root.has-bob: CheckBox {text:"允许已安装的 Bob 插件通过 HTTPS 发送查询内容及插件选项";checked <=> root.bob-network;}
                         CheckBox {text:"启用国际服务";checked <=> root.international-enabled;}
                         for item[i] in root.mt-keys: VerticalBox {
                             if item.youdao: CheckBox {text:"优先使用有道官方 API（需同时配置两项，连接失败时改用网页版）";checked <=> root.youdao-official;}
@@ -1924,6 +1928,9 @@ fn install_input(ui: &AppWindow) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if std::env::args_os().nth(1).is_some_and(|a| a == bob::FLAG) {
+        return bob::run().map_err(|e| slint::PlatformError::Other(e.to_string()));
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == documents::worker::translation::FLAG)
@@ -3484,7 +3491,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_answer_service(engine.as_str().into());
             }
             trace.mark(Stage::Memory);
-            if let Some(result) = cache.get_hot(&cache_key) {
+            let allow_cache = translator.allow_cache();
+            if allow_cache && let Some(result) = cache.get_hot(&cache_key) {
                 complete(ui, Ok(result), "已使用缓存");
                 return;
             }
@@ -3501,7 +3509,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
                 trace.mark(Stage::Cache);
-                if let Some(result) = cache.get(&cache_key) {
+                if allow_cache && let Some(result) = cache.get(&cache_key) {
                     trace.mark(Stage::Publish);
                     let _ = weak
                         .upgrade_in_event_loop(move |ui| complete(ui, Ok(result), "已使用缓存"));
@@ -3520,12 +3528,20 @@ fn main() -> Result<(), slint::PlatformError> {
                     .checked_sub(std::time::Duration::from_secs(1))
                     .unwrap_or_else(std::time::Instant::now);
                 let output = trace.clone();
+                let snapshots = translator
+                    .keys
+                    .registry
+                    .plugins
+                    .contains_key(&selected_engine);
                 let paint_stream = move |delta: &str| {
                     if !stream_requests.current(&stream_ticket) {
                         return;
                     }
                     if streamed.is_empty() && !delta.is_empty() {
                         output.mark(Stage::Streaming);
+                    }
+                    if snapshots {
+                        streamed.clear();
                     }
                     streamed.push_str(delta);
                     if last_paint.elapsed() >= std::time::Duration::from_millis(80) {
@@ -3557,7 +3573,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     trace.mark(Stage::Store);
                 }
                 let status = match &result {
-                    Ok(value) if cache.put(cache_key, value.clone()).is_err() => {
+                    Ok(value) if allow_cache && cache.put(cache_key, value.clone()).is_err() => {
                         "处理完成 · 缓存保存失败"
                     }
                     _ if grammar.is_some() => "纠错完成",
@@ -3731,6 +3747,11 @@ impl Translator {
             return Err(easydict_core::ProviderError::Upstream(
                 "AI 账户已停用或配置无效".into(),
             ));
+        } else if let Some(p) = keys.registry.plugins.get(selected_engine) {
+            let options = keys.bob_options.get(selected_engine).ok_or_else(|| {
+                easydict_core::ProviderError::Upstream("无法读取 Bob 插件选项".into())
+            })?;
+            p.translate(options, &request, |delta| paint_stream(delta), cancelled)
         } else if let Some(account) = account {
             let key = keys.account_keys.get(selected_engine).ok_or_else(|| {
                 easydict_core::ProviderError::Upstream("无法解密 AI 账户密钥".into())
@@ -3909,6 +3930,9 @@ fn history_metadata_error_message(error: MetadataError) -> String {
 }
 
 fn engine_name(index: u8) -> String {
+    if let Some(p) = accounts::plugin(index) {
+        return p.label.clone();
+    }
     if !accounts::available(index) && accounts::get(index).is_none() {
         return "AI 账户配置无效".into();
     }
@@ -4004,8 +4028,17 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
 ];
 
 fn engine_id(index: u8) -> String {
+    if let Some(p) = accounts::plugin(index) {
+        return p.id.clone();
+    }
     accounts::get(index).map_or_else(
-        || ENGINE_IDS[index as usize].to_string(),
+        || {
+            ENGINE_IDS
+                .get(index as usize)
+                .copied()
+                .unwrap_or_default()
+                .to_string()
+        },
         |a| a.id().to_owned(),
     )
 }
@@ -4102,6 +4135,7 @@ struct ProviderKeys {
     volcano: mt_settings::AccessPair,
     youdao: easydict_youdao::Official,
     registry: Arc<accounts::Registry>,
+    bob_options: Arc<std::collections::BTreeMap<u8, std::collections::BTreeMap<String, String>>>,
     account_keys: Arc<std::collections::BTreeMap<u8, String>>,
     cli: [agent_cli::Config; 3],
     foundry: foundry::Config,
@@ -4116,6 +4150,7 @@ impl Default for ProviderKeys {
             niutrans: String::new(),
             registry: accounts::current(),
             account_keys: Default::default(),
+            bob_options: Default::default(),
             international: true,
             cli: Default::default(),
             foundry: Default::default(),
@@ -4140,6 +4175,13 @@ impl ProviderKeys {
             youdao: mt_settings::youdao(settings_file),
             ..Self::default()
         };
+        keys.bob_options = Arc::new(
+            keys.registry
+                .plugins
+                .iter()
+                .filter_map(|(&slot, p)| Some((slot, p.options(settings_file)?)))
+                .collect(),
+        );
         for engine in 2..accounts::count() {
             if let Some(account) = accounts::get(engine) {
                 if account.enabled() {
@@ -4531,6 +4573,9 @@ fn source_language_index(code: &str) -> u8 {
 }
 
 fn engine_supports_language(engine: u8, language: Language) -> bool {
+    if let Some(p) = accounts::plugin(engine) {
+        return p.supports(language);
+    }
     let engine = accounts::get(engine).map_or(engine, |a| a.base);
     match engine {
         0 => easydict_youdao::supports_language(language),

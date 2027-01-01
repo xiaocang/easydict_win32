@@ -181,8 +181,10 @@ pub fn install(
                         };
                         let translator = providers.snapshot(idx);
                         let key = translator.lookup_key("auto", target.code(), &text);
-                        let answer = cache
-                            .get(&key)
+                        let answer = translator
+                            .allow_cache()
+                            .then(|| cache.get(&key))
+                            .flatten()
                             .or_else(|| {
                                 let request = TranslationRequest::new(&text, "auto", target.code());
                                 let result = translator
@@ -194,7 +196,9 @@ pub fn install(
                                     return None;
                                 }
                                 if generation.load(Ordering::SeqCst) == ticket {
-                                    let _ = cache.put(key, result.clone());
+                                    if translator.allow_cache() {
+                                        let _ = cache.put(key, result.clone());
+                                    }
                                 }
                                 Some(result)
                             })

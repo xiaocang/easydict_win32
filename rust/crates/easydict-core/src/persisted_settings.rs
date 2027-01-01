@@ -162,6 +162,7 @@ pub struct AppSettings {
     pub enable_tatr_table_structure: bool,
     pub layout_detection_mode: String,
     pub formula_font_pattern: String,
+    pub rust_bob_https: bool,
     pub formula_char_pattern: String,
     pub long_doc_enable_document_context_pass: bool,
     pub long_doc_custom_prompt: String,
@@ -325,7 +326,7 @@ impl Default for AppSettings {
             enable_translation_cache:true,
             long_doc_max_concurrency: 4,
             enable_tatr_table_structure:true,
-            layout_detection_mode:"Auto".into(),formula_font_pattern:String::new(),formula_char_pattern:String::new(),
+            layout_detection_mode:"Auto".into(),formula_font_pattern:String::new(),rust_bob_https:false,formula_char_pattern:String::new(),
             long_doc_enable_document_context_pass:true,
             long_doc_custom_prompt:String::new(),
             document_output_mode: "Monolingual".into(),
@@ -755,6 +756,17 @@ impl SettingsFile {
 
     /// Read a single raw legacy value without deserializing it into the typed,
     /// printable settings model. Used for DPAPI-protected credential fields.
+    pub fn bob_root(&self) -> Option<PathBuf> {
+        Some(self.path.parent()?.join("plugins").join("bob"))
+    }
+    pub fn bob_plugins(&self) -> &[Value] {
+        self.values
+            .get("InstalledBobPlugins")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     pub fn raw_string(&self, key: &str) -> Option<&str> {
         self.values.get(key).and_then(Value::as_str)
     }

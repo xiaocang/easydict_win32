@@ -124,6 +124,7 @@ fn split(mut text: &str, mut offset: usize, out: &mut Vec<Range<usize>>) {
 pub struct Completed {
     pub(crate) spans: HashMap<String, String>,
     pub protected: crate::Protected,
+    pub disable_retry: bool,
 }
 
 impl IntoIterator for Completed {
@@ -190,6 +191,7 @@ pub fn translate(
     if cancel.load(Ordering::Acquire) {
         return None;
     }
+    let retries = usize::from(!completed.disable_retry);
     let pieces = planned(source, format, &completed.protected);
     let mut unique = std::collections::HashSet::new();
     let pending: Vec<_> = pieces
@@ -217,7 +219,7 @@ pub fn translate(
                         break;
                     };
                     let mut result = Err("翻译服务返回空文本".to_string());
-                    for _ in 0..=1 {
+                    for _ in 0..=retries {
                         if cancel.load(Ordering::Acquire) {
                             return;
                         }

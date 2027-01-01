@@ -73,6 +73,7 @@ pub(super) struct Account {
 
 #[derive(Default)]
 pub(super) struct Registry {
+    pub(super) plugins: BTreeMap<u8, Arc<bob::Plugin>>,
     by_slot: BTreeMap<u8, Arc<Account>>,
     by_id: BTreeMap<String, u8>,
     extra: u8,
@@ -164,7 +165,7 @@ fn supported(base: u8) -> bool {
     matches!(base, 2..=6 | 9..=14 | MAGPIE | CLAUDE | CODEX | COPILOT)
 }
 pub(super) fn init(file: &SettingsFile) {
-    let registry = file
+    let mut registry = file
         .ai_profiles()
         .and_then(Registry::parse)
         .unwrap_or_else(|e| {
@@ -174,6 +175,23 @@ pub(super) fn init(file: &SettingsFile) {
                 ..Default::default()
             }
         });
+    for item in file.bob_plugins() {
+        let Some(plugin) = bob::Plugin::load(file, item) else {
+            continue;
+        };
+        if registry.by_id.contains_key(&plugin.id) {
+            continue;
+        }
+        let Some(slot) = ENGINE_COUNT
+            .checked_add(registry.extra)
+            .filter(|&n| n < u8::MAX)
+        else {
+            break;
+        };
+        registry.extra += 1;
+        registry.by_id.insert(plugin.id.clone(), slot);
+        registry.plugins.insert(slot, Arc::new(plugin));
+    }
     *REGISTRY.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(registry);
 }
 impl Registry {
@@ -182,7 +200,9 @@ impl Registry {
     }
     pub fn available(&self, slot: u8) -> bool {
         !(supported(slot) && self.invalid)
-            && (slot < ENGINE_COUNT || self.by_slot.contains_key(&slot))
+            && (slot < ENGINE_COUNT
+                || self.by_slot.contains_key(&slot)
+                || self.plugins.contains_key(&slot))
             && self.get(slot).is_none_or(Account::enabled)
     }
 }
@@ -194,6 +214,12 @@ pub(super) fn count() -> u8 {
 }
 pub(super) fn get(slot: u8) -> Option<Arc<Account>> {
     current().by_slot.get(&slot).cloned()
+}
+pub(super) fn plugin(slot: u8) -> Option<Arc<bob::Plugin>> {
+    if slot < ENGINE_COUNT {
+        return None;
+    }
+    current().plugins.get(&slot).cloned()
 }
 pub(super) fn index(id: &str) -> Option<u8> {
     current().by_id.get(id).copied()

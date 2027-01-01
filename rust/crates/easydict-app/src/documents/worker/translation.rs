@@ -29,6 +29,7 @@ struct Header {
     source_len: u64,
     completed: usize,
     protected: document::Protected,
+    disable_retry: bool,
 }
 #[derive(Serialize, Deserialize)]
 enum Event {
@@ -89,6 +90,7 @@ fn serve(mut input: impl Read + Send, output: impl Write + Send) -> io::Result<(
         .map(|_| receive::<(String, String)>(&mut input, FRAME))
         .collect::<io::Result<Completed>>()?;
     completed.protected = header.protected;
+    completed.disable_retry = header.disable_retry;
     let cancel = AtomicBool::new(false);
     let output = Mutex::new(output);
     let emit = |event| -> io::Result<()> {
@@ -202,6 +204,7 @@ impl Job<'_> {
                         heartbeat: &dyn Fn()|
          -> Result<Output, String> {
             let mut completed = completed;
+            let disable_retry = completed.disable_retry;
             let protected = std::mem::take(&mut completed.protected);
             let completed = completed.into_iter();
             let header = Header {
@@ -211,6 +214,7 @@ impl Job<'_> {
                 source_len: source.len() as u64,
                 completed: completed.len(),
                 protected,
+                disable_retry,
             };
             send(&mut input, &header, FRAME)
                 .and_then(|_| input.write_all(source.as_bytes()))
@@ -356,6 +360,27 @@ pub fn analyze(
 mod tests {
     use super::*;
     use std::{sync::atomic::AtomicUsize, time::Duration};
+    #[test]
+    fn bob_can_forbid_document_retries() {
+        let mut completed = Completed::default();
+        completed.disable_retry = true;
+        let count = AtomicU64::new(0);
+        let result = translate(
+            "example",
+            Format::Text,
+            &AtomicBool::new(false),
+            1,
+            completed,
+            |_| {
+                count.fetch_add(1, Ordering::Relaxed);
+                Err("test".to_owned())
+            },
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(result.progress.failed, 1);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+    }
     #[test]
     fn reordered_replies_retry_resume_and_protected_markdown() {
         let cancel = AtomicBool::new(false);

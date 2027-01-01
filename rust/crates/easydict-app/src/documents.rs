@@ -537,7 +537,7 @@ pub(super) fn install(
             }
             let translator = providers.snapshot(index);
             let legacy_service = engine_id(index);
-            let reuse = ui.get_reuse();
+            let reuse = ui.get_reuse() && translator.allow_cache();
             let base = format!("{}:{}:{}", translator.cache_scope(), from.code(), to.code());
             let format = if ui.get_markdown() {
                 Format::Markdown
@@ -950,6 +950,13 @@ impl Run {
                 save_error = Some(e.to_string());
             }
         }
+        let mut completed = completed;
+        completed.disable_retry = translator
+            .keys
+            .registry
+            .plugins
+            .get(&translator.selected_engine)
+            .is_some_and(|p| !p.retry);
         let report = worker::translation::translate(
             source,
             format,

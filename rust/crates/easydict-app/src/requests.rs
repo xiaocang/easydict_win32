@@ -95,13 +95,23 @@ impl Requests {
 impl Translator {
     // Length framing disambiguates adjacent fields. Keep credentials out of
     // the cache and avoid writing endpoints or private prompts in the key.
+    pub fn allow_cache(&self) -> bool {
+        self.keys
+            .registry
+            .plugins
+            .get(&self.selected_engine)
+            .is_none_or(|p| p.cache)
+    }
     pub fn cache_scope(&self) -> String {
         let mut hash = Sha256::new();
         let mut field = |value: &str| {
             hash.update((value.len() as u64).to_le_bytes());
             hash.update(value.as_bytes());
         };
-        if let Some(account) = self.keys.registry.get(self.selected_engine) {
+        if let Some(p) = self.keys.registry.plugins.get(&self.selected_engine) {
+            field("bob-v1");
+            field(&p.scope);
+        } else if let Some(account) = self.keys.registry.get(self.selected_engine) {
             field("winui-account-v1");
             field(account.scope());
         } else {
@@ -186,7 +196,15 @@ impl Translator {
         format!(
             "{}:{}",
             self.keys.registry.get(self.selected_engine).map_or_else(
-                || crate::builtin_name(self.selected_engine),
+                || self
+                    .keys
+                    .registry
+                    .plugins
+                    .get(&self.selected_engine)
+                    .map_or_else(
+                        || crate::builtin_name(self.selected_engine),
+                        |p| p.id.as_str()
+                    ),
                 |a| a.label.as_str()
             ),
             base64::Engine::encode(
@@ -198,10 +216,10 @@ impl Translator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use HistoryKind::{ScreenshotTranslation, Translation};
-    fn test_translator() -> Translator {
+    pub(crate) fn test_translator() -> Translator {
         let settings = easydict_core::AppSettings::default();
         Translator {
             preset: None,

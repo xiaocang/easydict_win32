@@ -231,6 +231,8 @@ pub(super) fn install(
             };
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 language_menu::populate(window, &file);
+                window.set_has_bob(!file.bob_plugins().is_empty());
+                window.set_bob_network(file.settings().rust_bob_https);
                 accounts::populate(window, &file);
                 profiles::populate(window, &file);
                 super::mdx::manage::populate(window, &file);
@@ -495,6 +497,7 @@ fn create(
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
                     settings.open_ai_temperature = temperature;
                     settings.open_ai_api_format_override = format.into();
+                    settings.rust_bob_https = window.get_bob_network();
                     settings.auto_play_translation = auto_play;
                     speech::save(&window, settings);
                     save_appearance(&window, settings);
@@ -518,6 +521,8 @@ fn create(
                     accounts_changed = accounts::apply(&window, &mut file).map_err(|error| {
                         window.set_settings_status(error.into());
                     })?;
+                    accounts_changed |=
+                        guard.settings().rust_bob_https != file.settings().rust_bob_https;
                     super::mdx::manage::save(&window, &mut file)
                         .map_err(|e| window.set_settings_status(e.into()))?;
                     let languages_changed = language_menu::save(&window, &mut file);

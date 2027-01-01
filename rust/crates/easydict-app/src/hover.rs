@@ -381,7 +381,9 @@ pub fn install(
                             return;
                         }
                         let key = translator.lookup_key("auto", to.code(), &word);
-                        let result = if let Some(hit) = cache.get(&key) {
+                        let result = if translator.allow_cache()
+                            && let Some(hit) = cache.get(&key)
+                        {
                             hit
                         } else {
                             let request = TranslationRequest::new(&word, "auto", to.code());
@@ -394,7 +396,9 @@ pub fn install(
                             if !active() {
                                 return;
                             }
-                            let _ = cache.put(key, result.clone());
+                            if translator.allow_cache() {
+                                let _ = cache.put(key, result.clone());
+                            }
                             result
                         };
                         let (readings, body) = if let Some(entry) = result.dictionary {

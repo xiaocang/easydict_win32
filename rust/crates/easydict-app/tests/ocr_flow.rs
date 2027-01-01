@@ -62,11 +62,25 @@ fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 #[test]
 #[ignore = "needs interactive Windows desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_to_local_translation_and_history() {
-    for path in ["", "/api/generate", "/v1/chat/completions", "/v1/responses"] {
+    for path in [
+        "",
+        "fallback",
+        "/api/generate",
+        "/v1/chat/completions",
+        "/v1/responses",
+    ] {
         exercise(path);
     }
 }
+#[test]
+#[ignore = "requires an installed Medium PP-OCRv6 model, interactive desktop and ONNX Runtime"]
+fn local_ppocr_translation_without_windows_fallback() {
+    exercise("ppocr");
+}
+
 fn exercise(path: &str) {
+    static DESKTOP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _desktop = DESKTOP.lock().unwrap();
     let vision = TcpListener::bind("127.0.0.1:0").unwrap();
     vision.set_nonblocking(true).unwrap();
     let target = format!("http://{}{path}", vision.local_addr().unwrap());
@@ -87,8 +101,25 @@ fn exercise(path: &str) {
     fs::create_dir(&profile).unwrap();
     let dir = profile.join("Easydict");
     fs::create_dir(&dir).unwrap();
+    if path == "ppocr" {
+        let root = easydict_ppocr::models::root().unwrap();
+        let worker = "Programs/Easydict/workers/ocr";
+        let dll = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join(worker)
+            .join("onnxruntime.dll");
+        if dll.is_file() {
+            fs::create_dir_all(profile.join(worker)).unwrap();
+            fs::copy(dll, profile.join(worker).join("onnxruntime.dll")).unwrap();
+        }
+        let dest = dir.join("Models/PpOcrV6/PP-OCRv6_medium");
+        fs::create_dir_all(&dest).unwrap();
+        for file in ["det.onnx", "rec.onnx", "det.yml", "rec.yml", ".complete"] {
+            fs::copy(root.join("PP-OCRv6_medium").join(file), dest.join(file)).unwrap();
+        }
+    }
     let settings = serde_json::json!({
-        "OcrEngine":(match path {""=>0,"/api/generate"=>1,_=>2}),
+        "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
@@ -173,7 +204,7 @@ fn exercise(path: &str) {
         PostMessageW(overlay, WM_LBUTTONDOWN, 1, point(62, 62));
         PostMessageW(overlay, WM_MOUSEMOVE, 1, point(658, 178));
         PostMessageW(overlay, WM_LBUTTONUP, 0, point(658, 178));
-        if !path.is_empty() {
+        if path.starts_with('/') {
             serve_vision(&vision, path, first);
         }
     };

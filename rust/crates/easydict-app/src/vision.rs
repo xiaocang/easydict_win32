@@ -9,6 +9,11 @@ use std::{io::Read, time::Duration};
 // Keep the most recent incompatible endpoint/model in memory for subsequent captures.
 static REJECTED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 pub fn populate(ui: &SettingsWindow, s: &AppSettings) {
+    ui.set_pp_model(easydict_ppocr::models::index(&s.pp_ocr_v6_model_id).unwrap_or(1) as i32);
+    ui.set_pp_threads(s.pp_ocr_v6_thread_count.clamp(1, 16));
+    ui.set_pp_gpu(s.pp_ocr_v6_use_gpu);
+    ui.set_pp_fallback(s.pp_ocr_v6_allow_fallback);
+    inspect_model(ui);
     ui.set_vision_engine(s.ocr_engine.clamp(0, 3));
     ui.set_vision_endpoint(s.ocr_endpoint.clone().into());
     ui.set_vision_model(s.ocr_model.clone().into());
@@ -17,6 +22,60 @@ pub fn populate(ui: &SettingsWindow, s: &AppSettings) {
     ui.set_vision_key("".into());
     ui.set_forget_key(false);
     ui.set_allow_image(allowed(s));
+}
+
+fn selected_model(ui: &SettingsWindow) -> &'static str {
+    easydict_ppocr::models::IDS[ui.get_pp_model().clamp(0, 2) as usize]
+}
+fn inspect_model(ui: &SettingsWindow) {
+    use easydict_ppocr::models;
+    let installed = models::root()
+        .and_then(|p| models::installed(&p, selected_model(ui)))
+        .is_ok();
+    ui.set_pp_installed(installed);
+    ui.set_pp_status(
+        if installed {
+            "已安装，可离线使用。"
+        } else {
+            "需要下载一次，之后可离线使用。"
+        }
+        .into(),
+    );
+}
+pub fn install(ui: &SettingsWindow) {
+    use slint::ComponentHandle;
+    let weak = ui.as_weak();
+    ui.on_inspect_model(move || {
+        if let Some(ui) = weak.upgrade() {
+            inspect_model(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_download(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_downloading() {
+            return;
+        }
+        ui.set_downloading(true);
+        let id = selected_model(&ui);
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            use easydict_ppocr::models;
+            let result = models::root().and_then(|dir| {
+                models::download(&dir, id, |file| {
+                    let text = format!("正在下载 {file}…");
+                    let _ = weak.upgrade_in_event_loop(move |ui| ui.set_pp_status(text.into()));
+                })
+            });
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_downloading(false);
+                inspect_model(&ui);
+                if let Err(e) = result {
+                    ui.set_settings_status(e.into());
+                }
+            });
+        });
+    });
 }
 
 fn allowed(s: &AppSettings) -> bool {
@@ -62,6 +121,10 @@ pub fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), String>
         file.set_raw_string("OcrApiKey", "");
     }
     let s = file.settings_mut();
+    s.pp_ocr_v6_model_id = selected_model(ui).to_owned();
+    s.pp_ocr_v6_thread_count = ui.get_pp_threads().clamp(1, 16);
+    s.pp_ocr_v6_use_gpu = ui.get_pp_gpu();
+    s.pp_ocr_v6_allow_fallback = ui.get_pp_fallback();
     s.ocr_engine = engine;
     s.ocr_model = model;
     s.ocr_endpoint = target;
@@ -81,6 +144,29 @@ pub fn capture(
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<String>, String> {
     let s = file.settings();
+    if s.ocr_engine == 3 {
+        let Some(image) = ocr::capture_image()? else {
+            return Ok(None);
+        };
+        ready();
+        let result = easydict_ppocr::models::root().and_then(|root| {
+            let options = easydict_ppocr::Options {
+                root,
+                model: s.pp_ocr_v6_model_id.clone(),
+                threads: s.pp_ocr_v6_thread_count.clamp(1, 16) as usize,
+                gpu: s.pp_ocr_v6_use_gpu,
+            };
+            easydict_ppocr::recognize(&options, &image.bgra, image.width, image.height, &cancelled)
+        });
+        if let Err(error) = &result {
+            if s.pp_ocr_v6_allow_fallback && !cancelled() {
+                return ocr::recognize_image(&image, &s.ocr_language)
+                    .map(Some)
+                    .map_err(|e| format!("{error}，Windows OCR 也失败了：{e}"));
+            }
+        }
+        return result.map(Some);
+    }
     if !allowed(s) {
         return ocr::capture_and_recognize(&s.ocr_language);
     }

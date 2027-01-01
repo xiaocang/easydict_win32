@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox } from "std-widgets.slint";
+    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
     export { Palette }
 
     export component AppWindow inherits Window {
@@ -297,6 +297,15 @@ slint::slint! {
         in-out property <string> settings-status: "修改后点击保存，立即应用到后续翻译。";
         callback save-settings();
         callback cycle-ollama-prompt();
+        in-out property <int> pp-model:1;
+        in-out property <int> pp-threads:4;
+        in-out property <bool> pp-gpu;
+        in-out property <bool> pp-fallback:true;
+        in-out property <bool> pp-installed;
+        in-out property <bool> downloading;
+        in-out property <string> pp-status;
+        callback download();
+        callback inspect-model();
 
         ScrollView {
             VerticalBox {
@@ -379,7 +388,7 @@ slint::slint! {
                 title: "截图与静默识别";
                 VerticalBox {
                     ComboBox {
-                        model: ["Windows 本地 OCR","Ollama · Generate","自定义视觉 API","PP-OCRv6（暂用 Windows）"];
+                        model: ["Windows 本地 OCR","Ollama · Generate","自定义视觉 API","PP-OCRv6 本地识别"];
                         current-index <=> root.vision-engine;
                         selected(value) => {
                             root.allow-image=false;
@@ -393,6 +402,20 @@ slint::slint! {
                                 root.vision-model="gpt-6-luna";
                             }
                         }
+                    }
+                    if root.vision-engine == 3: VerticalBox {
+                        HorizontalBox {
+                            Text {text:"模型";vertical-alignment:center;}
+                            ComboBox {model:["Tiny · 6 MB","Small · 31 MB","Medium · 139 MB"];current-index <=> root.pp-model;enabled:!root.downloading;selected(value)=>{root.inspect-model();}}
+                            if !root.pp-installed: Button {text:root.downloading?"正在下载…":"下载模型";enabled:!root.downloading;clicked=>{root.download();}}
+                        }
+                        Text {text:root.pp-status;wrap:word-wrap;font-size:12px;}
+                        HorizontalBox {
+                            Text {text:"CPU 线程数";vertical-alignment:center;}
+                            SpinBox {minimum:1;maximum:16;value <=> root.pp-threads;}
+                            CheckBox {text:"DirectML 显卡加速";checked <=> root.pp-gpu;}
+                        }
+                        CheckBox {text:"识别失败时使用 Windows 本地 OCR";checked <=> root.pp-fallback;}
                     }
                     if root.vision-engine == 1 || root.vision-engine == 2: VerticalBox {
                         LineEdit {placeholder-text:"OCR 端点";text <=> root.vision-endpoint;edited=>{root.allow-image=false;root.vision-key="";}}
@@ -713,6 +736,7 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.set_ollama_prompt_label(next.into());
         }
     });
+    vision::install(&settings_ui);
     settings_ui.on_save_settings({
         let settings_weak = settings_ui.as_weak();
         let settings_file = Arc::clone(&settings_file);

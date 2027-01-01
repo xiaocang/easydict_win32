@@ -181,7 +181,16 @@ target while the migration is incomplete; none of its files are removed here.
   prompt and optional custom API key. Check the image permission and save
   to send selected regions as PNG to that endpoint for both screenshot and
   silent OCR. Old profiles without this endpoint-specific permission continue
-  using Windows OCR. PP-OCRv6 is pending and currently uses Windows OCR.
+  using Windows OCR for unapproved endpoints.
+  PP-OCRv6 runs locally in Rust with ONNX Runtime (1.18 or newer, tested
+  with 1.21). Place onnxruntime.dll next to the executable or use an installed
+  Easydict OCR worker runtime. The system copy is tried last. Select Tiny,
+  Small or Medium and download the model in settings or reuse the WinUI
+  model directory under %LOCALAPPDATA%/Easydict/Models/PpOcrV6. Downloads
+  use pinned PaddlePaddle revisions and check artifact sizes before publishing.
+  The CPU thread limit, optional DirectML acceleration and Windows OCR
+  fallback apply to both screenshot shortcuts. Fallback uses the original
+  captured pixels. A single session pair is reused for five minutes of idle time.
   PDF recognition always uses Windows OCR. Only HTTPS and loopback HTTP
   are accepted. Changing endpoints clears the stored OCR key unless replaced.
   New keys are protected using per-user DPAPI. Requests do not follow redirects.
@@ -204,12 +213,16 @@ target while the migration is incomplete; none of its files are removed here.
   Run `cargo test -p easydict-windows ocr:: -- --include-ignored --test-threads=1`
   on a Windows desktop with English OCR to exercise generated text, cancellation
   and region capture over a temporary test window.
-  Run `cargo test -p easydict-app --test ocr_flow -- --ignored` to launch
+  Run `cargo test -p easydict-app --test ocr_flow -- --ignored --test-threads=1` to launch
   the real application with an isolated profile, send a screenshot hotkey
   message, recognize a controlled window, and verify the request and saved
   translation using a loopback Ollama-compatible streaming response. This
   exercises native OCR plus three loopback vision API fixtures, including PNG
   decoding, control-field fallback, token escalation and translation cache hits.
+  The PP-OCRv6 case uses the installed Medium model with fallback disabled.
+  Run `cargo test --release -p easydict-ppocr latency -- --ignored --nocapture --test-threads=1`
+  to measure preprocessing and first versus repeated inference on generated text.
+  Set EASYDICT_BENCH_DML=1 for DirectML.
 
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
   CryptUnprotectData with the original scope-specific optional entropy. Rust

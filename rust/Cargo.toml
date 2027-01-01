@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/easydict-ppocr",
     "crates/easydict-core",
     "crates/easydict-document",
     "crates/easydict-youdao",

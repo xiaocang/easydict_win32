@@ -433,6 +433,28 @@ pub struct Capture {
     pub bgra: Vec<u8>,
 }
 
+/// Reuse the selected pixels when an alternative local model fails.
+pub fn recognize_image(image: &Capture, tag: &str) -> Result<String, String> {
+    let _runtime = Runtime::start()?;
+    let engine = engine(tag)?;
+    let max = OcrEngine::MaxImageDimension().map_err(|e| e.to_string())? as i32;
+    if image.width == 0
+        || image.height == 0
+        || image.width > max as u32
+        || image.height > max as u32
+        || image.bgra.len() != image.width as usize * image.height as usize * 4
+    {
+        return Err("图像尺寸不适用于 Windows OCR".into());
+    }
+    let r = Region {
+        x: 0,
+        y: 0,
+        w: image.width as i32,
+        h: image.height as i32,
+    };
+    recognize(&engine, r, &image.bgra, max).map_err(|e| e.to_string())
+}
+
 fn capture_pixels(
     max: i32,
     on_show: impl FnOnce(HWND),

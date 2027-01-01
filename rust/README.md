@@ -137,14 +137,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and a digest of the recognized page. Export covers changed rows in white
   and draws searchable translations inside their original bounds. The original
   scan remains embedded under the overlay. This is not a redaction tool.
-  For monochrome pages containing one fully ruled table, the importer
-  finds horizontal rules, then detects column dividers within each row.
-  It supports headings spanning columns, empty cells and separate text lines
-  inside a cell. Nonempty lines are stacked in reading order for batched
-  OCR without the rules. If line counts disagree, the importer retries the
-  whole page and discards the cell map. Original rules remain visible.
-  Broken grids, unruled tables, row spans and tables surrounded by other
-  content do not use this detector.
+  For monochrome scans, the importer follows each cell's four borders.
+  It supports merged rows and columns, empty cells and separate lines
+  within a cell. Tables can be stacked vertically with titles, notes and
+  single-column text separated by whitespace. Cells follow the order of
+  their upper-left corners, with all lines of each merged cell kept together.
+  OCR processes batches of nonempty lines without the grid lines.
+  If line counts disagree, the importer retries the whole page and discards the cell map. Original rules remain visible.
+  Broken or unruled tables, side-by-side tables and text touching rules
+  are outside this detector's supported layouts.
   Color pages, ambiguous bands, large gutters, unsupported rotations, complex
   forms and text that cannot fit use searchable A4 translation sheets.
   The scan map is limited to 500 rows per page, 1,500 pages and 12,000 rows

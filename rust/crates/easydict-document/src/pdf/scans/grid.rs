@@ -1,5 +1,5 @@
-//! Detect fully ruled, axis-aligned monochrome tables. Find vertical
-//! dividers per row so a heading can span several columns.
+//! Detect rectangular cells in monochrome scans, including merged rows and
+//! columns. Plain text and vertically separated tables share reading order.
 use super::ScanMap;
 use std::ops::Range;
 
@@ -35,94 +35,132 @@ impl Page<'_> {
     }
 
     fn lines(&self, h: usize) -> Option<Vec<Line>> {
-        // Reject ordinary pages at the first ink row, before scanning all pixels.
-        let first = (0..h).find(|&y| (0..self.w).any(|x| self.ink(x, y)))?;
-        let left = (0..self.w).find(|&x| self.ink(x, first))?;
-        let right = (left..self.w).rev().find(|&x| self.ink(x, first))? + 1;
-        if right - left < 48 || !(left..right).all(|x| self.ink(x, first)) {
+        let mut blocks = Vec::new();
+        let mut has_table = false;
+        for y in runs(0..h, |y| (0..self.w).any(|x| self.ink(x, y))) {
+            let first = y.start;
+            let left = (0..self.w).find(|&x| self.ink(x, first))?;
+            let right = (left..self.w).rev().find(|&x| self.ink(x, first))? + 1;
+            let table =
+                y.len() >= 32 && right - left >= 48 && (left..right).all(|x| self.ink(x, first));
+            has_table |= table;
+            blocks.push((y, table.then_some(left..right)));
+        }
+        if !has_table || blocks.len() > 500 {
             return None;
         }
-        let last = (first..h)
-            .rev()
-            .find(|&y| (0..self.w).any(|x| self.ink(x, y)))?;
-        if last - first < 32 {
-            return None;
+        let mut result = Vec::new();
+        for (y, columns) in blocks {
+            if let Some(x) = columns {
+                self.table(x, y, &mut result)?;
+            } else {
+                // Require a single unambiguous text line. Never drop headings
+                // or notes simply because they lie outside the table.
+                if y.start == 0 || y.end == h || result.len() >= 500 {
+                    return None;
+                }
+                let stride = self.w * 4;
+                let slice = &self.pixels[(y.start - 1) * stride..(y.end + 1) * stride];
+                let [left, _, right, _] = super::bands(self.w, y.len() + 2, slice, 1)?[0];
+                let x = left as usize..right as usize;
+                result.push(Line { limit: x.end, x, y });
+            }
         }
-        for y in first..=last {
+        (result.len() >= 2).then_some(result)
+    }
+
+    fn table(&self, cols: Range<usize>, rows: Range<usize>, result: &mut Vec<Line>) -> Option<()> {
+        let mut covered = vec![0; self.w];
+        let mut cells = 0;
+        let mut multiple_rows = false;
+        let mut multiple_columns = false;
+        let mut first_top = None;
+        let mut first_left = None;
+        // Sweep the whitespace inside the rules. The first uncovered white
+        // pixel starts a cell. A merged cell remains covered until its own
+        // bottom edge, even if another column has several intervening rows.
+        for y in rows.clone() {
             for (x, p) in self.pixels[y * self.w * 4..(y + 1) * self.w * 4]
                 .chunks_exact(4)
                 .enumerate()
             {
                 let min = p[0].min(p[1]).min(p[2]);
-                if p[3] != 255
-                    || p[0].max(p[1]).max(p[2]) - min > 16
-                    || (min < 245 && !(left..right).contains(&x))
+                if p[3] != 255 || p[0].max(p[1]).max(p[2]) - min > 16 {
+                    return None;
+                }
+                if !cols.contains(&x) {
+                    if min < 245 {
+                        return None;
+                    }
+                    continue;
+                }
+                if covered[x] > y || min < 245 {
+                    continue;
+                }
+                if x == cols.start || y == rows.start {
+                    return None;
+                }
+                let right = (x..cols.end).find(|&u| self.ink(u, y))?;
+                let bottom = (y..rows.end).find(|&v| self.ink(x, v))?;
+                let cell = x..right;
+                let body = y..bottom;
+                if cell.len() < 8 || body.len() < 10 || cells >= 16000 {
+                    return None;
+                }
+                // All four borders must be continuous. A broken divider
+                // cannot turn two distinct cells into a wider translation.
+                if !cell
+                    .clone()
+                    .all(|u| covered[u] <= y && self.ink(u, y - 1) && self.ink(u, bottom))
+                    || !body
+                        .clone()
+                        .all(|v| self.ink(x - 1, v) && self.ink(right, v))
                 {
                     return None;
                 }
+                multiple_rows |= *first_top.get_or_insert(y) != y;
+                multiple_columns |= *first_left.get_or_insert(x) != x;
+                covered[cell.clone()].fill(bottom);
+                cells += 1;
+                self.cell(cell, body, result)?;
             }
         }
-        let rules = runs(first..last + 1, |y| (left..right).all(|x| self.ink(x, y)));
-        if !(3..=251).contains(&rules.len())
-            || rules[0].start != first
-            || rules.last()?.end != last + 1
-        {
-            return None;
-        }
-        let mut result = Vec::new();
-        let mut multiple = false;
-        for row in rules.windows(2) {
-            let body = row[0].end..row[1].start;
-            if body.len() < 10 {
-                return None;
-            }
-            let borders = runs(left..right, |x| body.clone().all(|y| self.ink(x, y)));
-            if borders.first()?.start != left
-                || borders.last()?.end != right
-                || !(2..=65).contains(&borders.len())
+        (multiple_rows && multiple_columns).then_some(())
+    }
+
+    fn cell(&self, cell: Range<usize>, body: Range<usize>, result: &mut Vec<Line>) -> Option<()> {
+        let occupied = runs(body.clone(), |y| cell.clone().any(|x| self.ink(x, y)));
+        for y in occupied {
+            if y.len() < 6
+                || y.start < body.start + 2
+                || y.end + 2 > body.end
+                || result.len() >= 500
             {
                 return None;
             }
-            multiple |= borders.len() > 2;
-            for pair in borders.windows(2) {
-                let cell = pair[0].end..pair[1].start;
-                if cell.len() < 8 {
-                    return None;
-                }
-                let occupied = runs(body.clone(), |y| cell.clone().any(|x| self.ink(x, y)));
-                for y in occupied {
-                    if y.len() < 6
-                        || y.start < body.start + 2
-                        || y.end + 2 > body.end
-                        || result.len() >= 500
-                    {
-                        return None;
-                    }
-                    let mut ink = 0;
-                    let cols = runs(cell.clone(), |x| {
-                        let n = y.clone().filter(|&i| self.ink(x, i)).count();
-                        ink += n;
-                        n != 0
-                    });
-                    let x = cols.first()?.start..cols.last()?.end;
-                    let area = x.len() * y.len();
-                    if x.start < cell.start + 2
-                        || x.end + 2 > cell.end
-                        || ink * 100 < area * 3
-                        || ink * 100 > area * 68
-                        || cols.windows(2).any(|c| c[1].start - c[0].end > y.len() * 2)
-                    {
-                        return None;
-                    }
-                    result.push(Line {
-                        x,
-                        y,
-                        limit: cell.end - 2,
-                    });
-                }
+            let mut ink = 0;
+            let cols = runs(cell.clone(), |x| {
+                let n = y.clone().filter(|&i| self.ink(x, i)).count();
+                ink += n;
+                n != 0
+            });
+            let x = cols.first()?.start..cols.last()?.end;
+            let area = x.len() * y.len();
+            if x.start < cell.start + 2
+                || x.end + 2 > cell.end
+                || ink * 100 < area * 3
+                || ink * 100 > area * 68
+                || cols.windows(2).any(|c| c[1].start - c[0].end > y.len() * 2)
+            {
+                return None;
             }
+            result.push(Line {
+                x,
+                y,
+                limit: cell.end - 2,
+            });
         }
-        (multiple && result.len() >= 2).then_some(result)
+        Some(())
     }
 }
 
@@ -222,7 +260,7 @@ impl ScanMap {
                 ]
             })
             .collect();
-        self.store(page, w, h, rows, &text);
+        self.store(page, w, h, rows, &text, pixels);
         Ok(Some(text))
     }
 }
@@ -276,6 +314,55 @@ mod tests {
                 [80, 42, 114, 54],
                 [80, 74, 114, 86]
             ]
+        );
+    }
+
+    #[test]
+    fn stacked_tables_keep_notes_and_merged_cells_in_reading_order() {
+        let mut table = fixture();
+        // Keep the partial rule in the right column only. Move the left
+        // label below the right one so sorting text by baseline would fail.
+        for x in 4..60 {
+            let offset = 4 * (65 * 120 + x);
+            table[offset..offset + 3].fill(255);
+        }
+        for y in 44..56 {
+            let offset = 4 * (120 * y + 15);
+            table.copy_within(offset..offset + 48, offset + 4 * 120 * 20);
+            table[offset..offset + 48].fill(255);
+        }
+        let mut page = vec![255; 4 * 120 * 260];
+        for top in [20, 140] {
+            page[top * 480..(top + 100) * 480].copy_from_slice(&table);
+        }
+        for top in [0, 120, 240] {
+            for j in 0..10 {
+                for x in [10, 14, 18, 22, 26] {
+                    let offset = 4 * ((top + 4 + j) * 120 + x);
+                    page[offset..offset + 3].fill(0);
+                }
+            }
+        }
+        let mut map = ScanMap::default();
+        let labels = "Caption\nTitle\nGroup\nOne\nTwo\nNote\nTitle\nGroup\nOne\nTwo\nFooter";
+        let text = map
+            .recognize_table(4, 120, 260, &page, |_, _, _| Ok(labels.into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(text, labels.replace('\n', "\n\n"));
+        let rows = &map.lookup(4, &text).unwrap().rows;
+        assert_eq!(rows[0], [10, 4, 27, 14]);
+        assert_eq!(rows[2], [15, 84, 58, 96]);
+        assert_eq!(rows[3], [80, 62, 114, 74]);
+        assert_eq!(rows[5], [10, 124, 27, 134]);
+        assert_eq!(rows[7], [15, 204, 58, 216]);
+        assert_eq!(rows[10], [10, 244, 27, 254]);
+        // Unrelated colour artwork must not be discarded as a caption.
+        page[(125 * 120 + 14) * 4] = 255;
+        assert!(
+            map.recognize_table(5, 120, 260, &page, |_, _, _| panic!())
+                .unwrap()
+                .is_none()
         );
     }
 

@@ -355,19 +355,28 @@ fn document_window_import_translate_export() {
 
 // Vector outlines, a blank page, then the same outlines. No fonts or text
 // operators, so every page must take the scan path.
-fn scan_fixture() -> Vec<u8> {
-    scan_page(false)
+#[derive(Clone, Copy)]
+enum ScanFixture {
+    Plain,
+    Grid,
+    RowSpan,
 }
 
-fn scan_page(grid: bool) -> Vec<u8> {
+fn scan_page(kind: ScanFixture) -> Vec<u8> {
+    let grid = !matches!(kind, ScanFixture::Plain);
     let shapes = "0 g 20 20 6 64 re 56 20 6 64 re 20 49 42 6 re f
 70 20 6 64 re 70 78 40 6 re 70 49 34 6 re 70 20 40 6 re f
 120 20 6 64 re 120 20 38 6 re 170 20 6 64 re 170 20 38 6 re f
 220 25 6 54 re 256 25 6 54 re 225 78 32 6 re 225 20 32 6 re f\n";
     let shapes = if grid {
-        // A full-width heading, an empty lower-left cell and two values.
-        let mut commands="0 g 4 4 2 304 re 574 4 2 304 re 4 4 572 2 re 4 104 572 2 re 4 204 572 2 re 4 306 572 2 re 289 4 2 202 re f\n".to_string();
-        for (x, y) in [(0, 200), (0, 100), (290, 100), (290, 0)] {
+        let (mut commands, left_y) = if matches!(kind, ScanFixture::RowSpan) {
+            // Caption outside the grid, centred label spanning both data rows.
+            ("0 g 4 4 2 202 re 574 4 2 202 re 4 4 572 2 re 289 104 287 2 re 4 204 572 2 re 289 4 2 202 re f\n".to_string(),52)
+        } else {
+            // A full-width heading and an empty lower-left cell.
+            ("0 g 4 4 2 304 re 574 4 2 304 re 4 4 572 2 re 4 104 572 2 re 4 204 572 2 re 4 306 572 2 re 289 4 2 202 re f\n".to_string(),100)
+        };
+        for (x, y) in [(0, 200), (0, left_y), (290, 100), (290, 0)] {
             commands += &format!("q 1 0 0 1 {x} {y} cm\n{shapes}Q\n");
         }
         commands
@@ -404,10 +413,10 @@ fn scan_page(grid: bool) -> Vec<u8> {
 fn scanned_pages_use_the_local_worker_and_skip_blanks() {
     assert!(std::env::var_os("EASYDICT_TEST_BINARY").is_some());
     let path = std::env::temp_dir().join(format!("ed-scan-{}.pdf", std::process::id()));
-    std::fs::write(&path, scan_fixture()).unwrap();
+    std::fs::write(&path, scan_page(ScanFixture::Plain)).unwrap();
     let cancel = AtomicBool::new(false);
     let grid = path.with_extension("grid.pdf");
-    std::fs::write(&grid, scan_page(true)).unwrap();
+
     for engine in [3, 2] {
         let options = easydict_core::AppSettings {
             ocr_engine: engine,
@@ -476,46 +485,58 @@ fn scanned_pages_use_the_local_worker_and_skip_blanks() {
         )
         .unwrap();
         assert_eq!(fallback, [1]);
-        let table = worker::import(&grid, "1", &options, &cancel, |_| {}).unwrap();
-        let origin = table.origin.unwrap();
-        let meta = serde_json::to_value(&origin).unwrap();
-        assert_eq!(
-            table.text.to_uppercase().replace(' ', ""),
-            "HELLO\n\nHELLO\n\nHELLO\n\nHELLO",
-            "engine {engine}: {meta}"
-        );
-        let cells = meta["scans"]["1"]["rows"].as_array().unwrap();
-        assert_eq!(cells.len(), 4);
-        assert_eq!(cells[1][1], cells[2][1]);
-        assert_eq!(cells[2][0], cells[3][0]);
-        let (_, fallback) = worker::render::save(
-            &out,
-            &table.text,
-            "TITLE\n\nFIRST\n\nNEXT\n\nLAST",
-            Mode::Monolingual,
-            &cancel,
-            Some((&grid, &origin)),
-            true,
-        )
-        .unwrap();
-        assert!(fallback.is_empty(), "{fallback:?}");
-        let reader = easydict_windows::ocr::PdfReader::open_for_capture(&out).unwrap();
-        let img = reader.page_capture(1).unwrap();
-        drop(reader);
-        let dark = |x: usize, y: usize| {
-            let col = x * img.width as usize / 580;
-            let row = y * img.height as usize / 312;
-            img.bgra[(row * img.width as usize + col) * 4] < 100
-        };
-        assert!(dark(290, 160) && dark(400, 107) && !dark(290, 50));
-        assert!((15..270).all(|x| (230..280).all(|y| !dark(x, y))));
-        let check =
-            document::import(&out, "", |_| true, |_| panic!("missing searchable text")).unwrap();
-        assert_eq!(
-            check.text.split_whitespace().collect::<String>(),
-            "TITLEFIRSTNEXTLAST"
-        );
-        std::fs::remove_file(out).unwrap();
+        for kind in [ScanFixture::Grid, ScanFixture::RowSpan] {
+            std::fs::write(&grid, scan_page(kind)).unwrap();
+            let table = worker::import(&grid, "1", &options, &cancel, |_| {}).unwrap();
+            let origin = table.origin.unwrap();
+            let meta = serde_json::to_value(&origin).unwrap();
+            assert_eq!(
+                table.text.to_uppercase().replace(' ', ""),
+                "HELLO\n\nHELLO\n\nHELLO\n\nHELLO",
+                "engine {engine}: {meta}"
+            );
+            let cells = meta["scans"]["1"]["rows"].as_array().unwrap();
+            assert_eq!(cells.len(), 4);
+            if matches!(kind, ScanFixture::RowSpan) {
+                assert!(cells[1][1].as_u64().unwrap() > cells[2][1].as_u64().unwrap());
+            } else {
+                assert_eq!(cells[1][1], cells[2][1]);
+            }
+            assert_eq!(cells[2][0], cells[3][0]);
+            let (_, fallback) = worker::render::save(
+                &out,
+                &table.text,
+                "TITLE\n\nFIRST\n\nNEXT\n\nLAST",
+                Mode::Monolingual,
+                &cancel,
+                Some((&grid, &origin)),
+                true,
+            )
+            .unwrap();
+            assert!(fallback.is_empty(), "{fallback:?}");
+            let reader = easydict_windows::ocr::PdfReader::open_for_capture(&out).unwrap();
+            let img = reader.page_capture(1).unwrap();
+            drop(reader);
+            let dark = |x: usize, y: usize| {
+                let col = x * img.width as usize / 580;
+                let row = y * img.height as usize / 312;
+                img.bgra[(row * img.width as usize + col) * 4] < 100
+            };
+            assert!(dark(290, 160) && dark(400, 107) && !dark(290, 50));
+            if matches!(kind, ScanFixture::RowSpan) {
+                assert!(dark(400, 207) && !dark(275, 207) && !dark(400, 5));
+                assert!((15..260).any(|x| (185..222).any(|y| dark(x, y))));
+            } else {
+                assert!((15..270).all(|x| (230..280).all(|y| !dark(x, y))));
+            }
+            let check = document::import(&out, "", |_| true, |_| panic!("missing searchable text"))
+                .unwrap();
+            assert_eq!(
+                check.text.split_whitespace().collect::<String>(),
+                "TITLEFIRSTNEXTLAST"
+            );
+            std::fs::remove_file(&out).unwrap();
+        }
     }
     std::fs::remove_file(grid).unwrap();
     std::fs::remove_file(path).unwrap();

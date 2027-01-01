@@ -14,6 +14,10 @@ pub(super) struct Scan {
     pub width: u16,
     pub height: u16,
     pub rows: Vec<[u16; 4]>,
+    // Extra verified paper around each line, in raster pixels. Earlier
+    // jobs used a one-pixel margin and have no clearance information.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub margins: Vec<[u8; 4]>,
     digest: [u8; 32],
 }
 
@@ -49,22 +53,51 @@ impl ScanMap {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
-        self.store(page, w, h, rows, text);
+        self.store(page, w, h, rows, text, pixels);
     }
     fn room(&self, n: usize) -> bool {
         (1..=500).contains(&n) && self.0.values().map(|p| p.rows.len()).sum::<usize>() + n <= 12000
     }
-    fn store(&mut self, page: u32, w: u32, h: u32, rows: Vec<[u16; 4]>, text: &str) {
+    fn store(&mut self, page: u32, w: u32, h: u32, rows: Vec<[u16; 4]>, text: &str, pixels: &[u8]) {
+        let margins = rows
+            .iter()
+            .map(|&bounds| paper_margins(w as usize, h as usize, pixels, bounds))
+            .collect();
         self.0.insert(
             page,
             Scan {
                 width: w as u16,
                 height: h as u16,
                 rows,
+                margins,
                 digest: Sha256::digest(text.as_bytes()).into(),
             },
         );
     }
+}
+
+// A single raster pixel can be much smaller than one output pixel when
+// viewing the PDF. Extend each edge only over uninterrupted white paper.
+fn paper_margins(w: usize, h: usize, pixels: &[u8], bounds: [u16; 4]) -> [u8; 4] {
+    let [l, t, r, b] = bounds.map(usize::from);
+    let white = |x: usize, y: usize| {
+        let offset = (y * w + x) * 4;
+        pixels[offset..offset + 4].iter().all(|&c| c >= 245)
+    };
+    let left = (l.saturating_sub(8)..l)
+        .rev()
+        .take_while(|&x| (t..b).all(|y| white(x, y)))
+        .count();
+    let right = (r..(r + 8).min(w))
+        .take_while(|&x| (t..b).all(|y| white(x, y)))
+        .count();
+    let clear = |y| (l - left..r + right).all(|x| white(x, y));
+    let top = (t.saturating_sub(8)..t)
+        .rev()
+        .take_while(|&y| clear(y))
+        .count();
+    let bottom = (b..(b + 8).min(h)).take_while(|&y| clear(y)).count();
+    [left as u8, top as u8, right as u8, bottom as u8]
 }
 
 fn bands(w: usize, h: usize, bgra: &[u8], count: usize) -> Option<Vec<[u16; 4]>> {
@@ -92,9 +125,7 @@ fn bands(w: usize, h: usize, bgra: &[u8], count: usize) -> Option<Vec<[u16; 4]>>
         }
         if hits > 0 {
             if ink == 0 {
-                top = y
-            }
-            if ink == 0 {
+                top = y;
                 edges.0 = hits
             }
             edges.1 = hits;
@@ -157,6 +188,13 @@ mod tests {
         );
         assert!(map.lookup(8, &text).is_none());
         assert!(map.lookup(7, "Edited\n\nSecond").is_none());
+    }
+    #[test]
+    fn margins_stop_at_nearby_ink_and_page_edges() {
+        let mut p = fixture();
+        p[(14 * 100 + 31) * 4] = 0;
+        p[(20 * 100 + 6) * 4] = 0;
+        assert_eq!(paper_margins(100, 60, &p, [8, 5, 28, 17]), [8, 5, 3, 3]);
     }
     #[test]
     fn uncertain_layout_keeps_original_text() {

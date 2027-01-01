@@ -115,8 +115,18 @@ fn scan_rows(
             }
             size *= 0.94;
         };
-        let mask =
-            krilla::geom::Rect::from_xywh(x - sx, top - sy, width + 2. * sx, height + 2. * sy)?;
+        let [ml, mt, mr, mb] = scan
+            .margins
+            .get(i)
+            .copied()
+            .unwrap_or([1; 4])
+            .map(|v| f32::from(v.min(8)));
+        let mask = krilla::geom::Rect::from_xywh(
+            x - ml * sx,
+            top - mt * sy,
+            width + (ml + mr) * sx,
+            height + (mt + mb) * sy,
+        )?;
         rows.push(Placed {
             x,
             y,

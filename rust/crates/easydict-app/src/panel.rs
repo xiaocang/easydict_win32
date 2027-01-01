@@ -60,6 +60,20 @@ impl Panel {
         }
     }
     pub fn poll(&mut self, ui: &AppWindow) -> bool {
+        if ui.window().is_visible()
+            && !ui.window().is_minimized()
+            && let Some(hwnd) = main_handle(ui)
+        {
+            self.placement.caption.update(
+                hwnd,
+                self.last_refresh.is_some()
+                    && !ui.get_wide()
+                    && !ui.get_guide_open()
+                    && !ui.global::<Saved>().get_opened()
+                    && !ui.get_timing_open()
+                    && !ui.window().is_maximized(),
+            );
+        }
         if !ui.window().is_visible()
             || ui.window().is_minimized()
             || ui.get_ocr_active()

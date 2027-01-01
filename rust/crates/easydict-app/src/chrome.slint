@@ -6,6 +6,7 @@ export global Ink {
     out property <color> surface: dark ? #2b2b2b : #fbfbfb;
     out property <color> inset: dark ? #363636 : #eeeeee;
     out property <color> edge: dark ? #ffffff17 : #00000016;
+    out property <color> toolbar: dark ? #c4c4c4 : #787b81;
     out property <color> muted: dark ? #c4c4c4 : #5d5d5d;
     out property <color> accent: dark ? #74caff : #0067c0;
     out property <color> text: dark ? #fafafa : #202020;
@@ -70,11 +71,38 @@ export component Tool inherits Rectangle {
     border-width: keyboard.has-focus ? 1px : 0px;
     border-color: Ink.accent;
     background: press.pressed ? Ink.edge : root.checked || press.has-hover ? Ink.edge : transparent;
-    Symbol {
-        x:(34px - self.width)/2; y:(34px - self.height)/2;
-        width:root.header?23px:20px;height:self.width;
+    if !root.header || root.shape==Shapes.close: Symbol {
+        x:7px;y:7px;
         shape:root.shape;
-        tint:root.checked ? Ink.accent : root.header ? Ink.muted : Ink.text;
+        tint:root.checked ? Ink.accent : Ink.text;
+    }
+    if root.header && root.shape!=Shapes.close: Rectangle {
+        x:6px;y:6px;width:22px;height:22px;
+        private property<color> mark-tint:root.checked?Ink.accent:Ink.toolbar;
+        Path {
+            width:22px;height:22px;viewbox-width:24;viewbox-height:24;
+            fill:parent.mark-tint;
+            commands:root.shape==Shapes.pin?"M7 2 Q6 2 7 4 Q7 5 10 5 L9 9 Q5 10 5 14 H10 L12 23 L14 14 H19 Q19 10 15 9 L14 5 Q17 5 17 3 Q17 2 16 2 Z":
+                root.shape==Shapes.cube?"M10 2 Q12 1 14 2 L21 6 Q22 7 22 9 V16 Q22 18 20 19 L14 22 Q12 23 10 22 L4 19 Q2 18 2 16 V9 Q2 7 3 6 Z":
+                root.shape==Shapes.star?"M11 2 Q12 0 13 2 L16 8 L22 9 Q24 9 22 11 L18 15 L19 21 Q19 23 17 22 L12 19 L7 22 Q5 23 5 21 L6 15 L2 11 Q0 9 2 9 L8 8 Z":
+                root.shape==Shapes.scissors?"M4 2 Q1 9 11 15 L13 13 Z M20 2 Q23 8 15 13 L13 10 Z M11 13 L7 16 L9 17 L13 15 L16 17 L17 15 L13 12 Z":
+                "M6 2 H18 A4.5 4.5 0 0 1 18 11 H6 A4.5 4.5 0 0 1 6 2 M6 13 H18 A4.5 4.5 0 0 1 18 22 H6 A4.5 4.5 0 0 1 6 13";
+        }
+        if root.shape==Shapes.cube || root.shape==Shapes.star: Path {
+            width:22px;height:22px;viewbox-width:24;viewbox-height:24;
+            stroke:Ink.page;stroke-width:1.8px;
+            commands:root.shape==Shapes.cube?"M7 8 L12 11 L17 8 M12 11 V18":"M8 12 Q12 17 16 12";
+        }
+        if root.shape==Shapes.scissors: Path {
+            width:22px;height:22px;viewbox-width:24;viewbox-height:24;
+            stroke:parent.mark-tint;stroke-width:1.8px;
+            commands:"M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 M21 18 A3 3 0 1 1 15 18 A3 3 0 1 1 21 18";
+        }
+        if root.shape==Shapes.sliders: Rectangle {
+            x:3px;y:3.5px;width:16px;height:5px;border-radius:3px;background:Ink.page;
+            Rectangle {x:1px;y:0.5px;width:4px;height:4px;border-radius:2px;background:Ink.toolbar;}
+            Rectangle {x:11px;y:10.5px;width:4px;height:4px;border-radius:2px;background:Ink.page;}
+        }
     }
     title := Text {
         visible:root.captions;

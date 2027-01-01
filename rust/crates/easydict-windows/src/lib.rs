@@ -12,6 +12,8 @@ pub mod integration;
 #[cfg(windows)]
 pub mod ocr;
 #[cfg(windows)]
+pub mod panel_caption;
+#[cfg(windows)]
 pub mod phi;
 #[cfg(windows)]
 pub mod region;

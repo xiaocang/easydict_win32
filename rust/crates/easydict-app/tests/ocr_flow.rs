@@ -1040,9 +1040,35 @@ fn shared_panel_restores_outer_dips_and_preserves_legacy_profiles() {
             let (actual_w, actual_h) = easydict_windows::window::dimensions(hwnd as isize)?;
             ((actual_w - w).abs() < 1. && (actual_h - h).abs() < 1.).then_some(hwnd)
         });
+        // Let Slint apply both size constraints before checking the settled frame.
+        thread::sleep(Duration::from_millis(650));
+        let (actual_w, actual_h) = easydict_windows::window::dimensions(hwnd as isize).unwrap();
+        assert!(
+            (actual_w - w).abs() < 1. && (actual_h - h).abs() < 1.,
+            "expected {w} x {h}, got {actual_w} x {actual_h}"
+        );
         (app, hwnd)
     };
     let (mut app, hwnd) = start(430., 503.);
+    wait_for("narrow toolbar replaces the system caption", || unsafe {
+        let mut frame = std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>();
+        let mut origin = std::mem::zeroed::<windows_sys::Win32::Foundation::POINT>();
+        GetWindowRect(hwnd, &mut frame);
+        ClientToScreen(hwnd, &mut origin);
+        let scale = GetDpiForWindow(hwnd) as f64 / 96.;
+        let hit = |x: f64, y: f64| {
+            let x = origin.x + (x * scale).round() as i32;
+            let y = origin.y + (y * scale).round() as i32;
+            SendMessageW(hwnd, WM_NCHITTEST, 0, ((x & 65535) | (y << 16)) as isize) as u32
+        };
+        (origin.y == frame.top
+            && hit(30., 22.) == HTCLIENT
+            && hit(110., 22.) == HTCAPTION
+            && hit(110., 2.) == HTTOP
+            && hit(350., 22.) == HTCLIENT
+            && hit(110., 80.) == HTCLIENT)
+            .then_some(())
+    });
     unsafe {
         let scale = GetDpiForWindow(hwnd) as f64 / 96.;
         assert_ne!(

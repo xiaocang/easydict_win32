@@ -76,6 +76,7 @@ fn display(hwnd: HWND, aware: bool) -> Option<Display> {
 
 #[derive(Default)]
 pub struct Placement {
+    pub caption: crate::panel_caption::Caption,
     last: Option<(isize, Display)>,
     logical: Option<(f64, f64)>,
     pub minimum_client: Option<(f32, f32)>,
@@ -94,6 +95,10 @@ impl Placement {
             self.logical = Some((frame.w as f64 * scale, frame.h as f64 * scale));
             return;
         }
+        // Winit reapplies the inner size when min/max constraints change,
+        // adding the standard frame via AdjustWindowRectEx. Keep that frame
+        // until the next event-loop tick to avoid growing by two captions.
+        self.caption.update(handle, false);
         // Slint constrains the client in logical units, whereas WinUI's
         // minimum includes the caption and resize borders.
         let minimum = monitor.fit(frame, (400., 500.));

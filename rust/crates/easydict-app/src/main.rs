@@ -259,6 +259,7 @@ slint::slint! {
         callback copy-result();
         callback speak-result();
         callback speak-source();
+        callback window-command(bool);
         callback quit-app();
         callback toggle-pin();
         callback cycle-theme();
@@ -309,7 +310,7 @@ slint::slint! {
         private property <bool> idle: root.results.length==0 && root.result-text=="" && !root.working;
         out property <bool> wide: root.width >= 960px;
         private property <length> gap: root.compact ? 8px : root.wide?16px:10px;
-        private property <length> margin: root.wide ? 24px : 16px;
+        private property <length> margin: root.wide ? 24px : 12px;
         private property <int> pane;
         background: Ink.page;
         if Saved.opened && !root.guide-open: SavedPage {
@@ -337,12 +338,12 @@ slint::slint! {
             height:parent.height;
             padding-left:root.margin;
             padding-right:root.margin;
-            padding-top:12px;
+            padding-top:root.wide?12px:6px;
             padding-bottom:root.margin;
             spacing:root.gap;
             HorizontalLayout {
                 height:34px;
-                spacing:4px;
+                spacing:root.wide?4px:0px;
                 if !root.wide && root.show-pin: Tool {header:!root.wide;label:"置顶";shape:Shapes.pin;checked:root.pin-window;clicked=>{root.toggle-pin();}}
                 if root.wide: Rectangle {
                     width:166px;
@@ -387,13 +388,18 @@ slint::slint! {
                 }
             }
             if root.pane==2: Card {
-                height:(root.wide?146px:186px) + (root.action-names.length>0?40px:0px);
+                height:(root.wide?146px:226px) + (root.action-names.length>0?40px:0px);
                 VerticalLayout {
                     spacing:8px;padding:10px;
                     if !root.wide: HorizontalLayout {
                         spacing:6px;
                         CheckBox {text:"自动双向";checked <=> root.auto-direction;toggled=>{root.change-direction(self.checked);}}
                         Button {text:"历史";clicked=>{root.open-saved(false);}}
+                        Button {text:"最小化";clicked=>{root.pane=0;root.window-command(false);}}
+                        Button {text:"关闭窗口";clicked=>{root.pane=0;root.window-command(true);}}
+                    }
+                    if !root.wide: HorizontalLayout {
+                        spacing:6px;
                         Button {text:"长文档翻译";clicked=>{root.pane=0;root.open-documents();}}
                         Button {text:"快速上手";clicked=>{root.pane=0;root.open-guide();}}
                         Button {text:"语法纠错";enabled:!root.ocr-active && !root.working && root.source-text!="";clicked=>{root.pane=0;root.submit-profile(root.next-profile,false,true);}}
@@ -429,7 +435,7 @@ slint::slint! {
             content := Rectangle {
                 vertical-stretch:1;
                 property <length> left-width: root.wide ? 360px : self.width;
-                property <length> left-height: root.wide ? self.height : max(158px,min(222px,self.height * 0.46));
+                property <length> left-height: root.wide ? self.height : min(max(122px,self.height - root.gap),max(150px,min(222px,self.height * 0.46)));
                 VerticalLayout {
                     x:0px;y:0px;
                     width:content.left-width;
@@ -525,12 +531,14 @@ slint::slint! {
                     }
                 }
                 if root.wide || !root.idle: Card {
+                    border-width:root.wide?1px:0px;
+                    background:root.wide?Ink.surface:transparent;
                     x:root.wide ? content.left-width + 16px : 0px;
                     y:root.wide ? 0px : content.left-height + root.gap;
                     width:parent.width - self.x;
                     height:parent.height - self.y;
                     VerticalLayout {
-                        padding:root.compact?8px:12px;
+                        padding:root.wide?12px:0px;
                         spacing:6px;
                         HorizontalLayout {
                             height:34px;
@@ -584,12 +592,13 @@ slint::slint! {
                                     private property <bool> demoted: root.hide-empty && self.item.no-result;
                                     private property <bool> closed: self.demoted || self.item.collapsed;
                                     opacity:self.demoted ? 0.5 : 1;
-                                    background:Ink.inset;border-radius:7px;
+                                    background:Ink.inset;border-radius:10px;
                                     height:service-content.preferred-height;
                                     service-content := VerticalLayout {
                                         padding:10px;spacing:6px;
                                         HorizontalLayout {
-                                            if result-card.item.provider!="": ProviderIcon {provider:result-card.item.provider;}
+                                            spacing:4px;
+                                            if result-card.item.provider!="": ProviderIcon {provider:result-card.item.provider;size:20px;}
                                             Rectangle {
                                                 min-width:0px;horizontal-stretch:1;min-height:24px;
                                                 Text {x:0px;width:parent.width;horizontal-alignment:left;text:result-card.item.name;overflow:elide;font-size:12px * root.result-scale;font-weight:600;vertical-alignment:center;}
@@ -637,7 +646,7 @@ slint::slint! {
                     }
                 }
             }
-            if root.status-text!="": Text {text:root.status-text;font-size:12px * root.result-scale;color:Ink.muted;wrap:word-wrap;max-height:42px;overflow:elide;}
+            if root.status-text!="" && (root.wide || !root.idle || root.status-text!="就绪"): Text {text:root.status-text;font-size:12px * root.result-scale;color:Ink.muted;wrap:word-wrap;max-height:42px;overflow:elide;}
         }
         }
         if root.suggestions.length>0 && root.source-focused && !Saved.opened && !root.guide-open && !root.ocr-active: Rectangle {
@@ -1673,6 +1682,14 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.global::<ProviderIcons>().on_load(icons::load);
     markdown::install(&ui);
     install_input(&ui);
+    ui.on_window_command({
+        let weak = ui.as_weak();
+        move |close| {
+            if let Some(hwnd) = weak.upgrade().as_ref().and_then(main_handle) {
+                easydict_windows::panel_caption::command(hwnd, close);
+            }
+        }
+    });
     ui.on_quit_app({
         let weak = ui.as_weak();
         move || {

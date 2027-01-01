@@ -507,7 +507,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Below 960 logical pixels, the input, language bar and services stack in
   one column. Expand an idle service to check its query mode without sending
   any text. The cube menu includes history, documents, quick start, grammar
-  and automatic direction. Wider windows put results next to the input and
+  and automatic direction, plus minimize and close. Drag the space between
+  the pin and favorites to move a narrow window, double-click it to maximize
+  or right-click for the Windows system menu. The top edge resizes the panel.
+  Wider windows put results next to the input and
   move documents and quick start into the Easydict menu. Enter submits text.
   Shift+Enter and Ctrl+Enter insert a line break at the selection. Use
   Page Up and Page Down in the editor to scroll the results by one visible

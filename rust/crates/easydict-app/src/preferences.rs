@@ -101,6 +101,8 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
         .set_retention_days(s.history_retention_days.clamp(1, 3650) as i32);
     ui.set_close_to_background(s.close_to_background);
     ui.set_minimize_to_tray(s.minimize_to_tray);
+    ui.set_hide_empty(s.hide_empty_service_results);
+    profiles::reorder(ui);
     ui.set_compact(s.compact_mode);
     ui.set_show_ocr(!s.compact_mode && s.show_ocr_button);
     ui.set_show_pin(!s.compact_mode && s.show_pin_button);
@@ -117,6 +119,7 @@ fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
     window.set_close_to_background(s.close_to_background);
     window.set_minimize_to_tray(s.minimize_to_tray);
     window.set_tray_on_startup(s.minimize_to_tray_on_startup);
+    window.set_hide_empty(s.hide_empty_service_results);
     window.set_compact_mode(s.compact_mode);
     window.set_show_pin(s.show_pin_button);
     window.set_show_play(s.show_source_play_button);
@@ -133,6 +136,7 @@ fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
     s.close_to_background = window.get_close_to_background();
     s.minimize_to_tray = window.get_minimize_to_tray();
     s.minimize_to_tray_on_startup = window.get_tray_on_startup();
+    s.hide_empty_service_results = window.get_hide_empty();
     s.compact_mode = window.get_compact_mode();
     s.show_pin_button = window.get_show_pin();
     s.show_ocr_button = window.get_show_ocr();
@@ -356,6 +360,7 @@ fn create(
             let quality_optimized = window.get_deep_l_use_quality_optimized();
             let use_web_first = !quality_optimized && window.get_deep_l_use_free_api();
 
+            let mut keep_results = false;
             let mut proxy_changed = false;
             let mut accounts_changed = false;
             let saved = settings_file
@@ -426,6 +431,10 @@ fn create(
                     })?;
                     super::mdx::manage::save(&window, &mut file)
                         .map_err(|e| window.set_settings_status(e.into()))?;
+                    keep_results = guard.settings().hide_empty_service_results
+                        != file.settings().hide_empty_service_results
+                        && !accounts_changed
+                        && profiles::same_routes(&guard, &file);
                     file.save().map_err(|_| {
                         window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
                     })?;
@@ -552,7 +561,9 @@ fn create(
                 }
                 main.invoke_reload_hover();
                 main.invoke_refresh_actions();
-                main.invoke_invalidate_translation();
+                if !keep_results || main.get_working() {
+                    main.invoke_invalidate_translation();
+                }
                 let main_status = match &hotkey_suffix {
                     Some(suffix) => format!("设置已保存{suffix}"),
                     None => "设置已保存；热键状态不可用".to_owned(),
@@ -575,6 +586,8 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     assert_eq!(config.get_phonetic_percent(), 100);
     assert!(!ui.get_show_play() && !ui.get_show_pin() && !ui.get_show_ocr() && !ui.get_show_swap());
     assert!(!config.get_markdown_enabled() && !ui.get_markdown_enabled());
+    assert!(ui.get_hide_empty() && config.get_hide_empty());
+    config.set_hide_empty(false);
     config.set_markdown_enabled(true);
     config.set_tray_style(3);
     config.set_close_to_background(false);
@@ -588,6 +601,12 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     assert_eq!(settings.tray_icon_id, "wen");
     assert!(ui.get_minimize_to_tray());
     assert!(settings.minimize_to_tray_on_startup && !ui.get_close_to_background());
+    assert!(!ui.get_hide_empty());
+    assert!(
+        !serde_json::to_value(&settings).unwrap()["HideEmptyServiceResults"]
+            .as_bool()
+            .unwrap()
+    );
     assert!(ui.get_markdown_enabled());
     assert_eq!(
         serde_json::to_value(&settings).unwrap()["MarkdownResultRenderingEnabled"],

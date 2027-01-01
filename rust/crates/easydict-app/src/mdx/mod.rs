@@ -42,23 +42,28 @@ pub(super) struct Cache(Vec<Cached>);
 impl Cache {
     pub(super) fn query(&mut self, path: &Path, query: &str) -> Result<String, &'static str> {
         let (reader, mut file) = self.get(path, false)?;
-        reader.lookup(&mut file, query).map(|r| r.0)
+        reader
+            .lookup(&mut file, query)?
+            .map(|r| r.0)
+            .ok_or("词典中没有匹配的词条")
     }
     fn lookup(
         &mut self,
         path: &Path,
         query: &str,
         paths: Option<&[PathBuf]>,
-    ) -> Result<(String, Vec<image::RgbaImage>, Vec<String>), &'static str> {
+    ) -> Result<Option<(String, Vec<image::RgbaImage>, Vec<String>)>, &'static str> {
         let (reader, mut file) = self.get(path, false)?;
-        let (text, raw) = reader.lookup(&mut file, query)?;
+        let Some((text, raw)) = reader.lookup(&mut file, query)? else {
+            return Ok(None);
+        };
         let images = resources::images(self, path, paths, &raw);
         let sounds = if paths.is_some_and(|p| p.is_empty()) {
             vec![]
         } else {
             resources::recordings(&raw)
         };
-        Ok((text, images, sounds))
+        Ok(Some((text, images, sounds)))
     }
     pub(super) fn suggest(
         &mut self,
@@ -242,7 +247,7 @@ pub(super) fn install(
                     return;
                 }
                 match result {
-                    Ok((text, images, sounds)) => {
+                    Ok(Some((text, images, sounds))) => {
                         if !images.is_empty() || !sounds.is_empty() {
                             let clips = sounds
                                 .into_iter()
@@ -275,6 +280,7 @@ pub(super) fn install(
                             ui.set_status_text("词典查询成功，历史记录保存失败".into());
                         }
                     }
+                    Ok(None) => profiles::no_result(&ui, idx, "词典中没有匹配的词条"),
                     Err(message) => profiles::display(&ui, idx, message.into(), false, false),
                 }
                 profiles::set_elapsed(&ui, idx, &format!("{} ms", elapsed.as_millis()));
@@ -296,7 +302,7 @@ mod tests {
         // LZO1X blocks encoded with the original MDict.Csharp compressor.
         let path = fixture("sound.mdx");
         let mut cache = Cache::default();
-        let (text, images, sounds) = cache.lookup(&path, "APPLE", None).unwrap();
+        let (text, images, sounds) = cache.lookup(&path, "APPLE", None).unwrap().unwrap();
         assert_eq!(text, "Listen\nApple fruit");
         assert!(images.is_empty());
         assert_eq!(sounds, [r"\voice\apple.wav"]);
@@ -309,12 +315,13 @@ mod tests {
     fn illustrations_follow_redirects_but_are_optional() {
         let mut cache = Cache::default();
         let path = fixture("fruit.mdx");
-        let (text, images, _) = cache.lookup(&path, "alias", None).unwrap();
+        let (text, images, _) = cache.lookup(&path, "alias", None).unwrap().unwrap();
         assert_eq!(images.len(), 1);
-        let (_, detached, _) = cache.lookup(&path, "alias", Some(&[])).unwrap();
+        let (_, detached, _) = cache.lookup(&path, "alias", Some(&[])).unwrap().unwrap();
         assert!(detached.is_empty());
         let (plain, missing, _) = cache
             .lookup(&path, "alias", Some(&[fixture("absent.mdd")]))
+            .unwrap()
             .unwrap();
         assert_eq!(plain, text);
         assert!(missing.is_empty());
@@ -324,6 +331,7 @@ mod tests {
                 "Apple",
                 Some(&[fixture("fruit.mdd")]),
             )
+            .unwrap()
             .unwrap();
         assert_eq!(explicit.len(), 1);
     }
@@ -338,6 +346,8 @@ mod tests {
             assert_eq!(cache.query(&path, "banana").unwrap(), "banana fruit");
             assert_eq!(cache.query(&path, "中文").unwrap(), "汉语");
             assert!(cache.query(&path, "loop").unwrap_err().contains("循环"));
+            assert!(cache.lookup(&path, "absent", None).unwrap().is_none());
+            assert!(cache.lookup(&path, "loop", None).is_err());
             assert!(cache.query(&path, "absent").is_err());
         }
     }

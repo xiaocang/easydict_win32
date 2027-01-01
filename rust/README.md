@@ -512,7 +512,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   disabled rows receive nothing. Unsupported services remain in the settings
   file. Up to two rows run concurrently with independent streaming results.
   Editing the input invalidates queued work and callbacks. A result row
-  supports copy, pronunciation and retry. The toolbar follows the first
+  supports copy, pronunciation, collapse and retry. The WinUI setting
+  `HideEmptyServiceResults` defaults to true. Unmatched local dictionary
+  rows collapse in gray below other services in their configured order.
+  Manual, pending and failed rows keep their place. Turn the setting off
+  to inspect individual misses. Collapsing a result preserves its content. The toolbar follows the first
   successful row in profile order. Choosing an engine under 更多操作 selects
   one Main provider until the Main service choices are edited again.
   Bing Translate uses the WinUI service ID `bing`. It sends text to

@@ -114,7 +114,7 @@ pub(super) fn recording(
         let Ok((reader, mut f)) = cache.get(archive, true) else {
             continue;
         };
-        if let Ok(data) = reader.bytes(&mut f, key, 8 * 1024 * 1024)
+        if let Ok(Some(data)) = reader.bytes(&mut f, key, 8 * 1024 * 1024)
             && !data.is_empty()
         {
             return Ok(data);
@@ -173,6 +173,7 @@ pub(super) fn images(
                 *slot = reader
                     .bytes(&mut file, key, 8 * 1024 * 1024)
                     .ok()
+                    .flatten()
                     .and_then(decode);
             }
         }

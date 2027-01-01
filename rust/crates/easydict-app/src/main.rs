@@ -64,7 +64,7 @@ slint::slint! {
     export struct DictionaryChoice {removed:bool,automatic-resources:bool,resources-changed:bool,status:string,resources:[string],path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
     export struct Pronunciation {key:string,label:string}
-    export struct ServiceRow {recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export struct ServiceRow {no-result:bool,collapsed:bool,recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component SaveTools inherits HorizontalLayout {
         in property<bool> anki;
         in property<bool> prefer-anki;
@@ -211,6 +211,9 @@ slint::slint! {
         in-out property <int> next-profile;
         in-out property <bool> screenshot-query;
         in-out property <[ServiceRow]> results;
+        in property <bool> hide-empty:true;
+        in property <[int]> result-order;
+        callback toggle-result(int);
         callback refresh-services();
         callback reload-hover();
         callback invalidate-translation();
@@ -552,36 +555,58 @@ slint::slint! {
                             vertical-stretch:1;
                             VerticalLayout {
                                 spacing:8px;alignment:start;
-                                for row[i] in root.results: Rectangle {
+                                for original[i] in root.results: result-card := Rectangle {
+                                    private property <int> slot: root.result-order.length==root.results.length ? root.result-order[i] : i;
+                                    private property <ServiceRow> item: root.results[self.slot];
+                                    private property <bool> demoted: root.hide-empty && self.item.no-result;
+                                    private property <bool> closed: self.demoted || self.item.collapsed;
+                                    opacity:self.demoted ? 0.5 : 1;
                                     background:Ink.inset;border-radius:7px;
                                     height:service-content.preferred-height;
                                     service-content := VerticalLayout {
                                         padding:10px;spacing:6px;
                                         HorizontalLayout {
-                                            if row.provider!="": ProviderIcon {provider:row.provider;}
-                                            Text {text:row.name;overflow:elide;min-width:0px;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
-                                            Text {text:row.duration;color:Ink.muted;font-size:12px;vertical-alignment:center;}
-                                            if row.success && row.answer!="": SaveTools {
-                                                anki:root.anki-enabled;prefer-anki:root.anki-first;starred:row.favorite;
-                                                favorite=>{root.toggle-history-favorite(i);}
-                                                add-note=>{root.anki(i);}
+                                            if result-card.item.provider!="": ProviderIcon {provider:result-card.item.provider;}
+                                            Rectangle {
+                                                min-width:0px;horizontal-stretch:1;min-height:24px;
+                                                Text {x:0px;width:parent.width;horizontal-alignment:left;text:result-card.item.name;overflow:elide;font-size:12px * root.result-scale;font-weight:600;vertical-alignment:center;}
+                                                if !result-card.demoted && result-card.item.answer!="": TouchArea {
+                                                    mouse-cursor:pointer;
+                                                    clicked=>{root.toggle-result(result-card.slot);}
+                                                }
                                             }
-                                            if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
-                                            if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
-                                            if row.engine>=0 || row.dictionary-id!="": Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{if row.dictionary-id!="" {root.query-dictionary(i);}else{root.query-service(row.engine,i,root.screenshot-query);}}}
+                                            Text {
+                                                text:result-card.demoted ? (result-card.item.duration==""?"无结果":"无结果 · "+result-card.item.duration) : result-card.item.duration;
+                                                color:Ink.muted;font-size:12px;vertical-alignment:center;
+                                            }
+                                            if result-card.item.success && result-card.item.answer!="": SaveTools {
+                                                anki:root.anki-enabled;prefer-anki:root.anki-first;starred:result-card.item.favorite;
+                                                favorite=>{root.toggle-history-favorite(result-card.slot);}
+                                                add-note=>{root.anki(result-card.slot);}
+                                            }
+                                            if result-card.item.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(result-card.slot,false);}}
+                                            if result-card.item.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(result-card.slot,true);}}
+                                            if !result-card.demoted && (result-card.item.engine>=0 || result-card.item.dictionary-id!=""): Button {text:result-card.item.busy?"翻译中…":result-card.item.success?"重试":"查询";enabled:!result-card.item.busy && !root.ocr-active;clicked=>{if result-card.item.dictionary-id!="" {root.query-dictionary(result-card.slot);}else{root.query-service(result-card.item.engine,result-card.slot,root.screenshot-query);}}}
+                                            if !result-card.demoted && result-card.item.answer!="": Tool {
+                                                label:result-card.closed?"展开结果":"折叠结果";
+                                                shape:result-card.closed?Shapes.left:Shapes.arrow;
+                                                clicked=>{root.toggle-result(result-card.slot);}
+                                            }
                                         }
-                                        for sound[j] in row.recordings: Button {
-                                            text: root.recording-row==i && root.recording-index==j ? "停止播放" : "词典发音 · " + sound.label;
-                                            enabled:row.success && !root.ocr-active;
-                                            clicked=>{root.play-recording(i,j);}
+                                        if !result-card.closed && (result-card.item.recordings.length>0 || result-card.item.illustrations.length>0): VerticalLayout {
+                                            for sound[j] in result-card.item.recordings: Button {
+                                                text: root.recording-row==result-card.slot && root.recording-index==j ? "停止播放" : "词典发音 · " + sound.label;
+                                                enabled:result-card.item.success && !root.ocr-active;
+                                                clicked=>{root.play-recording(result-card.slot,j);}
+                                            }
+                                            for picture in result-card.item.illustrations: Image {
+                                                source:picture;
+                                                height:min(220px,picture.height * 1px);
+                                                image-fit:contain;
+                                                horizontal-stretch:1;
+                                            }
                                         }
-                                        for picture in row.illustrations: Image {
-                                            source:picture;
-                                            height:min(220px,picture.height * 1px);
-                                            image-fit:contain;
-                                            horizontal-stretch:1;
-                                        }
-                                        if row.answer!="": DictionaryText {markdown:root.markdown-enabled && row.dictionary-id=="" && row.success && !row.busy && row.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
+                                        if !result-card.closed && result-card.item.answer!="": DictionaryText {markdown:root.markdown-enabled && result-card.item.dictionary-id=="" && result-card.item.success && !result-card.item.busy && result-card.item.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:result-card.item.readings;body:result-card.item.details!=""?result-card.item.details:result-card.item.answer;}
                                     }
                                 }
                             }
@@ -674,6 +699,7 @@ slint::slint! {
         in-out property <bool> deep-l-use-quality-optimized;
         in-out property <bool> grammar-explanations;
         in-out property <bool> compact-mode;
+        in-out property <bool> hide-empty:true;
         callback browser-support(bool,bool);
         in-out property <int> tray-style;
         in-out property <bool> history-enabled;
@@ -1393,6 +1419,7 @@ slint::slint! {
                         Button {text:"Firefox";clicked=>{root.browser-support(true,false);}}
                         Button {text:"获取扩展";clicked=>{root.browser-support(true,true);}}
                     }
+                    CheckBox {text:"将无结果的服务折叠并移到末尾";checked <=> root.hide-empty;}
                     CheckBox {text:"紧凑模式 · 隐藏辅助按钮";checked <=> root.compact-mode;}
                     HorizontalBox {
                         CheckBox {text:"截图翻译"; enabled:!root.compact-mode;checked <=> root.show-ocr;}
@@ -2724,6 +2751,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_query_language(Default::default());
                 ui.set_readings(Default::default());
                 ui.set_details(Default::default());
+                ui.set_result_order(Default::default());
                 ui.set_results(Default::default());
             }
             if cancelled {

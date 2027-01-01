@@ -77,6 +77,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub enable_international_services: bool,
     pub has_user_configured_services: bool,
+    #[serde(default = "default_true")]
+    pub hide_empty_service_results: bool,
     pub proxy_enabled: bool,
     pub proxy_uri: String,
     pub proxy_bypass_local: bool,
@@ -214,6 +216,7 @@ impl Default for AppSettings {
             grammar_include_explanations:true,
             enable_international_services:true,
             has_user_configured_services:false,
+            hide_empty_service_results:true,
             proxy_enabled:false,
             proxy_uri:String::new(),
             proxy_bypass_local:true,

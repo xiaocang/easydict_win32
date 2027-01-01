@@ -265,7 +265,7 @@ impl Reader {
         }
         Ok(())
     }
-    fn locate(&self, f: &mut File, query: &str) -> Result<(usize, usize)> {
+    fn locate(&self, f: &mut File, query: &str) -> Result<Option<(usize, usize)>> {
         let word = self.key(query);
         let mut found = None;
         for kb in &self.keys {
@@ -280,7 +280,7 @@ impl Reader {
                 if let Some(start) = found {
                     check(pos >= start)?;
                     if pos > start {
-                        return Ok((start, pos));
+                        return Ok(Some((start, pos)));
                     }
                 }
                 let n = buf
@@ -294,12 +294,12 @@ impl Reader {
                 }
             }
         }
-        found
-            .map(|start| (start, self.end))
-            .ok_or("词典中没有匹配的词条")
+        Ok(found.map(|start| (start, self.end)))
     }
-    pub(super) fn bytes(&self, f: &mut File, key: &str, limit: usize) -> Result<Vec<u8>> {
-        let (start, end) = self.locate(f, key)?;
+    pub(super) fn bytes(&self, f: &mut File, key: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+        let Some((start, end)) = self.locate(f, key)? else {
+            return Ok(None);
+        };
         check(end - start <= limit)?;
         let mut bytes = vec![];
         let idx = self.records.partition_point(|(at, b)| at + b.len <= start);
@@ -310,25 +310,28 @@ impl Reader {
             let data = b.load(f)?;
             bytes.extend_from_slice(&data[start.saturating_sub(*at)..(end - at).min(b.len)]);
         }
-        Ok(bytes)
+        Ok(Some(bytes))
     }
-    pub(super) fn lookup(&self, f: &mut File, query: &str) -> Result<(String, String)> {
+    pub(super) fn lookup(&self, f: &mut File, query: &str) -> Result<Option<(String, String)>> {
         let mut query = query.trim().to_owned();
         let mut visited = Vec::new();
         for _ in 0..=5 {
             if visited.contains(&query) {
                 break;
             }
-            let raw = self.decode(&self.bytes(f, &query, 2 * 1024 * 1024)?);
+            let Some(bytes) = self.bytes(f, &query, 2 * 1024 * 1024)? else {
+                return Ok(None);
+            };
+            let raw = self.decode(&bytes);
             if let Some(link) = raw.trim().strip_prefix("@@@LINK=") {
                 visited.push(query);
                 query = link.lines().next().unwrap_or("").trim().to_owned();
             } else {
                 let text = readable(&raw);
                 if text.is_empty() {
-                    return Err("词条没有文本释义");
+                    return Ok(None);
                 }
-                return Ok((text, raw));
+                return Ok(Some((text, raw)));
             }
         }
         Err("词条重定向循环或层数过多")

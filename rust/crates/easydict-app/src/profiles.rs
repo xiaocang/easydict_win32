@@ -381,7 +381,55 @@ pub fn set_elapsed(ui: &AppWindow, row: i32, elapsed: &str) {
     }
 }
 
+pub(super) fn same_routes(before: &SettingsFile, after: &SettingsFile) -> bool {
+    before.settings().enable_international_services
+        == after.settings().enable_international_services
+        && single_override(before) == single_override(after)
+        && (0..3).all(|p| services(before.settings(), p) == services(after.settings(), p))
+        && before.dictionary_sources().eq(after.dictionary_sources())
+        && before
+            .dictionary_sources()
+            .all(|(id, _, _)| before.dictionary_resources(id) == after.dictionary_resources(id))
+}
+
+// Keep the underlying row indices stable for outstanding requests, history,
+// pronunciation and Anki. Only change the order in which Slint renders them.
+pub(super) fn reorder(ui: &AppWindow) {
+    let rows = ui.get_results();
+    let mut kept = Vec::new();
+    let mut empty = Vec::new();
+    if ui.get_hide_empty() {
+        for (idx, row) in rows.iter().enumerate() {
+            if row.no_result {
+                empty.push(idx as i32)
+            } else {
+                kept.push(idx as i32)
+            }
+        }
+    }
+    if empty.is_empty() {
+        ui.set_result_order(Default::default());
+    } else {
+        kept.extend(empty);
+        ui.set_result_order(Rc::new(VecModel::from(kept)).into());
+    }
+}
+
+pub(super) fn no_result(ui: &AppWindow, row: i32, message: &str) {
+    update(ui, row, message.into(), false, false, true);
+}
+
 pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, success: bool) {
+    update(ui, row, text, busy, success, false);
+}
+fn update(
+    ui: &AppWindow,
+    row: i32,
+    text: slint::SharedString,
+    busy: bool,
+    success: bool,
+    empty: bool,
+) {
     if row < 0 {
         ui.set_working(busy);
         if !success {
@@ -408,6 +456,11 @@ pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, 
     }
     item.readings = Default::default();
     item.details = Default::default();
+    let moved = item.no_result != empty;
+    item.no_result = empty;
+    if busy {
+        item.collapsed = false;
+    }
     item.answer = text;
     if busy {
         item.duration = Default::default();
@@ -416,6 +469,9 @@ pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, 
     item.success = success;
     item.favorite = false;
     model.set_row_data(row as usize, item);
+    if moved {
+        reorder(ui);
+    }
     ui.set_working(model.iter().any(|r| r.busy));
     // Copy and speech in the main toolbar follow the first successful
     // service in configured order, independent of completion order.
@@ -432,6 +488,21 @@ pub fn install(
     keys: Arc<Mutex<ProviderKeys>>,
 ) {
     let weak = ui.as_weak();
+    ui.on_toggle_result({
+        let weak = weak.clone();
+        move |index| {
+            let Some(ui) = weak.upgrade() else { return };
+            let model = ui.get_results();
+            let Some(mut row) = model.row_data(index as usize) else {
+                return;
+            };
+            if row.answer.is_empty() || (row.no_result && ui.get_hide_empty()) {
+                return;
+            }
+            row.collapsed = !row.collapsed;
+            model.set_row_data(index as usize, row);
+        }
+    });
     ui.on_refresh_services({
         let keys = keys.clone();
         let weak = weak.clone();
@@ -631,6 +702,7 @@ pub fn install(
             .iter()
             .map(|(row, _)| row.clone())
             .collect::<Vec<_>>();
+        ui.set_result_order(Default::default());
         ui.set_results(Rc::new(VecModel::from(results)).into());
         ui.set_status_text("点击查询可单独使用一项服务".into());
         for (idx, (row, auto)) in services.into_iter().enumerate() {
@@ -843,6 +915,32 @@ pub(super) mod tests {
         assert_eq!(ui.get_results().row_data(0).unwrap().duration, "48 ms");
         assert_eq!(ui.get_result_text(), "first");
         assert_eq!(ui.get_results().row_data(2).unwrap().answer, "last");
+        // Out-of-order empty completions do not move the slots used by callbacks.
+        let order = || ui.get_result_order().iter().collect::<Vec<_>>();
+        no_result(&ui, 1, "no match");
+        assert_eq!(order(), [0, 2, 1]);
+        ui.invoke_toggle_result(1);
+        assert!(!ui.get_results().row_data(1).unwrap().collapsed);
+        ui.invoke_toggle_result(2);
+        assert!(ui.get_results().row_data(2).unwrap().collapsed);
+        no_result(&ui, 0, "no match");
+        assert_eq!(order(), [2, 0, 1]);
+        assert_eq!(ui.get_result_text(), "last");
+        ui.set_hide_empty(false);
+        reorder(&ui);
+        assert!(order().is_empty());
+        ui.invoke_toggle_result(1);
+        assert!(ui.get_results().row_data(1).unwrap().collapsed);
+        ui.set_hide_empty(true);
+        reorder(&ui);
+        display(&ui, 1, "".into(), true, false);
+        assert_eq!(order(), [1, 2, 0]);
+        assert!(!ui.get_results().row_data(1).unwrap().collapsed);
+        display(&ui, 1, "read error".into(), false, false);
+        assert_eq!(order(), [1, 2, 0]);
+        display(&ui, 0, "first".into(), false, true);
+        assert!(order().is_empty());
+        assert_eq!(ui.get_result_text(), "first");
         ui.invoke_translate(true);
         assert_eq!(seen.take(), [(0, 0, true)]);
         assert_eq!(ui.get_profile_index(), 1);

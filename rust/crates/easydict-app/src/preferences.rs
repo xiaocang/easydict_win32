@@ -162,6 +162,7 @@ fn create(
         if let Some(ui) = weak.upgrade() {
             ui.set_confirming_clear(false);
             ui.invoke_stop_preview();
+            ui.invoke_cancel_foundry();
             ui.invoke_reset_account_action();
         }
         slint::CloseRequestResponse::HideWindow
@@ -197,6 +198,7 @@ fn create(
     accounts::install(&settings_ui);
     accounts::install_actions(&settings_ui, settings_file.clone());
     mt_settings::install(&settings_ui, provider_keys.clone());
+    foundry::install(&settings_ui);
     magpie::install(&settings_ui, provider_keys.clone());
     settings_ui.on_save_settings({
         let settings_weak = settings_ui.as_weak();

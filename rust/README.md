@@ -154,9 +154,9 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   as the legacy query parameter, but reqwest URLs are stripped from surfaced
   network errors so the key cannot leak. `GeminiApiKey` (DPAPI) and
   `GEMINI_API_KEY` are honored.
-- Windows 本地 AI (`windows-local-ai`) supports an already-running Foundry
+- Windows 本地 AI (`windows-local-ai`) supports Foundry
   Local server for translation, screenshots and grammar correction. Select
-  the service in 翻译服务. In Windows 本地 AI, set the loaded model ID
+  the service in 翻译服务. In Windows 本地 AI, set the model ID
   (`FoundryLocalModel`, default `qwen2.5-0.5b`) and optionally a loopback
   URL (`FoundryLocalEndpoint`). Status, load and /v1 URLs are normalized
   to Chat Completions. With no URL, the first request runs
@@ -166,10 +166,20 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   The cache separates provider mode, endpoint setting and model ID.
   The Rust implementation of `LocalAIProvider` supports FoundryLocal and
   Auto (Foundry only). Explicit WindowsAI and OpenVINO settings are
-  preserved and remain unavailable unless changed. Model installation,
-  automatic startup, alias resolution and local runtime management are
-  still pending. The desktop regression uses loopback SSE and English
-  OCR, so it does not require an installed model or CLI.
+  preserved and remain unavailable unless changed.
+  连接并列出模型 queries the local /models endpoint. With the URL blank,
+  启动服务并加载模型 runs Foundry CLI service start if needed, then model
+  load with the entered ID. This may download model files. Cancel stops
+  waiting and interrupts pending CLI work. It does not remove downloads
+  or shut down an already running service. Save to apply edited settings.
+  Ordinary translation never starts the service or loads a model via CLI.
+  The first uncached request resolves the configured model against the
+  local catalog and reuses that result. Exact names win, then aliases
+  starting with <model>-instruct- in NPU, GPU, CPU and other device order.
+  If the catalog is unavailable, the request uses the entered ID.
+  Tests exercise child process lifecycle with a fixture CLI and screenshot
+  translation with a loopback catalog and streaming endpoint. No model
+  download or Foundry installation is required for these tests.
 - Magpie (`magpie`) supports streaming translation and grammar correction.
   In Settings, use 连接 Magpie to verify the gateway and list its models,
   or enter a model ID directly. The default gateway is

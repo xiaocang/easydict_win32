@@ -502,6 +502,11 @@ slint::slint! {
         in-out property <string> foundry-model;
         in-out property <string> local-mode;
         in-out property <bool> foundry-selected;
+        in-out property <bool> foundry-busy;
+        in-out property <string> foundry-status;
+        in-out property <[string]> foundry-models;
+        callback connect-foundry(bool);
+        callback cancel-foundry();
         in-out property <string> ollama-endpoint: "http://localhost:11434/v1/chat/completions";
         in-out property <string> ollama-model: "llama3.2";
         in-out property <string> ollama-prompt-label: "Standard";
@@ -955,14 +960,22 @@ slint::slint! {
                 title: "Windows 本地 AI";
                 VerticalBox {
                     CheckBox {text:"指定 Foundry Local";checked <=> root.foundry-selected;}
-                    Text {text:root.foundry-selected?"请先在本机启动服务并加载模型。":(root.local-mode=="Auto" || root.local-mode=="FoundryLocal" ? "自动模式目前仅支持 Foundry Local。":"原版配置为 "+root.local-mode+"。如需使用 Foundry Local，请勾选上方选项。");wrap:word-wrap;}
+                    Text {text:root.foundry-selected?"使用本机 Foundry 服务。":(root.local-mode=="Auto" || root.local-mode=="FoundryLocal" ? "自动模式目前仅支持 Foundry Local。":"原版配置为 "+root.local-mode+"。如需使用 Foundry Local，请勾选上方选项。");wrap:word-wrap;}
                     HorizontalBox {
                         Text {text:"本机地址";}
-                        LineEdit {text <=> root.foundry-url;placeholder-text:"留空时通过 foundry service status 查找";horizontal-stretch:1;}
+                        LineEdit {text <=> root.foundry-url;enabled:!root.foundry-busy;edited(t)=>{root.foundry-models=[];root.foundry-status="";}placeholder-text:"留空时通过 foundry service status 查找";horizontal-stretch:1;}
                     }
                     HorizontalBox {
                         Text {text:"模型 ID";}
-                        LineEdit {text <=> root.foundry-model;placeholder-text:"qwen2.5-0.5b";horizontal-stretch:1;}
+                        LineEdit {text <=> root.foundry-model;enabled:!root.foundry-busy;edited(t)=>{root.foundry-status="";}placeholder-text:"qwen2.5-0.5b";horizontal-stretch:1;}
+                        if root.foundry-models.length>0: ComboBox {width:220px;model:root.foundry-models;current-value:root.foundry-model;selected(v)=>{root.foundry-model=v;root.foundry-status="已选择模型，请保存设置";}}
+                    }
+                    HorizontalBox {
+                        Button {text:root.foundry-busy?"取消":"连接并列出模型";clicked=>{if(root.foundry-busy){root.cancel-foundry();}else{root.connect-foundry(false);}}}
+                        if root.foundry-url=="": Button {text:"启动服务并加载模型";enabled:!root.foundry-busy;clicked=>{root.connect-foundry(true);}}
+                    }
+                    if root.foundry-url=="": Text {text:"加载时可能下载模型并占用磁盘空间。取消操作不会卸载模型。";wrap:word-wrap;font-size:12px;}
+                    if root.foundry-status!="": Text {text:root.foundry-status;wrap:word-wrap;
                     }
                 }
             }

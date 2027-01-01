@@ -1,19 +1,22 @@
-//! Windows Local AI settings and discovery of an already-running Foundry service.
+//! Windows Local AI settings, discovery and model preparation.
+mod runtime;
 use super::*;
 use easydict_openai::foundry::{self, DEFAULT_MODEL};
-use std::{
-    io::Read,
-    os::windows::process::CommandExt,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
-};
+use runtime::Runtime;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+#[derive(Clone, PartialEq)]
+struct Target {
+    address: String,
+    model: String,
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Config {
     pub mode: String,
     pub endpoint: String,
     pub model: String,
-    resolved: Arc<Mutex<Option<String>>>,
+    resolved: Arc<Mutex<Option<Target>>>,
 }
 impl Config {
     pub fn load(file: &SettingsFile) -> Self {
@@ -50,33 +53,44 @@ impl Config {
                 "请在 Windows 本地 AI 设置中选择 Foundry Local 并检查本机地址".into(),
             ));
         }
-        if !self.endpoint.is_empty() {
-            return foundry::translate(&self.endpoint, &self.model, req, paint);
-        }
         let mut sent = false;
         for attempt in 0..=1 {
-            let (address, cached) = {
+            let (target, cached) = {
                 let mut resolved = self
                     .resolved
                     .lock()
                     .map_err(|_| Upstream("读取 Foundry 服务状态失败".into()))?;
                 let cached = resolved.is_some();
                 if !cached {
-                    *resolved = Some(discover().map_err(|e| Upstream(e.into()))?)
+                    let flag = AtomicBool::new(false);
+                    let address = if self.endpoint.is_empty() {
+                        Runtime::find()
+                            .and_then(|r| r.discover(&flag))
+                            .map_err(|e| Upstream(e.into()))?
+                    } else {
+                        self.endpoint.clone()
+                    };
+                    // A manually configured chat server may not implement /models.
+                    let models = foundry::models(&address, &flag).unwrap_or_default();
+                    let model = foundry::resolve(&models, &self.model)
+                        .unwrap_or(&self.model)
+                        .to_owned();
+                    *resolved = Some(Target { address, model });
                 }
                 (resolved.clone().unwrap(), cached)
             };
-            let result = foundry::translate(&address, &self.model, req, |delta| {
+            let result = foundry::translate(&target.address, &target.model, req, |delta| {
                 sent = true;
                 paint(delta)
             });
             if matches!(result, Err(easydict_core::ProviderError::Network(_)))
                 && !sent
+                && self.endpoint.is_empty()
                 && cached
                 && attempt == 0
             {
                 if let Ok(mut current) = self.resolved.lock() {
-                    if current.as_ref() == Some(&address) {
+                    if current.as_ref() == Some(&target) {
                         *current = None;
                     }
                 }
@@ -98,51 +112,112 @@ fn status_endpoint(output: &str) -> Option<String> {
         .map(Into::into)
 }
 
-fn discover() -> Result<String, &'static str> {
-    let path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("foundry.exe"))
-        .find(|p| p.is_file())
-        .ok_or("未找到 Foundry Local CLI，请安装或手动填写本机服务地址")?;
-    let mut child = Command::new(path)
-        .args(["service", "status"])
-        .creation_flags(0x08000000)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "无法启动 Foundry Local CLI")?;
-    let pipe = child.stdout.take().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if pipe.take(65536).read_to_end(&mut bytes).is_ok() {
-            let _ = tx.send(bytes);
+fn connect(
+    endpoint: &str,
+    model: &str,
+    load: bool,
+    cancel: &AtomicBool,
+    progress: impl Fn(&'static str),
+) -> Result<Vec<String>, &'static str> {
+    let address = if !endpoint.is_empty() {
+        if load {
+            return Err("手动地址仅支持连接，请清空地址后使用 CLI 加载模型");
         }
-    });
+        endpoint.to_owned()
+    } else {
+        let runtime = Runtime::find()?;
+        if load {
+            runtime.prepare(model, cancel, &progress)?
+        } else {
+            runtime.discover(cancel)?
+        }
+    };
+    progress("正在读取模型列表…");
     let start = Instant::now();
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err("请先启动 Foundry Local 服务并加载模型"),
-            Ok(None) if start.elapsed() < Duration::from_secs(5) => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("查询 Foundry Local 服务超时");
-            }
+        if cancel.load(Ordering::Acquire) {
+            return Err("已取消");
         }
+        let result = foundry::models(&address, cancel);
+        if !load
+            || start.elapsed() >= Duration::from_secs(12)
+            || result
+                .as_ref()
+                .is_ok_and(|ids| foundry::resolve(ids, model).is_some())
+        {
+            return result;
+        }
+        std::thread::sleep(Duration::from_millis(300));
     }
-    let bytes = rx
-        .recv_timeout(Duration::from_secs(1))
-        .map_err(|_| "无法读取 Foundry Local 服务状态")?;
-    status_endpoint(&String::from_utf8_lossy(&bytes))
-        .ok_or("未检测到本机 Foundry 服务，请启动服务或填写地址")
+}
+
+pub(super) fn install(ui: &SettingsWindow) {
+    let active = Rc::new(std::cell::RefCell::new(None::<Arc<AtomicBool>>));
+    let weak = ui.as_weak();
+    let current = active.clone();
+    ui.on_cancel_foundry(move || {
+        if let Some(flag) = current.borrow_mut().take() {
+            flag.store(true, Ordering::Release)
+        }
+        if let Some(ui) = weak.upgrade().filter(|ui| ui.get_foundry_busy()) {
+            ui.set_foundry_busy(false);
+            ui.set_foundry_status("操作已取消，已启动的服务可能继续运行".into());
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_connect_foundry(move |load| {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.invoke_cancel_foundry();
+        let cancel = Arc::new(AtomicBool::new(false));
+        active.replace(Some(cancel.clone()));
+        let endpoint = ui.get_foundry_url().trim().to_owned();
+        let model = nonempty_or(&ui.get_foundry_model(), DEFAULT_MODEL);
+        ui.set_foundry_busy(true);
+        ui.set_foundry_models(Default::default());
+        ui.set_foundry_status("正在检查本机服务…".into());
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let result = connect(&endpoint, &model, load, &cancel, |text| {
+                let flag = cancel.clone();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if !flag.load(Ordering::Acquire) {
+                        ui.set_foundry_status(text.into())
+                    }
+                });
+            });
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                ui.set_foundry_busy(false);
+                match result {
+                    Err(e) => ui.set_foundry_status(e.into()),
+                    Ok(ids) => {
+                        let text = match foundry::resolve(&ids, &model) {
+                            Some(id) => format!("已连接 · 匹配模型 {id}"),
+                            None if ids.is_empty() => "已连接，服务尚未列出模型".into(),
+                            None => format!("已连接，未匹配到 {model}，请从列表中选择模型"),
+                        };
+                        ui.set_foundry_status(text.into());
+                        ui.set_foundry_models(
+                            Rc::new(slint::VecModel::from(
+                                ids.into_iter()
+                                    .map(slint::SharedString::from)
+                                    .collect::<Vec<_>>(),
+                            ))
+                            .into(),
+                        );
+                    }
+                }
+            });
+        });
+    });
 }
 
 pub(super) fn populate(ui: &SettingsWindow, file: &SettingsFile) {
+    ui.invoke_cancel_foundry();
+    ui.set_foundry_status(Default::default());
+    ui.set_foundry_models(Default::default());
     let config = Config::load(file);
     ui.set_foundry_url(config.endpoint.into());
     ui.set_foundry_model(config.model.into());
@@ -177,6 +252,7 @@ pub(super) fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), 
 
 #[cfg(test)]
 pub fn verify(ui: &SettingsWindow) {
+    install(ui);
     let mut file = SettingsFile::defaults(std::path::Path::new("test"));
     file.set_raw_string("LocalAIProvider", "OpenVINO");
     populate(ui, &file);
@@ -187,6 +263,10 @@ pub fn verify(ui: &SettingsWindow) {
     ui.set_foundry_selected(true);
     ui.set_foundry_url("https://example.invalid".into());
     assert!(apply(ui, &mut file).is_err());
+    ui.invoke_connect_foundry(false);
+    assert!(ui.get_foundry_busy());
+    ui.invoke_cancel_foundry();
+    assert!(!ui.get_foundry_busy());
     assert_eq!(file.raw_string("LocalAIProvider"), Some("OpenVINO"));
     ui.set_foundry_url("http://localhost:4567".into());
     ui.set_foundry_model("test-model".into());

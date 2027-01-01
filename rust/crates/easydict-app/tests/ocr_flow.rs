@@ -500,10 +500,28 @@ fn exercise(path: &str) {
         None
     };
     capture(pid, true, "HELLO WORLD");
+    if path == "foundry" {
+        let (mut stream, _) = wait_for("Foundry model list", || listener.accept().ok());
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "GET /v1/models HTTP/1.1");
+        for line in lines {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+        }
+        let body = r#"{"data":[{"id":"fixture-foundry-instruct-cpu"},{"id":"fixture-foundry-instruct-npu"}]}"#;
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+    }
     let (mut stream, request, headers) = receive(&listener);
     if path == "foundry" {
         assert!(!headers.contains("authorization:"));
-        assert_eq!(request["model"], "fixture-foundry");
+        assert_eq!(request["model"], "fixture-foundry-instruct-npu");
         assert_eq!(request["stream"], true);
     }
     if path == "magpie" {

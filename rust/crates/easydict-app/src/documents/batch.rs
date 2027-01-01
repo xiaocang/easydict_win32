@@ -98,7 +98,14 @@ pub(super) fn start(
         } else {
             "输出文件夹不存在或无法访问。".to_owned()
         };
-        let Run { weak, history, .. } = batch.run;
+        let Run {
+            weak: Some(weak),
+            history,
+            ..
+        } = batch.run
+        else {
+            return;
+        };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_busy(false);
             history.lock().unwrap().refresh(&ui);
@@ -118,10 +125,8 @@ impl Batch {
         self.run.cancel.load(Ordering::Acquire)
     }
     fn row(&self, i: usize, label: String) {
-        let _ = self
-            .run
-            .weak
-            .upgrade_in_event_loop(move |ui| ui.get_queue().set_row_data(i, label.into()));
+        let Some(weak) = &self.run.weak else { return };
+        let _ = weak.upgrade_in_event_loop(move |ui| ui.get_queue().set_row_data(i, label.into()));
     }
     fn process(&mut self, files: Vec<PathBuf>) -> String {
         let (mut done, mut skipped, mut failed) = (0, 0, 0);

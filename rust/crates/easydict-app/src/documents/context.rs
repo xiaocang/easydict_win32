@@ -63,7 +63,7 @@ impl Pass {
         concurrency: usize,
         cancel: &AtomicBool,
         translator: &Translator,
-        weak: &slint::Weak<DocumentWindow>,
+        weak: Option<&slint::Weak<DocumentWindow>>,
     ) -> Result<Guide, String> {
         if !self.enabled {
             return Ok(Guide::default());
@@ -83,6 +83,10 @@ impl Pass {
             },
             |done, total| {
                 if done == 0 || done == total || done % 8 == 0 {
+                    let Some(weak) = weak else {
+                        println!("Context: {done}/{total}");
+                        return;
+                    };
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         ui.set_status(format!("正在分析文档上下文 · {done} / {total}").into())
                     });

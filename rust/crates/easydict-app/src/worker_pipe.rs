@@ -47,6 +47,18 @@ impl Worker {
         // or service URLs supplied through the environment to local workers.
         for name in [
             "GEMINI_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "GROQ_API_KEY",
+            "ZHIPU_API_KEY",
+            "KIMI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "ORCAROUTER_API_KEY",
+            "GITHUB_MODELS_TOKEN",
+            "DOUBAO_API_KEY",
+            "ARK_API_KEY",
+            "DEEPL_API_KEY",
+            "OPENAI_API_BASE",
+            "EASYDICT_LONGDOC_CUSTOM_PROMPT",
             "OPENAI_API_KEY",
             "CUSTOM_OPENAI_API_KEY",
             "OPENAI_ENDPOINT",

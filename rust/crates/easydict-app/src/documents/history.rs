@@ -15,6 +15,16 @@ pub(super) struct History {
 type Shared = Arc<Mutex<History>>;
 
 impl History {
+    pub fn session(file: PathBuf) -> Result<Self, String> {
+        Ok(Self {
+            session: Store::session().map_err(|e| e.to_string())?,
+            disk: None,
+            file,
+            persistent: false,
+            ids: vec![],
+            active: None,
+        })
+    }
     pub fn store(&mut self) -> &mut Store {
         if self.persistent {
             self.disk.as_mut().unwrap()
@@ -126,14 +136,9 @@ pub(super) fn install(
     path: Arc<Mutex<Option<PathBuf>>>,
     origin: Arc<Mutex<Option<document::pdf::Origin>>>,
 ) -> Result<Shared, slint::PlatformError> {
-    let history = Arc::new(Mutex::new(History {
-        session: Store::session().map_err(|e| slint::PlatformError::Other(e.to_string()))?,
-        disk: None,
-        file,
-        persistent: false,
-        ids: vec![],
-        active: None,
-    }));
+    let history = Arc::new(Mutex::new(
+        History::session(file).map_err(slint::PlatformError::Other)?,
+    ));
     history.lock().unwrap().refresh(window);
     window.on_switch_store({
         let history = history.clone();

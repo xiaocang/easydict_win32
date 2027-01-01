@@ -56,4 +56,4 @@ tokio = { version = "1", features = ["rt", "time", "sync", "net", "io-util"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64.workspace = true
 png = "0.18"
-windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects"] }
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Console"] }

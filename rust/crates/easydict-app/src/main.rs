@@ -2025,6 +2025,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| documents::cli::command(&s.to_string_lossy()))
+    {
+        std::process::exit(documents::cli::run(local_app_data.join("Easydict")));
+    }
     use easydict_windows::activation::{Launch, Primary};
     let launch = Launch::parse(
         std::env::args_os()

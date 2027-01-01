@@ -24,6 +24,7 @@ pub struct Report {
     pub text: String,
     pub progress: Progress,
     pub first_error: Option<String>,
+    pub failed_indices: Vec<usize>,
     pub completed: Completed,
 }
 
@@ -162,6 +163,54 @@ impl Completed {
         (self.assemble(source, spans), remaining)
     }
 
+    /// Pair blocks by source offsets, not by line numbers in the provider reply.
+    pub fn interleaved(&self, source: &str, format: Format, markdown: bool) -> String {
+        use std::fmt::Write;
+        let spans = planned(source, format, &self.protected);
+        let mut out = String::new();
+        let mut start = 0;
+        let mut cursor = 0;
+        let mut translated = String::new();
+        let mut block = |end: usize, translated: &str, start: usize| {
+            let original = source[start..end].trim();
+            if original.is_empty() {
+                return;
+            }
+            if !out.is_empty() {
+                out.push_str("\n\n---\n\n")
+            }
+            if markdown {
+                for line in original.lines() {
+                    let _ = writeln!(out, "> {line}");
+                }
+            } else {
+                let _ = writeln!(out, "{original}");
+            }
+            out.push('\n');
+            out.push_str(translated.trim());
+        };
+        for span in spans {
+            let gap = &source[cursor..span.start];
+            if cursor > start
+                && let Some(separator) = PARAGRAPH.find(gap)
+            {
+                let end = cursor + separator.start();
+                translated.push_str(&source[cursor..end]);
+                block(end, &translated, start);
+                translated.clear();
+                cursor += separator.end();
+                start = cursor;
+            }
+            translated.push_str(&source[cursor..span.start]);
+            cursor = span.end;
+            let part = &source[span];
+            translated.push_str(self.spans.get(part).map(String::as_str).unwrap_or(part));
+        }
+        translated.push_str(&source[cursor..]);
+        block(source.len(), &translated, start);
+        out
+    }
+
     fn assemble(&self, source: &str, pieces: Vec<Range<usize>>) -> String {
         let mut output = String::with_capacity(source.len());
         let mut cursor = 0;
@@ -206,6 +255,7 @@ pub fn translate(
     };
     progress(state, None);
     let mut first_error = None;
+    let mut failed_indices = Vec::new();
     let cursor = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         let (tx, rx) = mpsc::channel();
@@ -238,20 +288,21 @@ pub fn translate(
                             break;
                         }
                     }
-                    if tx.send((text, result)).is_err() {
+                    if tx.send((index, text, result)).is_err() {
                         return;
                     }
                 }
             });
         }
         drop(tx);
-        for (text, result) in rx {
+        for (index, text, result) in rx {
             let saved = match result {
                 Ok(value) => {
                     let stored = completed.spans.entry(text.to_owned()).or_insert(value);
                     Some((text, stored.as_str()))
                 }
                 Err(error) => {
+                    failed_indices.push(index + 1);
                     state.failed += 1;
                     first_error.get_or_insert(error);
                     None
@@ -265,7 +316,9 @@ pub fn translate(
         return None;
     }
     let output = completed.assemble(source, pieces);
+    failed_indices.sort_unstable();
     Some(Report {
+        failed_indices,
         text: output,
         progress: state,
         first_error,

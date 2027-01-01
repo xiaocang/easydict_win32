@@ -154,6 +154,38 @@ fn resolve(file: &SettingsFile, slot: u8, secret: bool) -> Option<Client> {
     })
 }
 
+pub(super) fn cli(
+    file: &SettingsFile,
+    url: Option<&str>,
+    key: Option<&str>,
+    model: Option<&str>,
+) -> Result<Client, String> {
+    if let Some(url) = url {
+        let endpoint = endpoint(url).ok_or("Vision endpoint must use HTTPS or loopback HTTP")?;
+        let model = model
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("--vision-model is required with --vision-endpoint")?
+            .to_owned();
+        let format = ApiFormat::detect_from_endpoint(endpoint.path()).into();
+        return Ok(Client {
+            endpoint,
+            model,
+            key: key.unwrap_or_default().into(),
+            format,
+            failed: AtomicBool::new(false),
+            transport: Default::default(),
+        });
+    }
+    if key.is_some() || model.is_some() {
+        return Err("Specify --vision-endpoint with custom vision credentials".into());
+    }
+    choice(file)
+        .and_then(|(_, slot)| resolve(file, slot, true))
+        .ok_or_else(|| {
+            "Configure a vision service or specify --vision-endpoint and --vision-model".into()
+        })
+}
+
 fn selected(file: &SettingsFile) -> String {
     match file.raw_string("VisionLayoutServiceId").unwrap_or("gemini") {
         "custom-openai" => "custom_openai".into(),

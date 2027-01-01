@@ -36,12 +36,13 @@ enum Event {
     Request(u64, bool, String),
     Progress(Progress, Option<(String, String)>),
     Guide(Guide),
-    Finished(Progress, Option<String>, u64),
+    Finished(Progress, Option<String>, Vec<usize>, u64),
 }
 pub struct Translation {
     pub text: String,
     pub progress: Progress,
     pub first_error: Option<String>,
+    pub failed_indices: Vec<usize>,
 }
 enum Output {
     Guide(Guide),
@@ -157,6 +158,7 @@ fn serve(mut input: impl Read + Send, output: impl Write + Send) -> io::Result<(
             emit(Event::Finished(
                 report.progress,
                 report.first_error,
+                report.failed_indices,
                 report.text.len() as u64,
             ))?;
             let mut out = output.lock().unwrap();
@@ -270,12 +272,13 @@ impl Job<'_> {
                             progress(state, pair.as_ref().map(|(a, b)| (a.as_str(), b.as_str())))
                         }
                         Event::Guide(g) if analyze => return Ok(Output::Guide(g)),
-                        Event::Finished(state, first_error, len) if !analyze => {
+                        Event::Finished(state, first_error, failed_indices, len) if !analyze => {
                             let text = read_text(&mut output, len).map_err(|e| e.to_string())?;
                             return Ok(Output::Translation(Translation {
                                 text,
                                 progress: state,
                                 first_error,
+                                failed_indices,
                             }));
                         }
                         _ => return Err("文档翻译进程响应无效".into()),

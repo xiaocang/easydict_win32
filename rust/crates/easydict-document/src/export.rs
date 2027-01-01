@@ -237,6 +237,34 @@ fn publish(
     Ok((commit(path, staged, None, replace)?, vec![]))
 }
 
+/// Publish interleaved and translated text using the same staging rules as PDF.
+pub fn save_text(
+    path: &Path,
+    translated: &str,
+    bilingual: Option<(PathBuf, &str)>,
+    mode: Mode,
+    cancel: &AtomicBool,
+    replace: bool,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let second = match bilingual {
+        Some((other, text)) => Some((
+            other.clone(),
+            stage(&other, text.as_bytes(), text.len() as u64, cancel)?,
+        )),
+        None => None,
+    };
+    if mode == Mode::Bilingual {
+        let (other, content) = second.ok_or("Missing bilingual text")?;
+        check(cancel)?;
+        commit(&other, content, None, false)?;
+        return Ok((other, None));
+    }
+    let primary = stage(path, translated.as_bytes(), translated.len() as u64, cancel)?;
+    check(cancel)?;
+    let other = commit(path, primary, second, replace)?;
+    Ok((path.to_owned(), other))
+}
+
 fn commit(
     path: &Path,
     staged: Staged,

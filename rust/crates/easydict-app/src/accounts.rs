@@ -242,7 +242,7 @@ impl Account {
             .filter(|s| !s.is_empty())
             .unwrap_or(default)
     }
-    fn gateway(&self, key: &str) -> easydict_openai::magpie::Gateway {
+    pub(super) fn gateway(&self, key: &str) -> easydict_openai::magpie::Gateway {
         easydict_openai::magpie::Gateway {
             endpoint: self
                 .value("endpoint", easydict_openai::magpie::DEFAULT)

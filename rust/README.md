@@ -1290,6 +1290,42 @@ variants and AES-CBC with PKCS7 padding and explicit keys and IVs. Passphrase
 derivation is unsupported. Script globals reset between translations.
 This preview uses the built-in engine and needs no Node or .NET runtime.
 
+## Long-document command line
+
+Run from the extracted portable directory. Piping the GUI executable to
+`Out-Host` makes PowerShell wait for the command and display its progress.
+
+```powershell
+& .\easydict-rust.exe --translate-long-doc --help | Out-Host
+& .\easydict-rust.exe --translate-long-doc --list-services | Out-Host
+& .\easydict-rust.exe --translate-long-doc -i paper.pdf -t zh -s ollama --page-range 1-3,5 --output-mode Both --layout Heuristic | Out-Host
+$LASTEXITCODE
+```
+
+The command runs independently of the desktop window. It accepts PDF, TXT,
+Markdown and an optional output path (`-o`). The default adds `_translated`
+to the input stem. Both mode also creates a `-bilingual` sibling. Choose a
+fresh path for each run. Explicit primary output paths can replace existing
+files. The input file is protected.
+
+Select a service explicitly with `-s` to control where document text goes.
+Otherwise the first configured service by name is used. Configuration status
+does not check network availability or whether a local model is running.
+`-e file.env` loads selected provider and document variables for this process,
+including `OLLAMA_ENDPOINT`, `OLLAMA_MODEL`, `EASYDICT_SERVICE_ID` and
+`EASYDICT_LONGDOC_MAX_CONCURRENCY` (1–16). Settings overrides and the
+document journal are session-only.
+
+Auto layout uses installed local models or heuristics. Explicit OnnxLocal can
+download missing layout assets. Sending PDF previews requires selecting
+VisionLLM by flag or environment variable, even when saved in desktop settings.
+With `--vision-endpoint`, supply a model and any required credentials for
+that endpoint. Use HTTPS or loopback HTTP.
+
+Exit codes are 0 for success, 1 for errors, 2 for partial translation and
+130 for cancellation. Partial output retains failed passages in the original
+language and reports their one-based chunk indexes in source order.
+
 ## Local toolchain used
 
 The workspace is compiled using isolated rustup/cargo-xwin under

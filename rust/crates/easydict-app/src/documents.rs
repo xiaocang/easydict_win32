@@ -1,4 +1,5 @@
 mod batch;
+pub(super) mod cli;
 mod context;
 mod history;
 mod legacy;
@@ -577,7 +578,7 @@ pub(super) fn install(
                 concurrency,
                 history: history.clone(),
                 cancel: cancel.clone(),
-                weak: weak.clone(),
+                weak: Some(weak.clone()),
             };
             if !files.is_empty() {
                 let (options, vision) = {
@@ -863,7 +864,7 @@ struct Run {
     concurrency: i32,
     history: Arc<Mutex<history::History>>,
     cancel: Arc<AtomicBool>,
-    weak: slint::Weak<DocumentWindow>,
+    weak: Option<slint::Weak<DocumentWindow>>,
 }
 struct Outcome {
     report: Result<worker::translation::Translation, String>,
@@ -920,7 +921,7 @@ impl Run {
                     concurrency as usize,
                     cancel,
                     translator,
-                    weak,
+                    weak.as_ref(),
                 )
             }) {
                 Ok(value) => value,
@@ -1016,6 +1017,13 @@ impl Run {
                     return;
                 }
                 last = std::time::Instant::now();
+                let Some(weak) = weak else {
+                    println!(
+                        "Progress: {}/{} ({} failed)",
+                        state.done, state.total, state.failed
+                    );
+                    return;
+                };
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_status(
                         format!(

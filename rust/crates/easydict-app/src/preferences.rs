@@ -5,6 +5,7 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     let keys = shortcuts(s);
     tray::configure(&s.tray_icon_id, [keys[2], keys[4], keys[5]]);
     ui.set_close_to_background(s.close_to_background);
+    ui.set_minimize_to_tray(s.minimize_to_tray);
     ui.set_compact(s.compact_mode);
     ui.set_show_ocr(!s.compact_mode && s.show_ocr_button);
     ui.set_show_pin(!s.compact_mode && s.show_pin_button);
@@ -71,6 +72,11 @@ pub(super) fn install(
             }) else {
                 return;
             };
+            window.set_tray_available(
+                main_weak
+                    .upgrade()
+                    .is_some_and(|ui| ui.get_tray_available()),
+            );
             populate_appearance(window, &snapshot);
             vision::populate(window, &snapshot);
             hover::load(&window, &snapshot);
@@ -335,6 +341,7 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     assert!(!ui.get_show_play() && !ui.get_show_pin() && !ui.get_show_ocr() && !ui.get_show_swap());
     config.set_tray_style(3);
     config.set_close_to_background(false);
+    config.set_minimize_to_tray(true);
     config.set_tray_on_startup(true);
     config.set_compact_mode(false);
     config.set_phonetic_percent(240);
@@ -342,6 +349,7 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     apply_appearance(&ui, &settings);
     assert!(!ui.get_show_pin() && ui.get_show_play() && ui.get_show_ocr() && ui.get_show_swap());
     assert_eq!(settings.tray_icon_id, "wen");
+    assert!(ui.get_minimize_to_tray());
     assert!(settings.minimize_to_tray_on_startup && !ui.get_close_to_background());
     assert_eq!(ui.get_result_scale(), 1.4);
     assert_eq!(ui.get_phonetic_scale(), 2.4);

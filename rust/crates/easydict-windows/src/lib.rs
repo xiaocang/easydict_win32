@@ -676,6 +676,112 @@ pub mod tray {
         }
     }
 
+    /// Keep the callback window and icon alive only while the shell accepts them.
+    /// Shell startup can lag behind a logon launch. After a failed add, check
+    /// for a new taskbar independently of the (now absent) callback window.
+    pub struct TrayMonitor {
+        icon: Option<TrayIcon>,
+        retry: Option<Retry>,
+    }
+
+    struct Retry {
+        next: std::time::Instant,
+        taskbar: HWND,
+        failures: u8,
+        denied: bool,
+    }
+
+    fn taskbar() -> HWND {
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(
+                windows_sys::w!("Shell_TrayWnd"),
+                std::ptr::null(),
+            )
+        }
+    }
+
+    impl Retry {
+        fn after(error: &TrayError, failures: u8) -> Self {
+            let denied = matches!(
+                error,
+                TrayError::ShellNotify(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED)
+            );
+            let seconds = if denied { 5 } else { 1u64 << failures.min(5) };
+            Self {
+                next: std::time::Instant::now() + std::time::Duration::from_secs(seconds),
+                taskbar: taskbar(),
+                failures: failures.saturating_add(1),
+                denied,
+            }
+        }
+
+        fn should_retry(&mut self, now: std::time::Instant, current: HWND) -> bool {
+            if self.denied && self.taskbar == current {
+                // A denial is not a transient startup error. Wait for Explorer
+                // to be replaced rather than repeatedly asking the same shell.
+                self.next = now + std::time::Duration::from_secs(5);
+                return false;
+            }
+            true
+        }
+    }
+
+    impl TrayMonitor {
+        pub fn start() -> Self {
+            let mut monitor = Self {
+                icon: None,
+                retry: None,
+            };
+            if let Err(e) = monitor.poll() {
+                eprintln!("[rust-tray] {e}");
+            }
+            monitor
+        }
+        pub fn available(&self) -> bool {
+            self.icon.is_some()
+        }
+
+        pub fn poll(&mut self) -> Result<(), TrayError> {
+            if let Some(retry) = &mut self.retry {
+                let now = std::time::Instant::now();
+                if now < retry.next || !retry.should_retry(now, taskbar()) {
+                    return Ok(());
+                }
+            }
+            let result = match self.icon.as_mut() {
+                Some(icon) => icon.refresh(),
+                None => TrayIcon::new("Easydict").map(|icon| self.icon = Some(icon)),
+            };
+            match result {
+                Ok(()) => {
+                    self.retry = None;
+                    Ok(())
+                }
+                Err(error) => {
+                    self.icon = None;
+                    let failures = self.retry.as_ref().map_or(0, |r| r.failures);
+                    self.retry = Some(Retry::after(&error, failures));
+                    if failures == 0 { Err(error) } else { Ok(()) }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_shell_waits_for_replacement_and_transient_failures_back_off() {
+        use std::time::{Duration, Instant};
+        let mut denied = Retry::after(&TrayError::ShellNotify(5), 0);
+        let original = denied.taskbar;
+        let now = denied.next;
+        assert!(!denied.should_retry(now, original));
+        assert!(denied.next > now);
+        assert!(denied.should_retry(denied.next, original.wrapping_add(1)));
+        let start = Instant::now();
+        let mut transient = Retry::after(&TrayError::ShellNotify(0), u8::MAX);
+        assert!(transient.next >= start + Duration::from_secs(32));
+        assert!(transient.should_retry(transient.next, transient.taskbar));
+    }
+
     #[test]
     #[ignore = "needs interactive Windows notification area"]
     fn tray_icon_lifetime() {

@@ -4,6 +4,34 @@ This workspace is the isolated destination for the Rust implementation. The
 existing .NET/WinUI application remains the behavioral reference and rollback
 target while the migration is incomplete; none of its files are removed here.
 
+## Portable preview for Windows
+
+Extract the ZIP to a user-writable folder and run `easydict-rust.exe`.
+This unsigned preview uses the same Easydict profile under
+`%LOCALAPPDATA%` as WinUI. Back up that profile before testing.
+Windows OCR uses the installed recognition languages. The optional
+PP-OCR models and ONNX runtime are separate downloads.
+The Rust executable runs without a .NET runtime. The MSVC build embeds
+the original multi-size application icon and PerMonitorV2 manifest and
+uses the Windows GUI subsystem, including for the piped OCR worker.
+
+From the Rust workspace, run `./scripts/Build-Portable.ps1` to build
+the locked release and create `Easydict-Rust-preview.zip` beside the binary.
+Use `-OutputDirectory` to select another output folder. Only the binary,
+this README and the repository license are included.
+Run `./scripts/Test-PortableTray.ps1 -Executable <extracted-exe-path>`
+to launch a private test profile directly from PowerShell. It requires
+Explorer registration, sends click notifications to that instance's own
+tray callback and checks minimize, background close and second launch.
+To verify an extracted build through the Rust test runner, set `EASYDICT_TEST_BINARY` to its absolute
+executable path. Set `EASYDICT_TEST_REQUIRE_TRAY=1` to require successful
+Explorer registration. Run on an interactive Windows desktop with the
+OCR fixtures installed.
+
+```powershell
+cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-threads=1
+```
+
 ## Current bootstrap
 
 - `easydict-document`: open 长文档翻译 from the main window. Paste text or
@@ -251,6 +279,11 @@ target while the migration is incomplete; none of its files are removed here.
   `--startup` starts hidden only when MinimizeToTray and
   MinimizeToTrayOnStartup are enabled and the shell accepted the tray icon.
   The native tray uses Shell_NotifyIconW with its own callback window.
+  MinimizeToTray hides a minimized window only with a registered tray icon.
+  If Explorer rejects registration, minimizing leaves a taskbar button.
+  Background close also keeps this button when the show shortcut is unavailable.
+  The More menu includes Exit while the tray is unavailable. Transient failures retry with capped
+  backoff. A denied registration waits for a replacement taskbar.
   Left/double-click shows and activates the main window. Right-click builds a
   native Win32 popup menu with Show, Translate Clipboard, OCR Translate,
   Mini, Fixed, Quick Start, Settings and Exit commands. Like WinUI, the Mini and Fixed

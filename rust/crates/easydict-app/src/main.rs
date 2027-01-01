@@ -1,3 +1,5 @@
+#![windows_subsystem = "windows"]
+
 mod documents;
 mod guide;
 mod hover;
@@ -68,6 +70,8 @@ slint::slint! {
         callback change-direction(bool);
         in-out property <bool> pin-window;
         in property <bool> close-to-background:true;
+        in property <bool> minimize-to-tray;
+        in-out property <bool> tray-available;
         in property <bool> show-pin:true;
         in property <bool> show-ocr:true;
         in property <bool> show-swap:true;
@@ -116,6 +120,7 @@ slint::slint! {
         callback copy-result();
         callback speak-result();
         callback speak-source();
+        callback quit-app();
         callback toggle-pin();
         callback cycle-theme();
         callback show-history();
@@ -261,6 +266,7 @@ slint::slint! {
                         CheckBox { text:"剪贴板监听";checked:root.clipboard-monitoring;toggled=>{root.toggle-clipboard();}}
                         CheckBox { text:"自动翻译";checked:root.auto-translate;toggled=>{root.toggle-auto-translate();}}
                         Button { text:"主题 · "+root.theme-label;clicked=>{root.cycle-theme();}}
+                        if !root.tray-available: Button {text:"退出";clicked=>{root.quit-app();}}
                         Tool {label:"关闭";shape:Shapes.close;clicked=>{root.pane=0;}}
                     }
                     HorizontalLayout {
@@ -484,6 +490,7 @@ slint::slint! {
         in-out property <bool> compact-mode;
         in-out property <int> tray-style;
         in-out property <bool> close-to-background;
+        in property <bool> tray-available;
         in-out property <bool> minimize-to-tray;
         in-out property <bool> tray-on-startup;
         in-out property <bool> show-pin;
@@ -840,9 +847,10 @@ slint::slint! {
                         CheckBox {text:"关闭后在后台运行";checked <=> root.close-to-background;}
                     }
                     HorizontalBox {
-                        CheckBox {text:"启用托盘最小化";checked <=> root.minimize-to-tray;}
+                        CheckBox {text:"最小化到托盘";checked <=> root.minimize-to-tray;}
                         CheckBox {text:"开机启动时隐藏主窗口";checked <=> root.tray-on-startup;enabled:root.minimize-to-tray;}
                     }
+                    if !root.tray-available: Text {text:"系统托盘暂不可用。最小化会保留任务栏按钮，可再次启动应用以恢复窗口。";wrap:word-wrap;font-size:12px;}
                     CheckBox {text:"紧凑模式 · 隐藏辅助按钮";checked <=> root.compact-mode;}
                     HorizontalBox {
                         CheckBox {text:"截图翻译"; enabled:!root.compact-mode;checked <=> root.show-ocr;}
@@ -992,6 +1000,9 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     let ui = AppWindow::new()?;
     install_input(&ui);
+    ui.on_quit_app(|| {
+        let _ = slint::quit_event_loop();
+    });
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
@@ -1007,18 +1018,6 @@ fn main() -> Result<(), slint::PlatformError> {
     apply_theme(&ui, initial_theme);
     ui.set_pin_window(settings.always_on_top);
     preferences::apply_appearance(&ui, &settings);
-    let close_window = ui.as_weak();
-    ui.window().on_close_requested(move || {
-        if close_window
-            .upgrade()
-            .is_some_and(|ui| ui.get_close_to_background())
-        {
-            slint::CloseRequestResponse::HideWindow
-        } else {
-            let _ = slint::quit_event_loop();
-            slint::CloseRequestResponse::KeepWindowShown
-        }
-    });
     let mut glossary_text = String::new();
     if settings.domain_glossary_enabled {
         glossary_text.push_str(&settings.custom_glossary_terms);
@@ -1125,13 +1124,29 @@ fn main() -> Result<(), slint::PlatformError> {
         DEFAULT_TTL_SECONDS,
     ));
     let weak = ui.as_weak();
-    let mut tray_icon = tray::TrayIcon::new("Easydict")
-        .map_err(|e| eprintln!("[rust-tray] {e}"))
-        .ok();
+    let mut tray_icon = tray::TrayMonitor::start();
+    ui.set_tray_available(tray_icon.available());
+    let close_window = ui.as_weak();
+    let close_hotkeys = hotkey_runtime.clone();
+    ui.window().on_close_requested(move || {
+        if let Some(ui) = close_window
+            .upgrade()
+            .filter(|ui| ui.get_close_to_background())
+        {
+            if ui.get_tray_available() || close_hotkeys.lock().is_ok_and(|h| h.registered()[0]) {
+                return slint::CloseRequestResponse::HideWindow;
+            }
+            // Keep a taskbar restore path when neither shell nor shortcut is available.
+            ui.window().set_minimized(true);
+        } else {
+            let _ = slint::quit_event_loop();
+        }
+        slint::CloseRequestResponse::KeepWindowShown
+    });
     let hidden = launch.hidden(
         settings.minimize_to_tray,
         settings.minimize_to_tray_on_startup,
-        tray_icon.is_some(),
+        tray_icon.available(),
     );
     let clipboard_monitoring = Arc::new(AtomicBool::new(settings.clipboard_monitoring));
     let auto_translate = Arc::new(AtomicBool::new(settings.auto_translate));
@@ -1233,13 +1248,24 @@ fn main() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(60),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
-                if let Some(icon) = &mut tray_icon {
-                    if let Err(e) = icon.refresh() {
-                        eprintln!("[rust-tray] {e}");
-                        if !ui.window().is_visible() && !ui.get_ocr_active() {
-                            let _ = ui.window().show();
-                        }
+                if let Err(e) = tray_icon.poll() {
+                    eprintln!("[rust-tray] {e}");
+                    if !ui.window().is_visible() && !ui.get_ocr_active() {
+                        let _ = ui.window().show();
+                        ui.window().set_minimized(false);
                     }
+                }
+                if ui.get_tray_available() != tray_icon.available() {
+                    ui.set_tray_available(tray_icon.available());
+                }
+                if ui.get_minimize_to_tray()
+                    && ui.get_tray_available()
+                    && !ui.get_ocr_active()
+                    && ui.window().is_visible()
+                    && ui.window().is_minimized()
+                {
+                    let _ = ui.window().hide();
+                    ui.window().set_minimized(false);
                 }
                 let hotkey_id = hotkey::poll_pressed();
                 let tray_clicks = tray::take_clicks();

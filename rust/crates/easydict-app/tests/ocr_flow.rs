@@ -16,6 +16,57 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 
+// Run the same checks against an extracted release ZIP when requested.
+fn desktop_binary() -> std::path::PathBuf {
+    std::env::var_os("EASYDICT_TEST_BINARY")
+        .map(Into::into)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_easydict-rust").into())
+}
+
+#[test]
+#[cfg(target_env = "msvc")]
+fn packaged_desktop_resources() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{Foundation::FreeLibrary, System::LibraryLoader::*};
+    let exe = desktop_binary();
+    let path = exe.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    // Verify the linked image, not just the input .ico and manifest.
+    let mut image = [0u8; 4096];
+    fs::File::open(exe).unwrap().read_exact(&mut image).unwrap();
+    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+    assert_eq!(&image[pe..pe + 4], b"PE\0\0");
+    assert_eq!(
+        &image[pe + 24 + 68..pe + 24 + 70],
+        &2u16.to_le_bytes(),
+        "GUI subsystem"
+    );
+    unsafe {
+        let module = LoadLibraryExW(
+            path.as_ptr(),
+            null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+        );
+        assert!(!module.is_null());
+        let manifest = FindResourceW(module, 1 as _, 24 as _);
+        assert!(!manifest.is_null());
+        let resource = LoadResource(module, manifest);
+        assert!(!resource.is_null());
+        let data = LockResource(resource);
+        assert!(!data.is_null());
+        let bytes = std::slice::from_raw_parts(
+            data.cast::<u8>(),
+            SizeofResource(module, manifest) as usize,
+        );
+        assert_eq!(bytes, include_bytes!("../app.manifest"));
+        for size in [16, 32, 48, 256] {
+            let icon = LoadImageW(module, 1 as _, IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+            assert!(!icon.is_null(), "missing {size}px application icon");
+            DestroyIcon(icon);
+        }
+        FreeLibrary(module);
+    }
+}
+
 static DESKTOP: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct App(Child);
 impl Drop for App {
@@ -178,7 +229,7 @@ fn exercise(path: &str) {
             format!("http://{}/api/v3/responses", listener.local_addr().unwrap()).into();
     }
     fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
-    let app = App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
+    let app = App(Command::new(desktop_binary())
         .env("LOCALAPPDATA", &profile)
         .env(
             "CUSTOM_OPENAI_ENDPOINT",
@@ -510,7 +561,7 @@ fn startup_tray_show_and_ocr_activation() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("settings.json"),r#"{"MinimizeToTray":true,"MinimizeToTrayOnStartup":true,"CloseToBackground":true,"EnableShowWindowHotkey":true,"ShowWindowHotkey":"Ctrl+Alt+Shift+F22"}"#).unwrap();
     let spawn = |args: &[&str]| {
-        App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
+        App(Command::new(desktop_binary())
             .args(args)
             .env("LOCALAPPDATA", &profile)
             .spawn()
@@ -544,6 +595,12 @@ fn startup_tray_show_and_ocr_activation() {
         windows_sys::w!("STATIC"),
         windows_sys::w!("EasydictRustTray"),
     );
+    if std::env::var_os("EASYDICT_TEST_REQUIRE_TRAY").is_some() {
+        assert!(
+            !tray.is_null(),
+            "Explorer did not accept the portable tray icon"
+        );
+    }
     if tray.is_null() {
         assert!(
             visible(),
@@ -558,10 +615,35 @@ fn startup_tray_show_and_ocr_activation() {
             !visible(),
             "startup must be hidden when the tray icon is present"
         );
+        unsafe {
+            assert_ne!(
+                PostMessageW(tray, WM_APP + 0x311, 1, WM_LBUTTONUP as isize),
+                0
+            );
+        }
+        wait_for("tray callback shows window", || visible().then_some(()));
+        unsafe {
+            PostMessageW(main(), WM_CLOSE, 0, 0);
+        }
+        wait_for("background close with tray", || (!visible()).then_some(()));
     }
     signal(&[]);
     wait_for("manual launch restores primary", || visible().then_some(()));
     assert!(window(pid, null_mut(), null(), windows_sys::w!("Easydict · 设置")).is_null());
+    unsafe {
+        PostMessageW(main(), WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
+    }
+    if tray.is_null() {
+        wait_for("fallback taskbar minimum", || unsafe {
+            (visible() && IsIconic(main()) != 0).then_some(())
+        });
+    } else {
+        wait_for("minimize to tray", || (!visible()).then_some(()));
+    }
+    signal(&[]);
+    wait_for("restore from minimum", || unsafe {
+        (visible() && IsIconic(main()) == 0).then_some(())
+    });
     let cancel = |owner: u32| {
         let overlay = wait_for("OCR activation", || {
             let h = window(
@@ -588,6 +670,40 @@ fn startup_tray_show_and_ocr_activation() {
     let cold = spawn(&["--ocr-translate"]);
     cancel(cold.0.id());
     drop(cold);
+    fs::write(
+        dir.join("settings.json"),
+        r#"{"MinimizeToTray":false,"CloseToBackground":true,"EnableShowWindowHotkey":false}"#,
+    )
+    .unwrap();
+    let no_key = spawn(&["--startup"]);
+    let hwnd = wait_for("primary without shortcut", || {
+        let h = window(
+            no_key.0.id(),
+            null_mut(),
+            null(),
+            windows_sys::w!("Easydict · Rust rewrite"),
+        );
+        (!h.is_null() && unsafe { IsWindowVisible(h) != 0 }).then_some(h)
+    });
+    let has_tray = !window(
+        no_key.0.id(),
+        null_mut(),
+        windows_sys::w!("STATIC"),
+        windows_sys::w!("EasydictRustTray"),
+    )
+    .is_null();
+    unsafe {
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+    wait_for("background restore path", || unsafe {
+        (if has_tray {
+            IsWindowVisible(hwnd) == 0
+        } else {
+            IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) != 0
+        })
+        .then_some(())
+    });
+    drop(no_key);
     fs::remove_dir_all(profile).unwrap();
 }
 
@@ -676,7 +792,7 @@ fn hover_word_to_nonactivating_preview() {
         assert_eq!(WindowFromPoint(p), hwnd);
         Fixture(hwnd, font)
     };
-    let app = App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
+    let app = App(Command::new(desktop_binary())
         .env("LOCALAPPDATA", &profile)
         .env("OPENAI_ENDPOINT", &endpoint)
         .env("OPENAI_API_KEY", "test-only")
@@ -809,7 +925,7 @@ fn quick_start_offline_then_selected_text_practice() {
     )
     .unwrap();
     let launch = || {
-        App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
+        App(Command::new(desktop_binary())
             .env("LOCALAPPDATA", &profile)
             .env("OLLAMA_ENDPOINT", &endpoint)
             .env("SLINT_BACKEND", "winit-software")

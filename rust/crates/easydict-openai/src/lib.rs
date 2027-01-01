@@ -387,6 +387,9 @@ impl OpenAiCompatibleProvider {
     }
 
     fn system_prompt(&self, request: &TranslationRequest) -> String {
+        if let Some(p) = &request.document {
+            return p.system.clone();
+        }
         if let Some(revision) = &request.revision {
             return revision.system(&language_display_name(&request.to));
         }
@@ -413,6 +416,9 @@ impl OpenAiCompatibleProvider {
     }
 
     fn user_prompt(&self, request: &TranslationRequest) -> String {
+        if request.document.is_some() {
+            return request.text.clone();
+        }
         if let Some(revision) = &request.revision {
             return revision.user(request);
         }

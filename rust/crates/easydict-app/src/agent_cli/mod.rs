@@ -164,7 +164,9 @@ impl Config {
         }
         let path = locate(engine, &self.path)?;
         let dir = WorkDir::new()?;
-        let (system, user) = if let Some(explain) = request.grammar {
+        let (system, user) = if let Some(p) = &request.document {
+            (p.system.clone(), request.text.clone())
+        } else if let Some(explain) = request.grammar {
             (
                 easydict_core::grammar::system(explain),
                 easydict_core::grammar::user(request),

@@ -19,6 +19,13 @@ pub const DEFAULT_SOURCE_LANGUAGE: &str = "auto";
 pub const DEFAULT_TARGET_LANGUAGE: &str = "zh";
 pub const DEFAULT_TRANSLATION_SERVICE: &str = "youdao";
 
+/// Internal instructions for a long-document pass, never accepted from wire input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentPrompt {
+    pub system: String,
+    pub analysis: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranslationRequest {
     /// Some selects same-language correction and controls explanations.
@@ -26,6 +33,8 @@ pub struct TranslationRequest {
     pub grammar: Option<bool>,
     #[serde(skip)]
     pub revision: Option<std::sync::Arc<refinement::Revision>>,
+    #[serde(skip)]
+    pub document: Option<DocumentPrompt>,
     pub text: String,
     pub from: String,
     pub to: String,
@@ -36,6 +45,7 @@ impl TranslationRequest {
         Self {
             grammar: None,
             revision: None,
+            document: None,
             text: text.into(),
             from: from.into(),
             to: to.into(),

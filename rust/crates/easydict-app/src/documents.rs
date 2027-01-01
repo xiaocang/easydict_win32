@@ -1,3 +1,4 @@
+mod context;
 mod history;
 mod legacy;
 use super::*;
@@ -32,6 +33,10 @@ slint::slint! {
         in-out property <int> job-index;
         in-out property <int> pending-action;
         in-out property <bool> reuse:true;
+        in-out property <bool> context-enabled;
+        in-out property <bool> can-prompt;
+        in-out property <string> custom-prompt;
+        private property <bool> guided:root.can-prompt && (root.context-enabled || root.custom-prompt!="");
         callback clear-cache();
         in-out property <bool> has-legacy;
         in-out property <bool> legacy-reuse;
@@ -60,10 +65,14 @@ slint::slint! {
                 Button {text:root.pending-action==1?"确认恢复":"恢复任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(false);}}
                 Button {text:root.pending-action==2?"确认删除":"删除任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(true);}}
             }
+            if root.can-prompt: HorizontalBox {
+                CheckBox {text:"文档上下文（额外模型请求）";checked <=> root.context-enabled;enabled:!root.busy;}
+                LineEdit {placeholder-text:"自定义翻译提示（可选）";text <=> root.custom-prompt;enabled:!root.busy;horizontal-stretch:1;}
+            }
             HorizontalBox {
                 Text {text:root.filename; overflow:elide; color:#64748b; horizontal-stretch:1;vertical-alignment:center;}
                 CheckBox {text:"复用已译片段";checked <=> root.reuse;enabled:!root.busy;}
-                if root.has-legacy && root.reuse: CheckBox {text:"查询原版缓存";checked <=> root.legacy-reuse;enabled:!root.busy;}
+                if !root.guided && root.has-legacy && root.reuse: CheckBox {text:"查询原版缓存";checked <=> root.legacy-reuse;enabled:!root.busy;}
                 Button {text:"清空缓存";enabled:!root.busy;clicked=>{root.clear-cache();}}
             }
             HorizontalBox {
@@ -148,6 +157,8 @@ pub(super) fn install(
     let window = DocumentWindow::new()?;
     if let Ok(file) = settings.lock() {
         window.set_reuse(file.settings().enable_translation_cache);
+        window.set_context_enabled(file.settings().long_doc_enable_document_context_pass);
+        window.set_custom_prompt(file.settings().long_doc_custom_prompt.clone().into());
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
         window.set_pdf_mode(match Mode::parse(&file.settings().document_output_mode) {
             Mode::Monolingual => 0,
@@ -204,10 +215,20 @@ pub(super) fn install(
     window.on_present({
         let weak = window.as_weak();
         let current = current.clone();
+        let settings = settings.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
                 if !ui.get_busy() {
-                    ui.set_service(label(current()).into());
+                    let choice = current();
+                    ui.set_can_prompt(
+                        context::supported(choice.0)
+                            && !(choice.0 == LOCAL_AI
+                                && settings.lock().is_ok_and(|s| {
+                                    s.raw_string("LocalAIProvider")
+                                        .is_some_and(|mode| mode.eq_ignore_ascii_case("OpenVINO"))
+                                })),
+                    );
+                    ui.set_service(label(choice).into());
                 }
                 let _ = ui.show();
             }
@@ -328,6 +349,7 @@ pub(super) fn install(
             let (index, from, to) = selection;
             let service = label(selection);
             if ui.get_service().as_str() != service {
+                ui.set_can_prompt(context::supported(index));
                 ui.set_service(service.into());
                 ui.set_status("主窗口的引擎或语言已更改，请核对后再次点击翻译。".into());
                 return;
@@ -342,34 +364,73 @@ pub(super) fn install(
                     ui.set_status("国际服务已关闭，请在主窗口切换引擎。".into());
                     return;
                 }
-                let old = file.settings().long_doc_max_concurrency;
-                let old_reuse = file.settings().enable_translation_cache;
-                if old != concurrency || old_reuse != ui.get_reuse() {
-                    file.settings_mut().enable_translation_cache = ui.get_reuse();
-                    file.settings_mut().long_doc_max_concurrency = concurrency;
-                    if let Err(e) = file.save() {
-                        file.settings_mut().long_doc_max_concurrency = old;
-                        file.settings_mut().enable_translation_cache = old_reuse;
+                let current = file.settings();
+                if current.long_doc_max_concurrency != concurrency
+                    || current.enable_translation_cache != ui.get_reuse()
+                    || current.long_doc_enable_document_context_pass != ui.get_context_enabled()
+                    || current.long_doc_custom_prompt != ui.get_custom_prompt().as_str()
+                {
+                    let mut updated = file.clone();
+                    let s = updated.settings_mut();
+                    s.enable_translation_cache = ui.get_reuse();
+                    s.long_doc_max_concurrency = concurrency;
+                    s.long_doc_enable_document_context_pass = ui.get_context_enabled();
+                    s.long_doc_custom_prompt = ui.get_custom_prompt().into();
+                    if let Err(e) = updated.save() {
                         ui.set_status(format!("保存文档设置失败：{e}").into());
                         return;
                     }
+                    *file = updated;
                 }
             }
-            let legacy_path = (ui.get_reuse() && ui.get_legacy_reuse() && ui.get_has_legacy())
-                .then(|| legacy_path.clone());
             let translator = providers.snapshot(index);
             let legacy_service = engine_id(index);
-            let scope = ui
-                .get_reuse()
-                .then(|| format!("{}:{}:{}", translator.cache_scope(), from.code(), to.code()));
+            let reuse = ui.get_reuse();
+            let base = format!("{}:{}:{}", translator.cache_scope(), from.code(), to.code());
             let format = if ui.get_markdown() {
                 Format::Markdown
             } else {
                 Format::Text
             };
+            let supported = context::supported(index)
+                && !(index == LOCAL_AI
+                    && translator
+                        .keys
+                        .foundry
+                        .mode
+                        .eq_ignore_ascii_case("OpenVINO"));
+            let enabled = supported && ui.get_context_enabled();
+            let custom = if supported {
+                ui.get_custom_prompt().trim().to_owned()
+            } else {
+                String::new()
+            };
+            let pass = context::Pass {
+                enabled,
+                key: document::context::scope(&base, &custom, enabled, format),
+                custom,
+                from,
+                to,
+            };
+            let legacy_path =
+                (!pass.active() && reuse && ui.get_legacy_reuse() && ui.get_has_legacy())
+                    .then(|| legacy_path.clone());
             let (job_id, completed) = {
                 let mut journal = history.lock().unwrap();
                 if retry {
+                    if let Some(id) = journal.active {
+                        let compatible = journal.store().guide_matches(id, &pass.key, &source);
+                        if !matches!(
+                            (compatible, pass.active()),
+                            (Ok(Some(true)), true) | (Ok(None), false)
+                        ) {
+                            ui.set_status(
+                                "文档上下文、提示或引擎配置已变化，请恢复原设置或重新开始翻译。"
+                                    .into(),
+                            );
+                            return;
+                        }
+                    }
                     match journal.resume(&service, &source, format) {
                         Ok(done) => (journal.active.unwrap(), done),
                         Err(e) => {
@@ -413,6 +474,45 @@ pub(super) fn install(
                 let mut initial = true;
                 let hits = std::sync::atomic::AtomicUsize::new(0);
                 let legacy = legacy::Legacy::new(legacy_path.as_deref(), legacy_service, from, to);
+                let mut guide = document::context::Guide::default();
+                let mut scope = reuse.then_some(base);
+                if pass.active() {
+                    let prior = history
+                        .lock()
+                        .unwrap()
+                        .store()
+                        .guide(job_id, &pass.key, &source, reuse)
+                        .ok()
+                        .flatten()
+                        .and_then(|s| serde_json::from_str(&s).ok());
+                    let fresh = prior.is_none();
+                    guide = prior.unwrap_or_else(|| {
+                        pass.prepare(
+                            &source,
+                            format,
+                            concurrency as usize,
+                            &cancel,
+                            &translator,
+                            &weak,
+                        )
+                    });
+                    let data = if fresh && cancel.load(Ordering::Acquire) {
+                        "null".to_owned()
+                    } else {
+                        serde_json::to_string(&guide).unwrap()
+                    };
+                    scope = reuse
+                        .then(|| document::context::scope(&pass.key, &data, pass.enabled, format));
+                    if let Err(e) = history.lock().unwrap().store().save_guide(
+                        job_id,
+                        &pass.key,
+                        &source,
+                        &data,
+                        reuse && guide.failed == 0 && !cancel.load(Ordering::Acquire),
+                    ) {
+                        save_error = Some(e.to_string());
+                    }
+                }
                 let report = document::translate(
                     &source,
                     format,
@@ -435,7 +535,10 @@ pub(super) fn install(
                         if let Some(text) = legacy.lookup(part) {
                             return Ok(text);
                         }
-                        let request = TranslationRequest::new(part, from.code(), to.code());
+                        if guide.preserves(part) {
+                            return Ok(part.to_owned());
+                        }
+                        let request = pass.translate(&guide, part);
                         translator
                             .translate_span(request, &|| cancel.load(Ordering::Acquire))
                             .map(|r| r.text)
@@ -504,7 +607,15 @@ pub(super) fn install(
                             status
                         };
                         ui.set_translation(result.text.into());
-                        ui.set_status((status + &legacy_summary).into());
+                        let note = if guide.failed > 0 {
+                            format!(
+                                " · {} 次上下文分析未成功，已使用可用信息继续翻译",
+                                guide.failed
+                            )
+                        } else {
+                            String::new()
+                        };
+                        ui.set_status((status + &legacy_summary + &note).into());
                     } else {
                         ui.set_retryable(true);
                         ui.set_status("已取消，可续译未完成的片段。".into());

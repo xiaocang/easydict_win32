@@ -3678,6 +3678,7 @@ impl Translator {
             }
             if request.grammar.is_none()
                 && request.revision.is_none()
+                && !request.document.as_ref().is_some_and(|p| p.analysis)
                 && !glossary_terms.is_empty()
                 && Language::from_code(&request.to) == Language::SimplifiedChinese
             {

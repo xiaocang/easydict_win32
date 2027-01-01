@@ -35,7 +35,7 @@ static PROTECTED: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PARAGRAPH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r?\n[ \t]*\r?\n").unwrap());
 
-fn pieces(source: &str, format: Format) -> Vec<Range<usize>> {
+pub(crate) fn pieces(source: &str, format: Format) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     if format == Format::Markdown {
         let flags = Options::ENABLE_MATH

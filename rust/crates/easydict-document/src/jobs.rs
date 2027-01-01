@@ -52,6 +52,10 @@ impl Store {
                 output TEXT,
                 updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS document_guides(
+                job INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                identity BLOB NOT NULL, guide TEXT NOT NULL, reusable INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS pdf_origins(job INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, metadata TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS spans(
                 job INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -162,8 +166,45 @@ impl Store {
             .optional()
     }
 
+    pub fn guide_matches(&self, id: i64, scope: &str, source: &str) -> Result<Option<bool>> {
+        let digest = Self::digest(scope, source);
+        self.0
+            .query_row(
+                "SELECT identity=?1 FROM document_guides WHERE job=?2",
+                params![&digest[..], id],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub fn guide(&self, id: i64, scope: &str, source: &str, reuse: bool) -> Result<Option<String>> {
+        let digest = Self::digest(scope, source);
+        self.0.query_row("SELECT guide FROM document_guides WHERE identity=?1 AND (job=?2 OR (?3 AND reusable)) ORDER BY (job=?2) DESC,job DESC LIMIT 1",
+        params![&digest[..],id,reuse],|row|row.get(0)).optional()
+    }
+
+    pub fn save_guide(
+        &self,
+        id: i64,
+        scope: &str,
+        source: &str,
+        guide: &str,
+        reuse: bool,
+    ) -> Result<()> {
+        let digest = Self::digest(scope, source);
+        self.0.execute(
+            "INSERT OR REPLACE INTO document_guides(job,identity,guide,reusable) VALUES(?,?,?,?)",
+            params![id, &digest[..], guide, reuse],
+        )?;
+        Ok(())
+    }
+
     pub fn clear_cache(&self) -> Result<usize> {
-        self.0.execute("DELETE FROM span_lookup", [])
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute("UPDATE document_guides SET reusable=0", [])?;
+        let count = tx.execute("DELETE FROM span_lookup", [])?;
+        tx.commit()?;
+        Ok(count)
     }
 
     pub fn save_scoped_span(
@@ -295,6 +336,29 @@ mod tests {
         let db = Store::init(db.0).unwrap();
         assert!(db.load(job).is_ok());
         assert!(db.lookup("test", "old").unwrap().is_none());
+    }
+
+    #[test]
+    fn guides_are_isolated_and_clearing_cache_keeps_resume_data() {
+        let mut db = Store::session().unwrap();
+        let id = db.begin("one", Format::Text, None, "", "test").unwrap();
+        let next = db.begin("one", Format::Text, None, "", "test").unwrap();
+        db.save_guide(id, "model", "one", "guide", true).unwrap();
+        assert_eq!(
+            db.guide(next, "model", "one", true).unwrap().as_deref(),
+            Some("guide")
+        );
+        assert!(db.guide(next, "model", "one", false).unwrap().is_none());
+        assert!(db.guide(next, "other", "one", true).unwrap().is_none());
+        assert!(db.guide(next, "model", "two", true).unwrap().is_none());
+        db.clear_cache().unwrap();
+        assert!(db.guide(next, "model", "one", true).unwrap().is_none());
+        assert_eq!(
+            db.guide(id, "model", "one", false).unwrap().as_deref(),
+            Some("guide")
+        );
+        db.remove(id).unwrap();
+        assert!(db.guide(id, "model", "one", true).unwrap().is_none());
     }
 
     #[test]

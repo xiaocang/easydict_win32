@@ -87,7 +87,18 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and keeps the source for failed spans with a warning. The concurrency
   control honors LongDocMaxConcurrency (default 4, range 1–16). Workers
   translate unique spans concurrently and the coordinator restores their
-  source order. A session history holds the last 50 jobs in memory. Enable
+  source order.
+  For prompt-capable engines, 文档上下文 uses WinUI's
+  LongDocEnableDocumentContextPass (on by default). This makes additional
+  requests to the selected model and can incur additional charges. Only
+  translatable spans enter the first pass. Protected Markdown code, URLs and
+  formulas stay out. Logical pages and bounded text batches yield summaries,
+  glossary votes and verbatim preservation hints. The most frequent rendering
+  wins, with ties decided by page order. Only matching terms and hints are
+  included in each translation request. Failed analyses fall back to available
+  context or ordinary translation. LongDocCustomPrompt accepts optional
+  {from} and {to} substitutions even with analysis off.
+  A session history holds the last 50 jobs in memory. Enable
   保存到本机 to use a separate 50-job SQLite journal at
   `%LOCALAPPDATA%\Easydict\rust-documents.db`. This is opt-in on each launch.
   复用已译片段 follows EnableTranslationCache (on by default, saved on
@@ -103,7 +114,8 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   remain in the job for resume, outside the configuration-specific index.
   Original rows lack the model, prompt and glossary. Clearing the Rust index
   also switches this fallback off and leaves the WinUI database intact.
-  The journal saves plaintext source, translated spans, file paths, provider
+  The journal saves plaintext source, context summaries and terms when enabled,
+  translated spans, file paths, provider
   label, languages, page range and progress. Each successful span commits
   independently. Cancellation stops further requests after in-flight work.
   Choose 恢复任务 to inspect a draft locally, then 续译未完成片段 to send
@@ -128,8 +140,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   file, so an existing sibling cannot be overwritten. On file systems without
   hard links, export each mode separately. All formats stage their output
   beside the chosen destination before replacing it.
-  Complex layout reconstruction, PDF bookmarks, context passes
-  and multi-file queues are outstanding. The current worker is an in-process Rust thread.
+  Context and custom prompts bypass the legacy cache. Reusing a guide requires
+  matching source, format, languages, service configuration and prompt. Clearing
+  the cache keeps the guide available only to resume its original job.
+  Complex layout reconstruction, PDF bookmarks and multi-file queues are outstanding. The current worker is an in-process Rust thread.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted

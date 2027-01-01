@@ -112,6 +112,8 @@ fn document_window_import_translate_export() {
     assert!(!dir.join("jobs.db").exists());
     window.invoke_switch_store(true);
     assert!(window.get_persistent());
+    assert!(window.get_can_prompt() && window.get_context_enabled());
+    window.set_custom_prompt("Use concise {to}".into());
     window.set_concurrency(2);
     window.invoke_load();
     drain(&window);
@@ -125,7 +127,7 @@ fn document_window_import_translate_export() {
     let responder = std::thread::spawn(move || {
         let mut attempts = 0;
         let mut successes = 0;
-        for _ in 0..4 {
+        for i in 0..5 {
             let (mut stream, _) = server.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -146,6 +148,22 @@ fn document_window_import_translate_export() {
             reader.read_exact(&mut body).unwrap();
             let body = String::from_utf8(body).unwrap();
             assert!(!body.contains("private_code"));
+            if i == 0 {
+                assert!(
+                    body.contains("Analyze this document page")
+                        && body.contains("Example")
+                        && body.contains("RetryMe")
+                );
+                let reply =
+                    serde_json::json!({"summary":"Test guide","glossary":{"Example":"事例"}});
+                let message =
+                    serde_json::json!({"choices":[{"delta":{"content":reply.to_string()}}]});
+                let data = format!("data: {message}\n\ndata: [DONE]\n\n");
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+                continue;
+            }
+            assert!(body.contains("Test guide") && body.contains("Use concise Chinese"));
+            assert_eq!(body.contains("事例"), body.contains("Example"));
             if body.contains("RetryMe") {
                 attempts += 1;
                 if attempts <= 2 {
@@ -189,6 +207,13 @@ fn document_window_import_translate_export() {
         source.replace("Example", "词汇")
     );
     assert!(window.get_retryable());
+    assert!(window.get_context_enabled());
+    assert_eq!(window.get_custom_prompt(), "Use concise {to}");
+    window.set_custom_prompt("different".into());
+    window.invoke_start(true);
+    assert!(!window.get_busy());
+    assert!(window.get_status().contains("已变化"));
+    window.set_custom_prompt("Use concise {to}".into());
     window.invoke_start(true);
     drain(&window);
     assert!(!window.get_retryable());
@@ -218,7 +243,7 @@ fn document_window_import_translate_export() {
     std::fs::remove_file(other).unwrap();
     // The loopback server is gone. A fresh job must use the two saved
     // spans, including the one written before reopening the database.
-    window.set_source("RetryMe\n\nExample".into());
+    window.set_source(source.into());
     window.invoke_start(false);
     drain(&window);
     assert!(
@@ -226,7 +251,10 @@ fn document_window_import_translate_export() {
         "{}",
         window.get_status()
     );
-    assert_eq!(window.get_translation(), "词汇\n\n词汇");
+    assert_eq!(
+        window.get_translation().as_str(),
+        source.replace("Example", "词汇").replace("RetryMe", "词汇")
+    );
     window.invoke_clear_cache();
     drain(&window);
     assert!(window.get_status().contains("已清空"));
@@ -244,6 +272,8 @@ fn document_window_import_translate_export() {
     assert!(window.get_has_legacy() && !window.get_legacy_reuse());
     window.invoke_present();
     window.set_source("hello".into());
+    window.set_custom_prompt("".into());
+    window.set_context_enabled(false);
     window.set_legacy_reuse(true);
     window.invoke_start(false);
     drain(&window);

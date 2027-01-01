@@ -117,8 +117,14 @@ impl GeminiProvider {
         } else {
             request.from.as_str()
         };
-        let system = request.grammar.map(easydict_core::grammar::system);
-        let user_prompt = if system.is_some() {
+        let system = request
+            .document
+            .as_ref()
+            .map(|p| p.system.clone())
+            .or_else(|| request.grammar.map(easydict_core::grammar::system));
+        let user_prompt = if request.document.is_some() {
+            request.text.clone()
+        } else if system.is_some() {
             easydict_core::grammar::user(request)
         } else {
             format!(

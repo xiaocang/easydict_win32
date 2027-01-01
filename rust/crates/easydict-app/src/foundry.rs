@@ -88,6 +88,7 @@ impl Config {
                 || cancelled()
                 || started
                 || req.grammar.is_some()
+                || req.document.is_some()
                 || !self.mode.eq_ignore_ascii_case("Auto")
                 || !easydict_nllb::models::installed()
             {
@@ -194,6 +195,9 @@ impl Config {
 fn phi_prompt(req: &TranslationRequest) -> Result<String, &'static str> {
     if req.text.trim().is_empty() {
         return Err("请输入原文");
+    }
+    if let Some(p) = &req.document {
+        return Ok(format!("{}\n\n{}", p.system, req.text));
     }
     if let Some(explain) = req.grammar {
         return Ok(format!(

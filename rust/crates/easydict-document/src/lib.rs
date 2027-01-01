@@ -1,4 +1,5 @@
 //! Native document import, structural translation and export.
+pub mod context;
 pub mod export;
 pub mod jobs;
 pub mod pdf;

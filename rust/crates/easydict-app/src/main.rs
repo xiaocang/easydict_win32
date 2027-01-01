@@ -514,10 +514,16 @@ slint::slint! {
         in-out property <bool> pp-gpu;
         in-out property <bool> pp-fallback:true;
         in-out property <bool> pp-installed;
-        in-out property <bool> downloading;
+        in-out property <bool> model-busy;
+        in-out property <bool> cancelling;
+        in-out property <float> download-ratio;
         in-out property <string> pp-status;
         callback download();
         callback inspect-model();
+        callback test-model();
+        callback remove-model();
+        in-out property <bool> confirm-remove;
+        in-out property <string> test-output;
 
         ScrollView {
             VerticalBox {
@@ -645,6 +651,8 @@ slint::slint! {
                     ComboBox {
                         model: ["Windows 本地 OCR","Ollama · Generate","自定义视觉 API","PP-OCRv6 本地识别"];
                         current-index <=> root.vision-engine;
+                        enabled: !root.model-busy;
+                        changed current-index => { root.confirm-remove = false; root.test-output = ""; }
                         selected(value) => {
                             root.allow-image=false;
                             root.vision-key="";
@@ -661,14 +669,30 @@ slint::slint! {
                     if root.vision-engine == 3: VerticalBox {
                         HorizontalBox {
                             Text {text:"模型";vertical-alignment:center;}
-                            ComboBox {model:["Tiny · 6 MB","Small · 31 MB","Medium · 139 MB"];current-index <=> root.pp-model;enabled:!root.downloading;selected(value)=>{root.inspect-model();}}
-                            if !root.pp-installed: Button {text:root.downloading?"正在下载…":"下载模型";enabled:!root.downloading;clicked=>{root.download();}}
+                            ComboBox {model:["Tiny · 6 MB","Small · 31 MB","Medium · 139 MB"];current-index <=> root.pp-model;enabled:!root.model-busy;selected(value)=>{root.inspect-model();}}
+                            if !root.pp-installed: Button {text:root.cancelling?"正在取消…":root.model-busy?"取消下载":"下载模型";enabled:!root.cancelling;clicked=>{root.download();}}
+                        }
+                        if root.model-busy && !root.pp-installed: Rectangle {
+                            height:4px; background:#80808033;
+                            Rectangle { x:0px; width:parent.width*root.download-ratio; background:Palette.accent-background; }
+                        }
+                        if root.pp-installed && !root.confirm-remove: HorizontalBox {
+                            Button { text:"框选测试"; enabled:!root.model-busy; clicked=>{root.test-model();} }
+                            Button { text:"移除模型"; enabled:!root.model-busy; clicked=>{root.confirm-remove=true;} }
+                        }
+                        if root.confirm-remove: VerticalBox {
+                            Text { text:"确定移除 " + (root.pp-model == 0 ? "Tiny" : root.pp-model == 1 ? "Small" : "Medium") + "？原版也会失去这个本地模型，重新使用前需再次下载。"; wrap:word-wrap; }
+                            HorizontalBox {
+                                Button { text:"取消"; clicked=>{root.confirm-remove=false;} }
+                                Button { text:"确认移除"; clicked=>{root.remove-model();} }
+                            }
                         }
                         Text {text:root.pp-status;wrap:word-wrap;font-size:12px;}
+                        if root.test-output != "": TextEdit { text:root.test-output; read-only:true; height:100px; wrap:word-wrap; }
                         HorizontalBox {
                             Text {text:"CPU 线程数";vertical-alignment:center;}
-                            SpinBox {minimum:1;maximum:16;value <=> root.pp-threads;}
-                            CheckBox {text:"DirectML 显卡加速";checked <=> root.pp-gpu;}
+                            SpinBox {enabled:!root.model-busy;minimum:1;maximum:16;value <=> root.pp-threads;}
+                            CheckBox {enabled:!root.model-busy;text:"DirectML 显卡加速";checked <=> root.pp-gpu;}
                         }
                         CheckBox {text:"识别失败时使用 Windows 本地 OCR";checked <=> root.pp-fallback;}
                     }
@@ -892,6 +916,7 @@ slint::slint! {
                 spacing: 10px;
                 Button {
                     text: "保存设置";
+                    enabled: !root.model-busy;
                     primary: true;
                     clicked => { root.save-settings(); }
                 }
@@ -3318,6 +3343,7 @@ mod tests {
         config.set_hover_service(11);
         hover::save(&config, &mut hover_settings);
         assert_eq!(hover_settings.hover_word_lookup_service_id, "ollama");
+        vision::verify_probe(&config);
         vision::populate(&config, file.settings());
         config.set_vision_engine(2);
         config.set_vision_endpoint("https://example.org/v1/responses".into());

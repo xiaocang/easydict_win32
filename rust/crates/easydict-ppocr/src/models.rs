@@ -1,8 +1,9 @@
 //! Fixed PaddlePaddle revisions, file names and sizes from PpOcrV6ModelCatalog.
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 pub const IDS: [&str; 3] = ["PP-OCRv6_tiny", "PP-OCRv6_small", "PP-OCRv6_medium"];
@@ -55,7 +56,66 @@ pub fn installed(root: &Path, id: &str) -> Result<PathBuf, String> {
     verify(&path, i)?;
     Ok(path)
 }
-pub fn download(root: &Path, id: &str, mut progress: impl FnMut(&str)) -> Result<(), String> {
+/// Only remove known catalog artifacts. A WinUI installation may share this root.
+pub fn remove(root: &Path, id: &str) -> Result<(), String> {
+    let id = IDS[index(id)?];
+    let dir = installed(root, id)?;
+    for path in [root, &dir] {
+        let m = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0;
+        #[cfg(not(windows))]
+        let linked = m.is_symlink();
+        if linked || !m.is_dir() {
+            return Err("不能移除链接目录中的模型".into());
+        }
+    }
+    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        if !entry.file_type().is_ok_and(|t| t.is_file())
+            || !(name == ".complete" || FILES.iter().any(|f| name == *f))
+        {
+            return Err("模型目录含有其他文件，已取消移除".into());
+        }
+    }
+    // Unpublish in one rename. Never recursively delete an arbitrary directory.
+    let retired = root.join(format!(
+        ".{id}-removed-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    fs::rename(&dir, &retired).map_err(|e| format!("无法移除模型：{e}"))?;
+    let cleanup = || -> io::Result<()> {
+        for file in FILES.into_iter().chain([".complete"]) {
+            fs::remove_file(retired.join(file))?;
+        }
+        fs::remove_dir(&retired)
+    };
+    cleanup().map_err(|e| format!("模型已停用，清理 {} 失败：{e}", retired.display()))
+}
+
+async fn cancellable<T>(future: impl Future<Output = T>, cancel: &AtomicBool) -> Result<T, String> {
+    let mut task = std::pin::pin!(future);
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("已取消下载".into());
+        }
+        if let Ok(value) = tokio::time::timeout(Duration::from_millis(80), task.as_mut()).await {
+            return Ok(value);
+        }
+    }
+}
+
+pub fn download(
+    root: &Path,
+    id: &str,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(&str, u64, u64),
+) -> Result<(), String> {
     let i = index(id)?;
     let id = IDS[i];
     let dest = root.join(id);
@@ -73,39 +133,52 @@ pub fn download(root: &Path, id: &str, mut progress: impl FnMut(&str)) -> Result
             .unwrap_or_default()
             .as_nanos()
     ));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
-    let result = (|| {
-        let client = reqwest::blocking::Client::builder()
+    let result = runtime.block_on(async {
+        let total=SIZES[i].iter().sum();
+        let mut completed=0;
+        let client = reqwest::Client::builder()
             .https_only(true)
             .timeout(Duration::from_secs(300))
             .build()
             .map_err(|_| "无法初始化模型下载")?;
         for (j, file) in FILES.iter().enumerate() {
-            progress(file);
+            progress(file,completed,total);
             let component = if j < 2 { "det" } else { "rec" };
             let ext = if j % 2 == 0 { "onnx" } else { "yml" };
             let revision = REVISIONS[i][j / 2];
             let url = format!(
                 "https://huggingface.co/PaddlePaddle/{id}_{component}_onnx/resolve/{revision}/inference.{ext}"
             );
-            let response = client
-                .get(url)
-                .send()
+            let mut response = cancellable(client.get(url).send(),cancel).await?
                 .and_then(|r| r.error_for_status())
                 .map_err(|_| format!("{id} 的 {file} 下载失败，请检查 Hugging Face 连接"))?;
             let mut output = fs::File::create_new(stage.join(file)).map_err(|e| e.to_string())?;
             let size = SIZES[i][j];
-            if io::copy(&mut response.take(size + 1), &mut output).map_err(|e| e.to_string())?
-                != size
-            {
-                return Err(format!("{file} 长度不符"));
+            let mut received=0;
+            let mut last=std::time::Instant::now();
+            while let Some(chunk)=cancellable(response.chunk(),cancel).await?.map_err(|_|format!("{file} 下载中断"))?{
+                received+=chunk.len() as u64;
+                if received>size{return Err(format!("{file} 长度不符"));}
+                output.write_all(&chunk).map_err(|e|e.to_string())?;
+                if last.elapsed()>=Duration::from_millis(100) || received==size{
+                    progress(file,completed+received,total);
+                    last=std::time::Instant::now();
+                }
             }
+            if received!=size{return Err(format!("{file} 长度不符"));}
+            completed+=received;
             output.sync_all().map_err(|e| e.to_string())?;
         }
+        if cancel.load(Ordering::Acquire){return Err("已取消下载".into());}
         verify(&stage, i)?;
         fs::write(stage.join(".complete"), format!("{id}\n")).map_err(|e| e.to_string())?;
         fs::rename(&stage, dest).map_err(|e| e.to_string())
-    })();
+    });
     if result.is_err() {
         let _ = fs::remove_dir_all(&stage);
     }
@@ -116,6 +189,65 @@ pub fn download(root: &Path, id: &str, mut progress: impl FnMut(&str)) -> Result
 mod tests {
     use super::*;
     #[test]
+    fn cancelled_download_cleans_staging_and_interrupts_a_stalled_request() {
+        let root = std::env::temp_dir().join(format!("ppocr-cancel-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        let result = download(&root, IDS[0], &cancel, |file, n, total| {
+            assert_eq!(
+                (file, n, total),
+                ("det.onnx", 0, SIZES[0].iter().sum::<u64>())
+            );
+            cancel.store(true, Ordering::Release);
+        });
+        assert_eq!(result.unwrap_err(), "已取消下载");
+        fs::remove_dir(root).unwrap();
+        cancel.store(false, Ordering::Release);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let task = async {
+                    cancel.store(true, Ordering::Release);
+                    std::future::pending::<()>().await
+                };
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(2), cancellable(task, &cancel))
+                        .await
+                        .unwrap()
+                        .unwrap_err(),
+                    "已取消下载"
+                );
+            });
+    }
+
+    #[test]
+    fn removal_is_limited_to_a_complete_catalog_model() {
+        let root = std::env::temp_dir().join(format!("ppocr-remove-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let dir = root.join(IDS[0]);
+        fs::create_dir(&dir).unwrap();
+        for (file, size) in FILES.iter().zip(SIZES[0]) {
+            fs::File::create(dir.join(file))
+                .unwrap()
+                .set_len(size)
+                .unwrap();
+        }
+        fs::write(dir.join(".complete"), "").unwrap();
+        fs::write(root.join("other"), "keep").unwrap();
+        fs::write(dir.join("notes"), "keep").unwrap();
+        assert!(remove(&root, "../bad").is_err());
+        assert!(remove(&root, IDS[0]).is_err());
+        assert!(installed(&root, IDS[0]).is_ok());
+        fs::remove_file(dir.join("notes")).unwrap();
+        remove(&root, IDS[0]).unwrap();
+        assert!(!dir.exists());
+        assert_eq!(fs::read_to_string(root.join("other")).unwrap(), "keep");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn model_paths_are_fixed_and_require_a_complete_set() {
         assert!(index("../bad").is_err());
         let root = std::env::temp_dir().join(format!("ppocr-size-{}", std::process::id()));
@@ -124,7 +256,7 @@ mod tests {
         assert!(installed(&root, IDS[0]).is_err());
         fs::write(path.join(".complete"), "").unwrap();
         assert!(installed(&root, IDS[0]).is_err());
-        assert!(download(&root, IDS[0], |_| panic!()).is_err());
+        assert!(download(&root, IDS[0], &AtomicBool::new(false), |_, _, _| panic!()).is_err());
         assert!(path.join(".complete").exists());
         fs::remove_dir_all(root).unwrap();
     }
@@ -134,8 +266,10 @@ mod tests {
     fn tiny_download() {
         let root = std::env::temp_dir().join(format!("ppocr-tiny-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let result = download(&root, IDS[0], |file| println!("{file}"))
-            .and_then(|_| installed(&root, IDS[0]));
+        let result = download(&root, IDS[0], &AtomicBool::new(false), |file, _, _| {
+            println!("{file}")
+        })
+        .and_then(|_| installed(&root, IDS[0]));
         if let Ok(path) = &result {
             let chars =
                 crate::pixels::dictionary(&fs::read_to_string(path.join("rec.yml")).unwrap())

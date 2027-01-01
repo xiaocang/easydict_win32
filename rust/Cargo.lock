@@ -1362,6 +1362,7 @@ version = "0.1.0"
 dependencies = [
  "ort",
  "reqwest",
+ "tokio",
  "windows-sys 0.59.0",
 ]
 

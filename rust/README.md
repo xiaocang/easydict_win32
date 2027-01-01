@@ -328,6 +328,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Small or Medium and download the model in settings or reuse the WinUI
   model directory under %LOCALAPPDATA%/Easydict/Models/PpOcrV6. Downloads
   use pinned PaddlePaddle revisions and check artifact sizes before publishing.
+  The settings page shows byte progress and can cancel a download even
+  during a stalled request. 框选测试 runs the selected model, CPU thread
+  count and DirectML preference before saving. It skips Windows fallback,
+  translation, history and clipboard writes. 移除模型 requires confirmation,
+  releases the cached worker and removes only the catalog files. A model
+  shared with WinUI will be unavailable there too. Extra files in the model
+  directory prevent removal.
   The CPU thread limit, optional DirectML acceleration and Windows OCR
   fallback apply to both screenshot shortcuts. Fallback uses the original
   captured pixels. A single session pair is reused for five minutes of idle time.

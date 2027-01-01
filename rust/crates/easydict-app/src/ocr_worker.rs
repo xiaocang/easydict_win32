@@ -175,6 +175,22 @@ impl Worker {
 
 // Only successful Paddle requests leave a warm child. Closing the parent
 // also closes stdin, so the worker exits even after an abrupt app shutdown.
+// Hold across checkout, recognition and return so removal cannot race a live session.
+static PADDLE: Mutex<()> = Mutex::new(());
+pub fn remove_model(id: &str) -> Result<(), String> {
+    let _guard = PADDLE
+        .try_lock()
+        .map_err(|_| "正在识别，请稍后再移除模型")?;
+    let mut slot = WARM.lock().map_err(|_| "无法释放模型")?;
+    if matches!(slot.as_ref(),Some((Engine::Paddle{model,..},_,_)) if model.eq_ignore_ascii_case(id))
+    {
+        drop(slot.take());
+    }
+    drop(slot);
+    use easydict_ppocr::models;
+    models::remove(&models::root()?, id)
+}
+
 static WARM: Mutex<Option<(Engine, Worker, Instant)>> = Mutex::new(None);
 static TIMER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
 fn retain(engine: Engine, worker: Worker) {
@@ -215,6 +231,14 @@ fn isolated(engine: Engine, image: &Capture, cancelled: &impl Fn() -> bool) -> A
         return Err("已取消识别".into());
     }
     let paddle = matches!(engine, Engine::Paddle { .. });
+    let _guard = if paddle {
+        Some(PADDLE.lock().map_err(|_| "无法访问本地模型")?)
+    } else {
+        None
+    };
+    if cancelled() {
+        return Err("已取消识别".into());
+    }
     let cached = if paddle {
         WARM.lock()
             .ok()

@@ -9,6 +9,9 @@ use std::{io::Read, time::Duration};
 // Keep the most recent incompatible endpoint/model in memory for subsequent captures.
 static REJECTED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 pub fn populate(ui: &SettingsWindow, s: &AppSettings) {
+    if ui.get_model_busy() {
+        return;
+    }
     ui.set_pp_model(easydict_ppocr::models::index(&s.pp_ocr_v6_model_id).unwrap_or(1) as i32);
     ui.set_pp_threads(s.pp_ocr_v6_thread_count.clamp(1, 16));
     ui.set_pp_gpu(s.pp_ocr_v6_use_gpu);
@@ -29,6 +32,8 @@ fn selected_model(ui: &SettingsWindow) -> &'static str {
 }
 fn inspect_model(ui: &SettingsWindow) {
     use easydict_ppocr::models;
+    ui.set_confirm_remove(false);
+    ui.set_test_output(Default::default());
     let installed = models::root()
         .and_then(|p| models::installed(&p, selected_model(ui)))
         .is_ok();
@@ -42,6 +47,47 @@ fn inspect_model(ui: &SettingsWindow) {
         .into(),
     );
 }
+fn probe_options(ui: &SettingsWindow) -> AppSettings {
+    AppSettings {
+        ocr_engine: 3,
+        pp_ocr_v6_model_id: selected_model(ui).to_owned(),
+        pp_ocr_v6_thread_count: ui.get_pp_threads().clamp(1, 16),
+        pp_ocr_v6_use_gpu: ui.get_pp_gpu(),
+        pp_ocr_v6_allow_fallback: false,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+pub fn verify_probe(ui: &SettingsWindow) {
+    ui.set_pp_model(2);
+    ui.set_pp_threads(7);
+    ui.set_pp_gpu(true);
+    ui.set_pp_fallback(true);
+    let options = probe_options(ui);
+    assert_eq!(options.pp_ocr_v6_model_id, "PP-OCRv6_medium");
+    assert_eq!(options.pp_ocr_v6_thread_count, 7);
+    assert!(options.pp_ocr_v6_use_gpu && !options.pp_ocr_v6_allow_fallback);
+    assert_eq!(options.ocr_engine, 3);
+    assert!(!allowed(&options));
+    install(ui);
+    ui.set_pp_installed(true);
+    ui.invoke_remove_model();
+    assert!(!ui.get_model_busy());
+    ui.set_confirm_remove(true);
+    ui.set_test_output("old".into());
+    ui.invoke_inspect_model();
+    assert!(!ui.get_confirm_remove() && ui.get_test_output().is_empty());
+}
+
+static CAPTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn region() -> Result<Option<ocr::Capture>, String> {
+    let _guard = CAPTURE
+        .try_lock()
+        .map_err(|_| "正在框选，请先完成当前截图")?;
+    ocr::capture_image()
+}
+
 pub fn install(ui: &SettingsWindow) {
     use slint::ComponentHandle;
     let weak = ui.as_weak();
@@ -51,27 +97,114 @@ pub fn install(ui: &SettingsWindow) {
         }
     });
     let weak = ui.as_weak();
-    ui.on_download(move || {
+    ui.on_test_model(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_downloading() {
+        if ui.get_model_busy() || !ui.get_pp_installed() {
             return;
         }
-        ui.set_downloading(true);
+        let options = probe_options(&ui);
+        ui.set_model_busy(true);
+        ui.set_test_output(Default::default());
+        ui.set_pp_status("请框选要识别的区域，按 Esc 取消。".into());
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let result = region().and_then(|image| {
+                let Some(image) = image else { return Ok(None) };
+                let device = if options.pp_ocr_v6_use_gpu {
+                    "DirectML"
+                } else {
+                    "CPU"
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_pp_status(format!("正在使用 {device} 识别…").into())
+                });
+                super::ocr_worker::recognize(&options, &image, || false).map(Some)
+            });
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_model_busy(false);
+                let status = match result {
+                    Ok(Some(text)) => {
+                        if ui.window().is_visible() {
+                            ui.set_test_output(text.into());
+                        }
+                        "测试完成，仅使用所选模型。".to_owned()
+                    }
+                    Ok(None) => "已取消测试".to_owned(),
+                    Err(e) => format!("测试失败：{e}"),
+                };
+                ui.set_pp_status(status.into());
+            });
+        });
+    });
+    let weak = ui.as_weak();
+    ui.on_remove_model(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_confirm_remove() || ui.get_model_busy() || !ui.get_pp_installed() {
+            return;
+        }
+        ui.set_confirm_remove(false);
+        ui.set_model_busy(true);
+        ui.set_pp_status("正在释放并移除模型…".into());
+        let id = selected_model(&ui);
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let result = super::ocr_worker::remove_model(id);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_model_busy(false);
+                inspect_model(&ui);
+                ui.set_pp_status(
+                    match result {
+                        Ok(()) => format!("已移除 {id}，可重新下载。"),
+                        Err(e) => e,
+                    }
+                    .into(),
+                );
+            });
+        });
+    });
+    let weak = ui.as_weak();
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    ui.on_download(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_pp_installed() {
+            return;
+        }
+        if ui.get_model_busy() {
+            stop.store(true, Ordering::Release);
+            ui.set_cancelling(true);
+            return;
+        }
+        stop.store(false, Ordering::Release);
+        let stop = stop.clone();
+        ui.set_download_ratio(0.);
+        ui.set_model_busy(true);
         let id = selected_model(&ui);
         let weak = weak.clone();
         std::thread::spawn(move || {
             use easydict_ppocr::models;
             let result = models::root().and_then(|dir| {
-                models::download(&dir, id, |file| {
-                    let text = format!("正在下载 {file}…");
-                    let _ = weak.upgrade_in_event_loop(move |ui| ui.set_pp_status(text.into()));
+                models::download(&dir, id, &stop, |file, done, total| {
+                    let text = format!(
+                        "{file}  ·  {:.1} / {:.1} MB",
+                        done as f64 / 1e6,
+                        total as f64 / 1e6
+                    );
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_download_ratio(done as f32 / total as f32);
+                        ui.set_pp_status(text.into());
+                    });
                 })
             });
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.set_downloading(false);
+                ui.set_model_busy(false);
                 inspect_model(&ui);
+                ui.set_cancelling(false);
                 if let Err(e) = result {
-                    ui.set_settings_status(e.into());
+                    ui.set_pp_status(e.into());
                 }
             });
         });
@@ -145,7 +278,7 @@ pub fn capture(
 ) -> Result<Option<String>, String> {
     let s = file.settings();
     let service = allowed(s).then(|| Service::new(file)).transpose()?;
-    let Some(image) = ocr::capture_image()? else {
+    let Some(image) = region()? else {
         return Ok(None);
     };
     ready();

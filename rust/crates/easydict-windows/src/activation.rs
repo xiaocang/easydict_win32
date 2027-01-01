@@ -98,8 +98,11 @@ impl Primary {
             _ => Err(io::Error::last_os_error()),
         }
     }
+    pub fn poll_ocr(&self) -> bool {
+        unsafe { WaitForSingleObject(self.ocr.0, 0) == WAIT_OBJECT_0 }
+    }
     pub fn poll(&self) -> Option<Launch> {
-        if unsafe { WaitForSingleObject(self.ocr.0, 0) } == WAIT_OBJECT_0 {
+        if self.poll_ocr() {
             Some(Launch::Ocr)
         } else if unsafe { WaitForSingleObject(self.show.0, 0) } == WAIT_OBJECT_0 {
             Some(Launch::Show)

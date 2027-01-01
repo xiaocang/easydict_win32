@@ -410,7 +410,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   120-second deadline per capture. The two backends share a single idle slot.
   A failed Paddle startup leaves the previous Windows fallback available.
   Each request sends fresh pixels and discards the frame after recognition.
-  Stop waiting terminates an active local worker, including blocked pipe I/O.
+  A new screenshot or silent OCR shortcut supersedes pending recognition.
+  Tray and secondary OCR launches also replace it. Replacement dismisses an
+  open selector or its exit prompt. 取消识别 and replacement terminate an active
+  local worker, including blocked pipe I/O. Only the current job may update
+  the source, start translation or copy the recognized text.
   For Windows OCR diagnostics only, `EASYDICT_DISABLE_OCR_WORKER=1` opts out
   of isolation and its timeout. Stored `UseOcrWorker=false` is ignored.
   Hover lookup and PDF recognition do not use this screenshot worker.
@@ -444,9 +448,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   PDF recognition always uses Windows OCR. Only HTTPS and loopback HTTP
   are accepted. Changing endpoints clears the stored OCR key unless replaced.
   New keys are protected using per-user DPAPI. Requests do not follow redirects.
-  Custom services retry truncated output up to 4096 tokens. Stop waiting
-  discards late responses and prevents further retries, but an in-flight request
-  may still finish on the service.
+  Custom services retry truncated output up to 4096 tokens. Cancellation
+  drops the HTTP request even while waiting for headers or a partial response,
+  and prevents further retries. A server may continue processing data already
+  sent. The client still limits each response to 4 MiB.
   Only recognized text enters the normal translation pipeline, which may send
   it to the selected provider. No screenshot is saved or copied to the clipboard.
   Install Windows OCR language features for the desired languages. Oversized

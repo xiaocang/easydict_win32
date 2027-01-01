@@ -2,9 +2,10 @@
 use super::{SettingsFile, SettingsWindow, credentials, ocr};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use easydict_core::AppSettings;
-use reqwest::{Url, blocking::Client, redirect::Policy};
+use futures_util::future::{Either, select};
+use reqwest::{Client, Url, redirect::Policy};
 use serde_json::{Value, json};
-use std::{io::Read, time::Duration};
+use std::time::Duration;
 
 // Keep the most recent incompatible endpoint/model in memory for subsequent captures.
 static REJECTED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
@@ -271,20 +272,45 @@ pub fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), String>
     Ok(())
 }
 
+/// One job owns one selector, recognition request and publication right.
+/// A notification permit survives cancellation before the HTTP future starts.
+#[derive(Default)]
+pub(super) struct Job {
+    stop: ocr::CaptureStop,
+    wake: tokio::sync::Notify,
+}
+impl Job {
+    pub fn cancel(&self) {
+        self.stop.cancel();
+        self.wake.notify_one();
+    }
+    pub fn cancelled(&self) -> bool {
+        self.stop.cancelled()
+    }
+}
 pub fn capture(
     file: &SettingsFile,
     ready: impl FnOnce(),
-    cancelled: impl Fn() -> bool,
+    job: &Job,
 ) -> Result<Option<String>, String> {
     let s = file.settings();
     let service = allowed(s).then(|| Service::new(file)).transpose()?;
-    let Some(image) = region()? else {
-        return Ok(None);
+    let image = {
+        // A replacement waits only for the previous overlay to release its
+        // window class, never for its network or recognition work.
+        let _guard = CAPTURE.lock().map_err(|_| "无法启动截图")?;
+        let Some(image) = ocr::capture_image_until(&job.stop)? else {
+            return Ok(None);
+        };
+        image
     };
+    if job.cancelled() {
+        return Ok(None);
+    }
     ready();
     match service {
-        Some(service) => service.recognize(image, cancelled),
-        None => super::ocr_worker::recognize(s, &image, cancelled),
+        Some(service) => service.recognize(image, job),
+        None => super::ocr_worker::recognize(s, &image, || job.cancelled()),
     }
     .map(Some)
 }
@@ -348,12 +374,29 @@ impl<'a> Service<'a> {
             key,
         })
     }
-    fn recognize(
-        &self,
-        image: ocr::Capture,
-        cancelled: impl Fn() -> bool,
-    ) -> Result<String, String> {
+    fn recognize(&self, image: ocr::Capture, job: &Job) -> Result<String, String> {
+        if job.cancelled() {
+            return Err("已取消识别".into());
+        }
         let encoded = encode(image)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "OCR 网络初始化失败")?;
+        let result = runtime.block_on(async {
+            let stopped = std::pin::pin!(job.wake.notified());
+            let request = std::pin::pin!(self.request(encoded, job));
+            match select(stopped, request).await {
+                Either::Left(_) => Err("已取消识别".into()),
+                Either::Right((answer, _)) => answer,
+            }
+        });
+        // Drop the HTTP driver and active socket even if DNS is still pending.
+        runtime.shutdown_background();
+        result
+    }
+
+    async fn request(&self, encoded: String, job: &Job) -> Result<String, String> {
         let mut body = match self.protocol {
             Protocol::Ollama => {
                 json!({"model":self.s.ocr_model,"prompt":self.s.ocr_system_prompt,"images":[encoded],"stream":false})
@@ -401,8 +444,8 @@ impl<'a> Service<'a> {
         .build()
         .map_err(|_| "OCR 网络初始化失败")?;
         loop {
-            if cancelled() {
-                return Err("已停止等待".into());
+            if job.cancelled() {
+                return Err("已取消识别".into());
             }
             match self.protocol {
                 Protocol::Chat => body["max_tokens"] = json!(tokens),
@@ -413,7 +456,10 @@ impl<'a> Service<'a> {
             if let Some(key) = &self.key {
                 request = request.bearer_auth(key);
             }
-            let response = request.send().map_err(|e| {
+            if job.cancelled() {
+                return Err("已取消识别".into());
+            }
+            let mut response = request.send().await.map_err(|e| {
                 if e.is_timeout() {
                     "OCR 请求超时"
                 } else {
@@ -422,12 +468,14 @@ impl<'a> Service<'a> {
             })?;
             let status = response.status();
             let mut bytes = Vec::new();
-            response
-                .take(4_194_305)
-                .read_to_end(&mut bytes)
-                .map_err(|_| "OCR 响应读取失败")?;
-            if bytes.len() > 4_194_304 {
-                return Err("OCR 响应过大".into());
+            while let Some(chunk) = response.chunk().await.map_err(|_| "OCR 响应读取失败")? {
+                if chunk.len() > 4_194_304 - bytes.len() {
+                    return Err("OCR 响应过大".into());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            if job.cancelled() {
+                return Err("已取消识别".into());
             }
             if !status.is_success() {
                 if let Some((field, _)) = control.take() {
@@ -562,6 +610,58 @@ fn parse(
 mod tests {
     use super::*;
 
+    #[test]
+    fn cancellation_before_headers_releases_the_http_worker() {
+        use std::{
+            io::Read,
+            net::TcpListener,
+            sync::{Arc, mpsc},
+            time::Instant,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let job = Arc::new(Job::default());
+        let mut file = SettingsFile::defaults(std::path::Path::new("unused"));
+        let s = file.settings_mut();
+        s.ocr_engine = 1;
+        s.ocr_endpoint = format!("http://{}/api/generate", listener.local_addr().unwrap());
+        s.rust_ocr_allowed_endpoint = s.ocr_endpoint.clone();
+        let pending = job.clone();
+        let (tx, rx) = mpsc::channel();
+        let task = std::thread::spawn(move || {
+            let service = Service::new(&file).unwrap();
+            let image = ocr::Capture {
+                width: 1,
+                height: 1,
+                bgra: vec![1, 2, 3, 255],
+            };
+            tx.send(service.recognize(image, &pending)).unwrap();
+        });
+        let start = Instant::now();
+        let mut socket = loop {
+            if let Ok((stream, _)) = listener.accept() {
+                break stream;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut first = [0; 4];
+        socket.read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"POST");
+        job.cancel();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap_err(),
+            "已取消识别"
+        );
+        task.join().unwrap();
+        assert!(listener.accept().is_err());
+    }
     #[test]
     fn legacy_settings_alone_do_not_send_images() {
         let mut file = SettingsFile::defaults(std::path::Path::new("unused"));

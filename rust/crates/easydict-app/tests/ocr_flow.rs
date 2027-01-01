@@ -354,6 +354,60 @@ fn exercise(path: &str) {
             ((x - GetSystemMetrics(SM_XVIRTUALSCREEN))
                 | ((y - GetSystemMetrics(SM_YVIRTUALSCREEN)) << 16)) as isize
         };
+        let overlay = if path == "/api/generate" && first && recognized == "OLDER TEXT" {
+            // Replacing a selection also needs to exit its nested Win32 prompt.
+            PostMessageW(overlay, WM_RBUTTONDOWN, 0, 0);
+            wait_for("pending exit prompt", || {
+                let dialog = window(
+                    pid,
+                    null_mut(),
+                    windows_sys::w!("#32770"),
+                    windows_sys::w!("Easydict"),
+                );
+                (!dialog.is_null()
+                    && IsWindowVisible(dialog) != 0
+                    && GetWindow(dialog, GW_OWNER) == overlay)
+                    .then_some(())
+            });
+            PostMessageW(listener_window, WM_HOTKEY, 3, 0);
+            let next = wait_for("replacement overlay", || {
+                let h = window(
+                    pid,
+                    null_mut(),
+                    windows_sys::w!("EasydictRustOcrSelector"),
+                    null(),
+                );
+                (!h.is_null() && h != overlay && IsWindowVisible(h) != 0).then_some(h)
+            });
+            assert_eq!(IsWindow(overlay), 0);
+            PostMessageW(next, WM_LBUTTONDOWN, 1, point(62, 62));
+            PostMessageW(next, WM_MOUSEMOVE, 1, point(658, 178));
+            PostMessageW(next, WM_LBUTTONUP, 0, point(658, 178));
+            let (mut stalled, _, _) = receive(&vision);
+            // Supply a partial body then stop sending data. The next invocation
+            // must close this socket without waiting for the 120s HTTP timeout.
+            stalled
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{")
+                .unwrap();
+            PostMessageW(listener_window, WM_HOTKEY, 3, 0);
+            let closed = stalled.read(&mut [0]);
+            assert!(
+                matches!(closed, Ok(0))
+                    || closed.is_err_and(|e| matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                    ))
+            );
+            assert!(listener.accept().is_err(), "stale OCR reached translation");
+            wait_window(
+                pid,
+                null_mut(),
+                windows_sys::w!("EasydictRustOcrSelector"),
+                null(),
+            )
+        } else {
+            overlay
+        };
         if path.is_empty() && first {
             PostMessageW(overlay, WM_MOUSEMOVE, 0, point(100, 100));
             PostMessageW(overlay, WM_LBUTTONDOWN, 1, point(100, 100));

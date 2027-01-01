@@ -32,6 +32,8 @@ i-slint-core = "1.19.1"
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
+tokio = { version = "1", features = ["rt", "time", "sync"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64.workspace = true
 png = "0.18"
 

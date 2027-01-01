@@ -5,6 +5,34 @@ use std::{cell::RefCell, collections::HashMap};
 use windows_sys::Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::ReleaseCapture};
 mod paint;
 use paint::Frame;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+const CANCEL_CAPTURE: u32 = WM_APP + 0x521;
+
+/// One-shot cancellation, including while the selector is in its modal exit prompt.
+#[derive(Default)]
+pub struct CaptureStop {
+    cancelled: AtomicBool,
+    window: Mutex<Option<isize>>,
+}
+impl CaptureStop {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        // Synchronize posting with unregistering the HWND before destruction.
+        let window = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hwnd) = *window {
+            unsafe {
+                PostMessageW(hwnd as HWND, CANCEL_CAPTURE, 0, 0);
+            }
+        }
+    }
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
 
 impl Region {
     fn rect(self) -> RECT {
@@ -191,6 +219,20 @@ thread_local! {
 
 unsafe extern "system" fn overlay(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let mut d = DRAG.get();
+    if msg == CANCEL_CAPTURE {
+        d.done = true;
+        d.selected = None;
+        DRAG.set(d);
+        if d.confirming {
+            unsafe {
+                let dialog = GetLastActivePopup(hwnd);
+                if dialog != hwnd && GetWindow(dialog, GW_OWNER) == hwnd {
+                    EndDialog(dialog, IDYES as isize);
+                }
+            }
+        }
+        return 0;
+    }
     if d.confirming && msg != WM_PAINT {
         return unsafe { DefWindowProcW(hwnd, msg, w, l) };
     }
@@ -321,7 +363,7 @@ impl Drag {
                 )
             };
             self.confirming = false;
-            self.done = choice == IDYES || choice == 0;
+            self.done = DRAG.get().done || choice == IDYES || choice == 0;
             self.selected = None;
         }
     }
@@ -329,9 +371,13 @@ impl Drag {
 
 pub(super) fn select(
     max: i32,
+    stop: &CaptureStop,
     on_show: impl FnOnce(HWND),
 ) -> Result<Option<(Region, Vec<u8>)>, String> {
     unsafe {
+        if stop.cancelled() {
+            return Ok(None);
+        }
         let desktop = Region {
             x: GetSystemMetrics(SM_XVIRTUALSCREEN),
             y: GetSystemMetrics(SM_YVIRTUALSCREEN),
@@ -383,6 +429,10 @@ pub(super) fn select(
             if hwnd.is_null() {
                 return Err(std::io::Error::last_os_error().to_string());
             }
+            *stop.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as isize);
+            if stop.cancelled() {
+                return Ok(None);
+            }
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             UpdateWindow(hwnd);
@@ -400,11 +450,15 @@ pub(super) fn select(
             }
             Ok(DRAG.get().selected)
         })();
+        *stop.window.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if !hwnd.is_null() {
             DestroyWindow(hwnd);
         }
         UnregisterClassW(class, instance);
         let scene = SCENE.take().ok_or("截图状态丢失")?;
+        if stop.cancelled() {
+            return Ok(None);
+        }
         let Some(r) = result? else { return Ok(None) };
         let Some(r) = r.intersect(Region {
             x: 0,

@@ -4,6 +4,7 @@ mod layout;
 mod pdf;
 mod selector;
 pub use pdf::PdfReader;
+pub use selector::CaptureStop;
 use std::{
     cell::Cell,
     mem::{size_of, zeroed},
@@ -308,11 +309,20 @@ fn capture_with(tag: &str, on_show: impl FnOnce(HWND)) -> Result<Option<String>,
 
 /// Capture a selected region as opaque, top-down BGRA without requiring a Windows OCR language.
 pub fn capture_image() -> Result<Option<Capture>, String> {
-    Ok(capture_pixels(8192, |_| {})?.map(|(r, bgra)| Capture {
-        width: r.w as u32,
-        height: r.h as u32,
-        bgra,
-    }))
+    capture_image_until(&CaptureStop::default())
+}
+
+pub fn capture_image_until(stop: &CaptureStop) -> Result<Option<Capture>, String> {
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    Ok(
+        selector::select(8192, stop, |_| {})?.map(|(r, bgra)| Capture {
+            width: r.w as u32,
+            height: r.h as u32,
+            bgra,
+        }),
+    )
 }
 pub struct Capture {
     pub width: u32,
@@ -369,7 +379,7 @@ fn capture_pixels(
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    selector::select(max, on_show)
+    selector::select(max, &CaptureStop::default(), on_show)
 }
 
 #[cfg(test)]
@@ -416,6 +426,20 @@ mod tests {
             SendMessageW(fixture, WM_SETFONT, font as usize, 1);
             UpdateWindow(fixture);
             DwmFlush();
+            let stop = CaptureStop::default();
+            let interrupted = selector::select(4096, &stop, |hwnd| {
+                std::thread::scope(|scope| {
+                    scope.spawn(|| stop.cancel());
+                });
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            });
+            assert!(interrupted.unwrap().is_none());
+            assert!(stop.cancelled());
+            assert!(
+                selector::select(4096, &stop, |_| panic!("cancelled capture reopened"))
+                    .unwrap()
+                    .is_none()
+            );
             let cancel = capture_with("en-US", |hwnd| {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             });

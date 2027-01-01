@@ -232,7 +232,7 @@ slint::slint! {
                 if !root.wide: Tool {header:!root.wide;label:"收藏";shape:Shapes.star;clicked=>{root.open-saved(true);}}
                 if root.wide && root.show-pin: Tool {header:!root.wide;label:root.pin-window?"取消置顶":"置顶";shape:Shapes.pin;checked:root.pin-window;clicked=>{root.toggle-pin();}}
                 if root.show-ocr || root.ocr-active: Tool {header:!root.wide;
-                    label:root.ocr-active?"停止等待":"截图翻译";shape:root.ocr-active?Shapes.close:root.wide?Shapes.scan:Shapes.scissors;
+                    label:root.ocr-active?"取消识别":"截图翻译";shape:root.ocr-active?Shapes.close:root.wide?Shapes.scan:Shapes.scissors;
                     captions:root.wide;
                     clicked=>{if root.ocr-active {root.stop-ocr();}else{root.pane=0;root.ocr-translate(false);}}
                 }
@@ -1336,15 +1336,18 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
     let selection_capture_active = Arc::new(AtomicBool::new(false));
-    let ocr_generation = Arc::new(AtomicUsize::new(0));
+    let ocr_job = std::rc::Rc::new(std::cell::RefCell::new(None::<Arc<vision::Job>>));
+    let restore_after_ocr = std::cell::Cell::new(false);
     ui.on_stop_ocr({
-        let generation = ocr_generation.clone();
+        let current = ocr_job.clone();
         let weak = weak.clone();
         move || {
-            generation.fetch_add(1, Ordering::SeqCst);
+            if let Some(job) = current.borrow_mut().take() {
+                job.cancel();
+            }
             if let Some(ui) = weak.upgrade() {
                 ui.set_ocr_active(false);
-                ui.set_status_text("已停止等待，已发送的请求可能仍在运行，结果将被忽略。".into());
+                ui.set_status_text("已取消识别。已发送的内容仍可能由服务端处理。".into());
             }
         }
     });
@@ -1355,11 +1358,16 @@ fn main() -> Result<(), slint::PlatformError> {
         let clipboard_sequence = Arc::clone(&clipboard_sequence);
         move |silent| {
             let Some(ui) = weak.upgrade() else { return };
-            if ui.get_ocr_active() || selection_capture_active.load(Ordering::SeqCst) {
+            if selection_capture_active.load(Ordering::SeqCst) {
                 return;
             }
-            let generation = ocr_generation.clone();
-            let id = generation.fetch_add(1, Ordering::SeqCst) + 1;
+            if !ui.get_ocr_active() {
+                restore_after_ocr.set(ui.window().is_visible());
+            }
+            let job = Arc::new(vision::Job::default());
+            if let Some(previous) = ocr_job.replace(Some(job.clone())) {
+                previous.cancel();
+            }
             if !silent {
                 saved::dismiss(&ui);
             }
@@ -1367,7 +1375,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.invoke_leave_guide();
             }
             ui.set_ocr_active(true);
-            let visible = ui.window().is_visible();
+            let visible = restore_after_ocr.get();
             let _ = ui.window().hide();
             let weak = weak.clone();
             let config = settings_file
@@ -1377,25 +1385,25 @@ fn main() -> Result<(), slint::PlatformError> {
             let clipboard_sequence = Arc::clone(&clipboard_sequence);
             std::thread::spawn(move || {
                 let progress = weak.clone();
-                let pending = generation.clone();
+                let pending = job.clone();
                 let result = config.and_then(|file| {
                     vision::capture(
                         &file,
                         move || {
                             if visible || !silent {
                                 let _ = progress.upgrade_in_event_loop(move |ui| {
-                                    if pending.load(Ordering::SeqCst) == id {
+                                    if !pending.cancelled() {
                                         let _ = ui.window().show();
                                         ui.set_status_text("正在识别选区…".into());
                                     }
                                 });
                             }
                         },
-                        || generation.load(Ordering::SeqCst) != id,
+                        &job,
                     )
                 });
                 let _ = weak.upgrade_in_event_loop(move |ui| {
-                    if generation.load(Ordering::SeqCst) != id {
+                    if job.cancelled() {
                         return;
                     }
                     ui.set_ocr_active(false);
@@ -1455,8 +1463,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 let hotkey_id = hotkey::poll_pressed();
                 let tray_clicks = tray::take_clicks();
                 if ui.get_ocr_active() {
-                    if let Some(tray::TrayCommand::Exit) = tray::take_command() {
-                        let _ = slint::quit_event_loop();
+                    match tray::take_command() {
+                        Some(tray::TrayCommand::Exit) => {
+                            ui.invoke_stop_ocr();
+                            let _ = slint::quit_event_loop();
+                        }
+                        Some(tray::TrayCommand::OcrTranslate) => ui.invoke_ocr_translate(false),
+                        _ if matches!(hotkey_id, Some(3 | 4)) => {
+                            ui.invoke_ocr_translate(hotkey_id == Some(4))
+                        }
+                        _ if primary.poll_ocr() => ui.invoke_ocr_translate(false),
+                        _ => {}
                     }
                     return;
                 }

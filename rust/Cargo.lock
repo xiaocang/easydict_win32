@@ -1265,6 +1265,7 @@ dependencies = [
  "easydict-ppocr",
  "easydict-windows",
  "easydict-youdao",
+ "futures-util",
  "i-slint-core",
  "png",
  "raw-window-handle",
@@ -1274,6 +1275,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "slint",
+ "tokio",
  "uuid",
  "windows-sys 0.59.0",
 ]

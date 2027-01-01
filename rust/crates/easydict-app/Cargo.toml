@@ -18,3 +18,4 @@ easydict-glossary = { path = "../easydict-glossary" }
 easydict-windows = { path = "../easydict-windows" }
 raw-window-handle.workspace = true
 slint = { version = "1.8", features = ["raw-window-handle-06"] }
+i-slint-core = "1.19.1"

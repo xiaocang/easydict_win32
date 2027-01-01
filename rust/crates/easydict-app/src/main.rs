@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox } from "std-widgets.slint";
+    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, Palette } from "std-widgets.slint";
+    export { Palette }
 
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
@@ -23,6 +24,7 @@ slint::slint! {
         in-out property <string> service-name: "Youdao";
         in-out property <string> target-language: "中文";
         in-out property <bool> pin-window;
+        in-out property <string> theme-label: "System";
         always-on-top: root.pin-window;
         callback translate();
         callback switch-service();
@@ -30,6 +32,7 @@ slint::slint! {
         callback paste-source();
         callback copy-result();
         callback toggle-pin();
+        callback cycle-theme();
 
         VerticalBox {
             padding: 24px;
@@ -69,6 +72,10 @@ slint::slint! {
                 Button {
                     text: root.pin-window ? "取消置顶" : "窗口置顶";
                     clicked => { root.toggle-pin(); }
+                }
+                Button {
+                    text: "主题 · " + root.theme-label;
+                    clicked => { root.cycle-theme(); }
                 }
             }
             GroupBox {
@@ -117,6 +124,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
     let settings = settings_file.settings().clone();
+    let initial_theme = theme_code(&settings.app_theme);
+    let theme_index = Arc::new(AtomicU8::new(initial_theme));
+    ui.set_theme_label(theme_name(initial_theme).into());
+    apply_theme(&ui, initial_theme);
     ui.set_pin_window(settings.always_on_top);
     let close_to_background = settings.close_to_background;
     ui.window().on_close_requested(move || {
@@ -320,6 +331,32 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("窗口置顶：{next} · saved={saved}").into());
         }
     });
+    ui.on_cycle_theme({
+        let weak = weak.clone();
+        let settings_file = Arc::clone(&settings_file);
+        let theme_index = Arc::clone(&theme_index);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let previous = theme_index
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
+                    Some((index + 1) % 3)
+                })
+                .unwrap_or(0);
+            let next = (previous + 1) % 3;
+            let label = theme_name(next);
+            ui.set_theme_label(label.into());
+            apply_theme(&ui, next);
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.settings_mut().app_theme = label.into();
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            ui.set_status_text(format!("主题已切换为：{label} · saved={saved}").into());
+        }
+    });
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
@@ -402,4 +439,28 @@ fn engine_index(service: &str) -> Option<u8> {
         | "orcarouter" | "github_models" | "doubao" => Some(2),
         _ => None,
     }
+}
+
+fn theme_code(theme: &str) -> u8 {
+    match theme.trim().to_ascii_lowercase().as_str() {
+        "light" => 1,
+        "dark" => 2,
+        _ => 0,
+    }
+}
+
+fn theme_name(code: u8) -> &'static str {
+    match code {
+        1 => "Light",
+        2 => "Dark",
+        _ => "System",
+    }
+}
+
+fn apply_theme(ui: &AppWindow, code: u8) {
+    ui.global::<Palette>().set_color_scheme(match code {
+        1 => i_slint_core::items::ColorScheme::Light,
+        2 => i_slint_core::items::ColorScheme::Dark,
+        _ => i_slint_core::items::ColorScheme::Unknown,
+    });
 }

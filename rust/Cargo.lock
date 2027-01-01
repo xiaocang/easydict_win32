@@ -1122,6 +1122,7 @@ dependencies = [
  "easydict-openai",
  "easydict-windows",
  "easydict-youdao",
+ "i-slint-core",
  "raw-window-handle",
  "slint",
 ]

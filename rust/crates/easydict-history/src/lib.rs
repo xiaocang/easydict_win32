@@ -2,9 +2,12 @@
 //! This is deliberately independent of the legacy SQLite `saved_items.db`:
 //! the one-time importer reads legacy data without changing the source database.
 
+mod payload;
+use easydict_core::dictionary::Dictionary;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -49,7 +52,7 @@ pub fn import_legacy_history(
 
     let query = if has_favorites {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
-                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, \
+                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, r.payload_json, \
                 fr.id, COALESCE(fr.note, ''), COALESCE(fr.pinned, 0), q.history_visible, q.preview_provider_id, NULL \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
@@ -60,20 +63,20 @@ pub fn import_legacy_history(
            AND q.mode IN ('translation','ocr','grammar') \
          UNION ALL \
          SELECT q.created_utc, r.provider_name, q.source_text, r.plain_text, q.source_language, q.target_language, \
-                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fr.id, COALESCE(fr.note, ''), fr.pinned, 0, r.provider_id, NULL \
+                q.mode, q.source_kind, r.payload_json, fr.id, COALESCE(fr.note, ''), fr.pinned, 0, r.provider_id, NULL \
          FROM favorites fr JOIN saved_results r ON r.id = fr.result_id \
          JOIN saved_queries q ON q.id = fr.query_id AND q.id = r.query_id \
          WHERE r.provider_id <> q.preview_provider_id AND q.mode IN ('translation','ocr','grammar') \
          UNION ALL \
          SELECT q.created_utc, q.preview_provider_name, q.source_text, COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, \
-                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fq.id, COALESCE(fq.note, ''), fq.pinned, 0, q.preview_provider_id, q.id \
+                q.mode, q.source_kind, r.payload_json, fq.id, COALESCE(fq.note, ''), fq.pinned, 0, q.preview_provider_id, q.id \
          FROM favorites fq JOIN saved_queries q ON q.id=fq.query_id \
          LEFT JOIN saved_results r ON r.query_id=q.id AND r.provider_id=q.preview_provider_id \
          WHERE fq.result_id IS NULL AND q.mode IN ('translation','ocr','grammar') \
          ORDER BY 1 DESC, 15 ASC"
     } else {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
-                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, q.preview_provider_id \
+                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, r.payload_json, q.preview_provider_id \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
          WHERE q.history_visible = 1 AND q.mode IN ('translation','ocr','grammar') \
@@ -105,8 +108,7 @@ pub fn import_legacy_history(
             } else {
                 HistoryKind::Translation
             },
-            row.get::<_, Option<String>>(8)?
-                .and_then(grammar_explanation),
+            payload::decode(row, 8, row.get_ref(6)?.as_str().ok() == Some("grammar")),
             favorite_id,
             favorite_note,
             has_favorites && row.get::<_, bool>(11)?,
@@ -121,12 +123,13 @@ pub fn import_legacy_history(
     })?;
     let mut others_by_query: HashMap<String, Vec<SavedAnswer>> = HashMap::new();
     if has_favorites {
-        let mut other=connection.prepare("SELECT q.id,r.provider_id,r.provider_name,r.plain_text,q.source_language,q.target_language,CASE WHEN q.mode='grammar' THEN r.payload_json END
+        let mut other=connection.prepare("SELECT q.id,r.provider_id,r.provider_name,r.plain_text,q.source_language,q.target_language,r.payload_json,q.mode
             FROM favorites f JOIN saved_queries q ON q.id=f.query_id JOIN saved_results r ON r.query_id=q.id
             WHERE f.result_id IS NULL AND r.provider_id<>q.preview_provider_id AND q.mode IN ('translation','ocr','grammar')
             ORDER BY q.id,r.display_order,r.id")?;
         let mut results = other.query([])?;
         while let Some(row) = results.next()? {
+            let details = payload::decode(row, 6, row.get_ref(7)?.as_str().ok() == Some("grammar"));
             others_by_query
                 .entry(row.get(0)?)
                 .or_default()
@@ -136,9 +139,8 @@ pub fn import_legacy_history(
                     translation: row.get(3)?,
                     from: row.get(4)?,
                     to: row.get(5)?,
-                    explanation: row
-                        .get::<_, Option<String>>(6)?
-                        .and_then(grammar_explanation),
+                    explanation: details.explanation,
+                    dictionary: details.dictionary,
                 });
         }
     }
@@ -152,7 +154,7 @@ pub fn import_legacy_history(
             from,
             to,
             kind,
-            explanation,
+            details,
             favorite_id,
             favorite_note,
             pinned,
@@ -175,7 +177,8 @@ pub fn import_legacy_history(
                 others: others_by_query.remove(&id).unwrap_or_default(),
                 id,
             }),
-            explanation,
+            explanation: details.explanation,
+            dictionary: details.dictionary,
             kind,
             created_at: parsed.timestamp().max(0) as u64,
             service,
@@ -192,14 +195,6 @@ pub fn import_legacy_history(
         });
     }
     Ok(entries)
-}
-
-fn grammar_explanation(payload: String) -> Option<String> {
-    let data: serde_json::Value = serde_json::from_str(&payload).ok()?;
-    data.get("Explanation")
-        .or_else(|| data.get("explanation"))?
-        .as_str()
-        .map(str::to_owned)
 }
 
 fn table_exists(connection: &rusqlite::Connection, table: &str) -> rusqlite::Result<bool> {
@@ -246,6 +241,8 @@ pub struct HistoryEntry {
     pub translation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explanation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictionary: Option<Arc<Dictionary>>,
     pub from: String,
     pub to: String,
     #[serde(default)]
@@ -275,6 +272,8 @@ pub struct SavedAnswer {
     pub service: String,
     pub translation: String,
     pub explanation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictionary: Option<Arc<Dictionary>>,
     pub from: String,
     pub to: String,
 }
@@ -349,6 +348,7 @@ impl HistoryEntry {
                     service: entry.service.clone(),
                     translation: entry.translation.clone(),
                     explanation: entry.explanation.clone(),
+                    dictionary: entry.dictionary.clone(),
                     from: entry.from.clone(),
                     to: entry.to.clone(),
                 })
@@ -366,6 +366,7 @@ impl HistoryEntry {
             service: other.map_or(&self.service, |v| &v.service).clone(),
             translation: other.map_or(&self.translation, |v| &v.translation).clone(),
             explanation: other.map_or(&self.explanation, |v| &v.explanation).clone(),
+            dictionary: other.map_or(&self.dictionary, |v| &v.dictionary).clone(),
             from: other.map_or(&self.from, |v| &v.from).clone(),
             to: other.map_or(&self.to, |v| &v.to).clone(),
             query: None,
@@ -438,8 +439,39 @@ impl HistoryEntry {
             text.push_str(&value.to_lowercase());
             text.push('\0');
         }
+        fn index_dictionary(text: &mut String, dict: Option<&Dictionary>) {
+            let Some(dict) = dict else { return };
+            let mut add = |s: &str| {
+                text.push_str(&s.to_lowercase());
+                text.push('\0');
+            };
+            for value in [
+                &dict.uk,
+                &dict.us,
+                &dict.source_reading,
+                &dict.target_reading,
+            ]
+            .into_iter()
+            .chain(&dict.alternatives)
+            .chain(&dict.examples)
+            {
+                add(value)
+            }
+            for def in dict.definitions.iter().chain(&dict.synonyms) {
+                add(&def.pos);
+                for meaning in &def.meanings {
+                    add(meaning)
+                }
+            }
+            for (name, form) in &dict.forms {
+                add(name);
+                add(form)
+            }
+        }
+        index_dictionary(&mut text, self.dictionary.as_deref());
         if let Some(group) = &self.query {
             for other in &group.others {
+                index_dictionary(&mut text, other.dictionary.as_deref());
                 for field in [
                     &other.service,
                     &other.translation,
@@ -583,6 +615,9 @@ impl HistoryStore {
         entry.created_at = now;
         if let Some(position) = self.index_of(&entry) {
             let existing = self.entries.remove(position);
+            if entry.dictionary.is_none() {
+                entry.dictionary = existing.dictionary;
+            }
             entry.favorite |= existing.favorite;
             entry.pinned |= existing.pinned;
             entry.hidden &= existing.hidden;
@@ -862,6 +897,7 @@ mod tests {
             query: None,
             kind: HistoryKind::Translation,
             explanation: None,
+            dictionary: None,
             created_at: 100,
             service: "Youdao".into(),
             service_id: String::new(),
@@ -888,6 +924,11 @@ mod tests {
         b.service = "B".into();
         b.service_id = "b".into();
         b.translation = "second answer".into();
+        b.dictionary = Some(Arc::new(Dictionary {
+            uk: "test".into(),
+            examples: vec!["unique example".into()],
+            ..Default::default()
+        }));
         let draft = HistoryEntry::snapshot("query-a", [&b].into_iter()).unwrap();
         db.favorite_only(&b).unwrap();
         let i = db.favorite_only(&draft).unwrap();
@@ -904,6 +945,10 @@ mod tests {
         db.refresh_query(completed.clone()).unwrap();
         let mut db = HistoryStore::load(&file, 1);
         assert_eq!(db.matching_indices_filtered("second answer", true).len(), 2);
+        assert_eq!(
+            db.matching_indices_filtered("unique example", true).len(),
+            2
+        );
         let i = db.index_of(&draft).unwrap();
         assert_eq!(db.index_of(&completed), Some(i));
         let group = &db.entries()[i];
@@ -913,6 +958,10 @@ mod tests {
                 .map(|e| e.service_id)
                 .collect::<Vec<_>>(),
             ["youdao", "b"]
+        );
+        assert_eq!(
+            group.snapshot_results().nth(1).unwrap().dictionary,
+            b.dictionary
         );
         assert!(group.pinned && group.hidden);
         assert_eq!(group.note, "query note");
@@ -1471,6 +1520,7 @@ mod tests {
              INSERT INTO favorites SELECT 'fav-alt', query_id, 'alt', 'other note', 1, created_utc, updated_utc FROM favorites WHERE id='fr1';
              INSERT INTO favorite_tags VALUES ('fav-alt','alternate-tag');"
         ).unwrap();
+        rusqlite::Connection::open(&db).unwrap().execute("UPDATE saved_results SET payload_json=CASE WHEN id='alt' THEN ?1 ELSE 'broken' END",[r#"{"WordResult":{"Examples":["legacy example"]}}"#]).unwrap();
         let all = import_legacy_history(&db, 1).unwrap();
         assert_eq!(all.len(), 5);
         let group = all.iter().find(|e| e.note == "query note").unwrap();
@@ -1482,6 +1532,15 @@ mod tests {
             ["youdao", "deepl"]
         );
         let alt = all.iter().find(|e| e.service == "DeepL").unwrap();
+        assert!(group.dictionary.is_none());
+        assert_eq!(
+            alt.dictionary.as_ref().unwrap().examples,
+            ["legacy example"]
+        );
+        assert_eq!(
+            group.snapshot_results().nth(1).unwrap().dictionary,
+            alt.dictionary
+        );
         assert_eq!(alt.service_id, "deepl");
         assert!(alt.favorite && alt.hidden && alt.pinned);
         assert_eq!(alt.tags, ["alternate-tag"]);

@@ -9,6 +9,22 @@ fn model<T: 'static + Clone>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
+fn detail(e: &HistoryEntry) -> (SharedString, SharedString) {
+    if e.kind == HistoryKind::Grammar {
+        (
+            Default::default(),
+            profiles::correction_body(&e.source, &e.translation, e.explanation.as_deref()).into(),
+        )
+    } else if let Some(dict) = &e.dictionary {
+        (
+            dict.phonetics(4).into(),
+            dict.body(&e.translation, false).into(),
+        )
+    } else {
+        Default::default()
+    }
+}
+
 fn row(e: &HistoryEntry, preview: bool) -> SavedRow {
     let text = |s: &str| -> SharedString {
         if preview {
@@ -32,13 +48,19 @@ fn row(e: &HistoryEntry, preview: bool) -> SavedRow {
     } else {
         e.service.clone()
     };
+    let (readings, body) = if preview {
+        Default::default()
+    } else {
+        detail(e)
+    };
     SavedRow {
+        readings,
         grouped: e.query.is_some(),
         source: text(&e.source),
-        answer: if !preview && e.kind == HistoryKind::Grammar {
-            profiles::correction_body(&e.source, &e.translation, e.explanation.as_deref()).into()
-        } else {
+        answer: if body.is_empty() {
             text(&e.translation)
+        } else {
+            body
         },
         info: format!("{}  ·  {kind}  ·  {} → {}", label, e.from, e.to).into(),
         date: e.local_label().into(),
@@ -395,23 +417,18 @@ fn restore(
         ui.set_screenshot_query(entry.kind == HistoryKind::ScreenshotTranslation);
         let results = restored
             .iter()
-            .map(|item| ServiceRow {
-                name: item.service.as_str().into(),
-                answer: item.translation.as_str().into(),
-                engine: -1,
-                success: true,
-                favorite: item.favorite,
-                details: if item.kind == HistoryKind::Grammar {
-                    profiles::correction_body(
-                        &item.source,
-                        &item.translation,
-                        item.explanation.as_deref(),
-                    )
-                    .into()
-                } else {
-                    Default::default()
-                },
-                ..Default::default()
+            .map(|item| {
+                let (readings, details) = detail(item);
+                ServiceRow {
+                    name: item.service.as_str().into(),
+                    answer: item.translation.as_str().into(),
+                    engine: -1,
+                    success: true,
+                    favorite: item.favorite,
+                    readings,
+                    details,
+                    ..Default::default()
+                }
             })
             .collect();
         ui.set_results(model(results));
@@ -425,17 +442,10 @@ fn restore(
         ui.set_status_text("已恢复整次查询".into());
         return;
     }
-    if entry.kind == HistoryKind::Grammar {
-        ui.set_grammar_mode(true);
-        ui.set_details(
-            profiles::correction_body(
-                &entry.source,
-                &entry.translation,
-                entry.explanation.as_deref(),
-            )
-            .into(),
-        );
-    }
+    ui.set_grammar_mode(entry.kind == HistoryKind::Grammar);
+    let (readings, details) = detail(entry);
+    ui.set_readings(readings);
+    ui.set_details(details);
     if let Ok(mut item) = current.lock() {
         item.clear();
         item.insert(-1, entry.clone());
@@ -1111,6 +1121,11 @@ fn verify_row_stars(
     entry.source = "screen".into();
     entry.translation = "same answer".into();
     entry.service_id = "ai-profile:second".into();
+    entry.dictionary = Some(Arc::new(easydict_core::dictionary::Dictionary {
+        us: "test-us".into(),
+        examples: vec!["hello there".into()],
+        ..Default::default()
+    }));
     let mut first = entry.clone();
     first.service_id = "custom-openai".into();
     ui.set_results(model(vec![
@@ -1160,10 +1175,22 @@ fn verify_row_stars(
     view.invoke_dispatch(SavedAction::Favorites, 0);
     view.invoke_dispatch(SavedAction::Select, 1);
     assert!(view.get_item().grouped);
+    assert!(view.get_item().readings.contains("test-us"));
+    assert!(
+        view.get_related()
+            .row_data(0)
+            .unwrap()
+            .answer
+            .contains("hello there")
+    );
     assert_eq!(view.get_related().row_count(), 1);
     view.invoke_dispatch(SavedAction::Restore, 0);
     assert!(ui.get_query_starred());
     assert_eq!(ui.get_results().row_count(), 2);
+    let restored = ui.get_results().row_data(1).unwrap();
+    assert!(restored.readings.contains("test-us"));
+    assert!(restored.details.contains("hello there"));
+    assert_eq!(restored.answer, "same answer");
     assert!(!star(0) && star(1));
     view.invoke_dispatch(SavedAction::QueryFavorite, 0);
     assert!(!ui.get_query_starred() && star(1));

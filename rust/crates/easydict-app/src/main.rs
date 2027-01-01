@@ -2409,23 +2409,6 @@ fn main() -> Result<(), slint::PlatformError> {
                 profiles::set_elapsed(&ui, row, &elapsed);
                 match result {
                     Ok(result) => {
-                        let entry = HistoryEntry {
-                            query: None,
-                            kind,
-                            created_at: 0,
-                            service: result.service.clone(),
-                            service_id,
-                            source: history_source.clone(),
-                            translation: result.text.clone(),
-                            explanation: result.explanation.clone(),
-                            from: result.from.clone(),
-                            to: history_target.clone(),
-                            favorite: false,
-                            hidden: false,
-                            pinned: false,
-                            tags: Vec::new(),
-                            note: String::new(),
-                        };
                         if row <= 0 && auto_play_for_request.load(Ordering::Relaxed) {
                             speech_engine_for_request.play(
                                 &ui,
@@ -2433,7 +2416,25 @@ fn main() -> Result<(), slint::PlatformError> {
                                 Language::from_code(&result.to),
                             );
                         }
-                        profiles::display_translation(&ui, row, result);
+                        profiles::display_translation(&ui, row, &result);
+                        let entry = HistoryEntry {
+                            query: None,
+                            kind,
+                            created_at: 0,
+                            service: result.service,
+                            service_id,
+                            source: history_source,
+                            translation: result.text,
+                            dictionary: result.dictionary.map(Arc::from),
+                            explanation: result.explanation,
+                            from: result.from,
+                            to: history_target,
+                            favorite: false,
+                            hidden: false,
+                            pinned: false,
+                            tags: Vec::new(),
+                            note: String::new(),
+                        };
                         let saved = saved::record(
                             &ui,
                             &history_store_for_request,
@@ -4009,6 +4010,7 @@ mod tests {
                 query: None,
                 kind: HistoryKind::Translation,
                 explanation: None,
+                dictionary: None,
                 created_at: 1,
                 service: "DeepL".into(),
                 service_id: String::new(),
@@ -4029,6 +4031,7 @@ mod tests {
                 query: None,
                 kind: HistoryKind::Translation,
                 explanation: None,
+                dictionary: None,
                 created_at: 2,
                 service: "Youdao".into(),
                 service_id: String::new(),

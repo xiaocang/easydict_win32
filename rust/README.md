@@ -277,8 +277,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Favorites includes every saved translation. Restore displays all the
   saved answers offline, with individual copy, speech and star controls.
   Use 重新查询 to run a new query with current settings. The snapshot
-  contains plain translations and grammar explanations. Rich dictionary
-  details are not persisted.
+  includes grammar explanations and structured dictionary data. History
+  and Favorites can search and display phonetics, definitions, examples,
+  synonyms, word forms and alternatives offline. Copy and speech use the
+  plain translation. The one-time WinUI import reads these fields when
+  available and skips raw HTML and audio URLs. Existing Rust records
+  without dictionary data remain readable and are not backfilled.
   Each successful result has its own star, including manual queries,
   screenshots and grammar corrections. A completed row can be starred while
   another service is still streaming. New entries and WinUI imports retain

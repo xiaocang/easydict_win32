@@ -263,7 +263,7 @@ fn grammar_capable(engine: u8, language: Language, keys: &ProviderKeys, s: &AppS
         }
 }
 
-pub fn display_translation(ui: &AppWindow, row: i32, result: easydict_core::TranslationResult) {
+pub fn display_translation(ui: &AppWindow, row: i32, result: &easydict_core::TranslationResult) {
     let detail = if ui.get_grammar_mode() {
         Some((
             String::new(),
@@ -276,18 +276,19 @@ pub fn display_translation(ui: &AppWindow, row: i32, result: easydict_core::Tran
     } else {
         result
             .dictionary
+            .as_deref()
             .map(|entry| (entry.phonetics(4), entry.body(&result.text, false)))
     };
     if row < 0 {
-        ui.set_answer_service(result.service.into());
+        ui.set_answer_service(result.service.as_str().into());
     } else {
         let model = ui.get_results();
         if let Some(mut item) = model.row_data(row as usize) {
-            item.name = result.service.into();
+            item.name = result.service.as_str().into();
             model.set_row_data(row as usize, item);
         }
     }
-    display(ui, row, result.text.into(), false, true);
+    display(ui, row, result.text.as_str().into(), false, true);
     if let Some((readings, body)) = detail {
         if row < 0 {
             ui.set_readings(readings.into());
@@ -797,7 +798,7 @@ pub(super) mod tests {
             }
             .boxed(),
         };
-        display_translation(&ui, 1, rich.clone());
+        display_translation(&ui, 1, &rich);
         let item = ui.get_results().row_data(1).unwrap();
         assert_eq!(item.answer, "世界");
         assert_eq!(item.readings, "英 /wɜːld/");
@@ -812,7 +813,7 @@ pub(super) mod tests {
         display(&ui, 1, "stream".into(), true, false);
         assert!(ui.get_results().row_data(1).unwrap().readings.is_empty());
         ui.set_results(Default::default());
-        display_translation(&ui, -1, rich);
+        display_translation(&ui, -1, &rich);
         assert!(ui.get_details().contains("Hello world"));
         assert_eq!(ui.get_result_text(), "世界");
         display(&ui, -1, "other".into(), true, false);

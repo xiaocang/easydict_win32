@@ -11,6 +11,23 @@ export global Ink {
     out property <color> text: dark ? #fafafa : #202020;
 }
 
+export global ProviderIcons {
+    pure callback load(string,bool) -> image;
+}
+
+export component ProviderIcon inherits Rectangle {
+    in property<string> provider;
+    in property<length> size:18px;
+    width:root.size;
+    min-height:root.size;
+    Image {
+        y:(parent.height - root.size)/2;
+        width:root.size;height:root.size;
+        source:ProviderIcons.load(root.provider,Ink.dark);
+        image-fit:contain;
+    }
+}
+
 export component Card inherits Rectangle {
     background: Ink.surface;
     border-color: Ink.edge;

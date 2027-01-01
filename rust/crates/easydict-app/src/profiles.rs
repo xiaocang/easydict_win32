@@ -78,6 +78,7 @@ fn options(s: &AppSettings, p: i32, single: Option<u8>) -> slint::ModelRc<Servic
         .map(|id| {
             let (chosen, automatic) = modes[id as usize];
             ServiceOption {
+                provider: icons::provider(id),
                 engine: id.into(),
                 name: engine_name(id).into(),
                 available: accounts::available(id),
@@ -364,6 +365,7 @@ pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, 
     // Copy and speech in the main toolbar follow the first successful
     // service in configured order, independent of completion order.
     let primary = model.iter().find(|r| r.success).unwrap_or_default();
+    ui.set_answer_provider(primary.provider);
     ui.set_answer_service(primary.name);
     ui.set_result_text(primary.answer);
 }
@@ -392,7 +394,7 @@ pub fn install(
                 let model = Rc::new(VecModel::from(
                     plan.into_iter()
                         .map(|(id, auto)| IdleService {
-                            initial: engine_name(id).chars().take(1).collect::<String>().into(),
+                            provider: icons::provider(id),
                             name: engine_name(id).into(),
                             automatic: auto,
                         })
@@ -570,6 +572,7 @@ pub fn install(
         let results = plan
             .iter()
             .map(|&(i, _)| ServiceRow {
+                provider: icons::provider(i),
                 name: engine_name(i).into(),
                 engine: i.into(),
                 ..Default::default()

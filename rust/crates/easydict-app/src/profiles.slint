@@ -1,7 +1,8 @@
+import { ProviderIcon } from "chrome.slint";
 import { Button, CheckBox, Switch } from "std-widgets.slint";
 
 export struct ServiceOption {
-    engine: int, name: string, available: bool, international: bool,
+    engine: int, name: string, provider: string, available: bool, international: bool,
     chosen: bool, automatic: bool,
 }
 
@@ -29,6 +30,7 @@ export component WindowServices inherits VerticalLayout {
             checked: option.chosen;
             toggled => { option.chosen = self.checked; }
         }
+        if option.provider!="": ProviderIcon { provider: option.provider; }
         Rectangle { horizontal-stretch: 1; }
         if option.chosen: Switch {
             enabled: option.available && (!option.international || root.international-enabled);

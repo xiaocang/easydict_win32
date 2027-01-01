@@ -1,9 +1,9 @@
 import { Button, LineEdit, TextEdit, CheckBox, ComboBox, ScrollView, ListView } from "std-widgets.slint";
-import { Ink, Tool, Shapes, Card, Symbol } from "chrome.slint";
+import { ProviderIcon, Ink, Tool, Shapes, Card, Symbol } from "chrome.slint";
 
 export enum DraftChoice { cancel, discard, save }
 export enum SavedAction { query-favorite, history, favorites, search, filter, reset, page, select, restore, rerun, copy-source, copy-result, favorite, remove, save, refresh, leave }
-export struct SavedRow {readings:string, grouped:bool,source:string, answer:string, info:string, date:string, tags:string, note:string, favorite:bool, pinned:bool}
+export struct SavedRow {provider:string,readings:string, grouped:bool,source:string, answer:string, info:string, date:string, tags:string, note:string, favorite:bool, pinned:bool}
 export global Saved {
     callback dispatch(SavedAction, int);
     callback resolve-draft(DraftChoice);
@@ -61,6 +61,7 @@ component SavedTile inherits Rectangle {
         Text { text: root.entry.answer; color: Ink.muted; font-size: 14px; overflow: elide; }
         HorizontalLayout {
             spacing: 8px;
+            if root.entry.provider!="": ProviderIcon {provider:root.entry.provider;size:14px;}
             Text { text: root.entry.info; color: Ink.muted; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
             Text { text: root.entry.date; color: Ink.muted; font-size: 12px; }
         }
@@ -143,6 +144,7 @@ component SavedDetail inherits Card {
         HorizontalLayout {
             spacing: 6px;
             if !root.wide: Tool {shape: Shapes.left; label: "返回列表"; enabled: !Saved.editing; clicked => { Saved.dispatch(SavedAction.select, -1); }}
+            if Saved.item.provider!="": ProviderIcon {provider:Saved.item.provider;}
             Text {text: Saved.item.info; font-size: 15px; font-weight: 600; color: Ink.text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1;}
             Tool { shape: Shapes.star; label: Saved.item.favorite ? "取消收藏" : "收藏"; checked: Saved.item.favorite; enabled: !Saved.editing; clicked => { if Saved.item.favorite { root.delete-history = false; Saved.confirming = true; } else { Saved.dispatch(SavedAction.favorite, 0); } } }
             if !Saved.favorites: Button {text: "删除"; enabled: !Saved.editing; clicked => { Saved.confirming = true; root.delete-history = true; }}

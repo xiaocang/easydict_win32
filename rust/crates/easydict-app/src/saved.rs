@@ -54,6 +54,7 @@ fn row(e: &HistoryEntry, preview: bool) -> SavedRow {
         detail(e)
     };
     SavedRow {
+        provider: icons::saved(&e.service_id, &e.service),
         readings,
         grouped: e.query.is_some(),
         source: text(&e.source),
@@ -407,6 +408,7 @@ fn restore(
         ui.invoke_submit_profile(0, false, entry.kind == HistoryKind::Grammar);
         return;
     }
+    ui.set_answer_provider(icons::saved(&entry.service_id, &entry.service));
     ui.set_answer_service(entry.service.as_str().into());
     ui.set_result_text(entry.translation.as_str().into());
     ui.set_query_language(entry.to.as_str().into());
@@ -420,6 +422,7 @@ fn restore(
             .map(|item| {
                 let (readings, details) = detail(item);
                 ServiceRow {
+                    provider: icons::saved(&item.service_id, &item.service),
                     name: item.service.as_str().into(),
                     answer: item.translation.as_str().into(),
                     engine: -1,

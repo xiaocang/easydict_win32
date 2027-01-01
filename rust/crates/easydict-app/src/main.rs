@@ -18,6 +18,7 @@ mod presets;
 mod profiles;
 use easydict_mt::Service as MachineTranslation;
 use presets::DOUBAO;
+mod icons;
 mod markdown;
 mod requests;
 mod saved;
@@ -46,17 +47,17 @@ slint::slint! {
     #[edition = "1.19"]
     import { HorizontalBox, VerticalBox, LineEdit, TextEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
     import { SourceEditor, ResultScroll } from "source.slint";
-    import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker } from "chrome.slint";
+    import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker, ProviderIcons, ProviderIcon } from "chrome.slint";
     import { GuidePage } from "guide.slint";
     import { SavedPage, Saved, SavedRow, SavedAction, DraftChoice } from "saved.slint";
     import { WindowServices, ServiceOption } from "profiles.slint";
-    export { Palette, ServiceOption, Saved, SavedRow, SavedAction, DraftChoice }
+    export { ProviderIcons, Palette, ServiceOption, Saved, SavedRow, SavedAction, DraftChoice }
 
     export struct ActionDraft {key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
-    export struct IdleService {initial:string,name:string, automatic:bool}
-    export struct ServiceRow {favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export struct IdleService {provider:string,name:string, automatic:bool}
+    export struct ServiceRow {provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component SaveTools inherits HorizontalLayout {
         in property<bool> anki;
         in property<bool> prefer-anki;
@@ -248,6 +249,7 @@ slint::slint! {
         in-out property <bool> working;
         in-out property <string> duration;
         in-out property <string> answer-service;
+        in-out property <string> answer-provider;
         in property <bool> compact;
         in property <[IdleService]> main-services;
         in property <[IdleService]> mini-services;
@@ -454,10 +456,7 @@ slint::slint! {
                             background:Ink.inset;border-radius:10px;
                             HorizontalLayout {
                                 y:0px;height:40px;padding-left:12px;padding-right:12px;spacing:12px;
-                                Rectangle {
-                                    y:9px;width:22px;height:22px;border-radius:6px;background:Ink.surface;
-                                    Text {text:service.initial;font-size:15px;font-weight:700;color:Ink.accent;horizontal-alignment:center;vertical-alignment:center;}
-                                }
+                                ProviderIcon {provider:service.provider;size:20px;}
                                 Text {text:service.name;font-size:15px;font-weight:600;vertical-alignment:center;color:Ink.text;horizontal-stretch:1;}
                                 Symbol {y:12px;shape:idle-card.expanded?Shapes.arrow:Shapes.left;width:16px;height:16px;}
                             }
@@ -511,6 +510,7 @@ slint::slint! {
                                 single := VerticalLayout {
                                     padding:12px;spacing:8px;
                                     HorizontalLayout {
+                                        if root.answer-provider!="": ProviderIcon {provider:root.answer-provider;}
                                         Text {text:root.answer-service!=""?root.answer-service:root.service-name;font-weight:600;font-size:12px * root.result-scale;horizontal-stretch:1;}
                                         Text {text:root.working?"处理中…":root.duration;color:Ink.muted;font-size:12px;}
                                     }
@@ -529,7 +529,8 @@ slint::slint! {
                                     service-content := VerticalLayout {
                                         padding:10px;spacing:6px;
                                         HorizontalLayout {
-                                            Text {text:row.name;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
+                                            if row.provider!="": ProviderIcon {provider:row.provider;}
+                                            Text {text:row.name;overflow:elide;min-width:0px;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
                                             Text {text:row.duration;color:Ink.muted;font-size:12px;vertical-alignment:center;}
                                             if row.success && row.answer!="": SaveTools {
                                                 anki:root.anki-enabled;prefer-anki:root.anki-first;starred:row.favorite;
@@ -1436,6 +1437,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     let ui = AppWindow::new()?;
+    ui.global::<ProviderIcons>().on_load(icons::load);
     markdown::install(&ui);
     install_input(&ui);
     ui.on_quit_app({
@@ -2580,6 +2582,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_result_text("".into());
                 ui.set_working(false);
                 ui.set_duration(Default::default());
+                ui.set_answer_provider(Default::default());
                 ui.set_answer_service(Default::default());
                 ui.set_grammar_mode(false);
                 ui.set_grammar_fallback(false);
@@ -2780,6 +2783,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             };
             if row < 0 {
+                ui.set_answer_provider(icons::provider(selected_engine));
                 ui.set_answer_service(engine.as_str().into());
             }
             if let Some(result) = cache.get_hot(&cache_key) {

@@ -237,6 +237,7 @@ pub fn execute(
             ui.set_next_profile(0);
             ui.set_screenshot_query(false);
             ui.set_results(model(vec![ServiceRow {
+                provider: icons::provider(engine),
                 engine: engine.into(),
                 name: engine_name(engine).into(),
                 ..Default::default()

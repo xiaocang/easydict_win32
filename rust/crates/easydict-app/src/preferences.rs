@@ -252,6 +252,7 @@ fn create(
         ..
     } = providers;
     let settings_ui = SettingsWindow::new()?;
+    settings_ui.global::<ProviderIcons>().on_load(icons::load);
     let _ = settings_ui.window().hide();
     settings_ui.on_browser_support(easydict_windows::activation::browser_support);
     speech.install(&settings_ui);

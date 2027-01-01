@@ -18,7 +18,10 @@ try {
     $folder = [IO.Directory]::CreateDirectory($OutputDirectory)
     $path = Join-Path $folder.FullName 'Easydict-Rust-preview.zip'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $marks = Join-Path $root '..\dotnet\src\Easydict.WinUI\Assets\ServiceIcons'
     $files = [ordered]@{
+        'Magpie-ATTRIBUTION.txt' = (Join-Path $marks 'Magpie-ATTRIBUTION.txt')
+        'Magpie-LICENSE.txt' = (Join-Path $marks 'Magpie-LICENSE.txt')
         'easydict-rust.exe' = $binary
         'easydict-native-bridge.exe' = $bridge[0].executable
         'README.md' = (Join-Path $root 'README.md')

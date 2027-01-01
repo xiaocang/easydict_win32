@@ -17,8 +17,15 @@ uses the Windows GUI subsystem, including for the piped OCR worker.
 
 From the Rust workspace, run `./scripts/Build-Portable.ps1` to build
 the locked release and create `Easydict-Rust-preview.zip` beside the binary.
-Use `-OutputDirectory` to select another output folder. Only the binary,
-this README and the repository license are included.
+Use `-OutputDirectory` to select another output folder. The archive contains
+the app, the native messaging bridge, this README, the repository license
+and the Magpie icon attribution and license.
+
+The executable embeds the original 64-pixel service PNGs. Each UI thread
+decodes icons on demand and reuses them in service settings, result cards
+and saved entries. Accounts use the provider mark regardless of their
+display name. GitHub has distinct light and dark variants. Entries with
+unknown service IDs retain their labels without borrowing another icon.
 Run `./scripts/Test-PortableTray.ps1 -Executable <extracted-exe-path>`
 to launch a private test profile directly from PowerShell. It requires
 Explorer registration, sends click notifications to that instance's own

@@ -21,7 +21,12 @@ fn sync_integration(window: &SettingsWindow, save: Option<Arc<Mutex<SettingsFile
         window.get_protocol_original(),
         window.get_protocol_enabled(),
     );
-    if save.is_some() && startup.is_none() && protocol.is_none() {
+    let menu = request(
+        window.get_shell_menu_editable(),
+        window.get_shell_menu_original(),
+        window.get_shell_menu_enabled(),
+    );
+    if save.is_some() && startup.is_none() && protocol.is_none() && menu.is_none() {
         return;
     }
     window.set_integration_busy(true);
@@ -48,10 +53,18 @@ fn sync_integration(window: &SettingsWindow, save: Option<Arc<Mutex<SettingsFile
         };
         let start = apply(Feature::Startup, startup, "登录启动");
         let links = apply(Feature::Protocol, protocol, "链接关联");
-        if let (Some(_), Some(state), Some(file)) = (startup, &start, save) {
+        let shell = apply(Feature::ShellMenu, menu, "截图右键菜单");
+        let start_value = startup.and(start.as_ref());
+        let menu_value = menu.and(shell.as_ref());
+        if let Some(file) = save.filter(|_| start_value.is_some() || menu_value.is_some()) {
             let saved = file.lock().ok().is_some_and(|mut guard| {
                 let mut copy = guard.clone();
-                copy.settings_mut().launch_at_startup = Some(state.enabled);
+                if let Some(state) = start_value {
+                    copy.settings_mut().launch_at_startup = Some(state.enabled);
+                }
+                if let Some(state) = menu_value {
+                    copy.settings_mut().shell_context_menu = Some(state.enabled);
+                }
                 if copy.save().is_err() {
                     return false;
                 }
@@ -59,7 +72,7 @@ fn sync_integration(window: &SettingsWindow, save: Option<Arc<Mutex<SettingsFile
                 true
             });
             if !saved {
-                notes.push("无法将启动状态写入配置文件".into());
+                notes.push("无法将 Windows 集成状态写入配置文件".into());
             }
         }
         let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -69,6 +82,9 @@ fn sync_integration(window: &SettingsWindow, save: Option<Arc<Mutex<SettingsFile
             ui.set_protocol_editable(links.as_ref().is_some_and(|s| s.restriction.is_none()));
             ui.set_protocol_enabled(links.is_some_and(|s| s.enabled));
             ui.set_protocol_original(ui.get_protocol_enabled());
+            ui.set_shell_menu_editable(shell.as_ref().is_some_and(|s| s.restriction.is_none()));
+            ui.set_shell_menu_enabled(shell.is_some_and(|s| s.enabled));
+            ui.set_shell_menu_original(ui.get_shell_menu_enabled());
             ui.set_integration_note(notes.join(" · ").into());
             ui.set_integration_busy(false);
         });

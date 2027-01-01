@@ -55,6 +55,13 @@ fn main() {
         .and_then(|arg| arg.to_str())
     {
         Some("--manage-chrome") => registration::manage(&profile, registration::Browser::Chrome),
+        Some("--shell-status") => std::process::exit(easydict_windows::shell_menu::registrar(None)),
+        Some("--shell-enable") => {
+            std::process::exit(easydict_windows::shell_menu::registrar(Some(true)))
+        }
+        Some("--shell-disable") => {
+            std::process::exit(easydict_windows::shell_menu::registrar(Some(false)))
+        }
         Some("--manage-firefox") => registration::manage(&profile, registration::Browser::Firefox),
         _ => {
             let _ = serve(io::stdin().lock(), io::stdout().lock(), || {

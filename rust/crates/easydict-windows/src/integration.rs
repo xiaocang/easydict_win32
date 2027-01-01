@@ -216,22 +216,25 @@ fn packaged_startup(request: Option<bool>) -> Result<Status> {
 pub enum Feature {
     Startup,
     Protocol,
+    ShellMenu,
 }
 pub fn update(feature: Feature, request: Option<bool>) -> std::result::Result<Status, String> {
     fn run(feature: Feature, request: Option<bool>) -> Result<Status> {
-        if crate::phi::packaged() {
-            return match feature {
-                Feature::Startup => packaged_startup(request),
-                Feature::Protocol => Ok(Status {
+        let enabled = match feature {
+            Feature::ShellMenu => crate::shell_menu::update(request)?,
+            Feature::Startup if crate::phi::packaged() => return packaged_startup(request),
+            Feature::Protocol if crate::phi::packaged() => {
+                return Ok(Status {
                     enabled: false,
                     restriction: Some("MSIX 版请在 Windows 默认应用中设置 easydict 链接"),
-                }),
-            };
-        }
-        let app = Portable::new("Software", &std::env::current_exe()?)?;
-        let enabled = match feature {
-            Feature::Startup => app.startup(request)?,
-            Feature::Protocol => app.protocol(request)?,
+                });
+            }
+            Feature::Startup => {
+                Portable::new("Software", &std::env::current_exe()?)?.startup(request)?
+            }
+            Feature::Protocol => {
+                Portable::new("Software", &std::env::current_exe()?)?.protocol(request)?
+            }
         };
         Ok(Status {
             enabled,

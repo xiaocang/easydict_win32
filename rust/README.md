@@ -493,6 +493,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   change. Opening settings or saving unrelated preferences never enables it.
   The registry round-trip test targets a unique temporary HKCU subtree
   (`cargo test -p easydict-windows --lib integration:: -- --include-ignored`).
+  Enable 在桌面和资源管理器右键菜单中显示截图翻译 and save to add
+  OCR 截图翻译 · Easydict to the file and desktop/folder background menus.
+  It runs the quoted Rust executable with `--ocr-translate`. No selected
+  file or path is passed. The two per-user entries use a separate Rust
+  name and a single registry transaction. Disabling removes only matching
+  registrations. The packaged build delegates the operation to the bundled
+  bridge outside the desktop process. After moving the app, re-enable the
+  entry in its new location. ShellContextMenu records explicit changes.
+  Test both verbs with `cargo test -p easydict-windows --lib shell_menu:: -- --include-ignored`
+  in a writable test environment. The test uses an isolated HKCU subtree.
   `--startup` starts hidden only when MinimizeToTray and
   MinimizeToTrayOnStartup are enabled and the shell accepted the tray icon.
   The native tray uses Shell_NotifyIconW with its own callback window.
@@ -562,6 +572,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   open selector or its exit prompt. 取消识别 and replacement terminate an active
   local worker, including blocked pipe I/O. Only the current job may update
   the source, start translation or copy the recognized text.
+  If the Windows worker cannot start, exits, times out or reports an error,
+  retry Windows OCR once in-process with the same validated pixels. This
+  also applies to Windows fallback from PP-OCR when enabled. An empty result
+  or a cancelled request does not start a retry. An in-process WinRT call
+  cannot be killed mid-call. Cancelled results are discarded on return.
   For Windows OCR diagnostics only, `EASYDICT_DISABLE_OCR_WORKER=1` opts out
   of isolation and its timeout. Stored `UseOcrWorker=false` is ignored.
   Hover lookup and PDF recognition do not use this screenshot worker.

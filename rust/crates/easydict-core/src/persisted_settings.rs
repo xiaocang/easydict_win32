@@ -108,6 +108,8 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_at_startup: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_context_menu: Option<bool>,
     pub minimize_to_tray_on_startup: bool,
     pub clipboard_monitoring: bool,
     pub auto_translate: bool,
@@ -217,6 +219,7 @@ impl Default for AppSettings {
             tray_icon_id:"default".into(),
             minimize_to_tray:true,
             launch_at_startup:None,
+            shell_context_menu:None,
             minimize_to_tray_on_startup:false,
             clipboard_monitoring: false,
             auto_translate: false,

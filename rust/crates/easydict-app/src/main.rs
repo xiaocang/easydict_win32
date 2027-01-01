@@ -538,6 +538,9 @@ slint::slint! {
         in-out property <bool> protocol-enabled;
         in-out property <bool> protocol-original;
         in-out property <bool> protocol-editable;
+        in-out property <bool> shell-menu-enabled;
+        in-out property <bool> shell-menu-original;
+        in-out property <bool> shell-menu-editable;
         in-out property <string> integration-note;
         in-out property <bool> show-pin;
         in-out property <bool> show-ocr;
@@ -1116,6 +1119,7 @@ slint::slint! {
                         CheckBox {text:"登录 Windows 时启动";checked <=> root.startup-enabled;enabled:root.startup-editable && !root.integration-busy;}
                         if root.protocol-editable: CheckBox {text:"用 Rust 版打开 easydict:// 链接";checked <=> root.protocol-enabled;enabled:!root.integration-busy;}
                     }
+                    CheckBox {text:"在桌面和资源管理器右键菜单中显示截图翻译";checked <=> root.shell-menu-enabled;enabled:root.shell-menu-editable && !root.integration-busy;}
                     if root.integration-note!="": Text {text:root.integration-note;wrap:word-wrap;font-size:12px;}
                     if root.protocol-enabled && !root.protocol-original: Text {text:"保存后会接管链接，取消勾选并保存可恢复此前的关联。";wrap:word-wrap;font-size:12px;}
                     if !root.tray-available: Text {text:"系统托盘暂不可用。最小化会保留任务栏按钮，可再次启动应用以恢复窗口。";wrap:word-wrap;font-size:12px;}

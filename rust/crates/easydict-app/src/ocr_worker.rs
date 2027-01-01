@@ -312,16 +312,48 @@ fn disabled(value: &str) -> bool {
     )
 }
 
+// A dead child (including one that exited after checkout) should not cost the
+// user a second selection. Retry the same pixels once, without starting a
+// second sidecar. Cancellation and blank successful results never retry.
+fn windows_attempt(
+    worker: impl FnOnce() -> Answer,
+    direct: impl FnOnce() -> Answer,
+    cancelled: &impl Fn() -> bool,
+) -> Answer {
+    if cancelled() {
+        return Err("已取消识别".into());
+    }
+    match worker() {
+        Err(e) if !cancelled() => {
+            direct().map_err(|other| format!("{e}，进程内 Windows OCR 重试失败：{other}"))
+        }
+        result => result,
+    }
+}
+
 pub fn recognize(s: &AppSettings, image: &Capture, cancelled: impl Fn() -> bool) -> Answer {
+    if cancelled() {
+        return Err("已取消识别".into());
+    }
+    if byte_count(image.width, image.height).ok() != Some(image.bgra.len()) {
+        return Err("截图尺寸或像素数据无效".into());
+    }
     let windows = || {
+        let direct = || ocr::recognize_image(image, &s.ocr_language);
         if std::env::var("EASYDICT_DISABLE_OCR_WORKER").is_ok_and(|v| disabled(&v)) {
-            ocr::recognize_image(image, &s.ocr_language)
+            direct()
         } else {
-            isolated(
-                Engine::Windows {
-                    language: s.ocr_language.clone(),
+            windows_attempt(
+                || {
+                    isolated(
+                        Engine::Windows {
+                            language: s.ocr_language.clone(),
+                        },
+                        image,
+                        &cancelled,
+                    )
                 },
-                image,
+                direct,
                 &cancelled,
             )
         }
@@ -341,7 +373,9 @@ pub fn recognize(s: &AppSettings, image: &Capture, cancelled: impl Fn() -> bool)
     } else {
         windows()
     }?;
-    if text.trim().is_empty() {
+    if cancelled() {
+        Err("已取消识别".into())
+    } else if text.trim().is_empty() {
         Err("未识别到文字，请重新框选".into())
     } else {
         Ok(text)
@@ -351,6 +385,77 @@ pub fn recognize(s: &AppSettings, image: &Capture, cancelled: impl Fn() -> bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_retry_respects_cancellation_and_empty_success() {
+        let cancel = std::cell::Cell::new(false);
+        let stopped = || cancel.get();
+        assert_eq!(
+            windows_attempt(|| Ok(String::new()), || panic!(), &stopped).unwrap(),
+            ""
+        );
+        let err = windows_attempt(|| Err("pipe".into()), || Err("language".into()), &stopped)
+            .unwrap_err();
+        assert!(err.contains("pipe") && err.contains("language"));
+        assert_eq!(
+            windows_attempt(|| Err("exit".into()), || Ok("recovered".into()), &stopped).unwrap(),
+            "recovered"
+        );
+        assert!(
+            windows_attempt(
+                || {
+                    cancel.set(true);
+                    Err("已取消识别".into())
+                },
+                || panic!(),
+                &stopped
+            )
+            .is_err()
+        );
+        assert!(windows_attempt(|| panic!(), || panic!(), &stopped).is_err());
+        let bad = Capture {
+            width: 20,
+            height: 20,
+            bgra: vec![0; 4],
+        };
+        assert!(
+            recognize(&AppSettings::default(), &bad, || false)
+                .unwrap_err()
+                .contains("像素")
+        );
+    }
+
+    #[test]
+    #[ignore = "requires English Windows OCR"]
+    fn recover_native_pixels_after_worker_exit() {
+        let image = Capture {
+            width: 600,
+            height: 120,
+            bgra: vec![255; 600 * 120 * 4],
+        };
+        let header = Header {
+            width: image.width,
+            height: image.height,
+            engine: Engine::Windows {
+                language: "en-US".into(),
+            },
+        };
+        let mut worker = Worker(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "ocr_worker::tests::blocked_reader_fixture"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        worker.0.wait().unwrap();
+        let result = windows_attempt(
+            || worker.query(&header, &image, Duration::from_secs(1), &|| false)?,
+            || ocr::recognize_image(&image, "en-US"),
+            &|| false,
+        )
+        .unwrap();
+        assert!(result.trim().is_empty());
+    }
     #[test]
     fn validates_frames_before_loading_models() {
         assert!(byte_count(0, 5).is_err());

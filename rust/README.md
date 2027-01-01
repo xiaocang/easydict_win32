@@ -456,7 +456,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   restricts requests to that service, including when a legacy service is
   unavailable. The hover cache is memory-only and no history is recorded.
   A worker checks UI Automation TextPattern word bounds, then optionally
-  runs local Windows OCR on a small area around the pointer. No image
+  runs local Windows OCR on a 320 × 64 DIP area around the pointer, clipped
+  to the virtual desktop. Below 150% scaling the first pass is enlarged 2×.
+  Small text can trigger a second pass from the same pixels. Overlapping
+  hits prefer the smallest word box. English I/l correction applies only
+  to OCR guesses, leaving accessibility text unchanged. No image
   goes to a translation service. Identified password fields are skipped,
   but applications with inaccessible custom controls may not flag them.
   Disable OCR fallback to require accessible text. A nonactivating preview
@@ -774,7 +778,8 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   the built-in selector. Both paths use the same OCR endpoint permissions.
   Install Windows OCR language features for the desired languages. Oversized
   regions are rejected at the engine limit. The settings window lists installed
-  OCR language tags and accepts a tag or auto. The recognition worker retries
+  OCR languages by display name and tag. Refresh the list after installing
+  a language pack. Custom tags and the automatic option remain available. The recognition worker retries
   blank or small text with bilinear enlargement up to 4x, bounded by the
   engine and a 16-megapixel budget, keeping the more complete reading.
   Screenshots and hover captures write BGRA rows directly to a locked

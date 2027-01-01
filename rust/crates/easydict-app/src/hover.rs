@@ -327,7 +327,7 @@ pub fn install(
                         return;
                     }
 
-                    let Some(word) = native::lookup(p, fallback, &tag) else {
+                    let Some(word) = native::lookup(p, fallback, &tag, &active) else {
                         return;
                     };
                     if !active() || tx.send(Update::Found(word.clone())).is_err() {

@@ -122,12 +122,19 @@ impl Drop for Runtime {
     }
 }
 
-pub fn installed_languages() -> Result<Vec<String>, String> {
+pub fn installed_languages() -> Result<Vec<(String, String)>, String> {
     let _runtime = Runtime::start()?;
     let list = OcrEngine::AvailableRecognizerLanguages().map_err(|e| e.to_string())?;
     Ok(list
         .into_iter()
-        .filter_map(|lang| lang.LanguageTag().ok().map(|s| s.to_string()))
+        .filter_map(|lang| {
+            let tag = lang.LanguageTag().ok()?.to_string();
+            let name = lang
+                .DisplayName()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|_| tag.clone());
+            Some((tag, name))
+        })
         .collect())
 }
 

@@ -753,7 +753,11 @@ slint::slint! {
         in-out property <int> hover-service;
         in-out property <[string]> hover-services;
         in-out property <[string]> hover-ids;
-        in-out property <string> installed-ocr;
+        in-out property <[string]> ocr-tags: ["auto"];
+        in-out property <[string]> ocr-labels: ["跟随系统","自定义语言标签"];
+        in-out property <int> ocr-index;
+        in-out property <bool> loading-ocr-languages;
+        callback refresh-ocr-languages();
         in-out property <int> vision-engine;
         in-out property <string> vision-endpoint;
         in-out property <string> vision-model;
@@ -861,12 +865,17 @@ slint::slint! {
                         LineEdit {text <=> root.fixed-key; horizontal-stretch:1;}
                     }
                     HorizontalBox {
-                        Text { text: "OCR 语言"; }
-                        LineEdit { placeholder-text: "auto"; text <=> root.ocr-language; horizontal-stretch: 1; }
+                        Text { text: "Windows OCR 语言"; vertical-alignment:center; }
+                        ComboBox { model:root.ocr-labels;current-index <=> root.ocr-index;horizontal-stretch:1; }
+                        Button {text:root.loading-ocr-languages?"读取中…":"刷新";enabled:!root.loading-ocr-languages;clicked=>{root.refresh-ocr-languages();}}
+                    }
+                    if root.ocr-index == root.ocr-tags.length: HorizontalBox {
+                        Text { text:"语言标签";vertical-alignment:center; }
+                        LineEdit { placeholder-text:"例如 zh-CN 或 en-US";text <=> root.ocr-language;horizontal-stretch:1; }
                     }
                     CheckBox { text: "使用 Windows 截图工具"; checked <=> root.native-snip; }
                     if root.native-snip: Text { text: "系统会将截图写入剪贴板，也可能自动保存图片。静默识别成功后会用文字覆盖剪贴板。"; wrap: word-wrap; font-size: 12px; }
-                    Text { text: "auto 跟随系统，已安装语言：" + root.installed-ocr + "。"; wrap: word-wrap; font-size: 12px; }
+                    if !root.loading-ocr-languages && root.ocr-tags.length == 1: Text {text:"未检测到语言包，请在 Windows 语言设置中安装文字识别功能后刷新。";wrap:word-wrap;font-size:12px;}
                     Text {
                         text: "保存后立即注册；若组合无效或被占用，下方会显示具体原因。";
                         font-size: 12px;
@@ -4307,6 +4316,7 @@ mod tests {
         }
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
+        preferences::verify_ocr_languages(&config);
         presets::verify(&config);
         actions::verify(&config);
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));

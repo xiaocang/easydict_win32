@@ -12,6 +12,8 @@ use windows::Win32::{
 };
 use windows_sys::Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::*};
 pub mod popup;
+mod recognition;
+use recognition::{capture_rect, monitor_scale, word_at};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position(pub i32, pub i32);
@@ -168,41 +170,6 @@ fn accessible(p: Position) -> windows::core::Result<Accessible> {
     }
 }
 
-fn word_at(
-    engine: &OcrEngine,
-    r: Region,
-    bytes: &[u8],
-    x: i32,
-    y: i32,
-) -> windows::core::Result<Option<String>> {
-    let large = Region {
-        w: r.w * 2,
-        h: r.h * 2,
-        ..r
-    };
-    let bitmap = bitmap::prepare(bytes, r, large)?;
-    let result = engine.RecognizeAsync(&bitmap)?.join()?;
-    let mut best = 12.01_f32;
-    let mut selected = None;
-    for line in result.Lines()? {
-        for word in line.Words()? {
-            let b = word.BoundingRect()?;
-            let dx = (b.X - (x * 2) as f32)
-                .max((x * 2) as f32 - b.X - b.Width)
-                .max(0.);
-            let dy = (b.Y - (y * 2) as f32)
-                .max((y * 2) as f32 - b.Y - b.Height)
-                .max(0.);
-            let distance = dx.hypot(dy);
-            if distance < best {
-                best = distance;
-                selected = normalized(&word.Text()?.to_string());
-            }
-        }
-    }
-    Ok(selected)
-}
-
 // UIA can be unavailable even for standard Win32 controls. Check
 // password edit styles independently before permitting pixel fallback.
 fn protected_edit(hwnd: HWND) -> bool {
@@ -219,7 +186,7 @@ fn protected_edit(hwnd: HWND) -> bool {
 }
 
 /// Run on a worker. Screen pixels never leave this module.
-pub fn lookup(p: Position, fallback: bool, tag: &str) -> Option<String> {
+pub fn lookup(p: Position, fallback: bool, tag: &str, active: &dyn Fn() -> bool) -> Option<String> {
     let _runtime = Runtime::start().ok()?;
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -237,20 +204,21 @@ pub fn lookup(p: Position, fallback: bool, tag: &str) -> Option<String> {
         Accessible::Missing if !fallback => return None,
         _ => {}
     }
+    if !active() {
+        return None;
+    }
     let engine = engine(tag).ok()?;
-    let r = unsafe {
-        let l = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let t = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let x = (p.0 - 240).max(l);
-        let y = (p.1 - 60).max(t);
+    let scale = monitor_scale(p);
+    let r = capture_rect(p, scale, unsafe {
         Region {
-            x,
-            y,
-            w: (p.0 + 240).min(l + GetSystemMetrics(SM_CXVIRTUALSCREEN)) - x,
-            h: (p.1 + 60).min(t + GetSystemMetrics(SM_CYVIRTUALSCREEN)) - y,
+            x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+            y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            w: GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
         }
-    };
-    if r.w < 16
+    });
+    if !active()
+        || r.w < 16
         || r.h < 12
         || !p.external()
         || unsafe { WindowFromPoint(p.point()) } != window
@@ -262,7 +230,7 @@ pub fn lookup(p: Position, fallback: bool, tag: &str) -> Option<String> {
         BitBlt(dc, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT) != 0
     })
     .ok()?;
-    word_at(&engine, r, &data, p.0 - r.x, p.1 - r.y).ok()?
+    word_at(&engine, r, &data, (p.0 - r.x, p.1 - r.y), scale, active).ok()?
 }
 
 #[cfg(test)]
@@ -321,37 +289,58 @@ mod tests {
             w: 480,
             h: 120,
         };
-        let bytes = pixels(r, |dc, _| unsafe {
-            PatBlt(dc, 0, 0, r.w, r.h, WHITENESS);
-            let font = CreateFontW(
-                38,
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                windows_sys::w!("Arial"),
-            );
-            let old = SelectObject(dc, font);
-            TextOutW(dc, 30, 35, windows_sys::w!("HELLO"), 5);
-            TextOutW(dc, 220, 35, windows_sys::w!("WORLD"), 5);
-            SelectObject(dc, old);
-            DeleteObject(font);
-            true
-        })
-        .unwrap();
-        for (x, expected) in [(70, Some("HELLO")), (245, Some("WORLD")), (420, None)] {
+        let render = |size| {
+            pixels(r, |dc, _| unsafe {
+                PatBlt(dc, 0, 0, r.w, r.h, WHITENESS);
+                let font = CreateFontW(
+                    size,
+                    0,
+                    0,
+                    0,
+                    400,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    windows_sys::w!("Arial"),
+                );
+                let old = SelectObject(dc, font);
+                TextOutW(dc, 30, 35, windows_sys::w!("HELLO"), 5);
+                TextOutW(dc, 220, 35, windows_sys::w!("WORLD"), 5);
+                SelectObject(dc, old);
+                DeleteObject(font);
+                true
+            })
+            .unwrap()
+        };
+        let bytes = render(38);
+        for scale in [1., 1.25, 1.5, 2.] {
+            for (x, expected) in [(70, Some("HELLO")), (245, Some("WORLD")), (420, None)] {
+                assert_eq!(
+                    word_at(&engine, r, &bytes, (x, 54), scale, &|| true)
+                        .unwrap()
+                        .as_deref(),
+                    expected,
+                    "{scale} {x}"
+                );
+            }
+        }
+        let tiny = render(16);
+        for (x, expected) in [(42, "HELLO"), (234, "WORLD")] {
             assert_eq!(
-                word_at(&engine, r, &bytes, x, 54).unwrap().as_deref(),
-                expected
+                word_at(&engine, r, &tiny, (x, 43), 2., &|| true)
+                    .unwrap()
+                    .as_deref(),
+                Some(expected)
             );
         }
+        assert_eq!(
+            word_at(&engine, r, &[], (70, 54), 1., &|| false).unwrap(),
+            None
+        );
     }
 }

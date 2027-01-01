@@ -225,7 +225,7 @@ pub(super) fn install(
             window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
             window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
             window.set_native_snip(snapshot.rust_use_windows_snipping);
-            window.set_ocr_language(snapshot.ocr_language.clone().into());
+            select_language(&window, &snapshot.ocr_language);
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.into());
             window.set_settings_status("修改后点击保存。代理设置在重启后生效。".into());
@@ -283,16 +283,29 @@ fn create(
     });
 
     let settings_weak = settings_ui.as_weak();
-    std::thread::spawn(move || {
-        let languages = ocr::installed_languages().unwrap_or_default();
-        let _ = settings_weak.upgrade_in_event_loop(move |ui| {
-            ui.set_installed_ocr(if languages.is_empty() {
-                "未检测到".into()
-            } else {
-                languages.join("、").into()
+    settings_ui.on_refresh_ocr_languages(move || {
+        let Some(window) = settings_weak.upgrade() else {
+            return;
+        };
+        if window.get_loading_ocr_languages() {
+            return;
+        }
+        window.set_loading_ocr_languages(true);
+        let weak = window.as_weak();
+        std::thread::spawn(move || {
+            let languages = ocr::installed_languages();
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_loading_ocr_languages(false);
+                match languages {
+                    Ok(list) => populate_languages(&ui, list),
+                    Err(_) => {
+                        ui.set_settings_status("无法读取 Windows OCR 语言，请稍后刷新".into())
+                    }
+                }
             });
         });
     });
+    settings_ui.invoke_refresh_ocr_languages();
 
     settings_ui.on_cycle_ollama_prompt({
         let settings_weak = settings_ui.as_weak();
@@ -400,7 +413,7 @@ fn create(
                         nonempty_or(&window.get_silent_ocr_hotkey(), "Ctrl+Alt+Shift+S");
                     hover::save(&window, settings);
                     settings.rust_use_windows_snipping = window.get_native_snip();
-                    settings.ocr_language = nonempty_or(&window.get_ocr_language(), "auto");
+                    settings.ocr_language = selected_language(&window);
                     settings.enable_show_window_hotkey = show_hotkey_enabled;
                     settings.show_window_hotkey = nonempty_or(&show_hotkey, "Ctrl+Alt+T");
                     settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
@@ -488,7 +501,7 @@ fn create(
             window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
             window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
             window.set_native_snip(snapshot.rust_use_windows_snipping);
-            window.set_ocr_language(snapshot.ocr_language.clone().into());
+            select_language(&window, &snapshot.ocr_language);
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.clone().into());
             let hotkey_suffix = hotkey_update
@@ -582,4 +595,81 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     );
     assert_eq!(ui.get_result_scale(), 1.4);
     assert_eq!(ui.get_phonetic_scale(), 2.4);
+}
+
+fn select_language(ui: &SettingsWindow, tag: &str) {
+    use slint::Model;
+    let tags = ui.get_ocr_tags();
+    let tag = nonempty_or(tag, "auto");
+    let index = tags
+        .iter()
+        .position(|v| v.eq_ignore_ascii_case(&tag))
+        .unwrap_or(tags.row_count());
+    ui.set_ocr_language(if index == 0 { "".into() } else { tag.into() });
+    ui.set_ocr_index(index as i32);
+}
+fn selected_language(ui: &SettingsWindow) -> String {
+    use slint::Model;
+    ui.get_ocr_tags()
+        .row_data(ui.get_ocr_index() as usize)
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| nonempty_or(&ui.get_ocr_language(), "auto"))
+}
+fn populate_languages(ui: &SettingsWindow, list: Vec<(String, String)>) {
+    use slint::{Model, SharedString, VecModel};
+    let selected = selected_language(ui);
+    let empty_custom = ui.get_ocr_index() as usize == ui.get_ocr_tags().row_count()
+        && ui.get_ocr_language().trim().is_empty();
+    let mut tags = vec![SharedString::from("auto")];
+    let mut labels = vec![SharedString::from("跟随系统")];
+    for (tag, name) in list {
+        if tag.is_empty() || tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+            continue;
+        }
+        labels.push(if name.is_empty() || name == tag {
+            tag.clone().into()
+        } else {
+            format!("{name} ({tag})").into()
+        });
+        tags.push(tag.into());
+    }
+    labels.push("自定义语言标签".into());
+    ui.set_ocr_tags(std::rc::Rc::new(VecModel::from(tags)).into());
+    ui.set_ocr_labels(std::rc::Rc::new(VecModel::from(labels)).into());
+    if empty_custom {
+        ui.set_ocr_index(ui.get_ocr_tags().row_count() as i32)
+    } else {
+        select_language(ui, &selected)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn verify_ocr_languages(ui: &SettingsWindow) {
+    use slint::Model;
+    select_language(ui, "EN-us");
+    assert_eq!(selected_language(ui), "EN-us");
+    let langs = || {
+        vec![
+            ("zh-CN".into(), "中文".into()),
+            ("en-US".into(), "英语".into()),
+            ("en-us".into(), "duplicate".into()),
+        ]
+    };
+    populate_languages(ui, langs());
+    assert_eq!(ui.get_ocr_index(), 2);
+    assert_eq!(ui.get_ocr_labels().row_count(), 4);
+    assert_eq!(selected_language(ui), "en-US");
+    ui.set_ocr_index(1);
+    populate_languages(ui, vec![]);
+    assert_eq!(selected_language(ui), "zh-CN");
+    ui.set_ocr_language("fr-CA".into());
+    populate_languages(ui, langs());
+    assert_eq!(selected_language(ui), "fr-CA");
+    ui.set_ocr_index(0);
+    assert_eq!(selected_language(ui), "auto");
+    ui.set_ocr_index(3);
+    ui.set_ocr_language("".into());
+    populate_languages(ui, langs());
+    assert_eq!(ui.get_ocr_index(), 3);
+    select_language(ui, "auto");
 }

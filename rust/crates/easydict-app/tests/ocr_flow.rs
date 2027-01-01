@@ -276,6 +276,7 @@ fn exercise(path: &str) {
     let mut settings = serde_json::json!({
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
         "RustUseWindowsSnipping":path=="native",
+        "ClipboardMonitoring":path=="native","AutoTranslate":path=="native",
         "EnableSilentOcrHotkey":path=="native","SilentOcrHotkey":"Ctrl+Alt+Shift+F24",
         "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"mdx"|"nllb"|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"|"revision"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
@@ -821,13 +822,18 @@ fn exercise(path: &str) {
         fs::rename(&history, dir.join("second.json")).unwrap();
         capture(pid, false, "");
         wait_for("silent OCR clipboard", || {
-            let text = easydict_windows::clipboard::read_text().ok()??;
+            use easydict_windows::clipboard::{read_text_at, sequence_number};
+            let sequence = sequence_number();
+            let text = read_text_at(sequence).ok()??;
+            assert!(read_text_at(sequence.wrapping_sub(1)).unwrap().is_none());
             (text
                 .trim()
                 .replace(' ', "")
                 .eq_ignore_ascii_case("HELLOWORLD"))
             .then_some(())
         });
+        // Allow several monitor ticks to catch delayed feedback into translation.
+        thread::sleep(Duration::from_millis(450));
         assert!(!history.exists(), "silent OCR wrote history");
         assert!(listener.accept().is_err(), "silent OCR reached translation");
         assert_eq!(workers(pid), warm);

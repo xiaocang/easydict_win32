@@ -144,6 +144,16 @@ impl Source {
             pid: window_process_id(hwnd),
         }
     }
+    /// Resolve the captured foreground PID on the clipboard worker.
+    pub fn excluded(self, apps: &[String], games: &[String]) -> bool {
+        if apps.is_empty() && games.is_empty() {
+            return false;
+        }
+        self.pid
+            .and_then(process_image_stem)
+            .is_some_and(|name| mouse::listed(&name, apps) || mouse::listed(&name, games))
+    }
+
     pub fn current(self) -> bool {
         self == Self::foreground()
     }
@@ -822,6 +832,24 @@ mod tests {
             state.insert(*modifier);
         }
         state
+    }
+
+    #[test]
+    fn clipboard_exclusion_checks_both_lists_against_the_captured_pid() {
+        let source = Source {
+            hwnd: 0,
+            pid: Some(std::process::id()),
+        };
+        let name = std::env::current_exe()
+            .unwrap()
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_ascii_uppercase();
+        assert!(source.excluded(&[format!(" {name}.EXE ")], &[]));
+        assert!(source.excluded(&[], &[name]));
+        assert!(!source.excluded(&["unrelated".into()], &[]));
     }
 
     #[test]

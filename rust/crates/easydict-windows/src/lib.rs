@@ -84,6 +84,25 @@ pub mod clipboard {
     /// no Unicode text representation.
     pub fn read_text() -> Result<Option<String>, ClipboardError> {
         let _guard = open_retry()?;
+        read_open_text()
+    }
+
+    /// A delayed OpenClipboard must never read a newer copy on behalf of an
+    /// earlier (possibly non-excluded) application.
+    pub fn read_text_at(sequence: u32) -> Result<Option<String>, ClipboardError> {
+        let _guard = open_retry()?;
+        if sequence == 0 || sequence_number() != sequence {
+            return Ok(None);
+        }
+        let text = read_open_text()?;
+        Ok(if sequence_number() == sequence {
+            text
+        } else {
+            None
+        })
+    }
+
+    fn read_open_text() -> Result<Option<String>, ClipboardError> {
         let handle = unsafe { GetClipboardData(CF_UNICODETEXT) };
         if handle.is_null() {
             return Ok(None);

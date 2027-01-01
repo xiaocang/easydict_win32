@@ -251,7 +251,7 @@ impl Gesture {
         (valid() && !text.trim().is_empty()).then_some(text)
     }
 }
-fn listed(name: &str, apps: &[String]) -> bool {
+pub(super) fn listed(name: &str, apps: &[String]) -> bool {
     apps.iter().any(|app| {
         let app = app.trim().to_ascii_lowercase();
         name.eq_ignore_ascii_case(app.strip_suffix(".exe").unwrap_or(&app))

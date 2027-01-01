@@ -933,8 +933,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   encryption. Legacy `edloc1` AES-GCM machine-key values are reported
   unsupported, not guessed.
   Clipboard monitoring uses GetClipboardSequenceNumber on the existing 60 ms
-  UI timer (only when enabled), reads new Unicode text into the source box and
-  can invoke translation automatically when AutoTranslate is enabled. Copying
+  UI timer when enabled. A lazy background worker reads Unicode text and checks
+  the sequence under the clipboard lock. Only the latest change can populate
+  the main input or translate when AutoTranslate is enabled. Edits cancel pending
+  reads. The monitor skips excluded foreground apps and games, visible Mini and
+  Fixed panels, active OCR and the saved-items view without replaying those copies.
+  Copying
   a result records the resulting sequence number to suppress self-created
   clipboard events. Clipboard-monitoring and auto-translate buttons update
   shared atomic runtime state immediately and persist both settings. Selection

@@ -4,6 +4,7 @@ mod accounts;
 mod actions;
 mod agent_cli;
 mod anki;
+mod clipboard_monitor;
 mod diagnostics;
 mod documents;
 mod foundry;
@@ -2043,6 +2044,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_clipboard_monitoring(settings.clipboard_monitoring);
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
+    let monitor = std::rc::Rc::new(std::cell::RefCell::new(
+        clipboard_monitor::Monitor::default(),
+    ));
     timings.install(&ui, clipboard_sequence.clone());
     let selection_capture_active = Arc::new(AtomicBool::new(false));
     insertion::install(
@@ -2156,6 +2160,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let _event_timer = {
         let panel = panel.clone();
         let restore_keys = hotkey_runtime.clone();
+        let monitor = monitor.clone();
         let mut mouse = mouse::Mouse::default();
         let mouse_settings = settings_file.clone();
         let speech = speech_engine.clone();
@@ -2411,30 +2416,17 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
                 if selection_capture_active.load(Ordering::SeqCst) {
+                    monitor.borrow_mut().cancel();
                     return;
                 }
-                if ui.global::<Saved>().get_opened()
-                    || !clipboard_monitoring.load(Ordering::Relaxed)
-                {
+                if !clipboard_monitoring.load(Ordering::Relaxed) {
                     return;
                 }
-                let sequence = clipboard::sequence_number();
-                let previous = clipboard_sequence.swap(sequence, Ordering::Relaxed);
-                if sequence != 0 && sequence != previous {
-                    if let Ok(Some(text)) = clipboard::read_text() {
-                        if !text.trim().is_empty() && text.as_str() != ui.get_source_text().as_str()
-                        {
-                            ui.set_can_insert(false);
-                            ui.invoke_invalidate_translation();
-                            ui.set_source_text(text.clone().into());
-                            ui.set_status_text(
-                                format!("剪贴板已监听 · {} 个字符", text.chars().count()).into(),
-                            );
-                            if auto_translate.load(Ordering::Relaxed) {
-                                ui.invoke_translate(false);
-                            }
-                        }
-                    }
+                let text = monitor
+                    .borrow_mut()
+                    .poll(&ui, &clipboard_sequence, &mouse_settings);
+                if let Some(text) = text {
+                    clipboard_monitor::apply(&ui, text, auto_translate.load(Ordering::Relaxed));
                 }
             },
         );
@@ -2588,12 +2580,16 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.on_toggle_clipboard({
+        let monitor = monitor.clone();
+        let sequence = clipboard_sequence.clone();
         let weak = weak.clone();
         let settings_file = Arc::clone(&settings_file);
         let clipboard_monitoring = Arc::clone(&clipboard_monitoring);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let next = !clipboard_monitoring.load(Ordering::Relaxed);
+            monitor.borrow_mut().cancel();
+            sequence.store(clipboard::sequence_number(), Ordering::Relaxed);
             clipboard_monitoring.store(next, Ordering::Relaxed);
             ui.set_clipboard_monitoring(next);
             let saved = settings_file
@@ -3054,12 +3050,14 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     foundry::recovery::install(&ui, providers.provider_keys.clone());
     ui.on_invalidate_translation({
+        let monitor = monitor.clone();
         let timings = timings.clone();
         let selected = history_selected.clone();
         let queue = queue.clone();
         let requests = requests.clone();
         let weak = weak.clone();
         move || {
+            monitor.borrow_mut().cancel();
             queue.invalidate();
             let mut cancelled = false;
             for request in requests.borrow().values() {
@@ -4838,6 +4836,23 @@ mod tests {
         verify_input_and_layout();
         let ui = AppWindow::new().unwrap();
         diagnostics::verify(&ui);
+        ui.set_profile_index(2);
+        ui.set_next_profile(2);
+        ui.set_can_insert(true);
+        let copied = Rc::new(Cell::new(0));
+        let copy_count = copied.clone();
+        ui.on_translate(move |ocr| {
+            assert!(!ocr);
+            copy_count.set(copy_count.get() + 1);
+        });
+        clipboard_monitor::apply(&ui, "first".into(), false);
+        assert_eq!(ui.get_source_text(), "first");
+        assert_eq!(copied.get(), 0);
+        assert!(!ui.get_can_insert());
+        assert_eq!((ui.get_profile_index(), ui.get_next_profile()), (0, 0));
+        clipboard_monitor::apply(&ui, "second".into(), true);
+        assert_eq!(ui.get_source_text(), "second");
+        assert_eq!(copied.get(), 1);
         ui.set_source_text("original".into());
         let calls = Rc::new(Cell::new(0));
         let count = calls.clone();

@@ -43,6 +43,8 @@ static REGISTRY: LazyLock<RwLock<Arc<Registry>>> = LazyLock::new(Default::defaul
 pub(super) fn current() -> Arc<Registry> {
     REGISTRY.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
+mod actions;
+pub(super) use actions::install_actions;
 mod editor;
 #[cfg(test)]
 pub(super) use editor::verify;

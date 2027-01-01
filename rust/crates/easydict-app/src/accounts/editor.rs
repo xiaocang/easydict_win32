@@ -58,6 +58,7 @@ fn draft(p: &Profile, base: u8, file: Option<&SettingsFile>) -> AccountDraft {
 }
 
 fn set_rows(ui: &SettingsWindow, rows: Vec<AccountDraft>, selected: usize) {
+    ui.invoke_reset_account_action();
     let labels = rows
         .iter()
         .enumerate()
@@ -134,7 +135,7 @@ pub(crate) fn install(ui: &SettingsWindow) {
     });
 }
 
-fn update(
+pub(super) fn update(
     file: &mut SettingsFile,
     value: &mut Value,
     row: &AccountDraft,
@@ -400,4 +401,5 @@ pub(crate) fn verify(ui: &SettingsWindow) {
     assert_eq!(after["MiniWindowEnabledServices"], json!([]));
     assert_eq!(after["MainWindowEnabledServices"], json!(["youdao"]));
     std::fs::remove_file(path).unwrap();
+    super::actions::verify(ui);
 }

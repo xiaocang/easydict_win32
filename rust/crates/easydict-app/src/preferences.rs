@@ -144,9 +144,13 @@ fn create(
     } = providers;
     let settings_ui = SettingsWindow::new()?;
     let _ = settings_ui.window().hide();
-    settings_ui
-        .window()
-        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+    let weak = settings_ui.as_weak();
+    settings_ui.window().on_close_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_reset_account_action();
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
 
     let settings_weak = settings_ui.as_weak();
     std::thread::spawn(move || {
@@ -176,6 +180,7 @@ fn create(
     });
     vision::install(&settings_ui);
     accounts::install(&settings_ui);
+    accounts::install_actions(&settings_ui, settings_file.clone());
     mt_settings::install(&settings_ui, provider_keys.clone());
     magpie::install(&settings_ui, provider_keys.clone());
     settings_ui.on_save_settings({

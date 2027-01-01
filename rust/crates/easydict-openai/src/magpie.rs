@@ -94,6 +94,26 @@ impl Gateway {
         provider.client = client();
         provider.translate_stream(req, delta)
     }
+    pub fn models(
+        &self,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<String>, &'static str> {
+        let (mut url, _) = self.address()?;
+        let path = url.path().trim_end_matches('/');
+        let lower = path.to_ascii_lowercase();
+        let base = if let Some(prefix) = lower.strip_suffix("/chat/completions") {
+            path[..prefix.len()].to_owned()
+        } else if lower.ends_with("/v1") {
+            path.to_owned()
+        } else {
+            format!("{path}/v1")
+        };
+        url.set_path(&format!("{base}/models"));
+        let auth = (!self.key.trim().is_empty()).then(|| self.key.trim());
+        let json =
+            crate::catalog::fetch_json(client().get(url), auth, Duration::from_secs(12), cancel)?;
+        crate::catalog::models(&json, false)
+    }
     pub fn discover(
         &self,
         cancelled: &std::sync::atomic::AtomicBool,

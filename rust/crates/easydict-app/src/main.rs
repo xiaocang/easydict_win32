@@ -462,6 +462,15 @@ slint::slint! {
         in-out property <[string]> account-providers;
         in-out property <int> account-index;
         in-out property <bool> account-open;
+        in-out property <int> account-task;
+        in-out property <int> account-ticket;
+        in-out property <string> account-status;
+        in-out property <[string]> account-models;
+        callback account-action(bool);
+        callback reset-account-action();
+        function model-edited() {
+            if root.account-task==1 { root.reset-account-action(); } else if root.account-task==0 {root.account-status="";}
+        }
         in-out property <string> account-error;
         callback add-account(int);
         in-out property <string> magpie-url;
@@ -641,7 +650,7 @@ slint::slint! {
             GroupBox {
                 title:"翻译服务";
                 VerticalBox {
-                    Button {text:root.account-open?"收起 AI 账户":"管理 AI 账户";clicked=>{root.account-open=!root.account-open;}}
+                    Button {text:root.account-open?"收起 AI 账户":"管理 AI 账户";clicked=>{root.reset-account-action();root.account-open=!root.account-open;}}
                     if root.account-open && root.account-error!="": Text {text:root.account-error;wrap:word-wrap;}
                     if root.account-open && root.account-error=="": VerticalBox {
                         HorizontalBox {
@@ -649,7 +658,7 @@ slint::slint! {
                             Button {text:"添加账户";clicked=>{root.add-account(types.current-index);}}
                         }
                         if root.accounts.length>0: ComboBox {
-                            model:root.account-labels;current-index <=> root.account-index;
+                            model:root.account-labels;current-index <=> root.account-index;selected(t)=>{root.reset-account-action();}
                         }
                         for row[i] in root.accounts: VerticalBox {
                             visible:i==root.account-index;
@@ -657,28 +666,40 @@ slint::slint! {
                                 HorizontalBox {
                                     Text {text:row.provider;vertical-alignment:center;}
                                     LineEdit {text:row.label;placeholder-text:"账户名称";horizontal-stretch:1;edited(t)=>{row.label=t;}}
-                                    CheckBox {text:"启用";checked:row.active;toggled=>{row.active=self.checked;}}
-                                    CheckBox {text:"删除";checked:row.deleted;toggled=>{row.deleted=self.checked;}}
+                                    CheckBox {text:"启用";checked:row.active;toggled=>{row.active=self.checked;root.reset-account-action();}}
+                                    CheckBox {text:"删除";checked:row.deleted;toggled=>{row.deleted=self.checked;root.reset-account-action();}}
                                 }
                                 if row.deleted: Text {text:"保存时删除账户与密钥。关联服务将改用同类账户，若无则移除引用。";wrap:word-wrap;}
                                 if !row.deleted: VerticalBox {
-                                    LineEdit {text:row.model;placeholder-text:"模型 ID";edited(t)=>{row.model=t;}}
+                                    LineEdit {text:row.model;placeholder-text:"模型 ID";edited(t)=>{row.model=t;root.model-edited();}}
+                                    if root.account-models.length>0: ComboBox {
+                                        model:root.account-models;current-value:row.model;
+                                        selected(t)=>{row.model=t;root.model-edited();}
+                                    }
                                     if row.provider=="ollama" || row.provider=="openai" || row.provider=="custom-openai" || row.provider=="magpie" || row.provider=="doubao": LineEdit {
-                                        text:row.endpoint;placeholder-text:"API 端点";edited(t)=>{row.endpoint=t;}
+                                        text:row.endpoint;placeholder-text:"API 端点";edited(t)=>{row.endpoint=t;root.reset-account-action();}
                                     }
                                     if row.provider!="ollama": HorizontalBox {
                                         LineEdit {input-type:password;text:row.secret;horizontal-stretch:1;enabled:!row.clear-key;
-                                            placeholder-text:row.saved?"已保存密钥，留空保留":"API 密钥";edited(t)=>{row.secret=t;}}
-                                        CheckBox {text:"清除密钥";checked:row.clear-key;toggled=>{row.clear-key=self.checked;}}
+                                            placeholder-text:row.saved?"已保存密钥，留空保留":"API 密钥";edited(t)=>{row.secret=t;root.reset-account-action();}}
+                                        CheckBox {text:"清除密钥";checked:row.clear-key;toggled=>{row.clear-key=self.checked;root.reset-account-action();}}
                                     }
-                                    if row.provider=="magpie": CheckBox {text:"允许远程 HTTPS 网关";checked:row.remote;toggled=>{row.remote=self.checked;}}
+                                    if row.provider=="magpie": CheckBox {text:"允许远程 HTTPS 网关";checked:row.remote;toggled=>{row.remote=self.checked;root.reset-account-action();}}
                                     if row.provider=="openai": HorizontalBox {
                                         Text {text:"温度";vertical-alignment:center;}
-                                        LineEdit {text:row.temperature;edited(t)=>{row.temperature=t;}}
-                                        ComboBox {model:["自动","Chat Completions","Responses"];current-index:row.format;selected(v)=>{row.format=self.current-index;}}
+                                        LineEdit {text:row.temperature;edited(t)=>{row.temperature=t;root.reset-account-action();}}
+                                        ComboBox {model:["自动","Chat Completions","Responses"];current-index:row.format;selected(v)=>{row.format=self.current-index;root.reset-account-action();}}
                                     }
-                                    if row.provider=="ollama": ComboBox {model:["标准提示","简洁提示","自定义提示"];current-index:row.style;selected(v)=>{row.style=self.current-index;}}
-                                    if row.provider=="ollama" && row.style==2: LineEdit {text:row.prompt;placeholder-text:"自定义提示";edited(t)=>{row.prompt=t;}}
+                                    if row.provider=="ollama": ComboBox {model:["标准提示","简洁提示","自定义提示"];current-index:row.style;selected(v)=>{row.style=self.current-index;root.reset-account-action();}}
+                                    if row.provider=="ollama" && row.style==2: LineEdit {text:row.prompt;placeholder-text:"自定义提示";edited(t)=>{row.prompt=t;root.reset-account-action();}}
+                                    HorizontalBox {
+                                        Button {text:root.account-task==1?"测试中…":"测试账户";enabled:root.account-task==0;clicked=>{root.account-action(false);}}
+                                        if row.provider!="groq" && row.provider!="gemini" && row.provider!="custom-openai" && row.provider!="doubao": Button {
+                                            text:root.account-task==2?"刷新中…":"刷新模型";enabled:root.account-task==0;clicked=>{root.account-action(true);}
+                                        }
+                                        if root.account-task!=0: Button {text:"取消";clicked=>{root.reset-account-action();}}
+                                    }
+                                    Text {text:root.account-status==""?"测试仅发送固定英文例句，不保存草稿或查询记录。":root.account-status;wrap:word-wrap;font-size:12px;}
                                 }
                             }
                         }

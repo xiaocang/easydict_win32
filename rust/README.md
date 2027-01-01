@@ -185,6 +185,18 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   retain their original configuration and credentials. Changes made outside
   Rust require restarting. Copilot and CLI profiles remain outside this
   editor and are preserved when saving.
+- 测试账户 uses the selected draft, including unsaved credentials, to
+  translate a fixed English sentence into Simplified Chinese. This can
+  consume provider quota. It bypasses history and cache and never saves
+  the draft. 刷新模型 reads the provider catalog for OpenAI, DeepSeek,
+  Kimi, Zhipu, OpenRouter, OrcaRouter, Ollama and Magpie. A refresh
+  preserves the typed model. Pick an ID from the list to change it.
+  OpenRouter catalog requests omit credentials. Ollama lists registered
+  models first and requests cloud suggestions in parallel. If the local
+  server returns 404 or 405 for suggestions, it tries the public Ollama
+  catalog without sending credentials or source text. Closing settings,
+  switching accounts, changing the endpoint or cancelling discards pending
+  results. A request already sent may finish on the provider.
 - Doubao Seed Translation uses the original `doubao` service ID, the
   `doubao-seed-translation-250915` model and the Ark Responses endpoint.
   It sends source text and translation options for 20 supported languages,

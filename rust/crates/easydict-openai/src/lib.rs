@@ -1,6 +1,7 @@
 //! OpenAI-compatible chat-completions provider for DeepSeek, Groq, Zhipu, Kimi,
 //! OpenRouter and GitHub Models. Supports complete responses and SSE streaming.
 
+pub mod catalog;
 pub mod magpie;
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,

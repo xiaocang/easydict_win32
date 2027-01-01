@@ -13,9 +13,11 @@ target while the migration is incomplete; none of its files are removed here.
   key, MD5 signature, native TLS request, AES-128-CBC response decoding).
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429.
-- `easydict-openai`: non-streaming OpenAI-compatible chat-completions adapter
-  with DeepSeek defaults. The third UI engine uses `DEEPSEEK_API_KEY` when set,
-  otherwise decrypts legacy `DeepSeekApiKey` from settings in memory.
+- `easydict-openai`: OpenAI-compatible chat-completions adapter with DeepSeek
+  defaults. Both non-streaming and SSE `delta.content` streaming are ported;
+  the DeepSeek UI engine paints streamed deltas incrementally. The third UI
+  engine uses `DEEPSEEK_API_KEY` when set, otherwise decrypts legacy
+  `DeepSeekApiKey` from settings in memory.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
   JSON; the app checks it on the UI thread before scheduling network work.
 - `easydict-glossary`: parses custom `source => target` rules (also `=` and

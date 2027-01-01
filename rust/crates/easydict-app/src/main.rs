@@ -394,10 +394,26 @@ fn main() -> Result<(), slint::PlatformError> {
                 let result = match selected_engine {
                     0 => YoudaoProvider::new().translate(&request),
                     1 => GoogleProvider::new().translate(&request),
-                    _ => OpenAiCompatibleProvider::deepseek(
-                        deepseek_api_key_for_request.as_str().to_owned(),
-                    )
-                    .translate(&request),
+                    _ => {
+                        let provider = OpenAiCompatibleProvider::deepseek(
+                            deepseek_api_key_for_request.as_str().to_owned(),
+                        );
+                        let stream_weak = weak.clone();
+                        let mut streamed = String::new();
+                        let mut last_paint = std::time::Instant::now()
+                            .checked_sub(std::time::Duration::from_secs(1))
+                            .unwrap_or_else(std::time::Instant::now);
+                        provider.translate_stream(&request, |delta| {
+                            streamed.push_str(delta);
+                            if last_paint.elapsed() >= std::time::Duration::from_millis(80) {
+                                last_paint = std::time::Instant::now();
+                                let snapshot = streamed.clone();
+                                let _ = stream_weak.clone().upgrade_in_event_loop(move |ui| {
+                                    ui.set_result_text(snapshot.into());
+                                });
+                            }
+                        })
+                    }
                 };
                 let result = result.map(|mut result| {
                     result.text =

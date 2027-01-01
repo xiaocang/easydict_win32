@@ -3,6 +3,7 @@
 
 use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
 use serde::{Deserialize, Serialize};
+use std::io::BufRead;
 use std::time::Duration;
 
 pub const DEEPSEEK_DEFAULT_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/completions";
@@ -69,6 +70,114 @@ impl OpenAiCompatibleProvider {
         to: &str,
     ) -> Result<TranslationResult, ProviderError> {
         self.translate(&TranslationRequest::new(text, from, to))
+    }
+
+    /// Streams `data: {...delta.content...}` SSE chunks and returns the final
+    /// combined translation. The callback receives deltas on the calling
+    /// worker thread; a UI must marshal them back to its event loop.
+    pub fn translate_stream(
+        &self,
+        request: &TranslationRequest,
+        mut on_delta: impl FnMut(&str),
+    ) -> Result<TranslationResult, ProviderError> {
+        if self.api_key.trim().is_empty() {
+            return Err(ProviderError::Upstream(format!(
+                "{} API key is not configured",
+                self.display_name
+            )));
+        }
+        let text = request.text.trim();
+        if text.is_empty() {
+            return Err(ProviderError::Upstream("empty source text".into()));
+        }
+        let system_prompt = format!(
+            "You are a professional translation engine. Translate the user's text from {} to {}. Output only the translation, without explanations or quotes.",
+            request.from, request.to
+        );
+        let body = ChatRequest {
+            model: &self.model,
+            messages: vec![
+                Message {
+                    role: "system",
+                    content: &system_prompt,
+                },
+                Message {
+                    role: "user",
+                    content: text,
+                },
+            ],
+            temperature: self.temperature,
+            stream: true,
+        };
+        let response = self
+            .client
+            .post(&self.endpoint)
+            .bearer_auth(&self.api_key)
+            .header("Accept", "text/event-stream")
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .map_err(network_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            let payload = response.text().map_err(network_error)?;
+            return Err(ProviderError::Upstream(format!(
+                "{} streaming HTTP {status}: {}",
+                self.display_name,
+                api_error_message(&payload)
+            )));
+        }
+        let reader = std::io::BufReader::new(response);
+        let mut accumulated = String::new();
+        for line in reader.lines() {
+            let line = line.map_err(|e| ProviderError::Network(e.to_string()))?;
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data.is_empty() {
+                continue;
+            }
+            if data == "[DONE]" {
+                break;
+            }
+            let value: serde_json::Value = serde_json::from_str(data).map_err(|e| {
+                ProviderError::Upstream(format!("invalid streaming JSON chunk: {e}"))
+            })?;
+            if let Some(message) = value
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(|message| message.as_str())
+            {
+                return Err(ProviderError::Upstream(format!(
+                    "{} stream error: {message}",
+                    self.display_name
+                )));
+            }
+            if let Some(delta) = value
+                .get("choices")
+                .and_then(|choices| choices.get(0))
+                .and_then(|choice| choice.get("delta"))
+                .and_then(|delta| delta.get("content"))
+                .and_then(|content| content.as_str())
+            {
+                accumulated.push_str(delta);
+                on_delta(delta);
+            }
+        }
+        let text = accumulated.trim().to_owned();
+        if text.is_empty() {
+            return Err(ProviderError::Upstream(format!(
+                "{} streaming returned no content",
+                self.display_name
+            )));
+        }
+        Ok(TranslationResult {
+            service: self.display_name.clone(),
+            text,
+            from: request.from.clone(),
+            to: request.to.clone(),
+        })
     }
 }
 
@@ -198,6 +307,14 @@ fn network_error(error: reqwest::Error) -> ProviderError {
     }
 }
 
+fn api_error_message(payload: &str) -> String {
+    serde_json::from_str::<ChatResponse>(payload)
+        .ok()
+        .and_then(|response| response.error)
+        .and_then(|error| error.message)
+        .unwrap_or_else(|| "no API error message".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +397,58 @@ mod tests {
         let (endpoint, server) = one_shot_server("200 OK", r#"{"choices":[]}"#);
         let provider = OpenAiCompatibleProvider::new("x", "X", endpoint, "k", "m");
         assert!(provider.translate_text("hello", "en", "zh").is_err());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn streams_deltas_in_order_and_combines_final_text() {
+        let (endpoint, server) = one_shot_server(
+            "200 OK",
+            "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n\
+             data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}\n\n\
+             data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\n\
+             data: [DONE]\n\n",
+        );
+        let provider = OpenAiCompatibleProvider::new(
+            "deepseek",
+            "DeepSeek",
+            endpoint,
+            "sk-test",
+            "deepseek-chat",
+        );
+        let mut deltas = Vec::new();
+        let result = provider
+            .translate_stream(&TranslationRequest::new("hello", "en", "zh-CHS"), |delta| {
+                deltas.push(delta.to_owned())
+            })
+            .unwrap();
+        assert_eq!(deltas, ["你", "好"]);
+        assert_eq!(result.text, "你好");
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(request.contains("\"stream\":true"));
+        assert!(request.contains("accept: text/event-stream"));
+    }
+
+    #[test]
+    fn stream_api_error_and_empty_stream_are_errors() {
+        let (endpoint, server) =
+            one_shot_server("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
+        let provider =
+            OpenAiCompatibleProvider::new("deepseek", "DeepSeek", endpoint, "secret", "m");
+        let error = provider
+            .translate_stream(&TranslationRequest::new("hello", "en", "zh"), |_| {})
+            .unwrap_err();
+        assert!(error.to_string().contains("401"));
+        assert!(error.to_string().contains("bad key"));
+        assert!(!error.to_string().contains("secret"));
+        server.join().unwrap();
+        let (endpoint, server) = one_shot_server("200 OK", "data: [DONE]\n\n");
+        let provider = OpenAiCompatibleProvider::new("deepseek", "DeepSeek", endpoint, "k", "m");
+        assert!(
+            provider
+                .translate_stream(&TranslationRequest::new("hello", "en", "zh"), |_| {})
+                .is_err()
+        );
         server.join().unwrap();
     }
 }

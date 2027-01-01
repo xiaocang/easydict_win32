@@ -32,6 +32,8 @@ slint::slint! {
         callback choose-folder();
         in-out property <int> concurrency: 4;
         in-out property <int> pdf-mode;
+        in-out property <int> layout-mode;
+        callback choose-layout(int);
         in-out property <bool> has-layout;
         in-out property <bool> keep-layout;
         in-out property <bool> retryable;
@@ -59,6 +61,7 @@ slint::slint! {
             padding: 18px; spacing: 12px;
             HorizontalBox {
                 Text { text: "长文档翻译"; font-size: 23px; font-weight: 700; color:#155e75; horizontal-stretch:1; }
+                ComboBox { model:["扫描版面 · 自动","扫描版面 · 规则","扫描版面 · 本地模型"];current-index <=> root.layout-mode;enabled:!root.busy; selected(v)=>{root.choose-layout(self.current-index);} }
                 Text { text: root.service; vertical-alignment:center; }
             }
             HorizontalBox {
@@ -165,6 +168,11 @@ pub(super) fn install(
         window.set_context_enabled(file.settings().long_doc_enable_document_context_pass);
         window.set_custom_prompt(file.settings().long_doc_custom_prompt.clone().into());
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
+        window.set_layout_mode(match file.settings().layout_detection_mode.as_str() {
+            "Heuristic" | "VisionLLM" => 1,
+            "OnnxLocal" => 2,
+            _ => 0,
+        });
         window.set_pdf_mode(match Mode::parse(&file.settings().document_output_mode) {
             Mode::Monolingual => 0,
             Mode::Bilingual => 1,
@@ -172,6 +180,33 @@ pub(super) fn install(
         });
     }
 
+    window.on_choose_layout({
+        let weak = window.as_weak();
+        let settings = settings.clone();
+        move |index| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(mut file) = settings.lock() else {
+                return;
+            };
+            file.settings_mut().layout_detection_mode = match index {
+                1 => "Heuristic",
+                2 => "OnnxLocal",
+                _ => "Auto",
+            }
+            .into();
+            let notice = if file.save().is_err() {
+                "仅本次生效，设置未保存"
+            } else if index == 2
+                && !easydict_ppocr::layout::directory()
+                    .is_some_and(|p| p.join("doclayout_yolo.onnx").is_file())
+            {
+                "本机未安装 DocLayout-YOLO，将按规则识别扫描页"
+            } else {
+                "版面设置将在下次导入扫描 PDF 时生效"
+            };
+            ui.set_status(notice.into());
+        }
+    });
     let path = Arc::new(Mutex::new(None::<PathBuf>));
     let origin = Arc::new(Mutex::new(None::<document::pdf::Origin>));
     let legacy_path = journal_path.with_file_name("translation_cache.db");

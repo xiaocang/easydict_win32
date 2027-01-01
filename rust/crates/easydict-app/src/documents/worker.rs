@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod layout;
 pub mod render;
 pub mod translation;
 pub const FLAG: &str = "--rust-pdf-import";
@@ -32,6 +33,8 @@ struct Request {
     // None requests raw pixels for the local Paddle worker. No credentials,
     // provider configuration or remote vision endpoints enter this process.
     windows_language: Option<String>,
+    #[serde(default)]
+    layout_mode: String,
 }
 #[derive(Serialize, Deserialize)]
 enum Event {
@@ -53,6 +56,7 @@ pub fn run() -> io::Result<()> {
     if !is_pdf(&req.path) {
         return Err(io::Error::other("expected PDF"));
     }
+    let mut layout = layout::Layout::new(&req.layout_mode);
     let mut reader = None;
     let mut windows = None;
     let mut scans = document::pdf::ScanMap::default();
@@ -98,6 +102,24 @@ pub fn run() -> io::Result<()> {
                     })
                 },
             )? {
+                return Ok(text);
+            }
+            if let Some(regions) = layout.regions(&image)
+                && let Some(text) = scans.recognize_regions(
+                    page,
+                    image.width,
+                    image.height,
+                    &image.bgra,
+                    regions,
+                    |width, height, bgra| {
+                        recognize(&Capture {
+                            width,
+                            height,
+                            bgra,
+                        })
+                    },
+                )?
+            {
                 return Ok(text);
             }
             let mut text = recognize(&image)?;
@@ -208,6 +230,7 @@ pub(super) fn import(
     let request = Request {
         path: path.to_owned(),
         pages: pages.to_owned(),
+        layout_mode: options.layout_detection_mode.clone(),
         windows_language: (options.ocr_engine != 3).then(|| options.ocr_language.clone()),
     };
     supervised(FLAG, "读取", cancel, |input, output, tx| {
@@ -280,6 +303,7 @@ mod tests {
         let mut request = Request {
             path: "sample.pdf".into(),
             pages: String::new(),
+            layout_mode: "Auto".into(),
             windows_language: None,
         };
         let check = |req: &Request, frame| {
@@ -341,6 +365,7 @@ mod tests {
         let request = Request {
             path: "中文.pdf".into(),
             pages: "2".into(),
+            layout_mode: "Auto".into(),
             windows_language: None,
         };
         let mut data = vec![];

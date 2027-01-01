@@ -158,6 +158,7 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub enable_translation_cache: bool,
     pub long_doc_max_concurrency: i32,
+    pub layout_detection_mode: String,
     pub long_doc_enable_document_context_pass: bool,
     pub long_doc_custom_prompt: String,
     pub document_output_mode: String,
@@ -314,6 +315,7 @@ impl Default for AppSettings {
             history_retention_days: default_history_days(),
             enable_translation_cache:true,
             long_doc_max_concurrency: 4,
+            layout_detection_mode:"Auto".into(),
             long_doc_enable_document_context_pass:true,
             long_doc_custom_prompt:String::new(),
             document_output_mode: "Monolingual".into(),

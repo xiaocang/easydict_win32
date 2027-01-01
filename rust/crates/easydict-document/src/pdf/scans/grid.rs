@@ -1,6 +1,8 @@
 //! Detect rectangular cells in monochrome scans, including merged rows and
 //! columns. Plain text and vertically separated tables share reading order.
 use super::ScanMap;
+mod regions;
+pub use regions::Region;
 use std::ops::Range;
 
 struct Page<'a> {
@@ -173,7 +175,7 @@ impl ScanMap {
         w: u32,
         h: u32,
         pixels: &[u8],
-        mut recognize: impl FnMut(u32, u32, Vec<u8>) -> Result<String, String>,
+        recognize: impl FnMut(u32, u32, Vec<u8>) -> Result<String, String>,
     ) -> Result<Option<String>, String> {
         if !(48..=3200).contains(&w)
             || !(32..=3200).contains(&h)
@@ -189,6 +191,18 @@ impl ScanMap {
         let Some(lines) = image.lines(h as usize) else {
             return Ok(None);
         };
+        self.recognize_lines(page, image, h, lines, recognize)
+    }
+    fn recognize_lines(
+        &mut self,
+        page: u32,
+        image: Page<'_>,
+        h: u32,
+        lines: Vec<Line>,
+        mut recognize: impl FnMut(u32, u32, Vec<u8>) -> Result<String, String>,
+    ) -> Result<Option<String>, String> {
+        let pixels = image.pixels;
+        let w = image.w as u32;
         if !self.room(lines.len()) {
             return Ok(None);
         }

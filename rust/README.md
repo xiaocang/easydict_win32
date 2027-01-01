@@ -146,7 +146,21 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   If line counts disagree, the importer retries the whole page and discards the cell map. Original rules remain visible.
   Broken or unruled tables, side-by-side tables and text touching rules
   are outside this detector's supported layouts.
-  Color pages, ambiguous bands, large gutters, unsupported rotations, complex
+  The document window's 扫描版面 selector persists LayoutDetectionMode.
+  自动 samples for likely columns or graphics, 规则 skips model inference
+  and 本地模型 tries DocLayout-YOLO even on simple scans. An exact ruled
+  table match takes priority. The PDF worker reuses the installed WinUI
+  model in %LOCALAPPDATA%/Easydict/Models/doclayout_yolo.onnx and its
+  onnxruntime.dll for one import. No download or cloud request is made.
+  The importer splits at clear gutters, reads columns left to right after
+  spanning titles and leaves detected figures and standalone formulas
+  in the background. Missing models, ambiguous cuts or inconsistent OCR
+  counts use the ordinary whole-page path. VisionLLM profiles keep their
+  stored value and use rules until a supported mode is selected.
+  To exercise the bundled synthetic raster fixture with English Windows OCR,
+  set EASYDICT_TEST_BINARY to the built executable and run
+  `cargo test -p easydict-app --bin easydict-rust scanned_columns -- --ignored`.
+  Unsupported color pages, ambiguous bands, large gutters, unsupported rotations, complex
   forms and text that cannot fit use searchable A4 translation sheets.
   The scan map is limited to 500 rows per page, 1,500 pages and 12,000 rows
   per document. Export reports which source pages needed reflow.

@@ -3,7 +3,7 @@
 mod bookmarks;
 mod geometry;
 mod scans;
-pub use scans::ScanMap;
+pub use scans::{Region, ScanMap};
 mod template;
 use krilla::{
     Document,

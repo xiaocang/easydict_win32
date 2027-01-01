@@ -1,6 +1,7 @@
 //! A conservative row map for single-column scans and ruled tables. Positions use the
 //! rendered page coordinate system, including cropping and page rotation.
 mod grid;
+pub use grid::Region;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

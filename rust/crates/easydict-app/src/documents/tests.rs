@@ -645,3 +645,58 @@ fn isolated_pdf_render_preserves_layout_and_cancellation() {
     }
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+#[ignore = "requires DocLayout-YOLO, English Windows OCR and EASYDICT_TEST_BINARY"]
+fn scanned_columns_keep_heading_order_and_figure() {
+    // Synthetic raster with a full-width heading, two columns of English
+    // prose and a blue bar chart in place of the second right-hand paragraph.
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-columns.pdf");
+    let cancel = AtomicBool::new(false);
+    let mut options = easydict_core::AppSettings {
+        ocr_language: "en-US".into(),
+        ..Default::default()
+    };
+    let result = worker::import(&path, "", &options, &cancel, |_| {}).unwrap();
+    let origin = result.origin.unwrap();
+    let meta = serde_json::to_value(&origin).unwrap();
+    let info = &meta["scans"]["1"];
+    let rows = info["rows"].as_array().expect("missing local layout");
+    assert_eq!(rows.len(), 71);
+    let mid = info["width"].as_u64().unwrap() / 2;
+    assert!(rows[..41].iter().all(|r| r[0].as_u64().unwrap() < mid));
+    assert!(rows[41..].iter().all(|r| r[0].as_u64().unwrap() > mid));
+    let out = std::env::temp_dir().join(format!("ed-columns-{}.pdf", std::process::id()));
+    let translated = (0..71)
+        .map(|i| format!("Row {i}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let (_, fallback) = worker::render::save(
+        &out,
+        &result.text,
+        &translated,
+        Mode::Monolingual,
+        &cancel,
+        Some((&path, &origin)),
+        true,
+    )
+    .unwrap();
+    assert!(fallback.is_empty());
+    let reader = easydict_windows::ocr::PdfReader::open_for_capture(&out).unwrap();
+    let page = reader.page_capture(1).unwrap();
+    drop(reader);
+    let offset = ((page.height as usize * 600 / 1680) * page.width as usize
+        + page.width as usize * 700 / 1240)
+        * 4;
+    assert!(page.bgra[offset] > page.bgra[offset + 2] + 20);
+    let text = document::import(&out, "", |_| true, |_| panic!())
+        .unwrap()
+        .text;
+    assert!(text.contains("Row 70"));
+    std::fs::remove_file(out).unwrap();
+    options.layout_detection_mode = "Heuristic".into();
+    let plain = worker::import(&path, "", &options, &cancel, |_| {}).unwrap();
+    assert!(!plain.text.is_empty());
+    assert!(serde_json::to_value(plain.origin).unwrap()["scans"].is_null());
+}

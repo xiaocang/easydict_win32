@@ -134,6 +134,33 @@ impl HistoryStore {
         self.entries.clear();
     }
 
+    /// Returns newest-first indices whose source, translation, service or
+    /// language codes contain the query, case-insensitively. A blank query
+    /// returns every index.
+    pub fn matching_indices(&self, query: &str) -> Vec<usize> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return (0..self.entries.len()).collect();
+        }
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.source.to_lowercase().contains(&query)
+                    || entry.translation.to_lowercase().contains(&query)
+                    || entry.service.to_lowercase().contains(&query)
+                    || entry.from.to_lowercase().contains(&query)
+                    || entry.to.to_lowercase().contains(&query)
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Removes and returns one entry by current display index.
+    pub fn remove(&mut self, index: usize) -> Option<HistoryEntry> {
+        (index < self.entries.len()).then(|| self.entries.remove(index))
+    }
+
     /// Atomic temp-file + rename replacement.
     pub fn save(&self) -> Result<(), std::io::Error> {
         if let Some(parent) = self.path.parent() {
@@ -229,6 +256,48 @@ mod tests {
         let reloaded = HistoryStore::load(&p, 10);
         assert_eq!(reloaded.entries()[0].source, "hello");
         assert_eq!(reloaded.entries()[0].translation, "你好");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn searches_source_translation_service_and_language_codes() {
+        let mut store = HistoryStore::load(&path("search"), 10);
+        let mut first = entry("Hello World");
+        first.service = "DeepL".into();
+        first.translation = "你好世界".into();
+        first.from = "en".into();
+        first.to = "zh".into();
+        store.add(first, 30);
+        let mut second = entry("Bonjour");
+        second.service = "Youdao".into();
+        second.translation = "你好".into();
+        second.from = "fr".into();
+        second.to = "zh".into();
+        store.add(second, 30);
+
+        assert_eq!(store.matching_indices("hello"), vec![1]);
+        assert_eq!(store.matching_indices("世界"), vec![1]);
+        assert_eq!(store.matching_indices("deepl"), vec![1]);
+        assert_eq!(store.matching_indices("FR"), vec![0]);
+        assert_eq!(store.matching_indices("zh"), vec![0, 1]);
+        assert_eq!(store.matching_indices("missing"), Vec::<usize>::new());
+        assert_eq!(store.matching_indices("  "), vec![0, 1]);
+    }
+
+    #[test]
+    fn removes_one_entry_and_persists_the_new_order() {
+        let p = path("remove");
+        let mut store = HistoryStore::load(&p, 10);
+        store.add(entry("a"), 30);
+        store.add(entry("b"), 30);
+        let removed = store.remove(0).unwrap();
+        assert_eq!(removed.source, "b");
+        assert_eq!(store.len(), 1);
+        assert!(store.remove(10).is_none());
+        store.save().unwrap();
+        let reloaded = HistoryStore::load(&p, 10);
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded.entries()[0].source, "a");
         std::fs::remove_file(p).unwrap();
     }
 

@@ -74,8 +74,11 @@ target while the migration is incomplete; none of its files are removed here.
   visible translation rows from legacy `saved_items.db` uses a strictly
   read-only winsqlite3 connection with a one-time ledger marker. Favorites,
   tags, notes and grammar/OCR rows are still pending. A basic history button
-  shows the live count and cycles through entries, refilling source and result;
-  search, delete and favorites UI are still pending.
+  shows the live count and cycles through entries, refilling source and result.
+  A search box filters case-insensitively over source, translation, service and
+  language codes (button displays matched/total), and "删除当前" removes the
+  selected ledger entry and atomically persists the new order. Clear-all UI,
+  favorites, tags, notes and grammar/OCR history remain pending.
 - `easydict-windows`: native Win32 platform services. Clipboard Unicode read
   and write are implemented directly through OpenClipboard/GlobalAlloc/
   SetClipboardData and wired to the app's Paste source / Copy result buttons.

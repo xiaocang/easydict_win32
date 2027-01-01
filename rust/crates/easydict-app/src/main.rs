@@ -33,7 +33,8 @@ slint::slint! {
         in-out property <bool> pin-window;
         in-out property <string> theme-label: "System";
         in-out property <string> history-label: "历史";
-        in-out property <string> history-text;
+        in-out property <string> history-filter;
+        in-out property <bool> history-has-selection;
         in-out property <bool> clipboard-monitoring;
         in-out property <bool> auto-translate;
         in-out property <string> api-key-input;
@@ -48,6 +49,8 @@ slint::slint! {
         callback toggle-pin();
         callback cycle-theme();
         callback show-history();
+        callback history-filter-changed();
+        callback delete-history();
         callback cycle-source();
         callback toggle-clipboard();
         callback toggle-auto-translate();
@@ -124,13 +127,16 @@ slint::slint! {
                     text: "自动翻译 · " + (root.auto-translate ? "开" : "关");
                     clicked => { root.toggle-auto-translate(); }
                 }
-                Text {
-                    text: root.history-text;
-                    font-size: 12px;
+                LineEdit {
+                    placeholder-text: "搜索历史（原文/译文/引擎）";
+                    text <=> root.history-filter;
+                    edited => { root.history-filter-changed(); }
                     horizontal-stretch: 1;
-                    wrap: word-wrap;
-                    horizontal-alignment: left;
-                    vertical-alignment: center;
+                }
+                Button {
+                    text: "删除当前";
+                    enabled: root.history-has-selection;
+                    clicked => { root.delete-history(); }
                 }
             }
             GroupBox {
@@ -445,6 +451,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let history_count = history_store.lock().map(|store| store.len()).unwrap_or(0);
     ui.set_history_label(format!("历史 · {history_count}").into());
     let history_cursor = Arc::new(AtomicUsize::new(0));
+    let history_selected = Arc::new(AtomicUsize::new(usize::MAX));
     let provider_keys = Arc::new(Mutex::new(ProviderKeys::load(&settings_file)));
     let deepl_use_free_api = Arc::new(AtomicBool::new(settings.deep_l_use_free_api));
     let deepl_use_quality_optimized =
@@ -1054,30 +1061,112 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = weak.clone();
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
+        let history_selected = Arc::clone(&history_selected);
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            let filter = ui.get_history_filter().to_string();
             let Ok(store) = history_store.lock() else {
                 return;
             };
-            if store.is_empty() {
-                ui.set_history_text("暂无历史记录".into());
+            let indices = store.matching_indices(&filter);
+            if indices.is_empty() {
+                history_selected.store(usize::MAX, Ordering::Release);
+                ui.set_history_has_selection(false);
+                ui.set_status_text(
+                    if store.is_empty() {
+                        "暂无历史记录"
+                    } else {
+                        "没有匹配的历史记录"
+                    }
+                    .into(),
+                );
                 return;
             }
-            let index = history_cursor.fetch_add(1, Ordering::Relaxed) % store.len();
+            let position = history_cursor.fetch_add(1, Ordering::Relaxed) % indices.len();
+            let index = indices[position];
             let entry = &store.entries()[index];
             ui.set_source_text(entry.source.clone().into());
             ui.set_result_text(entry.translation.clone().into());
-            ui.set_history_text(
+            history_selected.store(index, Ordering::Release);
+            ui.set_history_has_selection(true);
+            ui.set_history_label(history_button_label(&store, &filter).into());
+            ui.set_status_text(
                 format!(
                     "历史 {}/{} · {} · {} → {}",
-                    index + 1,
-                    store.len(),
+                    position + 1,
+                    indices.len(),
                     entry.service,
                     entry.from,
                     entry.to
                 )
                 .into(),
             );
+        }
+    });
+    ui.on_history_filter_changed({
+        let weak = weak.clone();
+        let history_store = Arc::clone(&history_store);
+        let history_cursor = Arc::clone(&history_cursor);
+        let history_selected = Arc::clone(&history_selected);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            history_cursor.store(0, Ordering::Relaxed);
+            history_selected.store(usize::MAX, Ordering::Release);
+            ui.set_history_has_selection(false);
+            let filter = ui.get_history_filter().to_string();
+            let (label, status) = match history_store.lock() {
+                Ok(store) => {
+                    let label = history_button_label(&store, &filter);
+                    let status = if filter.trim().is_empty() {
+                        "已清除历史筛选".to_owned()
+                    } else {
+                        format!("历史筛选：{} 条匹配", store.matching_indices(&filter).len())
+                    };
+                    (label, status)
+                }
+                Err(_) => ("历史".to_owned(), "无法读取历史存储".to_owned()),
+            };
+            ui.set_history_label(label.into());
+            ui.set_status_text(status.into());
+        }
+    });
+    ui.on_delete_history({
+        let weak = weak.clone();
+        let history_store = Arc::clone(&history_store);
+        let history_cursor = Arc::clone(&history_cursor);
+        let history_selected = Arc::clone(&history_selected);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let selected_index = history_selected.swap(usize::MAX, Ordering::AcqRel);
+            history_cursor.store(0, Ordering::Relaxed);
+            ui.set_history_has_selection(false);
+            if selected_index == usize::MAX {
+                ui.set_status_text("请先点击历史按钮选择要删除的记录".into());
+                return;
+            }
+            let filter = ui.get_history_filter().to_string();
+            let outcome = match history_store.lock() {
+                Ok(mut store) => match store.remove(selected_index) {
+                    Some(removed) => {
+                        let label = history_button_label(&store, &filter);
+                        if store.save().is_ok() {
+                            let preview: String = removed.source.chars().take(24).collect();
+                            Ok((label, preview))
+                        } else {
+                            Err("历史已从当前列表移除，但写入磁盘失败".to_owned())
+                        }
+                    }
+                    None => Err("所选历史记录已不存在".to_owned()),
+                },
+                Err(_) => Err("无法读取历史存储".to_owned()),
+            };
+            match outcome {
+                Ok((label, preview)) => {
+                    ui.set_history_label(label.into());
+                    ui.set_status_text(format!("已删除历史记录：{preview}").into());
+                }
+                Err(message) => ui.set_status_text(message.into()),
+            }
         }
     });
     ui.on_translate({
@@ -1093,6 +1182,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
+        let history_selected = Arc::clone(&history_selected);
         let target_index = Arc::clone(&target_index);
         let source_index = Arc::clone(&source_index);
         move || {
@@ -1128,10 +1218,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     &result.from,
                     target,
                 );
+                let history_filter = ui.get_history_filter();
                 if let Ok(shared_history) = history_store.lock() {
-                    ui.set_history_label(format!("历史 · {}", shared_history.len()).into());
+                    ui.set_history_label(
+                        history_button_label(&shared_history, history_filter.as_str()).into(),
+                    );
                 }
                 history_cursor.store(0, Ordering::Relaxed);
+                history_selected.store(usize::MAX, Ordering::Release);
+                ui.set_history_has_selection(false);
                 ui.set_result_text(result.text.into());
                 ui.set_status_text(format!("{engine} · Rust cache hit").into());
                 return;
@@ -1150,6 +1245,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
+            let history_selected_for_request = Arc::clone(&history_selected);
             let history_source = input.clone();
             let history_target = target.to_owned();
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
@@ -1264,12 +1360,19 @@ fn main() -> Result<(), slint::PlatformError> {
                             &result.from,
                             &history_target,
                         );
+                        let history_filter = ui.get_history_filter();
                         if let Ok(shared_history) = history_store_for_request.lock() {
                             ui.set_history_label(
-                                format!("历史 · {}", shared_history.len()).into(),
+                                history_button_label(
+                                    &shared_history,
+                                    history_filter.as_str(),
+                                )
+                                .into(),
                             );
                         }
                         history_cursor_for_request.store(0, Ordering::Relaxed);
+                        history_selected_for_request.store(usize::MAX, Ordering::Release);
+                        ui.set_history_has_selection(false);
                         ui.set_result_text(result.text.into());
                         ui.set_status_text(
                             format!("{engine} · Rust provider 翻译成功 · cache={persisted} · history={history_saved}").into(),
@@ -1317,6 +1420,15 @@ fn record_history(
         retention_days,
     );
     store.save().is_ok()
+}
+
+fn history_button_label(store: &HistoryStore, filter: &str) -> String {
+    let total = store.len();
+    if filter.trim().is_empty() {
+        format!("历史 · {total}")
+    } else {
+        format!("历史 · {}/{}", store.matching_indices(filter).len(), total)
+    }
 }
 
 fn engine_name(index: u8) -> &'static str {
@@ -1969,6 +2081,45 @@ mod tests {
             normalize_responses_endpoint("https://gateway.example/v1/responses"),
             "https://gateway.example/v1/responses"
         );
+    }
+
+    #[test]
+    fn history_button_label_tracks_filtered_and_total_counts() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "easydict-history-label-{}-{nonce}.json",
+            std::process::id()
+        ));
+        let mut store = HistoryStore::load(&path, 10);
+        store.add(
+            HistoryEntry {
+                created_at: 1,
+                service: "DeepL".into(),
+                source: "hello".into(),
+                translation: "你好".into(),
+                from: "en".into(),
+                to: "zh".into(),
+            },
+            30,
+        );
+        store.add(
+            HistoryEntry {
+                created_at: 2,
+                service: "Youdao".into(),
+                source: "bonjour".into(),
+                translation: "你好".into(),
+                from: "fr".into(),
+                to: "zh".into(),
+            },
+            30,
+        );
+        assert_eq!(history_button_label(&store, ""), "历史 · 2");
+        assert_eq!(history_button_label(&store, "deepl"), "历史 · 1/2");
+        assert_eq!(history_button_label(&store, "你好"), "历史 · 2/2");
+        assert_eq!(history_button_label(&store, "missing"), "历史 · 0/2");
     }
 
     #[test]

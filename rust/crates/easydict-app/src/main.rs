@@ -42,7 +42,7 @@ slint::slint! {
     import { SavedPage, Saved, SavedRow, SavedAction } from "saved.slint";
     export { Palette, Saved, SavedRow, SavedAction }
 
-    export struct MtKey {label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
+    export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct IdleService {initial:string,name:string, automatic:bool}
     export struct ServiceRow {duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
@@ -619,8 +619,15 @@ slint::slint! {
                     Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
                     if root.edit-services: VerticalBox {
                         for item[i] in root.mt-keys: VerticalBox {
+                            if item.pair: HorizontalBox {
+                                Text {text:item.label; width:84px;vertical-alignment:center;}
+                                LineEdit {text:item.access-id;placeholder-text:"Access Key ID";input-type:password;horizontal-stretch:1;
+                                    enabled:!item.clear-key && item.ticket==0;
+                                    edited(v)=>{item.access-id=v;item.status="";}
+                                }
+                            }
                             HorizontalBox {
-                                Text {text:item.label; width:84px; vertical-alignment:center;}
+                                Text {text:item.pair?"密钥":item.label; width:84px; vertical-alignment:center;}
                                 LineEdit {text:item.input;placeholder-text:item.hint;input-type:password;horizontal-stretch:1;
                                     enabled:!item.clear-key && item.ticket==0;
                                     edited(v)=>{item.input=v;item.status="";}
@@ -2470,6 +2477,11 @@ impl Translator {
                     .translate(&request)
             }
             CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
+            VOLCANO => MachineTranslation::Volcano.translate_with_id(
+                &keys.volcano.id,
+                &keys.volcano.secret,
+                &request,
+            ),
             NIUTRANS => MachineTranslation::NiuTrans.translate(&keys.niutrans, &request),
             8 => DeepLProvider::new(keys.deepl.as_str())
                 .with_web_first(*deepl_use_free_api)
@@ -2612,13 +2624,15 @@ fn engine_name(index: u8) -> &'static str {
         DOUBAO => "Doubao",
         CAIYUN => MachineTranslation::Caiyun.name(),
         NIUTRANS => MachineTranslation::NiuTrans.name(),
+        VOLCANO => MachineTranslation::Volcano.name(),
         _ => "DeepSeek",
     }
 }
 
 const CAIYUN: u8 = 15;
 const NIUTRANS: u8 = 16;
-const ENGINE_COUNT: u8 = 17;
+const VOLCANO: u8 = 17;
+const ENGINE_COUNT: u8 = 18;
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
     "google_web",
@@ -2637,6 +2651,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "doubao",
     "caiyun",
     "niutrans",
+    "volcano",
 ];
 
 fn engine_id(index: u8) -> &'static str {
@@ -2728,6 +2743,7 @@ struct ProviderKeys {
     gemini: String,
     caiyun: String,
     niutrans: String,
+    volcano: mt_settings::VolcanoKeys,
 }
 
 impl Default for ProviderKeys {
@@ -2736,6 +2752,7 @@ impl Default for ProviderKeys {
             openai: std::array::from_fn(|_| String::new()),
             caiyun: String::new(),
             niutrans: String::new(),
+            volcano: Default::default(),
             deepl: String::new(),
             gemini: String::new(),
         }
@@ -2744,7 +2761,10 @@ impl Default for ProviderKeys {
 
 impl ProviderKeys {
     fn load(settings_file: &SettingsFile) -> Self {
-        let mut keys = Self::default();
+        let mut keys = Self {
+            volcano: mt_settings::VolcanoKeys::load(settings_file),
+            ..Self::default()
+        };
         for engine in 2..ENGINE_COUNT {
             if let Some(credential) = engine_credential(engine) {
                 let value = configured_api_key(
@@ -2827,7 +2847,16 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
             .unwrap_or(false);
     ui.set_api_key_enabled(uses_key);
     ui.set_api_key_input("".into());
-    let placeholder = if !uses_key {
+    let placeholder = if engine == VOLCANO {
+        if provider_keys
+            .lock()
+            .is_ok_and(|keys| !keys.volcano.id.is_empty() && !keys.volcano.secret.is_empty())
+        {
+            "火山翻译已配置 · 在翻译服务设置中管理"
+        } else {
+            "请在翻译服务设置中配置火山翻译的两项密钥"
+        }
+    } else if !uses_key {
         "当前引擎无需 API 密钥"
     } else if configured {
         "已配置密钥 · 输入新值可覆盖"
@@ -3019,6 +3048,7 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
         "doubao" => Some(DOUBAO),
         "caiyun" => Some(CAIYUN),
         "niutrans" => Some(NIUTRANS),
+        "volcano" => Some(VOLCANO),
         _ => None,
     }
 }
@@ -3069,6 +3099,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
         1 => easydict_google::supports_language(language),
         CAIYUN => MachineTranslation::Caiyun.supports(language),
         NIUTRANS => MachineTranslation::NiuTrans.supports(language),
+        VOLCANO => MachineTranslation::Volcano.supports(language),
         DOUBAO => easydict_openai::doubao_supports_language(language),
         2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
@@ -3558,7 +3589,7 @@ mod tests {
         assert!(!keys.set(1, "not-used".into()));
         for engine in 2..ENGINE_COUNT {
             let Some(credential) = engine_credential(engine) else {
-                assert_eq!(engine, 10);
+                assert!(matches!(engine, 10 | VOLCANO));
                 continue;
             };
             assert!(!credential.setting_key.is_empty());

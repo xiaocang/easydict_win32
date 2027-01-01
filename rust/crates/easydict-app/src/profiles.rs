@@ -623,19 +623,23 @@ pub(super) mod tests {
             s.first_language = "auto".into();
             s.second_language = "zh".into();
             s.main_window_enabled_services = vec!["caiyun".into(), "niutrans".into()];
-            s.mini_window_enabled_services = vec!["NiuTrans".into(), "Caiyun".into()];
+            s.mini_window_enabled_services =
+                vec!["NiuTrans".into(), "Caiyun".into(), "Volcano".into()];
             s.fixed_window_enabled_services = vec!["caiyun".into()];
             populate(config, &data);
             config.invoke_set_mode(CAIYUN as i32, 1, 1);
             save(config, &mut data);
             assert_eq!(
                 rows(data.settings(), 1),
-                [(NIUTRANS, true), (CAIYUN, false)]
+                [(NIUTRANS, true), (CAIYUN, false), (VOLCANO, true)]
             );
         }
         ui.invoke_refresh_services();
         ui.invoke_translate(true);
-        assert_eq!(seen.take(), [(NIUTRANS as i32, 0, true)]);
+        assert_eq!(
+            seen.take(),
+            [(NIUTRANS as i32, 0, true), (VOLCANO as i32, 2, true)]
+        );
         assert_eq!(ui.get_results().row_data(1).unwrap().name, "Caiyun");
         ui.invoke_translate(false);
         assert_eq!(

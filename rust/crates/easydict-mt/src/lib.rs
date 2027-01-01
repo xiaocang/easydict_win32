@@ -1,4 +1,5 @@
-//! Fixed-endpoint JSON translation APIs from the WinUI Caiyun and NiuTrans services.
+//! Fixed-endpoint JSON translation APIs from the WinUI translation services.
+mod volcano;
 use easydict_core::{Language, ProviderError as Error, TranslationRequest, TranslationResult};
 use reqwest::{blocking::Client, header::HeaderValue, redirect::Policy};
 use serde_json::{Value, json};
@@ -8,6 +9,7 @@ use std::{io::Read, sync::OnceLock, time::Duration};
 pub enum Service {
     Caiyun,
     NiuTrans,
+    Volcano,
 }
 
 impl Service {
@@ -15,6 +17,7 @@ impl Service {
         match self {
             Self::Caiyun => "Caiyun",
             Self::NiuTrans => "NiuTrans",
+            Self::Volcano => "Volcano",
         }
     }
 
@@ -42,6 +45,7 @@ impl Service {
                     | Vietnamese
             ),
             Self::NiuTrans => lang != ClassicalChinese,
+            Self::Volcano => !matches!(lang, Greek | Filipino),
         }
     }
 
@@ -53,7 +57,8 @@ impl Service {
             return Err(Error::UnsupportedLanguage);
         }
         Ok(match (self, lang) {
-            (Self::Caiyun, Language::TraditionalChinese) => "zh-Hant",
+            (Self::Volcano, Language::ClassicalChinese) => "lzh",
+            (Self::Caiyun | Self::Volcano, Language::TraditionalChinese) => "zh-Hant",
             (Self::NiuTrans, Language::TraditionalChinese) => "cht",
             (Self::NiuTrans, Language::Filipino) => "fil",
             _ => lang.code(),
@@ -69,6 +74,15 @@ impl Service {
         key: &str,
         request: &TranslationRequest,
     ) -> Result<TranslationResult, Error> {
+        self.translate_with_id("", key, request)
+    }
+
+    pub fn translate_with_id(
+        self,
+        access_id: &str,
+        key: &str,
+        request: &TranslationRequest,
+    ) -> Result<TranslationResult, Error> {
         static HTTP: OnceLock<Result<Client, reqwest::Error>> = OnceLock::new();
         let client = HTTP
             .get_or_init(|| {
@@ -80,16 +94,18 @@ impl Service {
             .as_ref()
             .map_err(|_| self.error("无法初始化 HTTP 客户端"))?;
         let endpoint = match self {
+            Self::Volcano => "https://translate.volcengineapi.com/",
             Self::Caiyun => "https://api.interpreter.caiyunai.com/v1/translator",
             Self::NiuTrans => "https://api.niutrans.com/NiuTransServer/translation",
         };
-        self.send(client, endpoint, key, request)
+        self.send(client, endpoint, access_id, key, request)
     }
 
     fn send(
         self,
         client: &Client,
         url: &str,
+        access_id: &str,
         key: &str,
         request: &TranslationRequest,
     ) -> Result<TranslationResult, Error> {
@@ -105,8 +121,14 @@ impl Service {
         }
         let from = self.code(&request.from, false)?;
         let to = self.code(&request.to, true)?;
+        if matches!(self, Self::NiuTrans | Self::Volcano)
+            && request.text.encode_utf16().nth(5000).is_some()
+        {
+            return Err(self.error("单次翻译不能超过 5000 个 UTF-16 代码单元"));
+        }
         let post = client.post(url);
         let post = match self {
+            Self::Volcano=>volcano::signed(post,access_id,key,from,to,&request.text)?,
             Self::Caiyun => {
                 let mut token = HeaderValue::from_str(&format!("token {key}"))
                     .map_err(|_| self.error("密钥格式无效"))?;
@@ -117,9 +139,7 @@ impl Service {
                 }))
             }
             Self::NiuTrans => {
-                if request.text.encode_utf16().nth(5000).is_some() {
-                    return Err(self.error("单次翻译不能超过 5000 个 UTF-16 代码单元"));
-                }
+
                 post.json(&json!({"apikey":key,"src_text":&request.text,"from":from,"to":to,"source":"Easydict"}))
             }
         };
@@ -157,7 +177,15 @@ impl Service {
         Ok(TranslationResult {
             service: self.name().into(),
             text,
-            from: request.from.clone(),
+            from: if self == Self::Volcano && from == "auto" {
+                match data["TranslationList"][0]["DetectedSourceLanguage"].as_str() {
+                    Some("lzh") => "zh-classical".into(),
+                    Some(code) => Language::from_code(code).code().into(),
+                    None => request.from.clone(),
+                }
+            } else {
+                request.from.clone()
+            },
             to: request.to.clone(),
             dictionary: None,
             explanation: None,
@@ -167,6 +195,15 @@ impl Service {
     fn parse(self, data: &Value) -> Result<String, Error> {
         // Do not forward arbitrary service errors: they can echo source or API keys.
         let text = match self {
+            Self::Volcano => {
+                if !data["ResponseMetadata"]["Error"].is_null() {
+                    return Err(self.error("服务返回错误，请检查凭据和服务状态"));
+                }
+                data["TranslationList"][0]["Translation"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            }
             Self::Caiyun => {
                 let lines = data["target"]
                     .as_array()

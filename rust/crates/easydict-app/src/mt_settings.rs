@@ -2,15 +2,81 @@
 use super::*;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-const SERVICES: [(u8, MachineTranslation, &str); 2] = [
+const ACCESS_ID: &str = "VolcanoAccessKeyId";
+const SECRET: &str = "VolcanoSecretAccessKey";
+
+#[derive(Default, Clone)]
+pub(super) struct VolcanoKeys {
+    pub id: String,
+    pub secret: String,
+}
+
+impl VolcanoKeys {
+    fn environment() -> Option<Self> {
+        Some(Self {
+            id: environment_api_key("VOLCANO_ACCESS_KEY_ID")?,
+            secret: environment_api_key("VOLCANO_SECRET_ACCESS_KEY")?,
+        })
+    }
+
+    pub fn load(file: &SettingsFile) -> Self {
+        Self::environment().unwrap_or_else(|| {
+            let read = |field| {
+                file.raw_string(field)
+                    .and_then(|s| credentials::unprotect_or_plaintext(s).ok())
+                    .unwrap_or_default()
+            };
+            Self {
+                id: read(ACCESS_ID),
+                secret: read(SECRET),
+            }
+        })
+    }
+
+    fn draft(row: &MtKey) -> Result<Option<Self>, &'static str> {
+        let id = row.access_id.trim();
+        let secret = row.input.trim();
+        if id.is_empty() && secret.is_empty() {
+            return Ok(None);
+        }
+        if id.is_empty() || secret.is_empty() {
+            return Err("请同时输入火山翻译的 Access Key ID 和 Secret Access Key");
+        }
+        Ok(Some(Self {
+            id: id.into(),
+            secret: secret.into(),
+        }))
+    }
+}
+
+const SERVICES: [(u8, MachineTranslation, &str); 3] = [
     (CAIYUN, MachineTranslation::Caiyun, "彩云小译"),
     (NIUTRANS, MachineTranslation::NiuTrans, "小牛翻译"),
+    (VOLCANO, MachineTranslation::Volcano, "火山翻译"),
 ];
 
 pub(super) fn populate(window: &SettingsWindow, file: &SettingsFile) {
     let rows = SERVICES
         .iter()
         .map(|&(engine, _, label)| {
+            if engine == VOLCANO {
+                let hint = if VolcanoKeys::environment().is_some() {
+                    "环境变量优先，留空沿用"
+                } else if [ACCESS_ID, SECRET]
+                    .iter()
+                    .all(|k| file.raw_string(k).is_some_and(|v| !v.is_empty()))
+                {
+                    "已保存，两项留空保留原值"
+                } else {
+                    "Secret Access Key"
+                };
+                return MtKey {
+                    pair: true,
+                    label: label.into(),
+                    hint: hint.into(),
+                    ..Default::default()
+                };
+            }
             let cred = engine_credential(engine).unwrap();
             let hint = if environment_api_key(cred.environment_key).is_some() {
                 "已配置环境变量，运行时优先"
@@ -34,6 +100,18 @@ pub(super) fn populate(window: &SettingsWindow, file: &SettingsFile) {
 
 pub(super) fn apply(window: &SettingsWindow, file: &mut SettingsFile) -> Result<(), &'static str> {
     for ((engine, _, _), row) in SERVICES.into_iter().zip(window.get_mt_keys().iter()) {
+        if engine == VOLCANO {
+            if row.clear_key {
+                file.set_raw_string(ACCESS_ID, "");
+                file.set_raw_string(SECRET, "");
+            } else if let Some(pair) = VolcanoKeys::draft(&row)? {
+                let protect = |v: &str| credentials::protect(v).map_err(|_| "无法保护火山翻译密钥");
+                let (id, secret) = (protect(&pair.id)?, protect(&pair.secret)?);
+                file.set_raw_string(ACCESS_ID, id);
+                file.set_raw_string(SECRET, secret);
+            }
+            continue;
+        }
         let setting = engine_credential(engine).unwrap().setting_key;
         if row.clear_key {
             file.set_raw_string(setting, "");
@@ -49,6 +127,10 @@ pub(super) fn apply(window: &SettingsWindow, file: &mut SettingsFile) -> Result<
 pub(super) fn refresh(window: &SettingsWindow, file: &SettingsFile, keys: &Mutex<ProviderKeys>) {
     let mut keys = keys.lock().unwrap_or_else(|e| e.into_inner());
     for (engine, _, _) in SERVICES {
+        if engine == VOLCANO {
+            keys.volcano = VolcanoKeys::load(file);
+            continue;
+        }
         let cred = engine_credential(engine).unwrap();
         keys.set(
             engine,
@@ -75,15 +157,33 @@ pub(super) fn install(window: &SettingsWindow, keys: Arc<Mutex<ProviderKeys>>) {
         if row.ticket != 0 || row.clear_key {
             return;
         }
-        let key = if row.input.trim().is_empty() {
-            keys.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(engine)
-                .to_owned()
+        let (id, key) = if engine == VOLCANO {
+            let pair = match VolcanoKeys::draft(&row) {
+                Ok(Some(pair)) => pair,
+                Ok(None) => keys
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .volcano
+                    .clone(),
+                Err(e) => {
+                    row.status = e.into();
+                    model.set_row_data(index, row);
+                    return;
+                }
+            };
+            (pair.id, pair.secret)
         } else {
-            row.input.trim().to_owned()
+            let key = if row.input.trim().is_empty() {
+                keys.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(engine)
+                    .to_owned()
+            } else {
+                row.input.trim().to_owned()
+            };
+            (String::new(), key)
         };
-        if key.trim().is_empty() {
+        if key.trim().is_empty() || (engine == VOLCANO && id.trim().is_empty()) {
             row.status = "请先输入 API 密钥".into();
             model.set_row_data(index, row);
             return;
@@ -96,7 +196,8 @@ pub(super) fn install(window: &SettingsWindow, keys: Arc<Mutex<ProviderKeys>>) {
         let weak = weak.clone();
         std::thread::spawn(move || {
             let start = std::time::Instant::now();
-            let result = service.translate(&key, &TranslationRequest::new("hello", "en", "zh"));
+            let result =
+                service.translate_with_id(&id, &key, &TranslationRequest::new("hello", "en", "zh"));
             let message = match result {
                 Ok(_) => format!("测试成功 · {} ms", start.elapsed().as_millis()),
                 Err(e) => format!("测试失败 · {e}"),
@@ -134,7 +235,7 @@ pub fn verify(window: &SettingsWindow) {
     let keys = Mutex::new(ProviderKeys::default());
     refresh(window, &file, &keys);
     let rows = window.get_mt_keys();
-    for (i, (engine, _, _)) in SERVICES.into_iter().enumerate() {
+    for (i, (engine, _, _)) in SERVICES.into_iter().take(2).enumerate() {
         let cred = engine_credential(engine).unwrap();
         assert!(rows.row_data(i).unwrap().input.is_empty());
         let protected = file.raw_string(cred.setting_key).unwrap();
@@ -147,6 +248,37 @@ pub fn verify(window: &SettingsWindow) {
             assert_eq!(keys.lock().unwrap().get(engine), format!("dummy-{i}"));
         }
     }
+    let mut pair = rows.row_data(2).unwrap();
+    assert!(pair.pair);
+    pair.access_id = "testId".into();
+    rows.set_row_data(2, pair.clone());
+    assert!(apply(window, &mut file).is_err());
+    window.invoke_test_mt(2);
+    assert!(rows.row_data(2).unwrap().status.contains("同时输入"));
+    assert!(file.raw_string(ACCESS_ID).is_none());
+    pair.input = "testSecret".into();
+    rows.set_row_data(2, pair);
+    apply(window, &mut file).unwrap();
+    refresh(window, &file, &keys);
+    let rows = window.get_mt_keys();
+    let mut pair = rows.row_data(2).unwrap();
+    assert!(pair.input.is_empty() && pair.access_id.is_empty());
+    apply(window, &mut file).unwrap();
+    for (key, expected) in [(ACCESS_ID, "testId"), (SECRET, "testSecret")] {
+        let p = file.raw_string(key).unwrap();
+        assert!(p.starts_with("edcred1:user:"));
+        assert_eq!(credentials::unprotect_or_plaintext(p).unwrap(), expected);
+    }
+    if VolcanoKeys::environment().is_none() {
+        let loaded = ProviderKeys::load(&file);
+        assert_eq!(loaded.volcano.id, "testId");
+        assert_eq!(loaded.volcano.secret, "testSecret");
+    }
+    pair.clear_key = true;
+    rows.set_row_data(2, pair);
+    apply(window, &mut file).unwrap();
+    assert_eq!(file.raw_string(ACCESS_ID), Some(""));
+    assert_eq!(file.raw_string(SECRET), Some(""));
     let previous = file.raw_string("NiuTransApiKey").unwrap().to_owned();
     let mut clear = rows.row_data(0).unwrap();
     clear.clear_key = true;

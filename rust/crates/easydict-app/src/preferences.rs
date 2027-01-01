@@ -332,7 +332,9 @@ fn create(
                 }
                 main.invoke_refresh_services();
                 let engine = main.get_engine_index() as u8;
-                if matches!(engine, CAIYUN | NIUTRANS) && main.get_api_key_input().is_empty() {
+                if matches!(engine, CAIYUN | NIUTRANS | VOLCANO)
+                    && main.get_api_key_input().is_empty()
+                {
                     sync_credential_ui(&main, engine, &provider_keys);
                 }
                 main.invoke_reload_hover();

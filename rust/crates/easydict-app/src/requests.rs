@@ -173,7 +173,7 @@ mod tests {
             glossary_terms: Default::default(),
         };
         let mut scopes = std::collections::HashSet::new();
-        for engine in [crate::CAIYUN, crate::NIUTRANS] {
+        for engine in [crate::CAIYUN, crate::NIUTRANS, crate::VOLCANO] {
             translator.selected_engine = engine;
             let request = || easydict_core::TranslationRequest::new("hello", "en", "zh");
             for err in [

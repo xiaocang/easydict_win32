@@ -21,6 +21,11 @@ fn exchange(
 ) -> (String, Value, Result<TranslationResult, Error>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/translation", listener.local_addr().unwrap());
+    let url = if service == Volcano {
+        url.trim_end_matches("translation").to_owned()
+    } else {
+        url
+    };
     let response = response.to_owned();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
@@ -52,9 +57,13 @@ fn exchange(
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
-    let result = service.send(&client, &url, " stub-token ", request);
+    let result = service.send(&client, &url, "testId", " stub-token ", request);
     let (headers, body) = server.join().unwrap();
-    assert!(headers.starts_with("post /translation http/1.1\n"));
+    if service == Volcano {
+        assert!(headers.starts_with("post /?action=translatetext&version=2020-06-01 http/1.1\n"));
+    } else {
+        assert!(headers.starts_with("post /translation http/1.1\n"));
+    }
     assert!(headers.contains("content-type: application/json"));
     (headers, body, result)
 }
@@ -94,7 +103,13 @@ fn niutrans_uses_legacy_codes_and_utf16_limit() {
     let mut long = req;
     long.text.push('x');
     let err = NiuTrans
-        .send(&Client::new(), "http://127.0.0.1:1", "test", &long)
+        .send(
+            &Client::new(),
+            "http://127.0.0.1:1",
+            "testId",
+            "test",
+            &long,
+        )
         .unwrap_err();
     assert!(err.to_string().contains("5000"));
 }
@@ -107,7 +122,7 @@ fn empty_or_failed_responses_do_not_become_cached_translations() {
         json!({"target":[{}]}),
         json!({"error_code":13003,"tgt_text":"wrong","error_msg":"sensitive"}),
     ] {
-        for service in [Caiyun, NiuTrans] {
+        for service in [Caiyun, NiuTrans, Volcano] {
             assert!(
                 !service
                     .parse(&data)
@@ -132,7 +147,7 @@ fn empty_or_failed_responses_do_not_become_cached_translations() {
 
 #[test]
 fn language_matrix_and_invalid_requests() {
-    for (service, count) in [(Caiyun, 18), (NiuTrans, 43)] {
+    for (service, count) in [(Caiyun, 18), (NiuTrans, 43), (Volcano, 42)] {
         assert_eq!(
             Language::ALL
                 .iter()
@@ -167,7 +182,7 @@ fn language_matrix_and_invalid_requests() {
 #[test]
 fn status_and_parse_failures_never_echo_api_keys() {
     let request = TranslationRequest::new("hello", "auto", "zh");
-    for service in [Caiyun, NiuTrans] {
+    for service in [Caiyun, NiuTrans, Volcano] {
         for (status, reason) in [
             (401, "密钥"),
             (403, "密钥"),
@@ -178,6 +193,11 @@ fn status_and_parse_failures_never_echo_api_keys() {
             let (_, body, result) = exchange(service, &request, status, "stub-token");
             if service == Caiyun {
                 assert_eq!(body["trans_type"], "auto2zh");
+            } else if service == Volcano {
+                assert_eq!(
+                    body,
+                    serde_json::json!({"TargetLanguage":"zh","TextList":["hello"]})
+                );
             } else {
                 assert_eq!(body["from"], "auto");
                 assert_eq!(body["to"], "zh");
@@ -186,5 +206,58 @@ fn status_and_parse_failures_never_echo_api_keys() {
             assert!(error.contains(reason));
             assert!(!error.contains("stub-token"));
         }
+    }
+}
+
+#[test]
+fn volcano_autodetect_and_failure_handling() {
+    let request = TranslationRequest::new("Hello", "auto", "zh-tw");
+    let (headers, body, result) = post(
+        Volcano,
+        &request,
+        r#"{"TranslationList":[{"Translation":"你好","DetectedSourceLanguage":"en"}]}"#,
+    );
+    assert_eq!(
+        body,
+        json!({"TargetLanguage":"zh-Hant","TextList":["Hello"]})
+    );
+    assert!(headers.contains("host: translate.volcengineapi.com\n"));
+    assert!(headers.contains("authorization: hmac-sha256 credential=testid/"));
+    assert!(!headers.contains("stub-token"));
+    assert_eq!(
+        (
+            result.service.as_str(),
+            result.from.as_str(),
+            result.text.as_str()
+        ),
+        ("Volcano", "en", "你好")
+    );
+    let error = json!({"ResponseMetadata":{"Error":{"Code":"Denied","Message":"stub-token"}},"TranslationList":[{"Translation":"invalid"}]});
+    assert!(
+        !Volcano
+            .parse(&error)
+            .unwrap_err()
+            .to_string()
+            .contains("stub-token")
+    );
+    assert_eq!(Volcano.code("zh-classical", true).unwrap(), "lzh");
+    assert!(Volcano.code("el", false).is_err());
+    assert!(Volcano.code("tl", false).is_err());
+    let long = TranslationRequest::new("😀".repeat(2501), "en", "zh");
+    assert!(
+        Volcano
+            .translate_with_id("testId", "test", &long)
+            .unwrap_err()
+            .to_string()
+            .contains("5000")
+    );
+    for id in ["", "a\r\nb", "key,other"] {
+        assert!(
+            Volcano
+                .translate_with_id(id, "test", &request)
+                .unwrap_err()
+                .to_string()
+                .contains("Access Key ID")
+        );
     }
 }

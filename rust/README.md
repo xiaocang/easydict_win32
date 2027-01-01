@@ -118,7 +118,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Caiyun has 17 target languages. NiuTrans has 42 and accepts up to 5,000
   UTF-16 code units per call. Empty or malformed translations produce an
   error to prevent caching a false success. A shared client reuses connections
-  to the two fixed HTTPS endpoints. Tests use loopback fixtures.
+  to fixed HTTPS endpoints. Tests use loopback fixtures.
+- Volcano (火山翻译, `volcano`) supports the same text workflows, automatic
+  source detection and 41 targets including Classical Chinese. The limit is
+  5,000 UTF-16 code units per request. In 翻译服务 enter both the Access Key ID
+  and Secret Access Key to test or replace the pair. Clearing removes both
+  DPAPI-protected settings (`VolcanoAccessKeyId` and `VolcanoSecretAccessKey`).
+  The environment overrides local settings only when both
+  `VOLCANO_ACCESS_KEY_ID` and `VOLCANO_SECRET_ACCESS_KEY` are set. Rust signs
+  the exact request bytes with HMAC-SHA256 before sending them to Volcengine.
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429, with the legacy Google web language gate.
   Word queries read romanizations, meanings, alternatives and examples
@@ -512,7 +520,7 @@ with a warm file cache and does not measure first paint or cold disk access.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL, Gemini, Doubao, Caiyun, NiuTrans and ten OpenAI-compatible providers
+   Youdao, Google, DeepL, Gemini, Doubao, Caiyun, NiuTrans, Volcano and ten OpenAI-compatible providers
    (including local Ollama, official OpenAI and custom endpoints) are
    connected, including Chat Completions/Responses SSE streaming; remaining
    provider families still need to be migrated. The WinUI long-document

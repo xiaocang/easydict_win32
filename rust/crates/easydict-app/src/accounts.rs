@@ -43,6 +43,8 @@ impl Profile {
             path: path.into(),
             model: if !model.is_empty() {
                 model
+            } else if base == COPILOT {
+                agent_cli::DEFAULT_COPILOT
             } else if base == CODEX {
                 agent_cli::DEFAULT_CODEX
             } else {
@@ -159,7 +161,7 @@ impl Registry {
 }
 
 fn supported(base: u8) -> bool {
-    matches!(base, 2..=6 | 9..=14 | MAGPIE | CLAUDE | CODEX)
+    matches!(base, 2..=6 | 9..=14 | MAGPIE | CLAUDE | CODEX | COPILOT)
 }
 pub(super) fn init(file: &SettingsFile) {
     let registry = file
@@ -227,12 +229,12 @@ impl Account {
         }
     }
     pub fn cli(&self) -> Option<agent_cli::Config> {
-        matches!(self.base, CLAUDE | CODEX).then(|| self.profile.cli(self.base))
+        matches!(self.base, CLAUDE | CODEX | COPILOT).then(|| self.profile.cli(self.base))
     }
     pub fn grammar(&self, key: &str) -> bool {
         self.enabled()
             && match self.base {
-                CLAUDE | CODEX => self.profile.cli(self.base).enabled,
+                CLAUDE | CODEX | COPILOT => self.profile.cli(self.base).enabled,
                 DOUBAO => false,
                 10 => true,
                 12 => !self.value("endpoint", "").is_empty(),

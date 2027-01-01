@@ -37,7 +37,7 @@ impl Drop for WorkDir {
 }
 
 // Attach before the first instruction so descendants cannot outlive cancellation.
-fn attach(child: &std::process::Child) -> Option<OwnedHandle> {
+pub(super) fn attach(child: &std::process::Child) -> Option<OwnedHandle> {
     unsafe {
         let job = CreateJobObjectW(null(), null());
         if job.is_null() {

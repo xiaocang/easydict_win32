@@ -77,6 +77,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub enable_international_services: bool,
     pub claude_code_enabled: bool,
+    pub copilot_enabled: bool,
+    pub rust_copilot_consent: bool,
     pub codex_enabled: bool,
     pub rust_claude_code_consent: bool,
     pub rust_codex_consent: bool,
@@ -220,6 +222,8 @@ impl Default for AppSettings {
             grammar_include_explanations:true,
             enable_international_services:true,
             claude_code_enabled:false,
+            copilot_enabled:false,
+            rust_copilot_consent:false,
             codex_enabled:false,
             rust_claude_code_consent:false,
             rust_codex_consent:false,

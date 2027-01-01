@@ -274,7 +274,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   as TEMP with a compatible onnxruntime.dll in its parent, and run
   screenshot_to_local_translation_and_history with --ignored. Unset it
   afterwards for the standard suite.
-- Claude Code (`claude-code`) and Codex CLI (`codex`) support translation and
+- Claude Code (`claude-code`), Codex CLI (`codex`) and GitHub Copilot (`copilot`) support translation and
   grammar correction using an installed, signed-in native Windows executable.
   In 命令行翻译, choose a service, verify the model and executable, acknowledge
   the account and data-sharing risk, then save. Enable the service in the
@@ -287,7 +287,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   The Codex adapter checks isolation flags, disables supported agent
   features and uses a read-only ephemeral session. Claude Code runs in
   print mode with tools disabled. Each invocation uses a fresh temporary
-  directory, an 8 MiB output limit and a Windows job for process cleanup.
+  directory, bounded output and a Windows job for process cleanup.
+- For GitHub Copilot, install and sign in through the native Copilot CLI
+  before use. The Rust client speaks SDK protocol 4 (tested handshake with
+  copilot.exe 1.0.119). It requests a new session with no tools, disables
+  config discovery and asks the runtime to delete the session after use.
+  Local CLI logs or session data may remain, especially after cancellation.
+  The limit is 8 MiB per frame and 32 MiB per invocation. Model refresh
+  uses the signed-in account's models.list response. In-app device login
+  and logout are not implemented yet.
   A query has 120 seconds after capability probes. To test offline, run
   `cargo test --locked -p easydict-app --bin easydict-rust offline_cli_streaming_grammar_and_job_lifetime -- --ignored`.
 - Magpie (`magpie`) supports streaming translation and grammar correction.
@@ -306,7 +314,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   collection. Legacy service IDs and `ai-profile:<ProfileId>` entries route
   to their own account configuration for OpenAI, Ollama, DeepSeek, Groq,
   Zhipu, Kimi, OpenRouter, OrcaRouter, Gemini, Custom OpenAI, Magpie,
-  Doubao, Claude Code and Codex CLI. Choose the account in 翻译服务 for Main, Mini (including OCR)
+  Doubao, Claude Code, Codex CLI and GitHub Copilot. Choose the account in 翻译服务 for Main, Mini (including OCR)
   or Fixed, or select it for hover lookup. Disabled accounts are skipped.
   Imported API accounts use their own `AiProfileSecret:<ProfileId>:apiKey`
   and ignore global provider environment overrides. A profile using a legacy
@@ -323,8 +331,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   window modes, hover, layout and text actions to the first remaining
   account of that type, removing references if none remain. Existing requests
   retain their original configuration and credentials. Changes made outside
-  Rust require restarting. Copilot profiles remain outside this editor
-  and are preserved when saving.
+  Rust require restarting.
 - Each CLI profile uses its own model, program path and approval. Codex
   profiles also select reasoning effort. Existing WinUI profiles require
   explicit consent in the Rust account editor before use, including draft
@@ -909,7 +916,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   with background translation and service selection across Youdao, Google Translate, Google Dict,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
   Ollama, OrcaRouter, Custom OpenAI, official OpenAI, Doubao, Caiyun,
-  NiuTrans, Volcano, Magpie, Claude Code and Codex CLI.
+  NiuTrans, Volcano, Magpie, Claude Code, Codex CLI and GitHub Copilot.
   In 外观, adjust result text (85–140%) and phonetics (100–240% on top of
   the result scale). Compact mode hides the pin, source speech, screenshot
   and swap controls without changing their individual preferences. During

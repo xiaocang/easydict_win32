@@ -1,6 +1,7 @@
 //! Opt-in translation through native local CLI executables. No shell shims.
 use super::{
-    CLAUDE, CODEX, Language, SettingsFile, SettingsWindow, TranslationRequest, builtin_name,
+    CLAUDE, CODEX, COPILOT, Language, SettingsFile, SettingsWindow, TranslationRequest,
+    builtin_name,
 };
 use easydict_core::{ProviderError, TranslationResult};
 use std::{
@@ -11,6 +12,8 @@ use std::{
     time::Duration,
 };
 mod catalog;
+mod copilot;
+pub const DEFAULT_COPILOT: &str = "gpt-6-luna";
 mod runner;
 use runner::WorkDir;
 
@@ -63,7 +66,9 @@ fn locate(engine: u8, custom: &str) -> Result<PathBuf, &'static str> {
             .then_some(p)
             .ok_or("请检查命令行程序的完整 .exe 路径");
     }
-    let name = if engine == CODEX {
+    let name = if engine == COPILOT {
+        "copilot.exe"
+    } else if engine == CODEX {
         "codex.exe"
     } else {
         "claude.exe"
@@ -71,7 +76,9 @@ fn locate(engine: u8, custom: &str) -> Result<PathBuf, &'static str> {
     let mut dirs = Vec::new();
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         dirs.push(home.join(".local/bin"));
-        dirs.push(home.join(if engine == CODEX {
+        dirs.push(home.join(if engine == COPILOT {
+            ".copilot/bin"
+        } else if engine == CODEX {
             ".codex/bin"
         } else {
             ".claude/local"
@@ -88,7 +95,14 @@ fn locate(engine: u8, custom: &str) -> Result<PathBuf, &'static str> {
 impl Config {
     pub fn load(file: &SettingsFile, engine: u8) -> Self {
         let s = file.settings();
-        let (enabled, model, path, default) = if engine == CODEX {
+        let (enabled, model, path, default) = if engine == COPILOT {
+            (
+                s.copilot_enabled && s.rust_copilot_consent,
+                "CopilotModel",
+                "RustCopilotExecutablePath",
+                DEFAULT_COPILOT,
+            )
+        } else if engine == CODEX {
             (
                 s.codex_enabled && s.rust_codex_consent,
                 "CodexModel",
@@ -170,48 +184,54 @@ impl Config {
                 ),
             )
         };
-        let args = if engine == CODEX {
-            fs::write(dir.0.join("instructions.txt"), system).map_err(|_| "无法准备翻译指令")?;
-            let features = probe(&path, &dir, cancel)?;
-            codex_args(&self.model, &self.effort, &features)
-        } else {
-            [
-                "-p",
-                "--safe-mode",
-                "--verbose",
-                "--output-format",
-                "stream-json",
-                "--include-partial-messages",
-                "--no-session-persistence",
-                "--tools",
-                "",
-                "--strict-mcp-config",
-                "--setting-sources",
-                "user",
-                "--system-prompt",
-                &system,
-                "--model",
-                &self.model,
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        };
         let mut text = String::new();
-        runner::run(
-            &path,
-            &dir,
-            &args,
-            user,
-            Duration::from_secs(120),
-            cancel,
-            |line| {
-                if let Some(part) = parse(engine, line, text.is_empty())? {
-                    text.push_str(&part);
-                    delta(&part);
-                }
-                Ok(())
-            },
-        )?;
+        if engine == COPILOT {
+            text = copilot::complete(&path, &dir, self.model.clone(), system, user, cancel)?;
+            delta(&text);
+        } else {
+            let args = if engine == CODEX {
+                fs::write(dir.0.join("instructions.txt"), system)
+                    .map_err(|_| "无法准备翻译指令")?;
+                let features = probe(&path, &dir, cancel)?;
+                codex_args(&self.model, &self.effort, &features)
+            } else {
+                [
+                    "-p",
+                    "--safe-mode",
+                    "--verbose",
+                    "--output-format",
+                    "stream-json",
+                    "--include-partial-messages",
+                    "--no-session-persistence",
+                    "--tools",
+                    "",
+                    "--strict-mcp-config",
+                    "--setting-sources",
+                    "user",
+                    "--system-prompt",
+                    &system,
+                    "--model",
+                    &self.model,
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            };
+            runner::run(
+                &path,
+                &dir,
+                &args,
+                user,
+                Duration::from_secs(120),
+                cancel,
+                |line| {
+                    if let Some(part) = parse(engine, line, text.is_empty())? {
+                        text.push_str(&part);
+                        delta(&part);
+                    }
+                    Ok(())
+                },
+            )?;
+        }
         if text.trim().is_empty() {
             return Err("命令行服务没有返回译文");
         }
@@ -403,6 +423,11 @@ fn parse(engine: u8, line: &str, empty: bool) -> Result<Option<String>, &'static
 pub fn populate(ui: &SettingsWindow, file: &SettingsFile) {
     let s = file.settings();
     let claude = Config::load(file, CLAUDE);
+    let copilot = Config::load(file, COPILOT);
+    ui.set_copilot_enabled(s.copilot_enabled);
+    ui.set_copilot_consent(copilot.enabled);
+    ui.set_copilot_model(copilot.model.into());
+    ui.set_copilot_path(copilot.path.into());
     let codex = Config::load(file, CODEX);
     ui.set_claude_enabled(s.claude_code_enabled);
     ui.set_codex_enabled(s.codex_enabled);
@@ -416,6 +441,12 @@ pub fn populate(ui: &SettingsWindow, file: &SettingsFile) {
 }
 pub fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), &'static str> {
     for (active, consent, model, path) in [
+        (
+            ui.get_copilot_enabled(),
+            ui.get_copilot_consent(),
+            ui.get_copilot_model(),
+            ui.get_copilot_path(),
+        ),
         (
             ui.get_claude_enabled(),
             ui.get_claude_consent(),
@@ -440,11 +471,15 @@ pub fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), &'stati
     }
     let s = file.settings_mut();
     s.claude_code_enabled = ui.get_claude_enabled();
+    s.copilot_enabled = ui.get_copilot_enabled();
+    s.rust_copilot_consent = s.copilot_enabled && ui.get_copilot_consent();
     s.codex_enabled = ui.get_codex_enabled();
     s.rust_claude_code_consent = s.claude_code_enabled && ui.get_claude_consent();
     s.rust_codex_consent = s.codex_enabled && ui.get_codex_consent();
     for (key, value) in [
         ("ClaudeCodeModel", ui.get_claude_model()),
+        ("CopilotModel", ui.get_copilot_model()),
+        ("RustCopilotExecutablePath", ui.get_copilot_path()),
         ("CodexModel", ui.get_codex_model()),
         ("CodexReasoningEffort", ui.get_codex_effort()),
         ("ClaudeCodeExecutablePath", ui.get_claude_path()),
@@ -540,13 +575,17 @@ mod tests {
             model: "mock".into(),
             effort: "none".into(),
         };
-        for (engine, alias) in [(CLAUDE, "fixture-claude"), (CODEX, "fixture-codex")] {
+        for (engine, alias) in [
+            (CLAUDE, "fixture-claude"),
+            (CODEX, "fixture-codex"),
+            (COPILOT, "fixture-copilot"),
+        ] {
             let models = config.models(engine, &|| false).unwrap();
             assert!(models.iter().any(|m| m == alias));
             assert!(!models.iter().any(|m| m == "private"));
         }
         let mut req = TranslationRequest::new("BANANA & % ! 中文", "en", "zh");
-        for engine in [CLAUDE, CODEX] {
+        for engine in [CLAUDE, CODEX, COPILOT] {
             let mut chunks = vec![];
             let result = config
                 .query(engine, &req, |s| chunks.push(s.to_owned()), &|| false)
@@ -556,9 +595,11 @@ mod tests {
             assert_eq!(chunks.len(), if engine == CLAUDE { 2 } else { 1 });
         }
         req.grammar = Some(true);
-        let grammar = config.query(CODEX, &req, |_| {}, &|| false).unwrap();
-        assert_eq!(grammar.text, "Banana.");
-        assert_eq!(grammar.explanation.as_deref(), Some("Capitalized."));
+        for engine in [CODEX, COPILOT] {
+            let grammar = config.query(engine, &req, |_| {}, &|| false).unwrap();
+            assert_eq!(grammar.text, "Banana.");
+            assert_eq!(grammar.explanation.as_deref(), Some("Capitalized."));
+        }
         for cancel in [true, false] {
             let pid = std::cell::Cell::new(0);
             let err = runner::run(

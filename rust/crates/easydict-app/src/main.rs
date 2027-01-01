@@ -702,6 +702,10 @@ slint::slint! {
         in-out property<bool> claude-consent;
         in-out property<string> claude-model;
         in-out property<string> claude-path;
+        in-out property<bool> copilot-enabled;
+        in-out property<bool> copilot-consent;
+        in-out property<string> copilot-model;
+        in-out property<string> copilot-path;
         in-out property<bool> codex-enabled;
         in-out property<bool> codex-consent;
         in-out property<string> codex-model;
@@ -1300,6 +1304,13 @@ slint::slint! {
                         LineEdit {text <=> root.claude-model;placeholder-text:"模型，例如 haiku";}
                         LineEdit {text <=> root.claude-path;placeholder-text:"claude.exe 完整路径，留空自动查找";edited(t)=>{root.claude-consent=false;}}
                         CheckBox {text:"我了解风险，允许 Rust 版调用 Claude Code";checked <=> root.claude-consent;}
+                    }
+                    CheckBox {text:"GitHub Copilot";checked <=> root.copilot-enabled;toggled=>{root.copilot-consent=false;}}
+                    if root.copilot-enabled: VerticalLayout {
+                        Text {text:"请先登录 GitHub Copilot CLI。翻译内容将发送至所选模型，可能消耗账户额度。";wrap:word-wrap;}
+                        LineEdit {text <=> root.copilot-model;placeholder-text:"模型名称";}
+                        LineEdit {text <=> root.copilot-path;placeholder-text:"copilot.exe 完整路径，留空自动查找";edited(t)=>{root.copilot-consent=false;}}
+                        CheckBox {text:"我了解风险，允许 Rust 版调用 GitHub Copilot";checked <=> root.copilot-consent;}
                     }
                     CheckBox {text:"Codex CLI";checked <=> root.codex-enabled;toggled=>{root.codex-consent=false;}}
                     if root.codex-enabled: VerticalLayout {
@@ -3036,7 +3047,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.set_status_text(
                             if matches!(
                                 accounts::get(selected_engine).map_or(selected_engine, |a| a.base),
-                                CLAUDE | CODEX
+                                CLAUDE | CODEX | COPILOT
                             ) {
                                 "请检查命令行翻译设置和登录状态"
                             } else {
@@ -3324,12 +3335,13 @@ impl Translator {
                         .get_or_init(GoogleProvider::new)
                         .translate(&request)
                 }
-                CLAUDE | CODEX => keys.cli[(*selected_engine - CLAUDE) as usize].translate(
-                    *selected_engine,
-                    &request,
-                    |delta| paint_stream(delta),
-                    cancelled,
-                ),
+                CLAUDE | CODEX | COPILOT => keys.cli[(*selected_engine - CLAUDE) as usize]
+                    .translate(
+                        *selected_engine,
+                        &request,
+                        |delta| paint_stream(delta),
+                        cancelled,
+                    ),
                 BING => easydict_mt::bing::translate(keys.international, &request, cancelled),
                 GOOGLE_DICT => {
                     static DICT: std::sync::OnceLock<easydict_google::web::GoogleDictionary> =
@@ -3495,6 +3507,7 @@ fn builtin_name(index: u8) -> &'static str {
         1 => "Google Translate",
         CLAUDE => "Claude Code",
         CODEX => "Codex CLI",
+        COPILOT => "GitHub Copilot",
         BING => easydict_mt::bing::NAME,
         GOOGLE_DICT => easydict_google::web::NAME,
         2 => "DeepSeek",
@@ -3528,7 +3541,8 @@ const LOCAL_AI: u8 = 20;
 const BING: u8 = 21;
 const CLAUDE: u8 = 22;
 const CODEX: u8 = 23;
-const ENGINE_COUNT: u8 = 24;
+const COPILOT: u8 = 24;
+const ENGINE_COUNT: u8 = 25;
 fn international_only(engine: u8) -> bool {
     matches!(
         ENGINE_IDS.get(engine as usize).copied(),
@@ -3570,6 +3584,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "bing",
     "claude-code",
     "codex",
+    "copilot",
 ];
 
 fn engine_id(index: u8) -> String {
@@ -3671,7 +3686,7 @@ struct ProviderKeys {
     volcano: mt_settings::VolcanoKeys,
     registry: Arc<accounts::Registry>,
     account_keys: Arc<std::collections::BTreeMap<u8, String>>,
-    cli: [agent_cli::Config; 2],
+    cli: [agent_cli::Config; 3],
     foundry: foundry::Config,
     magpie: easydict_openai::magpie::Gateway,
 }
@@ -3699,7 +3714,8 @@ impl ProviderKeys {
     fn load(settings_file: &SettingsFile) -> Self {
         let mut keys = Self {
             international: settings_file.settings().enable_international_services,
-            cli: [CLAUDE, CODEX].map(|engine| agent_cli::Config::load(settings_file, engine)),
+            cli: [CLAUDE, CODEX, COPILOT]
+                .map(|engine| agent_cli::Config::load(settings_file, engine)),
             foundry: foundry::Config::load(settings_file),
             magpie: magpie::load(settings_file),
             volcano: mt_settings::VolcanoKeys::load(settings_file),
@@ -3708,7 +3724,7 @@ impl ProviderKeys {
         for engine in 2..accounts::count() {
             if let Some(account) = accounts::get(engine) {
                 if account.enabled() {
-                    let secret = if matches!(account.base, 10 | CLAUDE | CODEX) {
+                    let secret = if matches!(account.base, 10 | CLAUDE | CODEX | COPILOT) {
                         Some(String::new())
                     } else {
                         credentials::unprotect_or_plaintext(
@@ -3810,7 +3826,7 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
     ui.set_api_key_input("".into());
     let placeholder = if accounts::get(engine).is_some() {
         "请在设置中的 AI 账户管理密钥"
-    } else if matches!(engine, CLAUDE | CODEX) {
+    } else if matches!(engine, CLAUDE | CODEX | COPILOT) {
         "请在设置中的命令行翻译分组启用并确认风险"
     } else if engine == LOCAL_AI {
         "请在 Windows 本地 AI 中配置 Foundry Local"
@@ -4008,6 +4024,7 @@ fn builtin_index(service: &str) -> Option<u8> {
         "google" => Some(1),
         "claude-code" => Some(CLAUDE),
         "codex" => Some(CODEX),
+        "copilot" => Some(COPILOT),
         "bing" => Some(BING),
         "google_web" => Some(GOOGLE_DICT),
         "deepseek" => Some(2),
@@ -4083,7 +4100,9 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
         VOLCANO => MachineTranslation::Volcano.supports(language),
         DOUBAO => easydict_openai::doubao_supports_language(language),
         LOCAL_AI => true,
-        CLAUDE | CODEX | MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
+        CLAUDE | CODEX | COPILOT | MAGPIE | 2..=7 | 11..=13 => {
+            easydict_openai::supports_language(language)
+        }
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
         10 => easydict_openai::ollama_supports_language(language),
@@ -4693,7 +4712,14 @@ mod tests {
             let Some(credential) = engine_credential(engine) else {
                 assert!(matches!(
                     engine,
-                    10 | VOLCANO | MAGPIE | GOOGLE_DICT | LOCAL_AI | BING | CLAUDE | CODEX
+                    10 | VOLCANO
+                        | MAGPIE
+                        | GOOGLE_DICT
+                        | LOCAL_AI
+                        | BING
+                        | CLAUDE
+                        | CODEX
+                        | COPILOT
                 ));
                 continue;
             };

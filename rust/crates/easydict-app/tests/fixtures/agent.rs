@@ -10,6 +10,10 @@ fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let has = |arg: &str| args.iter().any(|a| a == arg);
     assert!(!args.join(" ").contains("BANANA"));
+    if has("--stdio") {
+        assert!(has("--headless") && has("--no-auto-login") && has("--no-auto-update"));
+        return copilot();
+    }
     if has("stall") {
         if !has("child") {
             let mut child = Command::new(env::current_exe().unwrap())
@@ -108,4 +112,90 @@ fn main() {
             r#"{"type":"result","is_error":false,"result":"香蕉"}"#
         );
     }
+}
+
+fn copilot() {
+    use std::io::BufRead;
+    let mut input = io::stdin().lock();
+    let mut session = String::new();
+    let mut grammar = false;
+    for (index, method) in [
+        "connect",
+        "auth.getStatus",
+        "session.create",
+        "session.options.update",
+        "session.sendAndWait",
+        "session.delete",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut header = String::new();
+        input.read_line(&mut header).unwrap();
+        let n = header
+            .trim()
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut sep = String::new();
+        input.read_line(&mut sep).unwrap();
+        assert_eq!(sep, "\r\n");
+        let mut data = vec![0; n];
+        input.read_exact(&mut data).unwrap();
+        let msg = String::from_utf8(data).unwrap();
+        let listing = index == 2 && msg.contains("\"models.list\"");
+        assert!(listing || msg.contains(&format!("\"method\":\"{method}\"")));
+        let result = match index {
+            0 => r#"{"protocolVersion":4}"#,
+            1 => r#"{"isAuthenticated":true}"#,
+            2 if listing => {
+                r#"{"models":[{"id":"fixture-copilot"},{"id":"private","policy":{"state":"disabled"}}]}"#
+            }
+            2 => {
+                assert!(
+                    msg.contains("\"availableTools\":[]")
+                        && msg.contains("\"enableConfigDiscovery\":false")
+                );
+                grammar = msg.contains("Correct grammar");
+                let id = msg
+                    .split("\"sessionId\":\"")
+                    .nth(1)
+                    .unwrap()
+                    .split('"')
+                    .next()
+                    .unwrap();
+                session = format!("{{\"sessionId\":\"{id}\"}}");
+                &session
+            }
+            3 => {
+                assert!(msg.contains("\"skipCustomInstructions\":true"));
+                r#"{"success":true}"#
+            }
+            4 => {
+                assert!(msg.contains("BANANA & % ! 中文"));
+                send_frame(r#"{"jsonrpc":"2.0","method":"session.event","params":{}}"#);
+                if grammar {
+                    r#"{"response":{"type":"assistant.message","data":{"content":"Banana.\n---\nCapitalized."}}}"#
+                } else {
+                    r#"{"response":{"type":"assistant.message","data":{"content":"香蕉"}}}"#
+                }
+            }
+            _ => {
+                assert!(msg.contains(&session));
+                r#"{"success":true}"#
+            }
+        };
+        send_frame(&format!(
+            r#"{{"jsonrpc":"2.0","id":{},"result":{result}}}"#,
+            index + 1
+        ));
+        if listing {
+            return;
+        }
+    }
+}
+fn send_frame(msg: &str) {
+    print!("Content-Length: {}\r\n\r\n{}", msg.len(), msg);
+    io::stdout().flush().unwrap();
 }

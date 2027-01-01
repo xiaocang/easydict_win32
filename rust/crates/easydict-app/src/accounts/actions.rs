@@ -36,7 +36,7 @@ fn prepare(file: &SettingsFile, mut row: AccountDraft, refresh: bool) -> Result<
     // Validate the submitted fields even when they equal the persisted values.
     // Listing models must work before the first model is chosen.
     row.fresh = true;
-    let cli = matches!(base, CLAUDE | CODEX);
+    let cli = matches!(base, CLAUDE | CODEX | COPILOT);
     if cli && !row.consent {
         return Err("请先确认允许该账户调用命令行程序");
     }
@@ -48,13 +48,16 @@ fn prepare(file: &SettingsFile, mut row: AccountDraft, refresh: bool) -> Result<
     let mut profile: Profile = serde_json::from_value(value).map_err(|_| "账户配置无效")?;
     profile.is_enabled = true;
     let secret_field = format!("AiProfileSecret:{}:apiKey", profile.profile_id);
-    let key = if matches!(base, 10 | CLAUDE | CODEX) || refresh && base == 6 {
+    let key = if matches!(base, 10 | CLAUDE | CODEX | COPILOT) || refresh && base == 6 {
         String::new()
     } else {
         credentials::unprotect_or_plaintext(staged.raw_string(&secret_field).unwrap_or_default())
             .map_err(|_| "无法读取密钥，请重新填写")?
     };
-    if !refresh && !matches!(base, 10 | 12 | MAGPIE | CLAUDE | CODEX) && key.trim().is_empty() {
+    if !refresh
+        && !matches!(base, 10 | 12 | MAGPIE | CLAUDE | CODEX | COPILOT)
+        && key.trim().is_empty()
+    {
         return Err("请先填写账户密钥");
     }
     let account = Account {
@@ -76,7 +79,7 @@ impl DraftRequest {
         if refresh {
             let endpoint = a.value("endpoint", "");
             let models = match a.base {
-                CLAUDE | CODEX => a
+                CLAUDE | CODEX | COPILOT => a
                     .cli()
                     .unwrap()
                     .models(a.base, &|| cancel.load(Ordering::Acquire))?,
@@ -253,7 +256,7 @@ mod tests {
     #[test]
     fn cli_drafts_require_explicit_consent_even_for_discovery() {
         let file = SettingsFile::defaults(std::path::Path::new("unused"));
-        for base in [CLAUDE, CODEX] {
+        for base in [CLAUDE, CODEX, COPILOT] {
             let mut draft = row("");
             draft.provider = ENGINE_IDS[base as usize].into();
             draft.cli = true;

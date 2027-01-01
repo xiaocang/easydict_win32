@@ -50,7 +50,7 @@ fn bytes(key: &str) -> Option<&'static [u8]> {
         "zhipu" => asset!("Zhipu"),
         "kimi" => asset!("Kimi"),
         "openrouter" => asset!("OpenRouter"),
-        "github" => asset!("GitHub"),
+        "github" | "copilot" => asset!("GitHub"),
         "github-light" => asset!("GitHubOnLight"),
         "deepl" => asset!("DeepL"),
         "gemini" => asset!("Gemini"),
@@ -74,14 +74,14 @@ thread_local! {
 }
 pub fn strip(slot: u8, dark: bool) -> Option<&'static [u8]> {
     let key = provider(slot);
-    bytes(if key == "github" && !dark {
+    bytes(if (key == "github" || key == "copilot") && !dark {
         "github-light"
     } else {
         &key
     })
 }
 pub fn load(provider: SharedString, dark: bool) -> Image {
-    let key = if provider == "github" && !dark {
+    let key = if (provider == "github" || provider == "copilot") && !dark {
         "github-light".into()
     } else {
         provider

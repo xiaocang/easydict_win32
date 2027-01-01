@@ -110,7 +110,7 @@ impl Translator {
                 field(&preset.endpoint);
             }
             match self.selected_engine {
-                crate::CLAUDE | crate::CODEX => {
+                crate::CLAUDE | crate::CODEX | crate::COPILOT => {
                     let config = &self.keys.cli[(self.selected_engine - crate::CLAUDE) as usize];
                     field(if config.enabled { "cli-v1" } else { "disabled" });
                     field(&config.path);

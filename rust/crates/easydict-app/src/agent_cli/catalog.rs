@@ -55,6 +55,9 @@ impl Config {
             return Err("请先确认允许该账户调用命令行程序");
         }
         let path = locate(engine, &self.path)?;
+        if engine == COPILOT {
+            return copilot::models(&path, cancel);
+        }
         let args: &[&str] = if engine == CLAUDE {
             &["--help"]
         } else {

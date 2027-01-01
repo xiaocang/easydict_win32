@@ -4,13 +4,14 @@ use slint::{ComponentHandle, Model, VecModel};
 use std::rc::Rc;
 
 const TYPES: &[u8] = &[
-    13, 10, 2, 3, 4, 5, 6, 11, 9, 12, MAGPIE, DOUBAO, CLAUDE, CODEX,
+    13, 10, 2, 3, 4, 5, 6, 11, 9, 12, MAGPIE, DOUBAO, CLAUDE, CODEX, COPILOT,
 ];
 
 fn defaults(base: u8) -> (&'static str, &'static str) {
     match base {
         CLAUDE => ("", "haiku"),
         CODEX => ("", agent_cli::DEFAULT_CODEX),
+        COPILOT => ("", agent_cli::DEFAULT_COPILOT),
         13 => (OPENAI_DEFAULT_ENDPOINT, OPENAI_DEFAULT_MODEL),
         10 => (OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL),
         9 => ("", easydict_gemini::DEFAULT_MODEL),
@@ -33,7 +34,7 @@ fn draft(p: &Profile, base: u8, file: Option<&SettingsFile>) -> AccountDraft {
         )
     };
     let (endpoint, model) = defaults(base);
-    let cli = matches!(base, CLAUDE | CODEX);
+    let cli = matches!(base, CLAUDE | CODEX | COPILOT);
     let config = if cli { p.cli(base) } else { Default::default() };
     AccountDraft {
         id: p.profile_id.as_str().into(),
@@ -210,7 +211,7 @@ pub(super) fn update(
             cfg["endpoint"] = row.endpoint.trim().into();
         }
         match base {
-            CLAUDE | CODEX => {
+            CLAUDE | CODEX | COPILOT => {
                 let path = row.executable.trim();
                 if row.active && row.consent {
                     if !agent_cli::valid(row.model.trim()) {
@@ -257,7 +258,7 @@ pub(super) fn update(
         revision = revision.saturating_add(1);
     }
     let slot = format!("AiProfileSecret:{}:apiKey", p.profile_id);
-    if edit_secret && !matches!(base, 10 | CLAUDE | CODEX) {
+    if edit_secret && !matches!(base, 10 | CLAUDE | CODEX | COPILOT) {
         if row.clear_key {
             file.remove_ai_secret(&p.profile_id)
         } else {
@@ -359,7 +360,7 @@ pub(crate) fn verify(ui: &SettingsWindow) {
     "VisionLayoutServiceId":"openai",
     "ServiceTestStatus":{"openai":true,"google":false},
     "TextActions":[{"ServiceId":"openai","Name":"retain"},{"ServiceId":"google"}],
-    "AiServiceProfilesSchemaVersion":1,"AiServiceProfiles":[{"Name":"Copilot","ProfileId":"legacy-copilot","ServiceId":"copilot","ProviderType":"copilot","Configuration":{"model":"other"}}]
+    "AiServiceProfilesSchemaVersion":1,"AiServiceProfiles":[{"Name":"Copilot","ProfileId":"legacy-copilot","ServiceId":"copilot","ProviderType":"future-provider","Configuration":{"model":"other"}}]
     });
     std::fs::write(&path, original.to_string()).unwrap();
     let mut file = SettingsFile::load_or_default(&path).unwrap();

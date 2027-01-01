@@ -267,7 +267,7 @@ impl Browser {
 type Answers = std::collections::BTreeMap<i32, HistoryEntry>;
 pub(super) type Current = Mutex<Answers>;
 
-fn visible(ui: &AppWindow, row: i32, entry: &HistoryEntry) -> bool {
+pub(super) fn visible(ui: &AppWindow, row: i32, entry: &HistoryEntry) -> bool {
     if row == -1 {
         return ui.get_results().row_count() == 0
             && !ui.get_working()

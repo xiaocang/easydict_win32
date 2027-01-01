@@ -2,6 +2,7 @@
 
 mod accounts;
 mod actions;
+mod anki;
 mod documents;
 mod foundry;
 mod guide;
@@ -53,6 +54,32 @@ slint::slint! {
     export struct PresetRow {label:string, value:string, hint:string}
     export struct IdleService {initial:string,name:string, automatic:bool}
     export struct ServiceRow {favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    component SaveTools inherits HorizontalLayout {
+        in property<bool> anki;
+        in property<bool> prefer-anki;
+        in property<bool> starred;
+        callback add-note();
+        callback favorite();
+        private property<bool> note-first:root.anki && root.prefer-anki;
+        if !root.note-first: Tool {
+            label:root.starred?"取消收藏":"收藏";shape:Shapes.star;checked:root.starred;
+            clicked=>{root.favorite();}
+        }
+        if root.note-first: Button {text:"Anki";clicked=>{root.add-note();}}
+        if root.anki: Tool {label:"更多保存操作";shape:Shapes.more;clicked=>{options.show();}}
+        options := PopupWindow {
+            x:parent.width - self.width;y:parent.height;
+            width:152px;height:48px;
+            Rectangle {
+                background:Ink.surface;border-width:1px;border-color:Ink.edge;border-radius:6px;
+                Button {
+                    x:6px;y:6px;width:parent.width - 12px;height:parent.height - 12px;
+                    text:root.note-first?(root.starred?"取消收藏":"收藏"):"添加到 Anki";
+                    clicked=>{options.close();if root.note-first{root.favorite();}else{root.add-note();}}
+                }
+            }
+        }
+    }
     component DictionaryText inherits VerticalLayout {
         in property <string> readings;
         in property <string> body;
@@ -131,6 +158,9 @@ slint::slint! {
         callback switch-target(int);
         in property <[string]> action-names;
         callback execute-action(int);
+        callback anki(int);
+        in property <bool> anki-enabled;
+        in property <bool> anki-first;
         callback refresh-actions();
         callback paste-source();
         callback copy-result();
@@ -421,7 +451,11 @@ slint::slint! {
                                 enabled: Saved.cleaning==0;
                                 clicked => { Saved.dispatch(SavedAction.query-favorite,0); }
                             }
-                            if root.results.length==0 && root.history-has-selection && !root.working: Tool {shape:Shapes.star;label:root.history-favorite?"取消收藏":"收藏";checked:root.history-favorite;clicked=>{root.toggle-history-favorite(-1);}}
+                            if root.results.length==0 && root.history-has-selection && !root.working: SaveTools {
+                                anki:root.anki-enabled;prefer-anki:root.anki-first;starred:root.history-favorite;
+                                favorite=>{root.toggle-history-favorite(-1);}
+                                add-note=>{root.anki(-1);}
+                            }
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.copy;label:"复制译文";clicked=>{root.copy-result();}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.play;label:"朗读译文";clicked=>{root.speak-result();}}
                         }
@@ -457,9 +491,10 @@ slint::slint! {
                                         HorizontalLayout {
                                             Text {text:row.name;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
                                             Text {text:row.duration;color:Ink.muted;font-size:12px;vertical-alignment:center;}
-                                            if row.success && row.answer!="": Tool {
-                                                label:row.favorite?"取消收藏":"收藏";shape:Shapes.star;checked:row.favorite;
-                                                clicked=>{root.toggle-history-favorite(i);}
+                                            if row.success && row.answer!="": SaveTools {
+                                                anki:root.anki-enabled;prefer-anki:root.anki-first;starred:row.favorite;
+                                                favorite=>{root.toggle-history-favorite(i);}
+                                                add-note=>{root.anki(i);}
                                             }
                                             if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
                                             if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
@@ -599,6 +634,7 @@ slint::slint! {
         in-out property <bool> actions-dirty;
         in property <[string]> action-services;
         callback edit-action(int,int);
+        callback configure-anki();
         in-out property <bool> mouse-enabled;
         in-out property <int> mouse-delay;
         in-out property <string> mouse-excluded;
@@ -844,6 +880,7 @@ slint::slint! {
             GroupBox {
                 title: "悬停取词";
                 VerticalBox {
+                    Button {text:"Anki 制卡与字段模板";clicked=>{root.configure-anki();}}
                     Button {text:root.actions-open?"收起文本操作":"文本操作与划词按钮";clicked=>{root.actions-open=!root.actions-open;}}
                     if root.actions-open: VerticalBox {
                         Text {text:"勾选「划词」后，前四个启用的操作会显示在「译」旁。网页操作将在浏览器打开并发送对应文本。";wrap:word-wrap;font-size:12px;}
@@ -2427,6 +2464,7 @@ fn main() -> Result<(), slint::PlatformError> {
         engine_index.clone(),
         providers.provider_keys.clone(),
     );
+    anki::install(&ui, settings_file.clone(), history_selected.clone());
     actions::install(&ui, settings_file.clone());
     ui.invoke_refresh_services();
     ui.invoke_focus_input();

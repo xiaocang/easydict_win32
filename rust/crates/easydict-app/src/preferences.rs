@@ -250,6 +250,14 @@ fn create(
     settings_ui.on_browser_support(easydict_windows::activation::browser_support);
     speech.install(&settings_ui);
     actions::editor(&settings_ui);
+    settings_ui.on_configure_anki({
+        let main = main_weak.clone();
+        move || {
+            if let Some(main) = main.upgrade() {
+                main.invoke_anki(-2);
+            }
+        }
+    });
     saved::bind_cleanup(&settings_ui, main_weak.clone(), history);
     let weak = settings_ui.as_weak();
     settings_ui.window().on_close_requested(move || {

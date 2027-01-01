@@ -558,6 +558,22 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   .cn and the WinUI service domains on complete label boundaries.
   Run `cargo test -p easydict-http` for offline routing checks.
 
+  Anki 制卡与字段模板 in settings opens the AnkiConnect v6 setup window.
+  Enable it and click 连接 with Anki and the add-on running. Choose a deck
+  and note type, map the fields, then save in that window. The default
+  endpoint is http://127.0.0.1:8765/. This dedicated client connects
+  directly to the configured HTTP(S) address and refuses redirects.
+  Field templates are saved per note type using WinUI's AnkiFieldTemplates
+  JSON string. {Word}, {Translation}, {Phonetic} and {Definition} expand
+  once, escaping lookup text as HTML and replacing newlines with <br>.
+  Template markup itself is preserved.
+  Choose 添加到 Anki under the result’s more button or use the preferred
+  Anki button to preview and add one note, including
+  when history recording is off. Quick add skips preview only on that
+  explicit click. Remember-last uses a successful destination as a pair
+  when a field mapping still exists. Duplicate notes are disallowed.
+  If an add request is interrupted, check Anki before retrying.
+
   Text actions appear under 更多操作. Open 文本操作与划词按钮 in settings
   to add, rename, remove, enable, reorder or reset actions. The first four
   enabled actions marked 划词 appear beside 译. New profiles offer Google,

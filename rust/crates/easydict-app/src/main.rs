@@ -965,10 +965,17 @@ slint::slint! {
                 VerticalBox {
                     HorizontalBox {
                         Text {text:"推理引擎";}
-                        ComboBox {model:["自动","Foundry Local","OpenVINO · NLLB","Windows AI（暂不可用）"];current-index <=> root.local-provider;horizontal-stretch:1;}
+                        ComboBox {model:["自动","Foundry Local","OpenVINO · NLLB","Windows AI · Phi Silica"];current-index <=> root.local-provider;selected(v)=>{root.cancel-foundry();root.foundry-status="";}horizontal-stretch:1;}
                     }
-                    if root.local-provider==0: Text {text:"优先使用 Foundry Local，失败且尚未输出译文时尝试已安装的 NLLB。";wrap:word-wrap;}
-                    if root.local-provider==3: Text {text:"保留原版 Windows AI 配置。此版本暂不支持 Phi Silica。";wrap:word-wrap;}
+                    if root.local-provider==0: Text {text:"MSIX 版优先使用已就绪的 Phi Silica，其次尝试 Foundry Local 和已安装的 NLLB。";wrap:word-wrap;}
+                    if root.local-provider==3: VerticalBox {
+                        Text {text:"需要支持 Phi Silica 的 Copilot+ 电脑和 MSIX 版。准备模型时 Windows 可能下载组件。";wrap:word-wrap;}
+                        HorizontalBox {
+                            Button {text:root.foundry-busy?"取消":"检查设备";clicked=>{if(root.foundry-busy){root.cancel-foundry();}else{root.connect-foundry(false);}}}
+                            Button {text:"准备模型";enabled:!root.foundry-busy;clicked=>{root.connect-foundry(true);}}
+                        }
+                        if root.foundry-status!="": Text {text:root.foundry-status;wrap:word-wrap;}
+                    }
                     if root.local-provider==0 || root.local-provider==2: VerticalBox {
                         HorizontalBox {
                             Text {text:"NLLB 编码设备";}

@@ -168,10 +168,27 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   The client drops the request without retrying or starting NLLB. The
   local server controls when it stops generating after disconnection.
   The cache separates provider mode, endpoint setting and model ID.
-  The Rust implementation of `LocalAIProvider` supports FoundryLocal,
-  OpenVINO and Auto. Auto tries Foundry Local first, then an installed
-  NLLB bundle if translation fails before any text is emitted. An explicit
-  WindowsAI setting is preserved. Phi Silica is not yet available.
+  The Rust implementation of `LocalAIProvider` supports WindowsAI,
+  FoundryLocal, OpenVINO and Auto. In the MSIX build, Auto first checks
+  whether Phi Silica is ready. When unavailable, or in the portable build,
+  Auto tries Foundry Local and then an installed NLLB bundle on failure
+  before any output. A Phi Silica generation error is surfaced directly.
+- Windows AI · Phi Silica uses the Windows App Runtime 2 WinRT interfaces
+  for streaming translation and grammar correction. Check the device with
+  检查设备. Only 准备模型 requests preparation from Windows, which can
+  download components. Changing the source cancels the pending operation.
+  This requires compatible Copilot+ hardware and Windows AI permissions.
+  An unpackaged process can receive access denied (0x80070005). The portable
+  ZIP does not grant systemAIModels. The Rust MSIX uses a separate preview
+  identity with the same capability and runtime dependency as WinUI.
+  Run `./scripts/Build-Msix.ps1 -MakeAppx <path-to-x64-MakeAppx.exe>`
+  with a recent Windows SDK to build an **unsigned** x64 package. Pass
+  `-Publisher` matching the signing certificate subject and a four-part
+  `-Version` when preparing releases. Sign through your release process
+  before installation. The script neither installs nor trusts certificates.
+  Run `cargo test -p easydict-windows phi:: -- --include-ignored --nocapture`
+  to probe the installed runtime. On an unpackaged machine a permission
+  denial exercises the error path only. Real generation needs a ready model.
   连接并列出模型 queries the local /models endpoint. With the URL blank,
   启动服务并加载模型 runs Foundry CLI service start if needed, then model
   load with the entered ID. This may download model files. Cancel stops

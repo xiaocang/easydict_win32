@@ -2,6 +2,7 @@
 mod runtime;
 use super::*;
 use easydict_openai::foundry::{self, DEFAULT_MODEL};
+use easydict_windows::phi;
 use runtime::Runtime;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -44,8 +45,10 @@ impl Config {
         }
     }
     pub fn configured(&self) -> bool {
-        (self.mode.eq_ignore_ascii_case("FoundryLocal") || self.mode.eq_ignore_ascii_case("Auto"))
-            && (self.endpoint.is_empty() || foundry::normalize(&self.endpoint).is_ok())
+        self.mode.eq_ignore_ascii_case("WindowsAI")
+            || (self.mode.eq_ignore_ascii_case("FoundryLocal")
+                || self.mode.eq_ignore_ascii_case("Auto"))
+                && (self.endpoint.is_empty() || foundry::normalize(&self.endpoint).is_ok())
     }
     pub fn translate(
         &self,
@@ -53,6 +56,23 @@ impl Config {
         mut paint: impl FnMut(&str),
         cancelled: &dyn Fn() -> bool,
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
+        if self.mode.eq_ignore_ascii_case("WindowsAI")
+            || (self.mode.eq_ignore_ascii_case("Auto") && phi::packaged() && phi::ready())
+        {
+            let prompt =
+                phi_prompt(req).map_err(|e| easydict_core::ProviderError::Upstream(e.into()))?;
+            let text = phi::generate(&prompt, cancelled, paint)
+                .map_err(easydict_core::ProviderError::Upstream)?;
+            return Ok(easydict_core::TranslationResult {
+                service: "Phi Silica".into(),
+                text: text.trim().into(),
+                from: req.from.clone(),
+                to: req.to.clone(),
+                dictionary: None,
+                explanation: None,
+            }
+            .finish_query(req));
+        }
         if !self.mode.eq_ignore_ascii_case("OpenVINO") {
             let mut started = false;
             let result = self.foundry_translate(
@@ -162,6 +182,62 @@ impl Config {
     }
 }
 
+fn phi_prompt(req: &TranslationRequest) -> Result<String, &'static str> {
+    if req.text.trim().is_empty() {
+        return Err("请输入原文");
+    }
+    if let Some(explain) = req.grammar {
+        return Ok(format!(
+            "{}\n\n{}",
+            easydict_core::grammar::system(explain),
+            easydict_core::grammar::user(req)
+        ));
+    }
+    let source = Language::from_code(&req.from);
+    let target = Language::from_code(&req.to);
+    if target == Language::Auto {
+        return Err("请选择目标语言");
+    }
+    let from = if source == Language::Auto {
+        "the source language, auto-detected"
+    } else {
+        source.display_name()
+    };
+    let to = target.display_name();
+    Ok(format!(
+        "You are a professional translation engine used inside a desktop dictionary app.
+
+Task:
+Translate the text from {from} to {to}.
+
+Rules:
+- Output only the translated text.
+- Do not explain.
+- Do not add greetings, notes, markdown fences, or alternatives.
+- Preserve original line breaks.
+- Preserve URLs, emails, file paths, code, variables, placeholders, formulas, and numbers.
+- Preserve markdown structure when the input is markdown.
+
+Text to translate:
+<<<EASYDICT_SOURCE_TEXT
+{}
+EASYDICT_SOURCE_TEXT",
+        req.text
+    ))
+}
+
+#[test]
+fn phi_translation_and_grammar_prompts() {
+    let mut req = TranslationRequest::new("One\nTwo", "auto", "zh");
+    let prompt = phi_prompt(&req).unwrap();
+    assert!(prompt.contains("auto-detected to Chinese (Simplified)"));
+    assert!(prompt.contains("\nOne\nTwo\nEASYDICT_SOURCE_TEXT"));
+    req.to = "auto".into();
+    assert!(phi_prompt(&req).is_err());
+    req.grammar = Some(true);
+    assert!(phi_prompt(&req).unwrap().contains("---"));
+}
+
 fn status_endpoint(output: &str) -> Option<String> {
     output
         .split(|c: char| {
@@ -231,13 +307,32 @@ pub(super) fn install(ui: &SettingsWindow) {
         ui.invoke_cancel_foundry();
         let cancel = Arc::new(AtomicBool::new(false));
         active.replace(Some(cancel.clone()));
+        let windows_ai = ui.get_local_provider() == 3;
         let endpoint = ui.get_foundry_url().trim().to_owned();
         let model = nonempty_or(&ui.get_foundry_model(), DEFAULT_MODEL);
         ui.set_foundry_busy(true);
         ui.set_foundry_models(Default::default());
-        ui.set_foundry_status("正在检查本机服务…".into());
+        ui.set_foundry_status(
+            if windows_ai && load {
+                "正在准备 Phi Silica…"
+            } else {
+                "正在检查本机服务…"
+            }
+            .into(),
+        );
         let weak = weak.clone();
         std::thread::spawn(move || {
+            if windows_ai {
+                let status =
+                    phi::check(load, &|| cancel.load(Ordering::Acquire)).unwrap_or_else(|e| e);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if !cancel.load(Ordering::Acquire) {
+                        ui.set_foundry_busy(false);
+                        ui.set_foundry_status(status.into());
+                    }
+                });
+                return;
+            }
             let result = connect(&endpoint, &model, load, &cancel, |text| {
                 let flag = cancel.clone();
                 let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -416,6 +511,11 @@ pub fn verify(ui: &SettingsWindow) {
     apply(ui, &mut file).unwrap();
     assert_eq!(file.raw_string("LocalAIProvider"), Some("OpenVINO"));
     assert_eq!(ui.get_local_provider(), 2);
+    ui.set_local_provider(3);
+    apply(ui, &mut file).unwrap();
+    assert!(Config::load(&file).configured());
+    assert_eq!(file.raw_string("LocalAIProvider"), Some("WindowsAI"));
+    ui.set_local_provider(2);
     ui.set_nllb_device(2);
     apply(ui, &mut file).unwrap();
     assert_eq!(file.raw_string("OpenVinoDevice"), Some("GPU"));

@@ -10,6 +10,8 @@ pub mod files;
 #[cfg(windows)]
 pub mod ocr;
 #[cfg(windows)]
+pub mod phi;
+#[cfg(windows)]
 pub mod clipboard {
     use std::ptr::{self, null_mut};
     use std::time::Duration;

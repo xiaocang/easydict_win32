@@ -112,6 +112,11 @@ impl Translator {
             match self.selected_engine {
                 crate::LOCAL_AI => {
                     field(&self.keys.foundry.mode);
+                    if self.keys.foundry.mode.eq_ignore_ascii_case("Auto")
+                        && easydict_windows::phi::packaged()
+                    {
+                        field("phi-silica-auto");
+                    }
                     field(&self.keys.foundry.device);
                     field("nllb-261c31d1");
                     field(&self.keys.foundry.endpoint);

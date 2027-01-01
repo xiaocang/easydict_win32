@@ -1447,6 +1447,7 @@ dependencies = [
  "base64 0.22.1",
  "thiserror 2.0.29",
  "windows",
+ "windows-core",
  "windows-future",
  "windows-sys 0.59.0",
 ]

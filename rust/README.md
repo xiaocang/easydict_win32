@@ -235,11 +235,16 @@ target while the migration is incomplete; none of its files are removed here.
   MinimizeToTrayOnStartup are enabled and the shell accepted the tray icon.
   The native tray uses Shell_NotifyIconW with its own callback window.
   Left/double-click shows and activates the main window. Right-click builds a
-  native Win32 popup menu with Show, Translate Clipboard, OCR Translate, Settings and Exit commands;
-  command IDs are queued atomically and executed on the Slint timer thread.
+  native Win32 popup menu with Show, Translate Clipboard, OCR Translate,
+  Mini, Fixed, Settings and Exit commands. Like WinUI, the Mini and Fixed
+  tray toggles show or hide the shared window. OCR, Mini and Fixed labels
+  show the current shortcut or disabled state. The tray embeds the original
+  Default, E, AJP and 文 artwork for light and dark taskbars. It refreshes
+  after a theme or icon change and handles Explorer's TaskbarCreated broadcast.
+  Command IDs are queued atomically and executed on the Slint timer thread.
   Show activates the window, Translate Clipboard fills the source box and
   invokes the selected engine, Settings opens the engine settings window, and
-  Exit quits the Slint event loop. Mini/fixed windows, quick start and browser
+  Exit quits the Slint event loop. Quick start and browser
   menu actions remain pending.
 
   The main window and tray offer 截图翻译. Drag across the dimmed virtual

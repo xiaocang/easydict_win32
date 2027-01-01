@@ -2,6 +2,9 @@ use super::*;
 use easydict_core::AppSettings;
 
 pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
+    let keys = shortcuts(s);
+    tray::configure(&s.tray_icon_id, [keys[2], keys[4], keys[5]]);
+    ui.set_close_to_background(s.close_to_background);
     ui.set_show_ocr(!s.compact_mode && s.show_ocr_button);
     ui.set_show_pin(!s.compact_mode && s.show_pin_button);
     ui.set_show_play(!s.compact_mode && s.show_source_play_button);
@@ -10,6 +13,10 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     ui.set_phonetic_scale(s.phonetic_font_scale.clamp(1., 2.4) as f32);
 }
 fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
+    window.set_tray_style(tray::icon_index(&s.tray_icon_id) as i32);
+    window.set_close_to_background(s.close_to_background);
+    window.set_minimize_to_tray(s.minimize_to_tray);
+    window.set_tray_on_startup(s.minimize_to_tray_on_startup);
     window.set_compact_mode(s.compact_mode);
     window.set_show_pin(s.show_pin_button);
     window.set_show_play(s.show_source_play_button);
@@ -19,6 +26,10 @@ fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
     window.set_phonetic_percent((100. * s.phonetic_font_scale.clamp(1., 2.4)).round() as i32);
 }
 fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
+    s.tray_icon_id = tray::ICON_IDS[window.get_tray_style().clamp(0, 3) as usize].to_owned();
+    s.close_to_background = window.get_close_to_background();
+    s.minimize_to_tray = window.get_minimize_to_tray();
+    s.minimize_to_tray_on_startup = window.get_tray_on_startup();
     s.compact_mode = window.get_compact_mode();
     s.show_pin_button = window.get_show_pin();
     s.show_ocr_button = window.get_show_ocr();
@@ -318,11 +329,16 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     assert_eq!(config.get_result_percent(), 140);
     assert_eq!(config.get_phonetic_percent(), 100);
     assert!(!ui.get_show_play() && !ui.get_show_pin() && !ui.get_show_ocr() && !ui.get_show_swap());
+    config.set_tray_style(3);
+    config.set_close_to_background(false);
+    config.set_tray_on_startup(true);
     config.set_compact_mode(false);
     config.set_phonetic_percent(240);
     save_appearance(config, &mut settings);
     apply_appearance(&ui, &settings);
     assert!(!ui.get_show_pin() && ui.get_show_play() && ui.get_show_ocr() && ui.get_show_swap());
+    assert_eq!(settings.tray_icon_id, "wen");
+    assert!(settings.minimize_to_tray_on_startup && !ui.get_close_to_background());
     assert_eq!(ui.get_result_scale(), 1.4);
     assert_eq!(ui.get_phonetic_scale(), 2.4);
 }

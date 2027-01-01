@@ -57,6 +57,7 @@ slint::slint! {
         in-out property <bool> auto-direction;
         callback change-direction(bool);
         in-out property <bool> pin-window;
+        in property <bool> close-to-background:true;
         in property <bool> show-pin:true;
         in property <bool> show-ocr:true;
         in property <bool> show-swap:true;
@@ -344,6 +345,10 @@ slint::slint! {
         in-out property <bool> deep-l-use-quality-optimized;
         in-out property <bool> grammar-explanations;
         in-out property <bool> compact-mode;
+        in-out property <int> tray-style;
+        in-out property <bool> close-to-background;
+        in-out property <bool> minimize-to-tray;
+        in-out property <bool> tray-on-startup;
         in-out property <bool> show-pin;
         in-out property <bool> show-ocr;
         in-out property <bool> show-play;
@@ -675,6 +680,15 @@ slint::slint! {
                         Text {text:"音标字号 (%)";vertical-alignment:center;}
                         SpinBox {minimum:100;maximum:240;value <=> root.phonetic-percent;}
                     }
+                    HorizontalBox {
+                        Text {text:"托盘图标";vertical-alignment:center;}
+                        ComboBox {model:["默认","E","AJP","文"];current-index <=> root.tray-style;}
+                        CheckBox {text:"关闭后在后台运行";checked <=> root.close-to-background;}
+                    }
+                    HorizontalBox {
+                        CheckBox {text:"启用托盘最小化";checked <=> root.minimize-to-tray;}
+                        CheckBox {text:"开机启动时隐藏主窗口";checked <=> root.tray-on-startup;enabled:root.minimize-to-tray;}
+                    }
                     CheckBox {text:"紧凑模式 · 隐藏辅助按钮";checked <=> root.compact-mode;}
                     HorizontalBox {
                         CheckBox {text:"截图翻译"; enabled:!root.compact-mode;checked <=> root.show-ocr;}
@@ -820,9 +834,12 @@ fn main() -> Result<(), slint::PlatformError> {
     apply_theme(&ui, initial_theme);
     ui.set_pin_window(settings.always_on_top);
     preferences::apply_appearance(&ui, &settings);
-    let close_to_background = settings.close_to_background;
+    let close_window = ui.as_weak();
     ui.window().on_close_requested(move || {
-        if close_to_background {
+        if close_window
+            .upgrade()
+            .is_some_and(|ui| ui.get_close_to_background())
+        {
             slint::CloseRequestResponse::HideWindow
         } else {
             let _ = slint::quit_event_loop();
@@ -924,7 +941,7 @@ fn main() -> Result<(), slint::PlatformError> {
         DEFAULT_TTL_SECONDS,
     ));
     let weak = ui.as_weak();
-    let tray_icon = tray::TrayIcon::new("Easydict · Rust")
+    let mut tray_icon = tray::TrayIcon::new("Easydict")
         .map_err(|e| eprintln!("[rust-tray] {e}"))
         .ok();
     let hidden = launch.hidden(
@@ -1017,6 +1034,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let _event_timer = {
+        let speech = speech_engine.clone();
         let timer = slint::Timer::default();
         let weak = weak.clone();
         let clipboard_sequence = Arc::clone(&clipboard_sequence);
@@ -1028,6 +1046,14 @@ fn main() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(60),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
+                if let Some(icon) = &mut tray_icon {
+                    if let Err(e) = icon.refresh() {
+                        eprintln!("[rust-tray] {e}");
+                        if !ui.window().is_visible() && !ui.get_ocr_active() {
+                            let _ = ui.window().show();
+                        }
+                    }
+                }
                 let hotkey_id = hotkey::poll_pressed();
                 let tray_clicks = tray::take_clicks();
                 if ui.get_ocr_active() {
@@ -1147,6 +1173,17 @@ fn main() -> Result<(), slint::PlatformError> {
                                 tray::activate_window(hwnd);
                             }
                             ui.set_status_text("已从托盘显示 Easydict".into());
+                        }
+                        tray::TrayCommand::MiniWindow | tray::TrayCommand::FixedWindow => {
+                            if ui.window().is_visible() && !ui.window().is_minimized() {
+                                speech.stop();
+                                let _ = ui.window().hide();
+                            } else {
+                                let _ = ui.window().show();
+                                if let Some(hwnd) = main_handle(&ui) {
+                                    tray::activate_window(hwnd);
+                                }
+                            }
                         }
                         tray::TrayCommand::OcrTranslate => ui.invoke_ocr_translate(false),
                         tray::TrayCommand::TranslateClipboard => {

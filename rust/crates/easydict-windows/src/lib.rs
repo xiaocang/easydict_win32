@@ -464,7 +464,37 @@ pub mod hotkey {
 }
 
 #[cfg(windows)]
+mod tray_art;
 pub mod tray {
+    use super::tray_art::{self, Icon};
+    pub use super::tray_art::{IDS as ICON_IDS, index as icon_index};
+    use std::cell::{Cell, RefCell};
+    use windows_sys::Win32::UI::{
+        Shell::NIM_MODIFY,
+        WindowsAndMessaging::{
+            RegisterWindowMessageW, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_THEMECHANGED,
+        },
+    };
+    thread_local! {
+        static LABELS: RefCell<[String;3]>=RefCell::new(Default::default());
+        static STYLE: Cell<usize>=const{Cell::new(0)};
+        static DIRTY: Cell<bool>=const{Cell::new(false)};
+        static RESTART: Cell<bool>=const{Cell::new(false)};
+        static TASKBAR_CREATED:u32=unsafe{RegisterWindowMessageW(windows_sys::w!("TaskbarCreated"))};
+    }
+
+    pub fn configure(style: &str, keys: [Option<&str>; 3]) {
+        let index = icon_index(style);
+        if STYLE.replace(index) != index {
+            DIRTY.set(true);
+        }
+        LABELS.replace(keys.map(|key| {
+            key.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("未启用")
+                .replace('&', "&&")
+        }));
+    }
     use std::mem::zeroed;
     use std::ptr::null_mut;
     use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
@@ -489,6 +519,8 @@ pub mod tray {
     const MENU_TRANSLATE_CLIPBOARD: u32 = 2;
     const MENU_SETTINGS: u32 = 3;
     const MENU_OCR: u32 = 5;
+    const MENU_MINI: u32 = 6;
+    const MENU_FIXED: u32 = 7;
     const MENU_EXIT: u32 = 4;
     static PENDING_CLICKS: AtomicU8 = AtomicU8::new(0);
     static PENDING_COMMAND: AtomicU32 = AtomicU32::new(0);
@@ -498,6 +530,8 @@ pub mod tray {
         ShowWindow,
         TranslateClipboard,
         OcrTranslate,
+        MiniWindow,
+        FixedWindow,
         OpenSettings,
         Exit,
     }
@@ -507,6 +541,8 @@ pub mod tray {
             match self {
                 Self::ShowWindow => MENU_SHOW,
                 Self::OcrTranslate => MENU_OCR,
+                Self::MiniWindow => MENU_MINI,
+                Self::FixedWindow => MENU_FIXED,
                 Self::TranslateClipboard => MENU_TRANSLATE_CLIPBOARD,
                 Self::OpenSettings => MENU_SETTINGS,
                 Self::Exit => MENU_EXIT,
@@ -517,6 +553,8 @@ pub mod tray {
             match id {
                 MENU_SHOW => Some(Self::ShowWindow),
                 MENU_OCR => Some(Self::OcrTranslate),
+                MENU_MINI => Some(Self::MiniWindow),
+                MENU_FIXED => Some(Self::FixedWindow),
                 MENU_TRANSLATE_CLIPBOARD => Some(Self::TranslateClipboard),
                 MENU_SETTINGS => Some(Self::OpenSettings),
                 MENU_EXIT => Some(Self::Exit),
@@ -537,6 +575,7 @@ pub mod tray {
 
     pub struct TrayIcon {
         data: NOTIFYICONDATAW,
+        owned: Option<Icon>,
     }
 
     impl TrayIcon {
@@ -586,8 +625,13 @@ pub mod tray {
             data.uID = ICON_ID;
             data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
             data.uCallbackMessage = CALLBACK_MESSAGE;
-            // IDI_APPLICATION is a shared system icon; do not DestroyIcon it.
-            data.hIcon = unsafe { LoadIconW(null_mut(), 32512 as *const u16) };
+            let owned = Icon::load(STYLE.get(), tray_art::dark());
+            data.hIcon = owned
+                .as_ref()
+                .map(|icon| icon.0)
+                .unwrap_or_else(|| unsafe { LoadIconW(null_mut(), 32512 as *const u16) });
+            DIRTY.set(false);
+            RESTART.set(false);
             copy_wide(&mut data.szTip, tooltip);
             let added = unsafe {
                 windows_sys::Win32::Foundation::SetLastError(0);
@@ -600,7 +644,31 @@ pub mod tray {
                 }
                 return Err(TrayError::ShellNotify(code));
             }
-            Ok(Self { data })
+            Ok(Self { data, owned })
+        }
+        // Called from the desktop timer, outside the shell callback.
+        pub fn refresh(&mut self) -> Result<(), TrayError> {
+            let restart = RESTART.replace(false);
+            if !DIRTY.replace(false) && !restart {
+                return Ok(());
+            }
+            let next = Icon::load(STYLE.get(), tray_art::dark());
+            let mut data = self.data;
+            if let Some(icon) = &next {
+                data.hIcon = icon.0
+            }
+            let ok = unsafe {
+                (restart && Shell_NotifyIconW(NIM_ADD, &data) != 0)
+                    || Shell_NotifyIconW(NIM_MODIFY, &data) != 0
+            };
+            if !ok {
+                return Err(TrayError::ShellNotify(last_error()));
+            }
+            if next.is_some() {
+                self.data = data;
+                self.owned = next;
+            }
+            Ok(())
         }
     }
 
@@ -670,18 +738,38 @@ pub mod tray {
         }
     }
 
-    unsafe fn show_context_menu(hwnd: HWND) {
+    fn create_menu() -> windows_sys::Win32::UI::WindowsAndMessaging::HMENU {
         let menu = unsafe { CreatePopupMenu() };
         if menu.is_null() {
-            return;
+            return menu;
         }
         unsafe {
             append_menu_item(menu, MENU_SHOW, "显示 Easydict");
             append_menu_item(menu, MENU_TRANSLATE_CLIPBOARD, "翻译剪贴板");
-            append_menu_item(menu, MENU_OCR, "截图翻译");
+            LABELS.with_borrow(|labels| {
+                for ((id, name), key) in [
+                    (MENU_OCR, "截图翻译"),
+                    (MENU_MINI, "迷你窗口"),
+                    (MENU_FIXED, "固定窗口"),
+                ]
+                .into_iter()
+                .zip(labels)
+                {
+                    append_menu_item(menu, id, &format!("{name}\t{key}"));
+                }
+            });
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             append_menu_item(menu, MENU_SETTINGS, "设置");
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             append_menu_item(menu, MENU_EXIT, "退出");
+        }
+        menu
+    }
+
+    unsafe fn show_context_menu(hwnd: HWND) {
+        let menu = create_menu();
+        if menu.is_null() {
+            return;
         }
         let mut point = POINT { x: 0, y: 0 };
         if unsafe { GetCursorPos(&mut point) } == 0 {
@@ -721,6 +809,15 @@ pub mod tray {
         _id: usize,
         _data: usize,
     ) -> LRESULT {
+        if message != 0 && message == TASKBAR_CREATED.with(|m| *m) {
+            RESTART.set(true);
+        }
+        if matches!(
+            message,
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DISPLAYCHANGE
+        ) {
+            DIRTY.set(true);
+        }
         if message == CALLBACK_MESSAGE {
             let raw = lparam as u32;
             if raw == WM_LBUTTONUP || raw == WM_LBUTTONDBLCLK {
@@ -740,11 +837,35 @@ pub mod tray {
         use super::*;
 
         #[test]
+        fn native_menu_uses_current_settings() {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{GetMenuStringW, MF_BYCOMMAND};
+            for (style, key) in [("wen", "Ctrl+Alt+M"), ("default", "Alt+F8")] {
+                configure(style, [Some("Ctrl+Alt+S"), Some(key), None]);
+                let menu = create_menu();
+                assert!(!menu.is_null());
+                let label = |id| {
+                    let mut buf = [0u16; 128];
+                    let len =
+                        unsafe { GetMenuStringW(menu, id, buf.as_mut_ptr(), 128, MF_BYCOMMAND) };
+                    String::from_utf16_lossy(&buf[..len as usize])
+                };
+                assert_eq!(label(MENU_MINI), format!("迷你窗口\t{key}"));
+                assert_eq!(label(MENU_FIXED), "固定窗口\t未启用");
+                assert_eq!(label(MENU_OCR), "截图翻译\tCtrl+Alt+S");
+                assert_eq!(STYLE.get(), icon_index(style));
+                unsafe {
+                    DestroyMenu(menu);
+                }
+            }
+        }
+        #[test]
         fn tray_menu_command_ids_roundtrip() {
             for command in [
                 TrayCommand::ShowWindow,
                 TrayCommand::TranslateClipboard,
                 TrayCommand::OcrTranslate,
+                TrayCommand::MiniWindow,
+                TrayCommand::FixedWindow,
                 TrayCommand::OpenSettings,
                 TrayCommand::Exit,
             ] {

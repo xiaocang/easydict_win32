@@ -9,6 +9,12 @@ pub(super) struct Speech {
 }
 
 impl Speech {
+    pub fn stop(&self) {
+        self.latest.fetch_add(1, Ordering::SeqCst);
+        if let Some(Ok(engine)) = self.engine.get() {
+            engine.stop()
+        }
+    }
     pub fn play(&self, ui: &AppWindow, text: &str, language: Language) {
         let ticket = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
         let tag = language.bcp47();

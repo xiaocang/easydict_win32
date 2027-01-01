@@ -6,6 +6,6 @@ license.workspace = true
 
 [dependencies]
 thiserror.workspace = true
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_Registry", "Win32_UI_Accessibility"] }
 base64.workspace = true
 windows = { workspace = true, features = ["Win32_System_Ole"] }

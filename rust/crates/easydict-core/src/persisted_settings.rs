@@ -95,6 +95,7 @@ pub struct AppSettings {
     pub phonetic_font_scale: f64,
     #[serde(default = "default_true")]
     pub close_to_background: bool,
+    pub tray_icon_id: String,
     pub minimize_to_tray: bool,
     pub minimize_to_tray_on_startup: bool,
     pub clipboard_monitoring: bool,
@@ -192,6 +193,7 @@ impl Default for AppSettings {
             result_font_scale:1.0,
             phonetic_font_scale:1.4,
             close_to_background: true,
+            tray_icon_id:"default".into(),
             minimize_to_tray:true,
             minimize_to_tray_on_startup:false,
             clipboard_monitoring: false,

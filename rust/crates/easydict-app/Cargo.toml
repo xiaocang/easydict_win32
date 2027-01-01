@@ -1,0 +1,59 @@
+[package]
+name = "easydict-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "easydict-rust"
+path = "src/main.rs"
+
+[dependencies]
+zip = {version="2.4.2",default-features=false,features=["deflate"]}
+boa_engine = {version="0.22",default-features=false}
+lzokay = { version="2.0.1", default-features=false, features=["decompress"] }
+image = { version="0.25", default-features=false, features=["png","jpeg"] }
+percent-encoding = "2"
+adler2 = "2"
+flate2 = "1"
+encoding_rs = "0.8"
+unicode-normalization = "0.1"
+chrono.workspace = true
+regex.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
+easydict-http = { path = "../easydict-http" }
+easydict-nllb = { path = "../easydict-nllb" }
+uuid.workspace = true
+getrandom = "0.4"
+sha2 = "0.11"
+sha1 = "0.11"
+md-5 = "0.11"
+hmac = "0.13"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+rusqlite.workspace = true
+easydict-ppocr = { path = "../easydict-ppocr" }
+easydict-document = { path = "../easydict-document" }
+easydict-core = { path = "../easydict-core" }
+easydict-youdao = { path = "../easydict-youdao" }
+easydict-mt = { path = "../easydict-mt" }
+easydict-google = { path = "../easydict-google" }
+easydict-openai = { path = "../easydict-openai" }
+easydict-deepl = { path = "../easydict-deepl" }
+easydict-gemini = { path = "../easydict-gemini" }
+easydict-cache = { path = "../easydict-cache" }
+easydict-glossary = { path = "../easydict-glossary" }
+easydict-history = { path = "../easydict-history" }
+easydict-windows = { path = "../easydict-windows" }
+raw-window-handle.workspace = true
+slint = { version = "1.8", features = ["raw-window-handle-06"] }
+i-slint-core = "1.19.1"
+
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+tokio = { version = "1", features = ["rt", "time", "sync", "net", "io-util"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+base64.workspace = true
+png = "0.18"
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Console"] }

@@ -1,0 +1,17 @@
+[package]
+name = "easydict-nllb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+easydict-http = { path = "../easydict-http" }
+easydict-core = { path = "../easydict-core" }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-18", "openvino"] }
+sentencepiece-rs = "0.2.2"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+reqwest.workspace = true
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
+uuid.workspace = true

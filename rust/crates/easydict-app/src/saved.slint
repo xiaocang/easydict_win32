@@ -1,0 +1,259 @@
+import { Button, LineEdit, TextEdit, CheckBox, ComboBox, ScrollView, ListView } from "std-widgets.slint";
+import { ProviderIcon, Ink, Tool, Shapes, Card, Symbol } from "chrome.slint";
+
+export enum DraftChoice { cancel, discard, save }
+export enum SavedAction { query-favorite, history, favorites, search, filter, reset, page, select, restore, rerun, copy-source, copy-result, favorite, remove, save, refresh, leave }
+export struct SavedRow {provider:string,readings:string, grouped:bool,source:string, answer:string, info:string, date:string, tags:string, note:string, favorite:bool, pinned:bool}
+export global Saved {
+    callback dispatch(SavedAction, int);
+    callback resolve-draft(DraftChoice);
+    in-out property <bool> leaving;
+    in-out property <bool> opened;
+    in-out property <int> cleaning;
+    in-out property <bool> favorites;
+    in-out property <bool> disabled;
+    in-out property <int> retention-days: 30;
+    in-out property <string> query;
+    in-out property <[string]> services;
+    in-out property <[string]> tags;
+    in-out property <int> kind;
+    in-out property <int> time;
+    in-out property <int> service;
+    in-out property <int> tag;
+    in-out property <bool> pins;
+    in-out property <int> count;
+    in-out property <int> page;
+    in-out property <int> pages;
+    in-out property <[SavedRow]> rows;
+    in-out property <int> selected: -1;
+    in-out property <SavedRow> item;
+    in-out property <string> message;
+    in-out property <bool> editing;
+    in-out property <string> edit-note;
+    in-out property <string> edit-tags;
+    in-out property <bool> edit-pin;
+    in-out property <bool> confirming;
+    in-out property <[SavedRow]> related;
+}
+
+component SavedTile inherits Rectangle {
+    in property <SavedRow> entry;
+    in property <bool> active;
+    callback select();
+    height: 92px;
+    border-radius: 8px;
+    background: root.active ? Ink.accent.transparentize(0.90) : tap.has-hover ? Ink.inset : Ink.surface;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: Ink.accent;
+    accessible-role: button;
+    accessible-label: entry.source + " " + entry.info;
+    accessible-action-default => { root.select(); }
+    forward-focus: keys;
+    if root.active: Rectangle { x: 1px; width: 3px; height: 40px; border-radius: 2px; background: Ink.accent; }
+    VerticalLayout {
+        padding: 12px; spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: root.entry.source; color: Ink.text; font-size: 15px; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
+            if root.entry.pinned: Symbol { shape: Shapes.pin; tint: Ink.accent; width: 16px; height: 16px; }
+            if root.entry.favorite: Symbol { shape: Shapes.star; tint: Ink.accent; width: 16px; height: 16px; }
+        }
+        Text { text: root.entry.answer; color: Ink.muted; font-size: 14px; overflow: elide; }
+        HorizontalLayout {
+            spacing: 8px;
+            if root.entry.provider!="": ProviderIcon {provider:root.entry.provider;size:14px;}
+            Text { text: root.entry.info; color: Ink.muted; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
+            Text { text: root.entry.date; color: Ink.muted; font-size: 12px; }
+        }
+    }
+    keys := FocusScope {
+        enabled: !Saved.editing;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.select(); return accept; }
+            return reject;
+        }
+    }
+    tap := TouchArea { enabled: !Saved.editing; mouse-cursor: pointer; clicked => { root.select(); } }
+}
+
+component SavedList inherits Rectangle {
+    private property<bool> extra;
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            LineEdit {
+                enabled: !Saved.editing;
+                placeholder-text: "搜索原文、译文、标签或备注";
+                text <=> Saved.query;
+                horizontal-stretch: 1;
+                edited(v) => { Saved.dispatch(SavedAction.search, 0); }
+                accepted => { Saved.dispatch(SavedAction.filter, 0); }
+            }
+            if Saved.query != "": Tool { enabled: !Saved.editing; label: "清除搜索"; shape: Shapes.close; clicked => { Saved.query = ""; Saved.dispatch(SavedAction.filter, 0); } }
+            Button { text: "筛选"; enabled: !Saved.editing; primary: root.extra || Saved.kind > 0 || Saved.time > 0 || Saved.service > 0 || Saved.tag > 0 || Saved.pins; clicked => { root.extra = !root.extra; } }
+        }
+        if root.extra: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                ComboBox { min-width: 0px; enabled: !Saved.editing; model: ["全部类型", "文本翻译", "截图翻译", "语法纠错", "文字识别"]; current-index <=> Saved.kind; selected(v) => { Saved.dispatch(SavedAction.filter, 0); } }
+                if !Saved.favorites: ComboBox { min-width: 0px; enabled: !Saved.editing; model: ["全部时间", "今天", "近 7 天", "近 30 天"]; current-index <=> Saved.time; selected(v) => { Saved.dispatch(SavedAction.filter, 0); } }
+                if Saved.favorites: CheckBox { enabled: !Saved.editing; text: "仅置顶"; checked <=> Saved.pins; toggled => { Saved.dispatch(SavedAction.filter, 0); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                if !Saved.favorites: ComboBox { enabled: !Saved.editing; min-width: 0px; model: Saved.services; current-index <=> Saved.service; selected(v) => { Saved.dispatch(SavedAction.filter, 0); } }
+                if Saved.favorites: ComboBox { enabled: !Saved.editing; min-width: 0px; model: Saved.tags; current-index <=> Saved.tag; selected(v) => { Saved.dispatch(SavedAction.filter, 0); } }
+                Button { text: "重置"; enabled: !Saved.editing; clicked => { Saved.dispatch(SavedAction.reset, 0); } }
+            }
+        }
+        if Saved.count == 0: Text {
+            text: Saved.query == "" ? (Saved.favorites ? "暂无符合条件的收藏" : "暂无符合条件的历史记录") : "没有匹配的记录";
+            vertical-stretch: 1; color: Ink.muted; horizontal-alignment: center; vertical-alignment: center;
+        }
+        if Saved.count > 0: ListView {
+            private property <int> current-page: Saved.page;
+            changed current-page => { self.content-y = 0px; }
+            vertical-stretch: 1;
+            for row[i] in Saved.rows: Rectangle {
+                height: 100px;
+                SavedTile {width: parent.width; y: 0px; entry: row; active: Saved.selected == i; select => { Saved.dispatch(SavedAction.select, i); }}
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {text: "共 " + Saved.count + " 条"; color: Ink.muted; vertical-alignment: center; horizontal-stretch: 1;}
+            if Saved.pages > 1: Button { text: "上一页"; enabled: !Saved.editing && Saved.page > 0; clicked => { Saved.dispatch(SavedAction.page, -1); } }
+            if Saved.pages > 1: Text {text: (Saved.page + 1) + " / " + Saved.pages; color: Ink.muted; vertical-alignment: center;}
+            if Saved.pages > 1: Button { text: "下一页"; enabled: !Saved.editing && Saved.page + 1 < Saved.pages; clicked => { Saved.dispatch(SavedAction.page, 1); } }
+        }
+    }
+}
+
+component SavedDetail inherits Card {
+    in property<bool> wide;
+    private property<bool> compare;
+    private property<int> selection: Saved.selected;
+    changed selection => { root.compare = false; }
+    if Saved.selected < 0: Text {
+        text: "选择记录查看详情"; horizontal-alignment: center; vertical-alignment: center; color: Ink.muted;
+    }
+    if Saved.selected >= 0: VerticalLayout {
+        padding: 14px; spacing: 10px;
+        HorizontalLayout {
+            spacing: 6px;
+            if !root.wide: Tool {shape: Shapes.left; label: "返回列表"; enabled: !Saved.editing; clicked => { Saved.dispatch(SavedAction.select, -1); }}
+            if Saved.item.provider!="": ProviderIcon {provider:Saved.item.provider;}
+            Text {text: Saved.item.info; font-size: 15px; font-weight: 600; color: Ink.text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1;}
+            Tool { shape: Shapes.star; label: Saved.item.favorite ? "取消收藏" : "收藏"; checked: Saved.item.favorite; enabled: !Saved.editing; clicked => { if Saved.item.favorite { root.delete-history = false; Saved.confirming = true; } else { Saved.dispatch(SavedAction.favorite, 0); } } }
+            if !Saved.favorites: Button {text: "删除"; enabled: !Saved.editing; clicked => { Saved.confirming = true; root.delete-history = true; }}
+        }
+        if Saved.confirming: HorizontalLayout {
+            spacing: 6px;
+            Text {text: root.delete-history ? (Saved.item.favorite ? "从历史移除？收藏会保留。" : "删除这条历史记录？") : "取消收藏并删除标签和备注？"; wrap: word-wrap; color: Ink.text; horizontal-stretch: 1; vertical-alignment: center;}
+            Button { text: "取消"; clicked => { Saved.confirming = false; } }
+            Button { text: "确认"; primary: true; clicked => { Saved.dispatch(root.delete-history ? SavedAction.remove : SavedAction.favorite, 0); } }
+        }
+        if Saved.editing: VerticalLayout {
+            spacing: 8px;
+            CheckBox { text: "置顶收藏"; checked <=> Saved.edit-pin; }
+            LineEdit { placeholder-text: "标签（逗号分隔）"; text <=> Saved.edit-tags; }
+            TextEdit { text <=> Saved.edit-note; placeholder-text: "收藏备注"; wrap: word-wrap; vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "取消"; clicked => { Saved.editing = false; Saved.message = ""; } }
+                Button { text: "保存"; primary: true; clicked => { Saved.dispatch(SavedAction.save, 0); } }
+            }
+        }
+        if !Saved.editing: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 10px; alignment: start;
+                Text {text: Saved.item.date; color: Ink.muted; font-size: 12px;}
+                HorizontalLayout {
+                    Text {text: "原文"; color: Ink.muted; vertical-alignment: center; horizontal-stretch: 1;}
+                    Tool { label: "复制原文"; shape: Shapes.copy; clicked => { Saved.dispatch(SavedAction.copy-source, 0); } }
+                }
+                Text {text: Saved.item.source; color: Ink.text; wrap: word-wrap; font-size: 16px;}
+                Rectangle {height: 1px; background: Ink.edge;}
+                HorizontalLayout {
+                    Text {text: "译文"; color: Ink.muted; vertical-alignment: center; horizontal-stretch: 1;}
+                    Tool {label: "复制译文"; shape: Shapes.copy; clicked => { Saved.dispatch(SavedAction.copy-result, 0); }}
+                }
+                if Saved.item.readings != "": Text {text: Saved.item.readings; color: Ink.accent; wrap: word-wrap;}
+                Text {text: Saved.item.answer; color: Ink.text; wrap: word-wrap; font-size: 16px;}
+                if Saved.item.favorite: HorizontalLayout {
+                    Text {text: Saved.item.pinned ? "已置顶" : "已收藏"; color: Ink.accent; vertical-alignment: center; horizontal-stretch: 1;}
+                    Button {text: "编辑收藏"; clicked => { Saved.confirming = false; Saved.edit-tags = Saved.item.tags; Saved.edit-note = Saved.item.note; Saved.edit-pin = Saved.item.pinned; Saved.editing = true; }}
+                }
+                if Saved.item.tags != "": Text {text: Saved.item.tags; color: Ink.accent; wrap: word-wrap;}
+                if Saved.item.note != "": Text {text: Saved.item.note; color: Ink.muted; wrap: word-wrap;}
+                if !Saved.item.grouped && Saved.related.length > 0: Button {text: root.compare ? "收起其他译文" : "对比同一原文的其他译文"; clicked => {root.compare = !root.compare;}}
+                if root.compare || Saved.item.grouped: VerticalLayout {
+                    spacing: 8px;
+                    for other in Saved.related: VerticalLayout {
+                        spacing: 4px;
+                        Text {text: other.info + "  ·  " + other.date; color: Ink.muted; wrap: word-wrap;}
+                        if other.readings != "": Text {text: other.readings; color: Ink.accent; wrap: word-wrap;}
+                        Text {text: other.answer; color: Ink.text; wrap: word-wrap;}
+                    }
+                }
+            }
+        }
+        if !Saved.editing: HorizontalLayout {
+            spacing: 8px;
+            Button {text: "恢复到主窗口"; clicked => { Saved.dispatch(SavedAction.restore, 0); }}
+            Button {text: "重新查询"; primary: true; clicked => { Saved.dispatch(SavedAction.rerun, 0); }}
+        }
+    }
+    private property<bool> delete-history;
+}
+
+export component SavedPage inherits Rectangle {
+    background: Ink.page;
+    private property<bool> wide: root.width >= 960px;
+    callback settings();
+    callback stop-ocr();
+    in property <bool> recognizing;
+    if !Saved.leaving: VerticalLayout {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        padding: root.wide ? 24px : 16px; spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Tool {shape: Shapes.left; label: "返回翻译"; clicked => { Saved.dispatch(SavedAction.leave, 0); }}
+            Button {text: "历史记录"; primary: !Saved.favorites; clicked => {Saved.dispatch(SavedAction.history, 0);}}
+            Button {text: "收藏"; primary: Saved.favorites; clicked => {Saved.dispatch(SavedAction.favorites, 0);}}
+            Rectangle {horizontal-stretch: 1;}
+            Tool {shape: Shapes.settings; label: "设置"; clicked => {root.settings();}}
+        }
+        if root.recognizing: HorizontalLayout {
+            Text { text: "正在识别选区…"; color: Ink.text; vertical-alignment: center; horizontal-stretch: 1; }
+            Button { text: "取消识别"; clicked => { root.stop-ocr(); } }
+        }
+        if Saved.disabled: Text {text: "历史记录已关闭，新的翻译不会自动保存。"; color: Ink.muted; wrap: word-wrap;}
+        HorizontalLayout {
+            spacing: 16px; vertical-stretch: 1;
+            if root.wide || Saved.selected < 0: SavedList {width: root.wide ? 380px : root.width - 32px;}
+            if root.wide || Saved.selected >= 0: SavedDetail {wide: root.wide; horizontal-stretch: 2;}
+        }
+        if Saved.message != "": Text {text: Saved.message; color: Ink.muted; wrap: word-wrap;}
+    }
+    if Saved.leaving: Card {
+        width: min(420px, parent.width - 32px);
+        height: content.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        content := VerticalLayout {
+            padding: 20px; spacing: 16px;
+            Text { text: "保存对收藏的更改？"; font-weight: 600; font-size: 18px; color: Ink.text; }
+            Text { text: "备注、标签或置顶状态有未保存的更改。"; wrap: word-wrap; color: Ink.muted; }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "保存"; primary: true; enabled: Saved.cleaning == 0; clicked => { Saved.resolve-draft(DraftChoice.save); } }
+                Button { text: "放弃"; clicked => { Saved.resolve-draft(DraftChoice.discard); } }
+                Button { text: "取消"; clicked => { Saved.resolve-draft(DraftChoice.cancel); } }
+            }
+        }
+    }
+}

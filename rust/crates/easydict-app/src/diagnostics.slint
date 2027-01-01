@@ -1,0 +1,88 @@
+import { ScrollView, Button } from "std-widgets.slint";
+import { Ink } from "chrome.slint";
+
+export struct TimingRow {label:string, numbers:string, running:bool, offset:float, span:float}
+
+export component TimingButton inherits Rectangle {
+    in property<string> label;
+    callback inspect();
+    width:caption.preferred-width + 8px;
+    min-height:24px;
+    accessible-role:button;
+    accessible-label:"查看查询诊断 · " + root.label;
+    accessible-action-default=>{root.inspect();}
+    border-radius:4px;
+    background:tap.has-hover ? Ink.edge : transparent;
+    caption := Text {
+        text:root.label;
+        horizontal-alignment:center;vertical-alignment:center;
+        color:tap.has-hover ? Ink.accent : Ink.muted;
+        font-size:12px;
+    }
+    tap := TouchArea {mouse-cursor:pointer;clicked=>{root.inspect();}}
+}
+
+export component TimingDialog inherits Rectangle {
+    in property<string> service;
+    in property<string> summary;
+    in property<string> feedback;
+    in property<[TimingRow]> rows;
+    in property<bool> live;
+    callback refresh();
+    callback copy-report();
+    callback dismiss();
+    background:#0006;
+    init=>{keys.focus();}
+    Timer {interval:250ms;running:root.live;triggered=>{root.refresh();}}
+    keys := FocusScope {
+        key-pressed(e)=>{
+            if e.text==Key.Escape {root.dismiss();return accept;}
+            return reject;
+        }
+    }
+    TouchArea {clicked=>{root.dismiss();}}
+    Rectangle {
+        width:min(480px,parent.width - 28px);
+        height:min(parent.height - 32px,164px + root.rows.length * 40px);
+        x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
+        background:Ink.surface;border-radius:12px;border-width:1px;border-color:Ink.edge;
+        TouchArea {}
+        VerticalLayout {
+            padding:16px;spacing:9px;
+            Text {text:"查询诊断 · " + root.service;color:Ink.text;font-weight:600;font-size:17px;overflow:elide;}
+            Text {text:root.summary;color:Ink.accent;font-size:14px;}
+            HorizontalLayout {
+                Text {text:"阶段";color:Ink.muted;font-size:12px;}
+                Text {text:"开始时间 / 耗时";horizontal-alignment:right;color:Ink.muted;font-size:12px;}
+            }
+            ScrollView {
+                vertical-stretch:1;
+                VerticalLayout {
+                    alignment:start;
+                    for phase in root.rows: VerticalLayout {
+                        height:40px;padding-bottom:8px;spacing:4px;
+                        HorizontalLayout {
+                            Text {text:phase.label;color:Ink.text;font-size:12px;horizontal-stretch:1;overflow:elide;}
+                            Text {text:phase.numbers;color:Ink.muted;font-size:12px;}
+                        }
+                        Rectangle {
+                            height:7px;background:Ink.inset;border-radius:3px;
+                            Rectangle {
+                                x:min(parent.width - 3px,parent.width * phase.offset);
+                                width:min(parent.width - self.x,max(3px,parent.width * phase.span));
+                                height:parent.height;border-radius:3px;
+                                background:Ink.accent;opacity:phase.running ? 0.55 : 1;
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing:8px;
+                Text {text:root.feedback;color:Ink.muted;font-size:12px;vertical-alignment:center;horizontal-stretch:1;}
+                Button {text:"复制";clicked=>{root.copy-report();}}
+                Button {text:"关闭";primary:true;clicked=>{root.dismiss();}}
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "easydict-mt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+easydict-http = { path = "../easydict-http" }
+easydict-core = { path = "../easydict-core" }
+reqwest.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+hmac = "0.13"
+sha2 = "0.11"
+chrono = { workspace = true, features = ["clock"] }

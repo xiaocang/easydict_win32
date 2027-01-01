@@ -1,0 +1,266 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD as B64};
+use boa_engine::{Context, JsString, JsValue, NativeFunction, Source, js_string};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+pub(super) fn limit(child: &std::process::Child) -> Option<OwnedHandle> {
+    use windows_sys::Win32::System::JobObjects::*;
+    // No plugin code can be read until the parent sends the first frame.
+    unsafe {
+        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw.is_null() {
+            return None;
+        }
+        let job = OwnedHandle::from_raw_handle(raw);
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limits.ProcessMemoryLimit = 384 << 20;
+        if SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+            || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0
+        {
+            return None;
+        }
+        Some(job)
+    }
+}
+
+pub(super) fn read(path: &Path, root: &Path) -> Option<String> {
+    let p = path.canonicalize().ok()?;
+    if !p.starts_with(root) || !p.is_file() {
+        return None;
+    }
+    let mut s = String::new();
+    std::fs::File::open(p)
+        .ok()?
+        .take((MAX + 1) as u64)
+        .read_to_string(&mut s)
+        .ok()?;
+    (s.len() <= MAX).then_some(s)
+}
+
+struct Bridge {
+    storage: Option<storage::Storage>,
+    root: PathBuf,
+    http: Option<http::Http>,
+    done: Option<Value>,
+    stream: Box<dyn FnMut(Event)>,
+    snapshots: usize,
+}
+thread_local! {static STATE:std::cell::RefCell<Option<Bridge>>=const{std::cell::RefCell::new(None)};}
+
+impl Bridge {
+    fn invoke(
+        &mut self,
+        op: &str,
+        arg: &str,
+        data: Option<&str>,
+        iv: Option<&str>,
+    ) -> Option<String> {
+        if arg.len() > MAX
+            && !(matches!(
+                op,
+                "decode"
+                    | "length"
+                    | "hex"
+                    | "sha1"
+                    | "sha256"
+                    | "sha512"
+                    | "md5"
+                    | "unlatin1"
+                    | "encrypt"
+                    | "decrypt"
+            ) && arg.len() <= MAX.div_ceil(3) * 4)
+        {
+            return None;
+        }
+        match op {
+            "done" if self.done.is_none() => {
+                self.done = serde_json::from_str(arg).ok();
+                None
+            }
+            "stream" if self.snapshots < 256 && self.done.is_none() && arg.len() < 65536 => {
+                self.snapshots += 1;
+                (self.stream)(Event::Stream(serde_json::from_str(arg).ok()?));
+                None
+            }
+            "read" | "exists" | "list" | "write" | "delete" | "mkdir" => {
+                self.storage.as_mut()?.invoke(&self.root, op, arg, data)
+            }
+            "module" => {
+                let name = arg.trim_start_matches("./");
+                if !name.split('/').all(|s| {
+                    !s.is_empty()
+                        && s != "."
+                        && s != ".."
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                }) {
+                    return None;
+                }
+                let mut path = self.root.join(name);
+                if !name.ends_with(".js") {
+                    path.as_mut_os_string().push(".js")
+                }
+                read(&path, &self.root)
+            }
+            "http" => self.http.as_mut()?.start(arg, data == Some("stream")),
+            "poll" => self
+                .http
+                .as_ref()?
+                .poll(Duration::from_millis(arg.parse::<u64>().ok()?.min(30000))),
+            "sha1" | "sha256" | "sha512" | "md5" | "latin1" | "unlatin1" | "encrypt"
+            | "decrypt" => crypto::invoke(op, arg, data, iv),
+            "encode" => Some(B64.encode(arg)),
+            "decode" => Some(String::from_utf8_lossy(&B64.decode(arg).ok()?).into_owned()),
+            "hex" => Some(
+                B64.decode(arg)
+                    .ok()?
+                    .iter()
+                    .map(|v| format!("{v:02x}"))
+                    .collect(),
+            ),
+            "length" => Some(B64.decode(arg).ok()?.len().to_string()),
+            "unhex" if arg.is_ascii() && arg.len() % 2 == 0 => {
+                let data = (0..arg.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&arg[i..i + 2], 16))
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                Some(B64.encode(data))
+            }
+            "wait" => {
+                std::thread::sleep(Duration::from_millis(arg.parse::<u64>().ok()?.min(30000)));
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Value> {
+    let http = if job.network {
+        Some(http::Http::new(
+            easydict_http::blocking()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(20))
+                .build()
+                .ok()?,
+        ))
+    } else {
+        None
+    };
+    execute_with(job, emit, http)
+}
+
+pub(super) fn execute_with(
+    job: Job,
+    emit: impl FnMut(Event) + 'static,
+    http: Option<http::Http>,
+) -> Option<Value> {
+    let parent = job.directory.parent()?.parent()?.canonicalize().ok()?;
+    let root = job.directory.canonicalize().ok()?;
+    let relative = root.strip_prefix(&parent).ok()?;
+    if relative.components().count() != 2
+        || relative
+            .iter()
+            .next()?
+            .to_str()?
+            .eq_ignore_ascii_case("_sandbox")
+    {
+        return None;
+    }
+    let manifest = read(&root.join("info.json"), &root)?;
+    let info = package::info(&manifest).ok()?;
+    if info["identifier"] != job.identifier || info["version"] != job.version {
+        return None;
+    }
+    let main = read(&root.join("main.js"), &root)?;
+    STATE.set(Some(Bridge {
+        storage: storage::Storage::new(parent, &job.identifier, &job.instance),
+        root,
+        http,
+        done: None,
+        stream: Box::new(emit),
+        snapshots: 0,
+    }));
+    let mut ctx = Context::default();
+    ctx.runtime_limits_mut().set_loop_iteration_limit(2_000_000);
+    ctx.runtime_limits_mut().set_recursion_limit(256);
+    ctx.register_global_builtin_callable(
+        js_string!("__rust"),
+        2,
+        NativeFunction::from_fn_ptr(|_, args, _| {
+            let get = |i: usize| args.get(i)?.as_string()?.to_std_string().ok();
+            let result = STATE.with_borrow_mut(|b| {
+                b.as_mut()?
+                    .invoke(&get(0)?, &get(1)?, get(2).as_deref(), get(3).as_deref())
+            });
+            Ok(result.map_or_else(JsValue::null, |s| JsString::from(s.as_str()).into()))
+        }),
+    )
+    .ok()?;
+    let eval = |ctx: &mut Context, src: &str| ctx.eval(Source::from_bytes(src)).ok();
+    eval(&mut ctx, include_str!("bridge.js"))?;
+    eval(&mut ctx, include_str!("crypto-js-shim.js"))?;
+    eval(&mut ctx, include_str!("bob-prelude.js"))?;
+    let encode = |v: &Value| serde_json::to_string(&v.to_string()).unwrap();
+    eval(
+        &mut ctx,
+        &format!(
+            "var $option=JSON.parse({}),$info=JSON.parse({}),$env={{platform:'windows',host:'easydict',locale:'zh-CN'}};",
+            encode(&json!(job.options)),
+            encode(&info)
+        ),
+    )?;
+    eval(&mut ctx, &main)?;
+    eval(
+        &mut ctx,
+        &format!("__ed_callTranslate(1,{})", encode(&job.query)),
+    )?;
+    let tick = eval(&mut ctx, "__tick")?.as_callable()?.clone();
+    for _ in 0..65536 {
+        ctx.run_jobs().ok()?;
+        let done = STATE.with_borrow_mut(|state| {
+            let b = state.as_mut()?;
+            b.done.take()
+        });
+        if done.is_some() {
+            return done;
+        }
+        if !tick
+            .call(&JsValue::undefined(), &[], &mut ctx)
+            .ok()?
+            .to_boolean()
+        {
+            break;
+        }
+    }
+    None
+}
+pub fn run() -> io::Result<()> {
+    let job: Job = worker_pipe::receive(&mut io::stdin(), MAX)?;
+    if let Some((uri, local, china)) = &job.proxy {
+        easydict_http::init(&easydict_core::AppSettings {
+            proxy_enabled: true,
+            proxy_uri: uri.clone(),
+            proxy_bypass_local: *local,
+            proxy_bypass_china: *china,
+            ..Default::default()
+        });
+    }
+    fn emit(e: Event) -> io::Result<()> {
+        let mut out = io::stdout().lock();
+        worker_pipe::send(&mut out, &e, MAX)?;
+        out.flush()
+    }
+    let result = execute(job, |e| {
+        let _ = emit(e);
+    });
+    emit(result.map_or(Event::Failed, Event::Done))
+}

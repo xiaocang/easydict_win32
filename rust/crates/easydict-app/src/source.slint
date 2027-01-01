@@ -1,0 +1,86 @@
+import { ScrollView, Palette } from "std-widgets.slint";
+import { Ink } from "chrome.slint";
+
+// The source card owns the background in every focus state. Keep editing,
+// selection, undo and composition in Slint's native text input.
+export component SourceEditor inherits Rectangle {
+    in-out property<string> text <=> field.text;
+    in property<bool> enabled: true;
+    in property<string> placeholder-text;
+    callback edited();
+    callback submit();
+    callback newline();
+    callback page(int);
+    forward-focus: field;
+    vertical-stretch: 1;
+    horizontal-stretch: 1;
+    min-height: 28px;
+    min-width: 0px;
+    ContextMenuArea {
+        enabled: root.enabled;
+        Menu {
+            MenuItem {title:"撤销";activated=>{field.undo();}}
+            MenuItem {title:"重做";activated=>{field.redo();}}
+            MenuSeparator {}
+            MenuItem {title:"剪切";enabled:field.has-selection;activated=>{field.cut();}}
+            MenuItem {title:"复制";enabled:field.has-selection;activated=>{field.copy();}}
+            MenuItem {title:"粘贴";activated=>{field.paste();}}
+            MenuItem {title:"全选";enabled:root.text!="";activated=>{field.select-all();}}
+        }
+        view := ScrollView {
+            x: 5px;
+            y: 4px;
+            height: parent.height - 6px;
+            width: parent.width - 10px;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height,field.preferred-height);
+            field := TextInput {
+                accessible-label:"原文";
+                width:view.visible-width;
+                height:view.content-height;
+                page-height:view.visible-height;
+                single-line:false;
+                enabled:root.enabled;
+                wrap:word-wrap;
+                font-size:16px;
+                vertical-alignment:top;
+                color:Ink.text;
+                selection-background-color:Palette.selection-background;
+                selection-foreground-color:Palette.selection-foreground;
+                edited=>{root.edited();}
+                key-pressed(e)=>{
+                    if self.preedit-text!="" {return reject;}
+                    if !e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt {
+                        if e.text==Key.PageDown {root.page(1);return accept;}
+                        if e.text==Key.PageUp {root.page(-1);return accept;}
+                    }
+                    if e.text==Key.Return && e.modifiers.control {root.newline();return accept;}
+                    if e.text==Key.Return && !e.modifiers.shift {root.submit();return accept;}
+                    return reject;
+                }
+                cursor-position-changed(point)=>{
+                    // Bound both ends after word wrapping or deleting a selection.
+                    let top = -view.content-y;
+                    let bottom = point.y + max(20px,self.font-metrics.ascent - self.font-metrics.descent);
+                    let offset = min(point.y,max(top,bottom - view.visible-height));
+                    view.content-y = -clamp(offset,0px,max(0px,view.content-height - view.visible-height));
+                }
+            }
+        }
+    }
+    if root.text=="" && field.preedit-text=="" && root.placeholder-text!="": Text {
+        x:5px;y:4px;
+        width:parent.width - 10px;
+        text:root.placeholder-text;
+        color:Ink.muted;font-size:16px;wrap:word-wrap;
+        vertical-alignment:top;
+    }
+}
+
+export component ResultScroll inherits ScrollView {
+    in property<int> page-command;
+    changed page-command => {
+        let delta = self.visible-height * (self.page-command>0 ? -1 : 1);
+        self.content-y = clamp(self.content-y + delta,min(0px,self.visible-height - self.content-height),0px);
+    }
+}

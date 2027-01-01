@@ -45,6 +45,7 @@ use std::sync::{Arc, Mutex};
 slint::slint! {
     #[edition = "1.19"]
     import { HorizontalBox, VerticalBox, LineEdit, TextEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
+    import { SourceEditor, ResultScroll } from "source.slint";
     import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker } from "chrome.slint";
     import { GuidePage } from "guide.slint";
     import { SavedPage, Saved, SavedRow, SavedAction, DraftChoice } from "saved.slint";
@@ -201,6 +202,8 @@ slint::slint! {
         in property <bool> anki-first;
         callback refresh-actions();
         callback paste-source();
+        callback copy-source();
+        out property<int> page-command;
         callback copy-result();
         callback speak-result();
         callback speak-source();
@@ -390,31 +393,25 @@ slint::slint! {
                                 Text {text:"原文";font-size:16px;font-weight:600;color:Ink.muted;vertical-alignment:center;}
                                 Tool {label:"快速上手";shape:Shapes.help;enabled:!root.ocr-active;clicked=>{root.open-guide();}}
                                 Rectangle {horizontal-stretch:1;}
-                                Tool {label:"粘贴";shape:Shapes.copy;captions:true;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
+                                if root.source-text!="": Tool {label:"复制原文";shape:Shapes.copy;enabled:!root.ocr-active;clicked=>{root.copy-source();}}
+                                Tool {label:"粘贴";shape:root.source-text==""?Shapes.copy:Shapes.paste;captions:true;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
                                 if root.show-play: Tool {label:"朗读原文";shape:Shapes.play;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
                                 if root.source-text!="": Tool {label:"清空原文";shape:Shapes.close;enabled:!root.ocr-active;clicked=>{root.source-text="";root.invalidate-translation();root.result-text="";source-edit.focus();}}
                             }
-                            source-edit := TextEdit {
+                            source-edit := SourceEditor {
                                 text <=> root.source-text;
                                 placeholder-text:root.wide?"输入或粘贴要翻译的文本…":"";
-                                wrap:word-wrap;
                                 enabled:!root.ocr-active;
-                                font-size:16px;
-                                vertical-stretch:1;
-                                key-pressed(e)=>{
-                                    if e.text==Key.Return && e.modifiers.control {root.insert-newline();return accept;}
-                                    if e.text==Key.Return && !e.modifiers.shift && !e.modifiers.control {
-                                        if !root.working {root.submit();}
-                                        return accept;
-                                    }
-                                    return reject;
-                                }
-                                edited(t)=>{root.invalidate-translation();root.profile-index=root.next-profile;}
+                                newline=>{root.insert-newline();}
+                                submit=>{if !root.working {root.submit();}}
+                                page(direction)=>{root.page-command=direction * (abs(root.page-command) + 1);}
+                                edited=>{root.invalidate-translation();root.profile-index=root.next-profile;}
                             }
                             if !root.wide: HorizontalLayout {
                                 height:34px;
                                 if root.show-play: Tool {label:"朗读原文";shape:Shapes.sound;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
-                                Tool {label:"粘贴";shape:Shapes.copy;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
+                                if root.source-text!="": Tool {label:"复制原文";shape:Shapes.copy;enabled:!root.ocr-active;clicked=>{root.copy-source();}}
+                                Tool {label:"粘贴";shape:root.source-text==""?Shapes.copy:Shapes.paste;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
                                 Rectangle {horizontal-stretch:1;}
                                 if root.source-text!="": Tool {label:"清空原文";shape:Shapes.close;enabled:!root.ocr-active;clicked=>{root.source-text="";root.invalidate-translation();source-edit.focus();}}
                                 if root.source-text!="" || root.working: Button {text:root.working?"取消":"翻译";primary:true;enabled:!root.ocr-active;clicked=>{root.submit();}}
@@ -440,7 +437,8 @@ slint::slint! {
                         Button {text:"语法纠错";enabled:!root.ocr-active && !root.working && root.source-text!="";clicked=>{root.submit-profile(root.next-profile,false,true);}}
                     }
                 }
-                if !root.wide && root.idle: ScrollView {
+                if !root.wide && root.idle: ResultScroll {
+                    page-command:root.page-command;
                     y:content.left-height + root.gap;
                     width:parent.width;height:parent.height - self.y;
                     VerticalLayout {
@@ -504,7 +502,8 @@ slint::slint! {
                             text:"译文将在这里显示";font-size:14px;color:Ink.muted;
                             horizontal-alignment:center;vertical-alignment:center;vertical-stretch:1;
                         }
-                        if root.results.length==0 && (root.result-text!="" || root.working): ScrollView {
+                        if root.results.length==0 && (root.result-text!="" || root.working): ResultScroll {
+                            page-command:root.page-command;
                             vertical-stretch:1;
                             Rectangle {
                                 background:Ink.inset;border-radius:7px;
@@ -519,7 +518,8 @@ slint::slint! {
                                 }
                             }
                         }
-                        if root.results.length>0: ScrollView {
+                        if root.results.length>0: ResultScroll {
+                            page-command:root.page-command;
                             vertical-stretch:1;
                             VerticalLayout {
                                 spacing:8px;alignment:start;
@@ -1400,7 +1400,7 @@ fn install_input(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_insert_newline(move || {
         let Some(ui) = weak.upgrade() else { return };
-        // TextEdit consumes Ctrl shortcuts. Commit through its editor to preserve selection and undo.
+        // TextInput consumes Ctrl shortcuts. Commit through its editor to preserve selection and undo.
         let mut event = i_slint_core::input::InternalKeyEvent::default();
         event.event_type = i_slint_core::input::KeyEventType::CommitComposition;
         event.key_event.text = "\n".into();
@@ -2329,6 +2329,24 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(None) => ui.set_status_text("剪贴板中没有文本".into()),
                 Err(error) => ui.set_status_text(format!("粘贴失败：{error}").into()),
             };
+        }
+    });
+    ui.on_copy_source({
+        let weak = weak.clone();
+        let sequence = clipboard_sequence.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = ui.get_source_text();
+            if text.is_empty() {
+                return;
+            }
+            match clipboard::write_text(&text) {
+                Ok(()) => {
+                    sequence.store(clipboard::sequence_number(), Ordering::Relaxed);
+                    ui.set_status_text("原文已复制到剪贴板".into());
+                }
+                Err(error) => ui.set_status_text(format!("复制失败：{error}").into()),
+            }
         }
     });
     ui.on_copy_result({
@@ -3991,7 +4009,52 @@ mod tests {
             Some(&42)
         );
     }
+    mod paging {
+        use slint::ComponentHandle;
+        slint::slint! {
+            #[edition = "1.19"]
+            import { ResultScroll } from "source.slint";
+            export component PagingTest inherits Window {
+                in property<int> command;
+                out property<float> offset:-results.content-y / 1px;
+                out property<float> page:results.visible-height / 1px;
+                results := ResultScroll {
+                    width:300px;height:140px;
+                    page-command:root.command;
+                    content-height:360px;
+                    content-width:self.visible-width;
+                }
+            }
+        }
+
+        pub fn verify() {
+            let window = PagingTest::new().unwrap();
+            window.show().unwrap();
+            slint::platform::update_timers_and_animations();
+            let size = window.get_page();
+            assert!(size > 0. && size < 180.);
+            assert_eq!(window.get_offset(), 0.);
+            for (command, expected) in [
+                (1, size),
+                (2, 360. - size),
+                (3, 360. - size),
+                (-4, 360. - 2. * size),
+                (-5, 0.),
+                (-6, 0.),
+            ] {
+                window.set_command(command);
+                slint::platform::update_timers_and_animations();
+                assert!(
+                    (window.get_offset() - expected).abs() < 0.1,
+                    "command {command} expected {expected} got {}",
+                    window.get_offset()
+                );
+            }
+            window.hide().unwrap();
+        }
+    }
     fn verify_input_and_layout() {
+        paging::verify();
         use slint::platform::{Key, WindowEvent};
         use std::{cell::Cell, rc::Rc};
         let ui = AppWindow::new().unwrap();
@@ -4024,6 +4087,22 @@ mod tests {
             down(key.clone());
             up(key);
         };
+        // Pre-edit is only a candidate. Committing Chinese must not start
+        // translation or leave the phonetic input in the source.
+        let mut ime = i_slint_core::input::InternalKeyEvent::default();
+        ime.event_type = i_slint_core::input::KeyEventType::UpdateComposition;
+        ime.preedit_text = "zhongwen".into();
+        window.dispatch_event(WindowEvent::internal(ime));
+        assert!(ui.get_source_text().is_empty());
+        let mut commit = i_slint_core::input::InternalKeyEvent::default();
+        commit.event_type = i_slint_core::input::KeyEventType::CommitComposition;
+        commit.key_event.text = "中文".into();
+        window.dispatch_event(WindowEvent::internal(commit));
+        assert_eq!(ui.get_source_text(), "中文");
+        assert_eq!(count.get(), 0);
+        down(Key::Control.into());
+        press("a".into());
+        up(Key::Control.into());
         press("a".into());
         for modifier in [Key::Shift, Key::Control] {
             down(modifier.into());
@@ -4035,6 +4114,17 @@ mod tests {
         assert_eq!(ui.get_source_text(), "a\nb\nb");
         press(Key::Return.into());
         assert_eq!(count.get(), 1);
+        assert_eq!(ui.get_source_text(), "a\nb\nb");
+        press(Key::PageDown.into());
+        assert_eq!(ui.get_page_command(), 1);
+        press(Key::PageDown.into());
+        assert_eq!(ui.get_page_command(), 2);
+        press(Key::PageUp.into());
+        assert_eq!(ui.get_page_command(), -3);
+        down(Key::Shift.into());
+        press(Key::PageDown.into());
+        up(Key::Shift.into());
+        assert_eq!(ui.get_page_command(), -3);
         assert_eq!(ui.get_source_text(), "a\nb\nb");
         press("文".into());
         down(Key::Control.into());

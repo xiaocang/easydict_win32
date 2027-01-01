@@ -428,7 +428,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   any text. The cube menu includes history, documents, quick start, grammar
   and automatic direction. Wider windows put results next to the input and
   move documents and quick start into the Easydict menu. Enter submits text.
-  Shift+Enter and Ctrl+Enter insert a line break at the selection. Cancel
+  Shift+Enter and Ctrl+Enter insert a line break at the selection. Use
+  Page Up and Page Down in the editor to scroll the results by one visible
+  page without changing the source selection. Modified keys stay with the
+  editor. The source card supports IME pre-edit, undo, redo and a context
+  menu. 复制原文 copies the complete input without triggering clipboard
+  monitoring. The paste tool still replaces the source. Cancel
   drops queued work and ignores late replies. A request already sent to a
   provider can still finish.
   As in the current WinUI app, Main, Mini and Fixed share a window.

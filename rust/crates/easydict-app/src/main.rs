@@ -794,7 +794,10 @@ fn main() -> Result<(), slint::PlatformError> {
             glossary_text.push_str(&file);
         }
     }
-    let glossary_terms = Arc::new(easydict_glossary::parse_terms(&glossary_text));
+    let glossary_terms = Arc::new(easydict_glossary::Glossary::configured(
+        settings.domain_glossary_enabled,
+        &glossary_text,
+    ));
     let history_enabled = settings.history_enabled;
     let history_retention_days = settings.history_retention_days.max(1);
     let history_path = local_app_data.join("Easydict").join("rust-history.json");
@@ -2174,7 +2177,7 @@ struct Providers {
     ollama_config: Arc<Mutex<OllamaConfig>>,
     custom_openai_config: Arc<Mutex<CustomOpenAiConfig>>,
     openai_config: Arc<Mutex<OpenAiConfig>>,
-    glossary_terms: Arc<Vec<(String, String)>>,
+    glossary_terms: Arc<easydict_glossary::Glossary>,
 }
 
 struct Translator {
@@ -2186,7 +2189,7 @@ struct Translator {
     ollama_config: OllamaConfig,
     custom_openai_config: CustomOpenAiConfig,
     openai_config: OpenAiConfig,
-    glossary_terms: Arc<Vec<(String, String)>>,
+    glossary_terms: Arc<easydict_glossary::Glossary>,
 }
 impl Providers {
     fn snapshot(&self, selected_engine: u8) -> Translator {
@@ -2342,10 +2345,10 @@ impl Translator {
             {
                 if let Some(dict) = &mut result.dictionary {
                     for meaning in dict.definitions.iter_mut().flat_map(|d| &mut d.meanings) {
-                        *meaning = easydict_glossary::replace_terms(meaning, glossary_terms);
+                        *meaning = glossary_terms.replace(meaning);
                     }
                 }
-                result.text = easydict_glossary::replace_terms(&result.text, glossary_terms);
+                result.text = glossary_terms.replace(&result.text);
             }
             result
         })

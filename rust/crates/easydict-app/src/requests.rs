@@ -134,9 +134,9 @@ impl Translator {
             }
             _ => {}
         }
-        for (source, target) in self.glossary_terms.iter() {
-            field(source);
-            field(target);
+        if !self.glossary_terms.is_empty() {
+            hash.update(b"glossary-v2");
+            hash.update(self.glossary_terms.fingerprint());
         }
         format!(
             "{}:{}",
@@ -180,7 +180,7 @@ mod tests {
         let fourth = translator.cache_scope();
         assert_ne!(third, fourth);
         assert!(!fourth.contains("private"));
-        translator.glossary_terms = Arc::new(vec![("a".into(), "b".into())]);
+        translator.glossary_terms = Arc::new(vec![("a".into(), "b".into())].into());
         assert_ne!(fourth, translator.cache_scope());
     }
 

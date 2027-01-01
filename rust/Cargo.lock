@@ -1319,7 +1319,9 @@ dependencies = [
 name = "easydict-glossary"
 version = "0.1.0"
 dependencies = [
+ "pulldown-cmark",
  "regex",
+ "sha2",
 ]
 
 [[package]]

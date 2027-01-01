@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 regex.workspace = true
+sha2 = "0.11"
+pulldown-cmark = { version = "0.13", default-features = false }

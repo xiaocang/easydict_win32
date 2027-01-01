@@ -53,7 +53,7 @@ fn document_window_import_translate_export() {
         ollama_config: Arc::new(Mutex::new(ollama)),
         openai_config: Arc::new(Mutex::new(configured_openai_config(&settings))),
         custom_openai_config: Arc::new(Mutex::new(configured_custom_openai_config(&settings))),
-        glossary_terms: Arc::new(vec![("术语".into(), "词汇".into())]),
+        glossary_terms: Arc::new(vec![("术语".into(), "词汇".into())].into()),
     };
     let dir = std::env::temp_dir().join(format!(
         "easydict-document-{}-{}",

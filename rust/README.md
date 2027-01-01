@@ -128,12 +128,15 @@ target while the migration is incomplete; none of its files are removed here.
   submissions share the active request. Two workers can run at once and
   only the newest waiting input is retained. Superseded HTTP requests may
   finish, but their callbacks cannot update the view, history or speech.
-- `easydict-glossary`: parses custom `source => target` rules (also `=` and
-  `→`), applies longest-first case-insensitive whole-word replacements in one
-  pass, and protects code fences, inline code, URLs, link destinations,
-  emails, inline LaTeX and formula-like dollar spans. The app loads
-  `CustomGlossaryTerms` plus optional `glossary.txt` when domain glossary is
-  enabled and applies it before caching/display.
+- `easydict-glossary`: when enabled (default), Simplified Chinese translation
+  uses the original 31 built-in terms, then overrides from `CustomGlossaryTerms`
+  and optional `glossary.txt` in that order. Rules accept `=>`, `=` and `→`.
+  ASCII phrases ignore case and tolerate OCR whitespace between words.
+  Replacement is longest-first in one pass and skips Markdown code, link
+  destinations, URLs, emails, placeholders and formulas. Interactive and
+  document jobs reuse the same index and fingerprint. To measure the warm
+  matching step on synthetic mixed-language text, run
+  `cargo run --locked --release -p easydict-glossary --example measure_terms`.
 - Grammar correction uses the active profile's configured OpenAI-compatible,
   Ollama and Gemini services. Choose 纠错 directly or select the same explicit
   source and target with automatic direction off. With no eligible service,

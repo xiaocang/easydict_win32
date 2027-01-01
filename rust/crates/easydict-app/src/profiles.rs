@@ -323,6 +323,7 @@ pub fn install(
         let weak = weak.clone();
         move |profile, text| {
             let Some(ui) = weak.upgrade() else { return };
+            saved::dismiss(&ui);
             if ui.get_guide_open() {
                 ui.invoke_leave_guide();
             }
@@ -370,6 +371,7 @@ pub fn install(
                 if ui.get_guide_open() {
                     ui.invoke_leave_guide();
                 }
+                saved::dismiss(&ui);
                 ui.invoke_submit_profile(i32::from(screenshot), screenshot, false);
             }
         }

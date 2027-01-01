@@ -1,0 +1,607 @@
+//! Browser for the shared history ledger. Browse without changing the active query.
+use super::*;
+use easydict_history::{Edit, EditError, Filter};
+use slint::{Model, ModelRc, SharedString, VecModel};
+use std::{collections::BTreeSet, time::Duration};
+
+const PAGE: usize = 25;
+fn model<T: 'static + Clone>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+fn row(e: &HistoryEntry, preview: bool) -> SavedRow {
+    let text = |s: &str| -> SharedString {
+        if preview {
+            s.chars()
+                .take(256)
+                .map(|c| if c.is_whitespace() { ' ' } else { c })
+                .collect::<String>()
+                .into()
+        } else {
+            s.into()
+        }
+    };
+    let kind = match e.kind {
+        HistoryKind::Translation => "文本翻译",
+        HistoryKind::Grammar => "语法纠错",
+        HistoryKind::ScreenshotTranslation => "截图翻译",
+        HistoryKind::Ocr => "文字识别",
+    };
+    SavedRow {
+        source: text(&e.source),
+        answer: if !preview && e.kind == HistoryKind::Grammar {
+            profiles::correction_body(&e.source, &e.translation, e.explanation.as_deref()).into()
+        } else {
+            text(&e.translation)
+        },
+        info: format!("{}  ·  {kind}  ·  {} → {}", e.service, e.from, e.to).into(),
+        date: e.local_label().into(),
+        favorite: e.favorite,
+        pinned: e.pinned,
+        tags: if preview {
+            Default::default()
+        } else {
+            e.tags.join(", ").into()
+        },
+        note: if preview {
+            Default::default()
+        } else {
+            e.note.as_str().into()
+        },
+    }
+}
+
+fn options<'a>(
+    title: &str,
+    items: impl Iterator<Item = &'a str>,
+    selected: Option<SharedString>,
+) -> (ModelRc<SharedString>, i32) {
+    let mut names = vec![title.into()];
+    names.extend(
+        items
+            .filter(|s| !s.is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(SharedString::from),
+    );
+    let index = selected
+        .and_then(|v| names.iter().position(|s| s == &v))
+        .unwrap_or_default();
+    (model(names), index as i32)
+}
+
+fn choices(ui: &AppWindow, store: &HistoryStore) {
+    let view = ui.global::<Saved>();
+    let rows = store.entries();
+    let (services, i) = options(
+        "全部服务",
+        rows.iter()
+            .filter(|e| !e.hidden)
+            .map(|e| e.service.as_str()),
+        view.get_services().row_data(view.get_service() as usize),
+    );
+    view.set_services(services);
+    view.set_service(i);
+    let (tags, i) = options(
+        "全部标签",
+        rows.iter()
+            .filter(|e| e.favorite)
+            .flat_map(|e| e.tags.iter().map(String::as_str)),
+        view.get_tags().row_data(view.get_tag() as usize),
+    );
+    view.set_tags(tags);
+    view.set_tag(i);
+}
+
+fn indices(ui: &AppWindow, store: &HistoryStore) -> Vec<usize> {
+    let v = ui.global::<Saved>();
+    let provider = v.get_services().row_data(v.get_service() as usize);
+    let tag = v.get_tags().row_data(v.get_tag() as usize);
+    let query = v.get_query();
+    let favorites = v.get_favorites();
+    store.search(&Filter {
+        query: query.as_str(),
+        favorites,
+        provider: provider
+            .as_ref()
+            .filter(|_| !favorites && v.get_service() > 0)
+            .map(|s| s.as_str()),
+        tag: tag
+            .as_ref()
+            .filter(|_| favorites && v.get_tag() > 0)
+            .map(|s| s.as_str()),
+        pinned_only: favorites && v.get_pins(),
+        days: if favorites {
+            0
+        } else {
+            match v.get_time() {
+                1 => 1,
+                2 => 7,
+                3 => 30,
+                _ => 0,
+            }
+        },
+        kind: match v.get_kind() {
+            1 => Some(HistoryKind::Translation),
+            2 => Some(HistoryKind::ScreenshotTranslation),
+            3 => Some(HistoryKind::Grammar),
+            4 => Some(HistoryKind::Ocr),
+            _ => None,
+        },
+    })
+}
+
+fn reset(ui: &AppWindow) {
+    let v = ui.global::<Saved>();
+    v.set_kind(0);
+    v.set_time(0);
+    v.set_service(0);
+    v.set_tag(0);
+    v.set_pins(false);
+}
+
+fn select(ui: &AppWindow, store: &HistoryStore, index: Option<usize>, slot: i32) {
+    let view = ui.global::<Saved>();
+    view.set_confirming(false);
+    view.set_selected(slot);
+    let Some(index) = index else {
+        view.set_item(Default::default());
+        view.set_related(Default::default());
+        return;
+    };
+    let e = &store.entries()[index];
+    view.set_item(row(e, false));
+    let mut providers = BTreeSet::new();
+    providers.insert(&e.service);
+    let related = store
+        .entries()
+        .iter()
+        .filter(|other| {
+            (!other.hidden || view.get_favorites() && other.favorite)
+                && other.kind == e.kind
+                && other.from == e.from
+                && other.to == e.to
+                && other.source == e.source
+                && providers.insert(&other.service)
+        })
+        .map(|e| row(e, false))
+        .collect();
+    view.set_related(model(related));
+}
+
+#[derive(Default)]
+struct Browser {
+    matches: Vec<usize>,
+    current: Option<HistoryEntry>,
+}
+impl Browser {
+    fn display(
+        &mut self,
+        ui: &AppWindow,
+        store: &HistoryStore,
+        page: usize,
+        selected: Option<usize>,
+    ) {
+        let view = ui.global::<Saved>();
+        let pages = self.matches.len().div_ceil(PAGE);
+        let position = selected.and_then(|index| self.matches.iter().position(|i| *i == index));
+        let page = position
+            .map_or(page, |p| p / PAGE)
+            .min(pages.saturating_sub(1));
+        view.set_count(self.matches.len() as i32);
+        view.set_pages(pages as i32);
+        view.set_page(page as i32);
+        view.set_rows(model(
+            self.matches
+                .iter()
+                .skip(page * PAGE)
+                .take(PAGE)
+                .map(|&i| row(&store.entries()[i], true))
+                .collect(),
+        ));
+        let slot = position.map_or(-1, |i| (i % PAGE) as i32);
+        self.pick(ui, store, slot);
+    }
+    fn pick(&mut self, ui: &AppWindow, store: &HistoryStore, slot: i32) {
+        let view = ui.global::<Saved>();
+        let index = usize::try_from(slot)
+            .ok()
+            .filter(|&s| s < PAGE)
+            .and_then(|s| self.matches.get(view.get_page() as usize * PAGE + s))
+            .copied();
+        self.current = index.map(|i| store.entries()[i].clone());
+        select(ui, store, index, if index.is_some() { slot } else { -1 });
+    }
+    fn selected(&self, store: &HistoryStore) -> Option<usize> {
+        store.index_of(self.current.as_ref()?)
+    }
+}
+
+type Current = Mutex<Option<HistoryEntry>>;
+
+pub fn record(
+    ui: &AppWindow,
+    ledger: &Mutex<HistoryStore>,
+    current: &Current,
+    mut entry: HistoryEntry,
+) -> bool {
+    let v = ui.global::<Saved>();
+    let Ok(mut store) = ledger.lock() else {
+        return false;
+    };
+    let enabled = !v.get_disabled();
+    let mut saved = true;
+    if enabled {
+        store.add(entry.clone(), v.get_retention_days().max(1) as u32);
+        saved = store.save().is_ok();
+    }
+    if ui.get_answer_service() == entry.service.as_str()
+        && ui.get_result_text() == entry.translation.as_str()
+    {
+        if let Some(index) = store.index_of(&entry) {
+            entry = store.entries()[index].clone();
+        }
+        show_history_detail(ui, &entry);
+        if let Ok(mut item) = current.lock() {
+            *item = Some(entry);
+        }
+    }
+    drop(store);
+    if enabled && v.get_opened() {
+        v.invoke_dispatch(SavedAction::Refresh, 0);
+    }
+    saved
+}
+
+fn restore(ui: &AppWindow, entry: &HistoryEntry, current: &Current, rerun: bool) {
+    ui.invoke_invalidate_translation();
+    ui.set_profile_index(0);
+    ui.set_next_profile(0);
+    ui.set_source_text(entry.source.as_str().into());
+    if rerun {
+        ui.invoke_submit_profile(0, false, entry.kind == HistoryKind::Grammar);
+        return;
+    }
+    ui.set_answer_service(entry.service.as_str().into());
+    ui.set_result_text(entry.translation.as_str().into());
+    ui.set_query_language(entry.to.as_str().into());
+    if entry.kind == HistoryKind::Grammar {
+        ui.set_grammar_mode(true);
+        ui.set_details(
+            profiles::correction_body(
+                &entry.source,
+                &entry.translation,
+                entry.explanation.as_deref(),
+            )
+            .into(),
+        );
+    }
+    if let Ok(mut item) = current.lock() {
+        *item = Some(entry.clone());
+    }
+    show_history_detail(ui, entry);
+    ui.set_status_text(
+        format!("已恢复 · {} · {} → {}", entry.service, entry.from, entry.to).into(),
+    );
+}
+
+fn close(ui: &AppWindow, state: &mut Browser) {
+    let v = ui.global::<Saved>();
+    v.set_opened(false);
+    v.set_editing(false);
+    v.set_confirming(false);
+    v.set_rows(Default::default());
+    v.set_related(Default::default());
+    v.set_item(Default::default());
+    *state = Browser::default();
+}
+
+pub fn dismiss(ui: &AppWindow) {
+    if ui.global::<Saved>().get_opened() {
+        ui.global::<Saved>().invoke_dispatch(SavedAction::Leave, 0);
+    }
+}
+
+pub fn install(
+    ui: &AppWindow,
+    ledger: Arc<Mutex<HistoryStore>>,
+    current: Arc<Current>,
+    clipboard_seq: Arc<AtomicU32>,
+    enabled: bool,
+) {
+    use SavedAction::*;
+    let weak = ui.as_weak();
+    let browser = std::cell::RefCell::new(Browser::default());
+    let timer = slint::Timer::default();
+    ui.global::<Saved>().set_disabled(!enabled);
+    ui.global::<Saved>().on_dispatch(move |action, value| {
+        let Some(ui) = weak.upgrade() else { return };
+        let v = ui.global::<Saved>();
+        if action == Search {
+            let weak = ui.as_weak();
+            timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(160),
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        let view = ui.global::<Saved>();
+                        if view.get_opened() && !view.get_editing() {
+                            view.invoke_dispatch(Filter, 0);
+                        }
+                    }
+                },
+            );
+            return;
+        }
+        if action != Refresh {
+            timer.stop();
+            v.set_message(Default::default());
+        }
+        let mut state = browser.borrow_mut();
+        if action == Leave {
+            close(&ui, &mut state);
+            return;
+        }
+        let Ok(mut store) = ledger.lock() else {
+            v.set_message("无法读取历史记录".into());
+            return;
+        };
+        match action {
+            History | Favorites | Reset | Filter | Refresh => {
+                if matches!(action, History | Favorites) {
+                    v.set_opened(true);
+                    v.set_favorites(action == Favorites);
+                    v.set_query(Default::default());
+                }
+                if matches!(action, History | Favorites | Reset) {
+                    reset(&ui);
+                }
+                if action != Filter {
+                    choices(&ui, &store);
+                }
+                let selected = if action == Refresh {
+                    state.selected(&store)
+                } else {
+                    None
+                };
+                let page = if action == Refresh {
+                    v.get_page() as usize
+                } else {
+                    0
+                };
+                state.matches = indices(&ui, &store);
+                state.display(&ui, &store, page, selected);
+                if v.get_selected() < 0 {
+                    v.set_editing(false);
+                }
+            }
+            Page => state.display(&ui, &store, (v.get_page() + value).max(0) as usize, None),
+            Select => state.pick(&ui, &store, value),
+            Restore | Rerun => {
+                let Some(index) = state.selected(&store) else {
+                    return;
+                };
+                let entry = store.entries()[index].clone();
+                drop(store);
+                close(&ui, &mut state);
+                drop(state);
+                restore(&ui, &entry, &current, action == Rerun);
+            }
+            CopySource | CopyResult => {
+                let Some(entry) = &state.current else { return };
+                let text = if action == CopySource {
+                    &entry.source
+                } else {
+                    &entry.translation
+                };
+                let message = if clipboard::write_text(text).is_ok() {
+                    clipboard_seq.store(clipboard::sequence_number(), Ordering::Relaxed);
+                    "已复制"
+                } else {
+                    "无法写入剪贴板"
+                };
+                v.set_message(message.into());
+            }
+            Save | Favorite | Remove => {
+                let Ok(mut active) = current.lock() else {
+                    return;
+                };
+                let active_index = active.as_ref().and_then(|e| store.index_of(e));
+                let index = if v.get_opened() {
+                    state.selected(&store)
+                } else {
+                    active_index
+                };
+                let Some(index) = index else {
+                    if !v.get_opened() && action == Favorite {
+                        if let Some(entry) = active.as_ref() {
+                            match store.favorite_only(entry) {
+                                Ok(i) => {
+                                    let item = &store.entries()[i];
+                                    show_history_detail(&ui, item);
+                                    *active = Some(item.clone());
+                                    ui.set_status_text("已收藏".into());
+                                }
+                                Err(_) => ui.set_status_text("收藏保存失败".into()),
+                            }
+                        }
+                    }
+                    return;
+                };
+                let tags = parse_tag_list(v.get_edit_tags().as_str());
+                let note = v.get_edit_note();
+                let edit = match action {
+                    Save => Edit::Metadata {
+                        note: note.as_str(),
+                        tags: &tags,
+                        pinned: v.get_edit_pin(),
+                    },
+                    Remove => Edit::RemoveHistory,
+                    _ => Edit::ToggleFavorite,
+                };
+                let removed = match store.edit(index, edit) {
+                    Err(error) => {
+                        let msg = match error {
+                            EditError::Metadata(e) => history_metadata_error_message(e),
+                            EditError::Write(_) => "保存失败，未更改原记录".into(),
+                        };
+                        if v.get_opened() {
+                            v.set_message(msg.into());
+                        } else {
+                            ui.set_status_text(msg.into());
+                        }
+                        return;
+                    }
+                    Ok(removed) => removed,
+                };
+                if active_index == Some(index) {
+                    if let Some(item) = active.as_mut() {
+                        if removed {
+                            item.favorite = false;
+                            item.pinned = false;
+                            item.note.clear();
+                            item.tags.clear();
+                        } else {
+                            *item = store.entries()[index].clone();
+                        }
+                        show_history_detail(&ui, item);
+                    }
+                }
+                let msg = match action {
+                    Save => "已保存收藏",
+                    Remove => "已从历史记录移除",
+                    _ if removed || !store.entries()[index].favorite => "已取消收藏",
+                    _ => "已收藏",
+                };
+                if !v.get_opened() {
+                    ui.set_status_text(msg.into());
+                    return;
+                }
+                v.set_message(msg.into());
+                v.set_editing(false);
+                choices(&ui, &store);
+                state.matches = indices(&ui, &store);
+                state.display(
+                    &ui,
+                    &store,
+                    v.get_page() as usize,
+                    (!removed).then_some(index),
+                );
+            }
+            Search | Leave => unreachable!(),
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_toggle_history_favorite(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<Saved>().invoke_dispatch(Favorite, 0);
+        }
+    });
+}
+
+#[cfg(test)]
+pub fn verify(mut store: HistoryStore) {
+    let ui = AppWindow::new().unwrap();
+    store.set_favorite(1, true);
+    store
+        .set_metadata(1, "work note", &["Tech".into(), "reading".into()])
+        .unwrap();
+    let ledger = Arc::new(Mutex::new(store));
+    let current = Arc::new(Mutex::new(None));
+    install(
+        &ui,
+        ledger.clone(),
+        current.clone(),
+        Default::default(),
+        true,
+    );
+    let v = ui.global::<Saved>();
+    ui.set_source_text("keep typing".into());
+    v.invoke_dispatch(SavedAction::History, 0);
+    assert_eq!(v.get_count(), 2);
+    v.invoke_dispatch(SavedAction::Select, 1);
+    assert_eq!(ui.get_source_text(), "keep typing");
+    assert_eq!(v.get_item().source, "hello");
+    v.invoke_dispatch(SavedAction::Favorites, 0);
+    v.set_query("tech".into());
+    v.invoke_dispatch(SavedAction::Filter, 0);
+    assert_eq!(v.get_count(), 1);
+    v.invoke_dispatch(SavedAction::Select, 0);
+    v.invoke_dispatch(SavedAction::Restore, 0);
+    assert_eq!(ui.get_source_text(), "hello");
+    assert_eq!(ui.get_result_text(), "你好");
+    assert!(!v.get_opened());
+    assert!(ui.get_history_favorite());
+    v.invoke_dispatch(SavedAction::History, 0);
+    v.invoke_dispatch(SavedAction::Select, 1);
+    v.set_editing(true);
+    v.set_edit_note("revised note".into());
+    v.set_edit_tags("Rust, UI".into());
+    v.set_edit_pin(true);
+    {
+        let mut db = ledger.lock().unwrap();
+        let mut extra = db.entries()[1].clone();
+        extra.service = "Additional service".into();
+        extra.favorite = false;
+        extra.note.clear();
+        extra.tags.clear();
+        db.add(extra, 0);
+    }
+    v.invoke_dispatch(SavedAction::Refresh, 0);
+    assert_eq!(v.get_selected(), 2);
+    assert_eq!(v.get_related().row_count(), 1);
+    assert!(v.get_editing());
+    v.invoke_dispatch(SavedAction::Save, 0);
+    assert_eq!(v.get_item().note, "revised note");
+    assert!(v.get_item().pinned);
+    assert_eq!(v.get_item().tags, "Rust, UI");
+    assert_eq!(ledger.lock().unwrap().entries()[0].note, "");
+    v.invoke_dispatch(SavedAction::Remove, 0);
+    assert_eq!(v.get_count(), 2);
+    v.invoke_dispatch(SavedAction::Favorites, 0);
+    assert_eq!(v.get_count(), 1);
+    v.invoke_dispatch(SavedAction::Select, 0);
+    assert_eq!(v.get_item().note, "revised note");
+    v.invoke_dispatch(SavedAction::Favorite, 0);
+    assert_eq!(v.get_count(), 0);
+    v.invoke_dispatch(SavedAction::Leave, 0);
+    v.set_disabled(true);
+    let mut fresh = ledger.lock().unwrap().entries()[0].clone();
+    fresh.source = "private".into();
+    ui.set_answer_service(fresh.service.as_str().into());
+    ui.set_result_text(fresh.translation.as_str().into());
+    assert!(record(&ui, &ledger, &current, fresh.clone()));
+    assert_eq!(ledger.lock().unwrap().len(), 2);
+    ui.invoke_toggle_history_favorite();
+    assert!(ui.get_history_favorite());
+    assert!(
+        ledger
+            .lock()
+            .unwrap()
+            .matching_indices("private")
+            .is_empty()
+    );
+    assert_eq!(
+        ledger
+            .lock()
+            .unwrap()
+            .matching_indices_filtered("private", true),
+        [0]
+    );
+    ui.invoke_toggle_history_favorite();
+    assert_eq!(ledger.lock().unwrap().len(), 2);
+    let mut db = ledger.lock().unwrap();
+    db.clear();
+    for i in 0..1000 {
+        fresh.source = format!("record {i}");
+        db.add(fresh.clone(), 0);
+    }
+    drop(db);
+    v.invoke_dispatch(SavedAction::History, 0);
+    assert_eq!(v.get_count(), 1000);
+    assert_eq!(v.get_pages(), 40);
+    assert_eq!(v.get_rows().row_count(), 25);
+    v.invoke_dispatch(SavedAction::Page, 1);
+    v.invoke_dispatch(SavedAction::Select, 0);
+    assert_eq!(v.get_item().source, "record 974");
+}

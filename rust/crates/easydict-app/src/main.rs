@@ -10,6 +10,7 @@ mod presets;
 mod profiles;
 use presets::DOUBAO;
 mod requests;
+mod saved;
 mod speech;
 mod vision;
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
@@ -36,7 +37,8 @@ slint::slint! {
     import { HorizontalBox, VerticalBox, LineEdit, TextEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
     import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker } from "chrome.slint";
     import { GuidePage } from "guide.slint";
-    export { Palette }
+    import { SavedPage, Saved, SavedRow, SavedAction } from "saved.slint";
+    export { Palette, Saved, SavedRow, SavedAction }
 
     export struct PresetRow {label:string, value:string, hint:string}
     export struct IdleService {initial:string,name:string, automatic:bool}
@@ -80,13 +82,8 @@ slint::slint! {
         in property <float> phonetic-scale:1.4;
         callback swap-languages();
         in-out property <string> theme-label: "System";
-        in-out property <string> history-label: "历史";
-        in-out property <string> history-filter;
         in-out property <bool> history-has-selection;
         in-out property <bool> history-favorite;
-        in-out property <string> history-tags;
-        in-out property <string> history-note;
-        in-out property <bool> history-favorites-only;
         in-out property <bool> clipboard-monitoring;
         in-out property <bool> auto-translate;
         in-out property <string> api-key-input;
@@ -123,12 +120,7 @@ slint::slint! {
         callback quit-app();
         callback toggle-pin();
         callback cycle-theme();
-        callback show-history();
-        callback history-filter-changed();
-        callback delete-history();
         callback toggle-history-favorite();
-        callback save-history-metadata();
-        callback toggle-history-favorites-only();
         callback cycle-source(int);
         callback toggle-clipboard();
         callback toggle-auto-translate();
@@ -177,14 +169,13 @@ slint::slint! {
         private property <length> margin: root.wide ? 24px : 16px;
         private property <int> pane;
         background: Ink.page;
+        if Saved.opened && !root.guide-open: SavedPage {
+            width:parent.width; height:parent.height;
+            settings=>{root.open-settings();}
+        }
         function open-saved(favorites:bool) {
-            if root.pane==1 && root.history-favorites-only==favorites {
-                root.pane=0;
-                return;
-            }
-            root.pane=1;
-            if root.history-favorites-only!=favorites {root.toggle-history-favorites-only();}
-            root.show-history();
+            root.pane=0;
+            Saved.dispatch(favorites?SavedAction.favorites:SavedAction.history,0);
         }
         function submit() {
             root.pane=0;
@@ -193,7 +184,7 @@ slint::slint! {
         }
         Rectangle {
             width:100%; height:100%;
-            visible:!root.guide-open;
+            visible:!root.guide-open && !Saved.opened;
         VerticalLayout {
             x:0px; y:0px;
             width:min(parent.width,1280px);
@@ -228,7 +219,7 @@ slint::slint! {
                     Rectangle {x:10px;y:13px;width:8px;height:8px;border-radius:4px;background:#fff;}
                     Text {x:23px;text:root.ocr-active?"识别中":root.working?"翻译中":"就绪";color:#fff;font-size:13px;vertical-alignment:center;height:100%;}
                 }
-                if !root.wide: Tool {header:!root.wide;label:"收藏";shape:Shapes.star;checked:root.pane==1 && root.history-favorites-only;clicked=>{root.open-saved(true);}}
+                if !root.wide: Tool {header:!root.wide;label:"收藏";shape:Shapes.star;clicked=>{root.open-saved(true);}}
                 if root.wide && root.show-pin: Tool {header:!root.wide;label:root.pin-window?"取消置顶":"置顶";shape:Shapes.pin;checked:root.pin-window;clicked=>{root.toggle-pin();}}
                 if root.show-ocr || root.ocr-active: Tool {header:!root.wide;
                     label:root.ocr-active?"停止等待":"截图翻译";shape:root.ocr-active?Shapes.close:root.wide?Shapes.scan:Shapes.scissors;
@@ -236,8 +227,8 @@ slint::slint! {
                     clicked=>{if root.ocr-active {root.stop-ocr();}else{root.pane=0;root.ocr-translate(false);}}
                 }
                 Tool {header:!root.wide;label:"更多操作";shape:root.wide?Shapes.more:Shapes.cube;checked:root.pane==2;clicked=>{root.pane=root.pane==2?0:2;}}
-                if root.wide: Tool {header:!root.wide;label:"历史";shape:Shapes.history;checked:root.pane==1 && !root.history-favorites-only;clicked=>{root.open-saved(false);}}
-                if root.wide: Tool {header:!root.wide;label:"收藏";shape:Shapes.star;checked:root.pane==1 && root.history-favorites-only;clicked=>{root.open-saved(true);}}
+                if root.wide: Tool {header:!root.wide;label:"历史";shape:Shapes.history;clicked=>{root.open-saved(false);}}
+                if root.wide: Tool {header:!root.wide;label:"收藏";shape:Shapes.star;clicked=>{root.open-saved(true);}}
                 Tool {header:!root.wide;label:"设置";shape:root.wide?Shapes.settings:Shapes.sliders;clicked=>{root.open-settings();}}
             }
             if root.pane==3: Card {
@@ -280,30 +271,6 @@ slint::slint! {
                         LineEdit {placeholder-text:root.api-key-placeholder;input-type:password;text <=> root.api-key-input;enabled:root.api-key-enabled;horizontal-stretch:1;}
                         Button {text:"保存密钥";enabled:root.api-key-enabled;clicked=>{root.save-api-key();}}
                         Button {text:"清除密钥";enabled:root.api-key-enabled;clicked=>{root.clear-api-key();}}
-                    }
-                }
-            }
-            if root.pane==1: Card {
-                height:root.history-favorite?146px:104px;
-                VerticalLayout {
-                    spacing:8px;padding:10px;
-                    HorizontalLayout {
-                        spacing:8px;
-                        LineEdit {placeholder-text:"搜索原文、译文、标签或备注";text <=> root.history-filter;edited=>{root.history-filter-changed();}accepted=>{root.show-history();}horizontal-stretch:1;}
-                        Text {text:root.history-label;vertical-alignment:center;color:Ink.muted;}
-                        Tool {label:"关闭";shape:Shapes.close;clicked=>{root.pane=0;}}
-                    }
-                    HorizontalLayout {
-                        spacing:8px;
-                        Button {text:"下一条";clicked=>{root.show-history();}}
-                        Button {text:root.history-favorite?"取消收藏":"收藏";enabled:root.history-has-selection;clicked=>{root.toggle-history-favorite();}}
-                        Button {text:"删除当前";enabled:root.history-has-selection;clicked=>{root.delete-history();}}
-                    }
-                    if root.history-favorite: HorizontalLayout {
-                        spacing:8px;
-                        LineEdit {placeholder-text:"标签（逗号分隔）";text <=> root.history-tags;}
-                        LineEdit {placeholder-text:"收藏备注";text <=> root.history-note;}
-                        Button {text:"保存";clicked=>{root.save-history-metadata();}}
                     }
                 }
             }
@@ -489,6 +456,8 @@ slint::slint! {
         in-out property <bool> grammar-explanations;
         in-out property <bool> compact-mode;
         in-out property <int> tray-style;
+        in-out property <bool> history-enabled;
+        in-out property <int> history-days;
         in-out property <bool> close-to-background;
         in property <bool> tray-available;
         in-out property <bool> minimize-to-tray;
@@ -833,6 +802,17 @@ slint::slint! {
                 }
             }
             GroupBox {
+                title:"历史记录";
+                VerticalBox {
+                    HorizontalBox {
+                        CheckBox {text:"自动保存翻译记录";checked <=> root.history-enabled;}
+                        Text {text:"保留天数";vertical-alignment:center;}
+                        SpinBox {minimum:1;maximum:3650;value <=> root.history-days;enabled:root.history-enabled;}
+                    }
+                    Text {text:"关闭后仍可手动收藏。收藏不受历史记录保留期限影响。";font-size:12px;wrap:word-wrap;}
+                }
+            }
+            GroupBox {
                 title:"外观";
                 VerticalBox {
                     HorizontalBox {
@@ -1054,10 +1034,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let history_store = Arc::new(Mutex::new(history));
-    let history_count = history_store.lock().map(|store| store.len()).unwrap_or(0);
-    ui.set_history_label(format!("历史 · {history_count}").into());
-    let history_cursor = Arc::new(AtomicUsize::new(0));
-    let history_selected = Arc::new(AtomicUsize::new(usize::MAX));
+    let history_selected = Arc::new(Mutex::new(None));
     let provider_keys = Arc::new(Mutex::new(ProviderKeys::load(&settings_file)));
     let deepl_use_free_api = Arc::new(AtomicBool::new(settings.deep_l_use_free_api));
     let deepl_use_quality_optimized =
@@ -1178,6 +1155,9 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let generation = ocr_generation.clone();
             let id = generation.fetch_add(1, Ordering::SeqCst) + 1;
+            if !silent {
+                saved::dismiss(&ui);
+            }
             if !silent && ui.get_guide_open() {
                 ui.invoke_leave_guide();
             }
@@ -1437,7 +1417,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 if selection_capture_active.load(Ordering::SeqCst) {
                     return;
                 }
-                if !clipboard_monitoring.load(Ordering::Relaxed) {
+                if ui.global::<Saved>().get_opened()
+                    || !clipboard_monitoring.load(Ordering::Relaxed)
+                {
                     return;
                 }
                 let sequence = clipboard::sequence_number();
@@ -1951,293 +1933,13 @@ fn main() -> Result<(), slint::PlatformError> {
             );
         }
     });
-    ui.on_show_history({
-        let weak = weak.clone();
-        let history_store = Arc::clone(&history_store);
-        let history_cursor = Arc::clone(&history_cursor);
-        let history_selected = Arc::clone(&history_selected);
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let filter = ui.get_history_filter().to_string();
-            let favorites_only = ui.get_history_favorites_only();
-            let Ok(store) = history_store.lock() else {
-                return;
-            };
-            let indices = store.matching_indices_filtered(&filter, favorites_only);
-            if indices.is_empty() {
-                history_selected.store(usize::MAX, Ordering::Release);
-                clear_history_detail(&ui);
-                ui.set_status_text(
-                    if store.is_empty() {
-                        "暂无历史记录"
-                    } else if favorites_only && store.favorite_count() == 0 {
-                        "暂无收藏记录"
-                    } else if favorites_only {
-                        "没有匹配的收藏记录"
-                    } else {
-                        "没有匹配的历史记录"
-                    }
-                    .into(),
-                );
-                return;
-            }
-            let position = history_cursor.fetch_add(1, Ordering::Relaxed) % indices.len();
-            let index = indices[position];
-            let entry = &store.entries()[index];
-            ui.invoke_invalidate_translation();
-            ui.set_source_text(entry.source.clone().into());
-            ui.set_answer_service(entry.service.clone().into());
-            ui.set_result_text(entry.translation.clone().into());
-            ui.set_query_language(entry.to.clone().into());
-            if entry.kind == HistoryKind::Grammar {
-                ui.set_grammar_mode(true);
-                ui.set_details(
-                    profiles::correction_body(
-                        &entry.source,
-                        &entry.translation,
-                        entry.explanation.as_deref(),
-                    )
-                    .into(),
-                );
-            }
-            history_selected.store(index, Ordering::Release);
-            show_history_detail(&ui, entry);
-            ui.set_history_label(
-                history_button_label_with_view(&store, &filter, favorites_only).into(),
-            );
-            let view = if favorites_only { "收藏" } else { "历史" };
-            let label = entry.kind.label();
-            let kind = if label.is_empty() {
-                String::new()
-            } else {
-                format!(" · {label}")
-            };
-            let favorite_suffix = if entry.favorite { " · 已收藏" } else { "" };
-            ui.set_status_text(
-                format!(
-                    "{view} {}/{}{kind} · {} · {} → {}{favorite_suffix}",
-                    position + 1,
-                    indices.len(),
-                    entry.service,
-                    entry.from,
-                    entry.to
-                )
-                .into(),
-            );
-        }
-    });
-    ui.on_history_filter_changed({
-        let weak = weak.clone();
-        let history_store = Arc::clone(&history_store);
-        let history_cursor = Arc::clone(&history_cursor);
-        let history_selected = Arc::clone(&history_selected);
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            history_cursor.store(0, Ordering::Relaxed);
-            history_selected.store(usize::MAX, Ordering::Release);
-            clear_history_detail(&ui);
-            let filter = ui.get_history_filter().to_string();
-            let favorites_only = ui.get_history_favorites_only();
-            let (label, status) = match history_store.lock() {
-                Ok(store) => {
-                    let label = history_button_label_with_view(&store, &filter, favorites_only);
-                    let scope = if favorites_only { "收藏" } else { "历史" };
-                    let status = if filter.trim().is_empty() {
-                        format!("已清除{scope}筛选")
-                    } else {
-                        format!(
-                            "{scope}筛选：{} 条匹配",
-                            store
-                                .matching_indices_filtered(&filter, favorites_only)
-                                .len()
-                        )
-                    };
-                    (label, status)
-                }
-                Err(_) => (
-                    if favorites_only {
-                        "收藏".to_owned()
-                    } else {
-                        "历史".to_owned()
-                    },
-                    "无法读取历史存储".to_owned(),
-                ),
-            };
-            ui.set_history_label(label.into());
-            ui.set_status_text(status.into());
-        }
-    });
-    ui.on_delete_history({
-        let weak = weak.clone();
-        let history_store = Arc::clone(&history_store);
-        let history_cursor = Arc::clone(&history_cursor);
-        let history_selected = Arc::clone(&history_selected);
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let selected_index = history_selected.swap(usize::MAX, Ordering::AcqRel);
-            history_cursor.store(0, Ordering::Relaxed);
-            clear_history_detail(&ui);
-            if selected_index == usize::MAX {
-                ui.set_status_text("请先点击历史按钮选择要删除的记录".into());
-                return;
-            }
-            let filter = ui.get_history_filter().to_string();
-            let favorites_only = ui.get_history_favorites_only();
-            let outcome = match history_store.lock() {
-                Ok(mut store) => match store.remove(selected_index) {
-                    Some(removed) => {
-                        let label = history_button_label_with_view(&store, &filter, favorites_only);
-                        if store.save().is_ok() {
-                            let preview: String = removed.source.chars().take(24).collect();
-                            Ok((label, preview, removed.favorite))
-                        } else {
-                            Err("历史已从当前列表移除，但写入磁盘失败".to_owned())
-                        }
-                    }
-                    None => Err("所选历史记录已不存在".to_owned()),
-                },
-                Err(_) => Err("无法读取历史存储".to_owned()),
-            };
-            match outcome {
-                Ok((label, preview, was_favorite)) => {
-                    ui.set_history_label(label.into());
-                    ui.set_status_text(
-                        format!(
-                            "已删除{}：{preview}",
-                            if was_favorite {
-                                "收藏记录"
-                            } else {
-                                "历史记录"
-                            }
-                        )
-                        .into(),
-                    );
-                }
-                Err(message) => ui.set_status_text(message.into()),
-            }
-        }
-    });
-    ui.on_toggle_history_favorite({
-        let weak = weak.clone();
-        let history_store = Arc::clone(&history_store);
-        let history_cursor = Arc::clone(&history_cursor);
-        let history_selected = Arc::clone(&history_selected);
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let selected = history_selected.load(Ordering::Acquire);
-            if selected == usize::MAX {
-                ui.set_status_text("请先点击历史按钮选择记录".into());
-                return;
-            }
-            let filter = ui.get_history_filter().to_string();
-            let favorites_only = ui.get_history_favorites_only();
-            let outcome = match history_store.lock() {
-                Ok(mut store) => match store.toggle_favorite(selected) {
-                    Some(now_favorite) => {
-                        let saved = store.save().is_ok();
-                        let label = history_button_label_with_view(&store, &filter, favorites_only);
-                        let (tags, note) = store
-                            .entries()
-                            .get(selected)
-                            .map(|entry| (entry.tags.join(", "), entry.note.clone()))
-                            .unwrap_or_default();
-                        Ok((now_favorite, label, saved, tags, note))
-                    }
-                    None => Err("所选历史记录已不存在"),
-                },
-                Err(_) => Err("无法读取历史存储"),
-            };
-            match outcome {
-                Ok((now_favorite, label, saved, tags, note)) => {
-                    ui.set_history_label(label.into());
-                    let persist = if saved {
-                        "已保存"
-                    } else {
-                        "写入磁盘失败"
-                    };
-                    if favorites_only && !now_favorite {
-                        history_cursor.store(0, Ordering::Relaxed);
-                        history_selected.store(usize::MAX, Ordering::Release);
-                        clear_history_detail(&ui);
-                        ui.set_status_text(format!("已取消收藏 · {persist}").into());
-                    } else {
-                        ui.set_history_favorite(now_favorite);
-                        ui.set_history_tags(tags.into());
-                        ui.set_history_note(note.into());
-                        ui.set_status_text(
-                            format!(
-                                "{} · {persist}",
-                                if now_favorite {
-                                    "已收藏当前历史"
-                                } else {
-                                    "已取消收藏当前历史"
-                                }
-                            )
-                            .into(),
-                        );
-                    }
-                }
-                Err(message) => ui.set_status_text(message.into()),
-            }
-        }
-    });
-    ui.on_save_history_metadata({
-        let weak = weak.clone();
-        let history_store = Arc::clone(&history_store);
-        let history_selected = Arc::clone(&history_selected);
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let selected = history_selected.load(Ordering::Acquire);
-            if selected == usize::MAX {
-                ui.set_status_text("请先点击历史按钮选择记录".into());
-                return;
-            }
-            let note = ui.get_history_note().to_string();
-            let tags = parse_tag_list(ui.get_history_tags().as_str());
-            let outcome = match history_store.lock() {
-                Ok(mut store) => match store.set_metadata(selected, &note, &tags) {
-                    Ok(()) => {
-                        let saved = store.save().is_ok();
-                        let (stored_tags, stored_note) = store
-                            .entries()
-                            .get(selected)
-                            .map(|entry| (entry.tags.join(", "), entry.note.clone()))
-                            .unwrap_or_default();
-                        Ok((stored_tags, stored_note, saved))
-                    }
-                    Err(error) => Err(history_metadata_error_message(error)),
-                },
-                Err(_) => Err("无法读取历史存储".to_owned()),
-            };
-            match outcome {
-                Ok((stored_tags, stored_note, saved)) => {
-                    ui.set_history_tags(stored_tags.into());
-                    ui.set_history_note(stored_note.into());
-                    ui.set_status_text(
-                        if saved {
-                            "收藏标签和备注已保存"
-                        } else {
-                            "标签和备注已更新，但写入磁盘失败"
-                        }
-                        .into(),
-                    );
-                }
-                Err(message) => {
-                    ui.set_status_text(format!("保存标签/备注失败：{message}").into());
-                }
-            }
-        }
-    });
-    ui.on_toggle_history_favorites_only({
-        let weak = weak.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let next = !ui.get_history_favorites_only();
-            ui.set_history_favorites_only(next);
-            ui.invoke_history_filter_changed();
-            ui.set_status_text(format!("只看收藏：{}", if next { "开" } else { "关" }).into());
-        }
-    });
+    saved::install(
+        &ui,
+        history_store.clone(),
+        history_selected.clone(),
+        clipboard_sequence.clone(),
+        history_enabled,
+    );
     let providers = Providers {
         presets: Arc::new(Mutex::new(presets::load(&settings_file.lock().unwrap()))),
         provider_keys,
@@ -2313,7 +2015,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 cancelled |= request.invalidate();
             }
             if let Some(ui) = weak.upgrade() {
-                selected.store(usize::MAX, Ordering::Release);
+                if let Ok(mut active) = selected.lock() {
+                    *active = None;
+                }
                 clear_history_detail(&ui);
                 ui.set_result_text("".into());
                 ui.set_working(false);
@@ -2339,7 +2043,6 @@ fn main() -> Result<(), slint::PlatformError> {
         let auto_play_translation = Arc::clone(&auto_play_translation);
         let speech_engine = speech_engine.clone();
         let history_store = Arc::clone(&history_store);
-        let history_cursor = Arc::clone(&history_cursor);
         let history_selected = Arc::clone(&history_selected);
         let target_index = Arc::clone(&target_index);
         let source_index = Arc::clone(&source_index);
@@ -2411,7 +2114,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let weak = weak.clone();
             let cache = cache.clone();
             let history_store_for_request = Arc::clone(&history_store);
-            let history_cursor_for_request = Arc::clone(&history_cursor);
             let history_selected_for_request = Arc::clone(&history_selected);
             let auto_play_for_request = Arc::clone(&auto_play_translation);
             let speech_engine_for_request = speech_engine.clone();
@@ -2437,18 +2139,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 profiles::set_elapsed(&ui, row, &elapsed);
                 match result {
                     Ok(result) => {
-                        let saved = record_history(
-                            &history_store_for_request,
+                        let entry = HistoryEntry {
                             kind,
-                            history_enabled,
-                            history_retention_days,
-                            &result.service,
-                            &history_source,
-                            &result.text,
-                            result.explanation.as_deref(),
-                            &result.from,
-                            &history_target,
-                        );
+                            created_at: 0,
+                            service: result.service.clone(),
+                            source: history_source.clone(),
+                            translation: result.text.clone(),
+                            explanation: result.explanation.clone(),
+                            from: result.from.clone(),
+                            to: history_target.clone(),
+                            favorite: false,
+                            hidden: false,
+                            pinned: false,
+                            tags: Vec::new(),
+                            note: String::new(),
+                        };
                         if row <= 0 && auto_play_for_request.load(Ordering::Relaxed) {
                             speech_engine_for_request.play(
                                 &ui,
@@ -2457,41 +2162,16 @@ fn main() -> Result<(), slint::PlatformError> {
                             );
                         }
                         profiles::display_translation(&ui, row, result);
-                        history_cursor_for_request.store(0, Ordering::Relaxed);
-                        history_selected_for_request.store(usize::MAX, Ordering::Release);
-                        clear_history_detail(&ui);
-                        let history_filter = ui.get_history_filter();
-                        let favorites_only = ui.get_history_favorites_only();
-                        if let Ok(shared_history) = history_store_for_request.lock() {
-                            if history_enabled {
-                                let answer = ui.get_result_text();
-                                let provider = ui.get_answer_service();
-                                if let Some((index, entry)) =
-                                    shared_history.entries().iter().enumerate().find(|(_, e)| {
-                                        e.kind == kind
-                                            && e.service == provider.as_str()
-                                            && e.source == history_source
-                                            && e.translation == answer.as_str()
-                                            && e.to == history_target
-                                    })
-                                {
-                                    history_selected_for_request.store(index, Ordering::Release);
-                                    show_history_detail(&ui, entry);
-                                }
-                            }
-                            ui.set_history_label(
-                                history_button_label_with_view(
-                                    &shared_history,
-                                    history_filter.as_str(),
-                                    favorites_only,
-                                )
-                                .into(),
-                            );
-                        }
+                        let saved = saved::record(
+                            &ui,
+                            &history_store_for_request,
+                            &history_selected_for_request,
+                            entry,
+                        );
                         ui.set_status_text(
                             format!(
                                 "{engine} · {status}{}",
-                                if history_enabled && !saved {
+                                if !saved {
                                     " · 历史记录保存失败"
                                 } else {
                                     ""
@@ -2840,84 +2520,14 @@ fn finish_ocr(ui: &AppWindow, result: Result<Option<String>, String>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn record_history(
-    store: &Mutex<HistoryStore>,
-    kind: HistoryKind,
-    enabled: bool,
-    retention_days: u32,
-    service: &str,
-    source: &str,
-    translation: &str,
-    explanation: Option<&str>,
-    from: &str,
-    to: &str,
-) -> bool {
-    if !enabled {
-        return false;
-    }
-    let Ok(mut store) = store.lock() else {
-        return false;
-    };
-    store.add(
-        HistoryEntry {
-            kind,
-            created_at: 0,
-            service: service.to_owned(),
-            source: source.to_owned(),
-            translation: translation.to_owned(),
-            explanation: explanation.map(str::to_owned),
-            from: from.to_owned(),
-            to: to.to_owned(),
-            favorite: false,
-            tags: Vec::new(),
-            note: String::new(),
-        },
-        retention_days,
-    );
-    store.save().is_ok()
-}
-
 fn show_history_detail(ui: &AppWindow, entry: &HistoryEntry) {
     ui.set_history_has_selection(true);
     ui.set_history_favorite(entry.favorite);
-    ui.set_history_tags(entry.tags.join(", ").into());
-    ui.set_history_note(entry.note.clone().into());
 }
 
 fn clear_history_detail(ui: &AppWindow) {
     ui.set_history_has_selection(false);
     ui.set_history_favorite(false);
-    ui.set_history_tags("".into());
-    ui.set_history_note("".into());
-}
-
-#[cfg(test)]
-fn history_button_label(store: &HistoryStore, filter: &str) -> String {
-    history_button_label_with_view(store, filter, false)
-}
-
-fn history_button_label_with_view(
-    store: &HistoryStore,
-    filter: &str,
-    favorites_only: bool,
-) -> String {
-    let total = if favorites_only {
-        store.favorite_count()
-    } else {
-        store.len()
-    };
-    let prefix = if favorites_only { "收藏" } else { "历史" };
-    if filter.trim().is_empty() {
-        format!("{prefix} · {total}")
-    } else {
-        format!(
-            "{prefix} · {}/{}",
-            store
-                .matching_indices_filtered(filter, favorites_only)
-                .len(),
-            total
-        )
-    }
 }
 
 fn history_metadata_error_message(error: MetadataError) -> String {
@@ -3691,6 +3301,7 @@ mod tests {
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
         presets::verify(&config);
+        verify_saved_items();
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));
         let mut hover_settings = easydict_core::AppSettings::default();
         hover_settings.hover_word_lookup_service_id = "mdx::local".into();
@@ -3932,8 +3543,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn history_button_label_tracks_filtered_and_total_counts() {
+    fn verify_saved_items() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -3942,7 +3552,7 @@ mod tests {
             "easydict-history-label-{}-{nonce}.json",
             std::process::id()
         ));
-        let mut store = HistoryStore::load(&path, 10);
+        let mut store = HistoryStore::load(&path, 1000);
         store.add(
             HistoryEntry {
                 kind: HistoryKind::Translation,
@@ -3954,6 +3564,8 @@ mod tests {
                 from: "en".into(),
                 to: "zh".into(),
                 favorite: false,
+                hidden: false,
+                pinned: false,
                 tags: Vec::new(),
                 note: String::new(),
             },
@@ -3970,34 +3582,15 @@ mod tests {
                 from: "fr".into(),
                 to: "zh".into(),
                 favorite: false,
+                hidden: false,
+                pinned: false,
                 tags: Vec::new(),
                 note: String::new(),
             },
             30,
         );
-        assert_eq!(history_button_label(&store, ""), "历史 · 2");
-        assert_eq!(history_button_label(&store, "deepl"), "历史 · 1/2");
-        assert_eq!(history_button_label(&store, "你好"), "历史 · 2/2");
-        assert_eq!(history_button_label(&store, "missing"), "历史 · 0/2");
-
-        assert_eq!(store.set_favorite(1, true), Some(true));
-        store
-            .set_metadata(1, "work note", &["Tech".to_owned(), "reading".to_owned()])
-            .unwrap();
-        assert_eq!(store.matching_indices_filtered("", true), vec![1]);
-        assert_eq!(history_button_label_with_view(&store, "", true), "收藏 · 1");
-        assert_eq!(
-            history_button_label_with_view(&store, "tech", true),
-            "收藏 · 1/1"
-        );
-        assert_eq!(
-            history_button_label_with_view(&store, "work note", false),
-            "历史 · 1/2"
-        );
-        assert_eq!(
-            history_button_label_with_view(&store, "missing", true),
-            "收藏 · 0/1"
-        );
+        saved::verify(store);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

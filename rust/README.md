@@ -186,23 +186,22 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 - `easydict-history`: newest-first JSON history ledger with exact dedupe,
   capacity bound, age retention and atomic persistence. Successful/cached
   results append to `rust-history.json` when `HistoryEnabled` is true.
-  Favorites, tags, and notes live on each entry; old JSON without those fields
-  loads with defaults, refreshing an existing translation preserves metadata,
-  and favorites survive age and capacity pruning. The main window has a
-  favorite toggle, a "只看收藏" filter, comma-separated tags, a note field, and
-  an explicit save action. Search covers source, translation, service,
-  language codes, correction explanations, notes, and tags; the history button shows matched/total
-  counts, or favorite counts while favorites-only mode is active. Metadata
-  limits follow the legacy favorites UI: 2,000 grapheme clusters for notes and
-  20 tags of 40 grapheme clusters each. Legacy `saved_items.db` import (strictly
-  read-only winsqlite3 with a one-time ledger marker) also imports favorite
-  state, notes, and tags for translation, grammar and OCR queries, including hidden-but-
-  favorited queries. A query with both a query-level and preview-result
-  favorite uses the preview-result favorite. Existing Rust history ledgers are
-  not backfilled yet. The current UI is a combined history/favorites list:
-  removing a favorite deletes its entry, whereas legacy keeps the favorite
-  after hiding history; clear-all UI, pinned favorites, non-preview-result
-  favorites remain pending.
+  Automatic recording defaults to off. Users can opt in and choose 1–3650
+  days of retention. Starring a result with recording disabled saves it
+  only in Favorites. Removing history keeps favorites, and removing the last
+  star on a hidden record deletes it. Favorites survive age and capacity pruning.
+  Older JSON loads with defaults. Exact repeats preserve favorite metadata.
+  History and Favorites show 25 rows per page. Below 960 logical pixels
+  details open separately. Search matches source, translation, service,
+  languages, explanations, notes and tags. Filter by local calendar date,
+  type and service, or by tag and pin in Favorites. Compare other stored
+  services for the same source, languages and kind across requests.
+  Restore loads the result without a network call. Rerun uses current settings.
+  Notes allow 2,000 grapheme clusters and up to 20 tags of 40 clusters each.
+  The one-time read-only import from `saved_items.db` includes hidden favorites,
+  pins, tags, notes and starred results from other providers. A preview result
+  favorite takes precedence over a query favorite for the same entry.
+  Existing Rust ledgers are not backfilled. Clear-all UI remains pending.
   Search for OCR to find screenshot translations and imported OCR records.
   Search for 截图翻译 or 文字识别 to distinguish them. Manual and screenshot
   translations remain separate even on cache hits. Silent OCR does not add history.

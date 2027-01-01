@@ -51,7 +51,7 @@ pub fn import_legacy_history(
     let query = if has_favorites {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
                 COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, \
-                COALESCE(fr.id, fq.id), COALESCE(fr.note, fq.note, '') \
+                COALESCE(fr.id, fq.id), COALESCE(fr.note, fq.note, ''), COALESCE(fr.pinned, fq.pinned, 0), q.history_visible \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
          LEFT JOIN favorites fq ON fq.query_id = q.id AND fq.result_id IS NULL \
@@ -60,7 +60,13 @@ pub fn import_legacy_history(
              SELECT id FROM saved_queries WHERE history_visible = 1 AND mode IN ('translation','ocr','grammar') \
              ORDER BY created_utc DESC LIMIT ?1)) \
            AND q.mode IN ('translation','ocr','grammar') \
-         ORDER BY q.created_utc DESC"
+         UNION ALL \
+         SELECT q.created_utc, r.provider_name, q.source_text, r.plain_text, q.source_language, q.target_language, \
+                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fr.id, COALESCE(fr.note, ''), fr.pinned, 0 \
+         FROM favorites fr JOIN saved_results r ON r.id = fr.result_id \
+         JOIN saved_queries q ON q.id = fr.query_id AND q.id = r.query_id \
+         WHERE r.provider_id <> q.preview_provider_id AND q.mode IN ('translation','ocr','grammar') \
+         ORDER BY 1 DESC"
     } else {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
                 COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END \
@@ -104,6 +110,8 @@ pub fn import_legacy_history(
             }),
             favorite_id,
             favorite_note,
+            has_favorites && row.get::<_, bool>(11)?,
+            has_favorites && !row.get::<_, bool>(12)?,
         ))
     })?;
     let mut entries = Vec::new();
@@ -119,6 +127,8 @@ pub fn import_legacy_history(
             explanation,
             favorite_id,
             favorite_note,
+            pinned,
+            hidden,
         ) = row?;
         let parsed = chrono::DateTime::parse_from_rfc3339(&created)
             .map_err(|_| ImportError::Timestamp(created.clone()))?;
@@ -140,6 +150,8 @@ pub fn import_legacy_history(
             from,
             to,
             favorite,
+            pinned,
+            hidden,
             tags,
             note,
         });
@@ -191,6 +203,11 @@ pub struct HistoryEntry {
     pub to: String,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    /// Hidden from history but retained by an independent favorite.
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -251,7 +268,72 @@ fn text_element_count(value: &str) -> usize {
     value.graphemes(true).count()
 }
 
+impl HistoryEntry {
+    fn local_time(&self) -> Option<chrono::DateTime<chrono::Local>> {
+        chrono::DateTime::from_timestamp(i64::try_from(self.created_at).ok()?, 0)
+            .map(|dt| dt.with_timezone(&chrono::Local))
+    }
+
+    pub fn local_label(&self) -> String {
+        self.local_time()
+            .map(|time| time.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default()
+    }
+
+    fn searchable(&self) -> String {
+        let mut text = String::new();
+        for value in [
+            self.source.as_str(),
+            &self.translation,
+            self.explanation.as_deref().unwrap_or(""),
+            self.kind.label(),
+            &self.service,
+            &self.from,
+            &self.to,
+            &self.note,
+        ]
+        .into_iter()
+        .chain(self.tags.iter().map(String::as_str))
+        {
+            text.push_str(&value.to_lowercase());
+            text.push('\0');
+        }
+        text
+    }
+}
+
+#[derive(Default)]
+pub struct Filter<'a> {
+    pub query: &'a str,
+    pub favorites: bool,
+    pub kind: Option<HistoryKind>,
+    pub provider: Option<&'a str>,
+    pub days: u32,
+    pub tag: Option<&'a str>,
+    pub pinned_only: bool,
+}
+
+pub enum Edit<'a> {
+    ToggleFavorite,
+    RemoveHistory,
+    Metadata {
+        note: &'a str,
+        tags: &'a [String],
+        pinned: bool,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EditError {
+    #[error(transparent)]
+    Metadata(#[from] MetadataError),
+    #[error(transparent)]
+    Write(#[from] std::io::Error),
+}
+
 pub struct HistoryStore {
+    // Built only when searching, shared across incremental keystrokes.
+    search: std::sync::OnceLock<Vec<String>>,
     path: PathBuf,
     capacity: usize,
     entries: Vec<HistoryEntry>,
@@ -264,6 +346,7 @@ impl HistoryStore {
             .and_then(|text| serde_json::from_str::<Vec<HistoryEntry>>(&text).ok())
             .unwrap_or_default();
         Self {
+            search: Default::default(),
             path: path.to_owned(),
             capacity: capacity.max(1),
             entries,
@@ -282,27 +365,57 @@ impl HistoryStore {
         self.entries.is_empty()
     }
 
-    /// Adds newest-first. Repeating the exact same service/source/translation
-    /// refreshes its timestamp instead of creating duplicate rows while
-    /// preserving favorite state, notes, and tags. Favorites survive retention
-    /// pruning and capacity trimming.
-    pub fn add(&mut self, mut entry: HistoryEntry, retention_days: u32) -> usize {
-        let now = if entry.created_at == 0 {
-            now_seconds()
-        } else {
-            entry.created_at
-        };
-        entry.created_at = now;
-        if let Some(position) = self.entries.iter().position(|existing| {
+    pub fn index_of(&self, entry: &HistoryEntry) -> Option<usize> {
+        self.entries.iter().position(|existing| {
             existing.kind == entry.kind
                 && existing.service == entry.service
                 && existing.source == entry.source
                 && existing.translation == entry.translation
                 && existing.from == entry.from
                 && existing.to == entry.to
-        }) {
+        })
+    }
+
+    /// An explicit star must work even when automatic recording is disabled.
+    pub fn favorite_only(&mut self, entry: &HistoryEntry) -> Result<usize, EditError> {
+        if let Some(i) = self.index_of(entry) {
+            if !self.entries[i].favorite {
+                self.edit(i, Edit::ToggleFavorite)?;
+            }
+            return Ok(i);
+        }
+        let mut item = entry.clone();
+        item.hidden = true;
+        item.favorite = true;
+        if item.created_at == 0 {
+            item.created_at = now_seconds();
+        }
+        self.search.take();
+        self.entries.insert(0, item);
+        if let Err(error) = self.save() {
+            self.entries.remove(0);
+            return Err(error.into());
+        }
+        Ok(0)
+    }
+
+    /// Adds newest-first. Repeating the exact same service/source/translation
+    /// refreshes its timestamp instead of creating duplicate rows while
+    /// preserving favorite state, notes, and tags. Favorites survive retention
+    /// pruning and capacity trimming.
+    pub fn add(&mut self, mut entry: HistoryEntry, retention_days: u32) -> usize {
+        self.search.take();
+        let now = if entry.created_at == 0 {
+            now_seconds()
+        } else {
+            entry.created_at
+        };
+        entry.created_at = now;
+        if let Some(position) = self.index_of(&entry) {
             let existing = self.entries.remove(position);
             entry.favorite |= existing.favorite;
+            entry.pinned |= existing.pinned;
+            entry.hidden &= existing.hidden;
             if entry.note.is_empty() {
                 entry.note = existing.note;
             }
@@ -334,6 +447,7 @@ impl HistoryStore {
     }
 
     pub fn clear(&mut self) {
+        self.search.take();
         self.entries.clear();
     }
 
@@ -344,9 +458,15 @@ impl HistoryStore {
     /// Marks one entry as favorite. Removing the favorite clears its note and
     /// tags, matching the legacy favorites record lifecycle.
     pub fn set_favorite(&mut self, index: usize, favorite: bool) -> Option<bool> {
+        self.search.take();
         let entry = self.entries.get_mut(index)?;
         entry.favorite = favorite;
         if !favorite {
+            if entry.hidden {
+                self.entries.remove(index);
+                return Some(false);
+            }
+            entry.pinned = false;
             entry.tags.clear();
             entry.note.clear();
         }
@@ -385,6 +505,7 @@ impl HistoryStore {
             return Err(MetadataError::TagTooLong(tag.clone()));
         }
         let entry = &mut self.entries[index];
+        self.search.take();
         entry.note = note.to_owned();
         entry.tags = normalized;
         Ok(())
@@ -399,39 +520,96 @@ impl HistoryStore {
     /// Filters the same searchable fields, optionally restricting the result
     /// to favorite entries. A blank query returns every matching index.
     pub fn matching_indices_filtered(&self, query: &str, favorites_only: bool) -> Vec<usize> {
-        let query = query.trim().to_lowercase();
-        self.entries
+        self.search(&Filter {
+            query,
+            favorites: favorites_only,
+            ..Default::default()
+        })
+    }
+
+    pub fn search(&self, filter: &Filter<'_>) -> Vec<usize> {
+        let query = filter.query.trim().to_lowercase();
+        let today = (filter.days > 0).then(|| chrono::Local::now().date_naive());
+        let mut found = self
+            .entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| {
-                if favorites_only && !entry.favorite {
-                    return false;
+            .filter_map(|(index, e)| {
+                if (if filter.favorites {
+                    !e.favorite
+                } else {
+                    e.hidden
+                }) || (filter.pinned_only && !e.pinned)
+                    || filter.kind.is_some_and(|kind| kind != e.kind)
+                    || filter.provider.is_some_and(|name| name != e.service)
+                    || filter
+                        .tag
+                        .is_some_and(|tag| !e.tags.iter().any(|t| tag == t))
+                {
+                    return None;
                 }
-                if query.is_empty() {
-                    return true;
+                if let Some(today) = today {
+                    let age = today
+                        .signed_duration_since(e.local_time()?.date_naive())
+                        .num_days();
+                    if !(0..i64::from(filter.days)).contains(&age) {
+                        return None;
+                    }
                 }
-                entry.source.to_lowercase().contains(&query)
-                    || entry.translation.to_lowercase().contains(&query)
-                    || entry
-                        .explanation
-                        .as_ref()
-                        .is_some_and(|why| why.to_lowercase().contains(&query))
-                    || entry.kind.label().to_lowercase().contains(&query)
-                    || entry.service.to_lowercase().contains(&query)
-                    || entry.from.to_lowercase().contains(&query)
-                    || entry.to.to_lowercase().contains(&query)
-                    || entry.note.to_lowercase().contains(&query)
-                    || entry
-                        .tags
-                        .iter()
-                        .any(|tag| tag.to_lowercase().contains(&query))
+                if !query.is_empty() {
+                    let normalized = self.search.get_or_init(|| {
+                        self.entries.iter().map(HistoryEntry::searchable).collect()
+                    });
+                    if !normalized[index].contains(&query) {
+                        return None;
+                    }
+                }
+                Some(index)
             })
-            .map(|(index, _)| index)
-            .collect()
+            .collect::<Vec<_>>();
+        if filter.favorites {
+            found.sort_by_key(|&index| !self.entries[index].pinned);
+        }
+        found
+    }
+
+    /// A failed write must not leave the desktop showing an edit that was never persisted.
+    /// Snapshot only the affected record, not the full translation ledger.
+    pub fn edit(&mut self, index: usize, edit: Edit<'_>) -> Result<bool, EditError> {
+        let previous = self
+            .entries
+            .get(index)
+            .ok_or(MetadataError::MissingEntry)?
+            .clone();
+        let count = self.len();
+        match edit {
+            Edit::ToggleFavorite => {
+                self.toggle_favorite(index);
+            }
+            Edit::RemoveHistory if previous.favorite => self.entries[index].hidden = true,
+            Edit::RemoveHistory => {
+                self.remove(index);
+            }
+            Edit::Metadata { note, tags, pinned } => {
+                self.set_metadata(index, note, tags)?;
+                self.entries[index].pinned = pinned;
+            }
+        }
+        let removed = self.len() < count;
+        if let Err(error) = self.save() {
+            if removed {
+                self.entries.insert(index, previous);
+            } else {
+                self.entries[index] = previous;
+            }
+            return Err(error.into());
+        }
+        Ok(removed)
     }
 
     /// Removes and returns one entry by current display index.
     pub fn remove(&mut self, index: usize) -> Option<HistoryEntry> {
+        self.search.take();
         (index < self.entries.len()).then(|| self.entries.remove(index))
     }
 
@@ -473,6 +651,8 @@ mod tests {
             from: "auto".into(),
             to: "zh-CHS".into(),
             favorite: false,
+            hidden: false,
+            pinned: false,
             tags: Vec::new(),
             note: String::new(),
         }
@@ -503,6 +683,97 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("easydict-history-{name}-{nonce}.json"))
+    }
+
+    #[test]
+    fn hiding_history_preserves_pinned_favorite_and_updates_search_after_reload() {
+        let file = path("pins");
+        let mut db = HistoryStore::load(&file, 100);
+        db.add(entry("one"), 0);
+        db.edit(0, Edit::ToggleFavorite).unwrap();
+        assert!(db.matching_indices("project").is_empty());
+        db.edit(
+            0,
+            Edit::Metadata {
+                note: "Project",
+                tags: &["Work".into()],
+                pinned: true,
+            },
+        )
+        .unwrap();
+        let mut second = entry("other");
+        second.favorite = true;
+        db.add(second, 0);
+        assert_eq!(db.matching_indices_filtered("", true), [1, 0]);
+        db.edit(1, Edit::RemoveHistory).unwrap();
+        let mut db = HistoryStore::load(&file, 100);
+        assert_eq!(db.matching_indices(""), [0]);
+        let filter = Filter {
+            query: "PROJECT",
+            favorites: true,
+            tag: Some("Work"),
+            pinned_only: true,
+            ..Default::default()
+        };
+        assert_eq!(db.search(&filter), [1]);
+        db.add(entry("one"), 0);
+        assert_eq!(db.search(&filter), [0]);
+        assert_eq!(db.matching_indices("project"), [0]);
+        db.edit(0, Edit::RemoveHistory).unwrap();
+        assert!(db.edit(0, Edit::ToggleFavorite).unwrap());
+        assert_eq!(db.len(), 1);
+        assert!(db.matching_indices("project").is_empty());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn failed_edit_rolls_back_record_and_cached_search() {
+        let file = path("blocked-parent");
+        std::fs::write(&file, b"not a folder").unwrap();
+        let mut db = HistoryStore::load(&file.join("history.json"), 50);
+        db.add(entry("sample"), 0);
+        assert_eq!(db.matching_indices("sample"), [0]);
+        for edit in [Edit::ToggleFavorite, Edit::RemoveHistory] {
+            assert!(matches!(db.edit(0, edit), Err(EditError::Write(_))));
+            assert_eq!(db.entries(), [entry("sample")]);
+            assert_eq!(db.matching_indices("sample"), [0]);
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn filters_local_calendar_dates_provider_and_kind_together() {
+        let mut db = HistoryStore::load(&path("date"), 100);
+        let noon = chrono::Local::now()
+            .date_naive()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        for age in [30, 29, 7, 6, 1, 0] {
+            let mut e = entry(&format!("day {age}"));
+            e.kind = HistoryKind::ScreenshotTranslation;
+            e.created_at = (noon - chrono::Duration::days(age))
+                .and_local_timezone(chrono::Local)
+                .earliest()
+                .unwrap()
+                .timestamp() as u64;
+            db.add(e, 0);
+        }
+        let mut filter = Filter {
+            provider: Some("Youdao"),
+            kind: Some(HistoryKind::ScreenshotTranslation),
+            days: 1,
+            ..Default::default()
+        };
+        assert_eq!(db.search(&filter), [0]);
+        filter.days = 7;
+        assert_eq!(db.search(&filter), [0, 1, 2]);
+        filter.days = 30;
+        assert_eq!(db.search(&filter), [0, 1, 2, 3, 4]);
+        filter.provider = Some("DeepL");
+        assert!(db.search(&filter).is_empty());
+        filter.provider = None;
+        filter.kind = Some(HistoryKind::Grammar);
+        assert!(db.search(&filter).is_empty());
     }
 
     #[test]
@@ -816,7 +1087,7 @@ mod tests {
                  INSERT INTO saved_queries VALUES ('q4','grammar','grammar favorite','grammar','en','en','manual','2026-12-17T01:02:03.0000000Z',1,'x','X','p','1');\
                  INSERT INTO favorites VALUES ('fq1','q1',NULL,'query note',0,'2026-12-20T01:02:04.0000000Z','2026-12-20T01:02:04.0000000Z');\
                  INSERT INTO favorites VALUES ('fr1','q1','r1','result note',0,'2026-12-20T01:02:05.0000000Z','2026-12-20T01:02:05.0000000Z');\
-                 INSERT INTO favorites VALUES ('fq3','q3',NULL,'hidden note',0,'2026-12-18T01:02:04.0000000Z','2026-12-18T01:02:04.0000000Z');\
+                 INSERT INTO favorites VALUES ('fq3','q3',NULL,'hidden note',1,'2026-12-18T01:02:04.0000000Z','2026-12-18T01:02:04.0000000Z');\
                  INSERT INTO favorites VALUES ('fq4','q4',NULL,'grammar note',0,'2026-12-17T01:02:04.0000000Z','2026-12-17T01:02:04.0000000Z');\
                  INSERT INTO favorite_tags VALUES ('fr1','zeta');\
                  INSERT INTO favorite_tags VALUES ('fr1','alpha');\
@@ -844,7 +1115,7 @@ mod tests {
         assert_eq!(imported[1].kind, HistoryKind::ScreenshotTranslation);
         assert_eq!(imported[2].kind, HistoryKind::Ocr);
         assert_eq!(imported[2].source, "hidden favorite");
-        assert!(imported[2].favorite);
+        assert!(imported[2].favorite && imported[2].hidden && imported[2].pinned);
         assert_eq!(imported[2].note, "hidden note");
         // Older favorites survive even when the visible history limit is full.
         let limited = import_legacy_history(&db, 1).unwrap();
@@ -852,6 +1123,17 @@ mod tests {
         assert_eq!(limited[2].kind, HistoryKind::Grammar);
         assert_eq!(limited[0].source, "selected");
         assert_eq!(limited[1].note, "hidden note");
+        rusqlite::Connection::open(&db).unwrap().execute_batch(
+            "INSERT INTO saved_results SELECT 'alt', query_id, 'deepl', 'DeepL', 'deepl', 1, content_type, 'alternate', plain_search_text, preview_text, payload_json, search_text, latency_ms, created_utc FROM saved_results WHERE id='r1';
+             INSERT INTO favorites SELECT 'fav-alt', query_id, 'alt', 'other note', 1, created_utc, updated_utc FROM favorites WHERE id='fr1';
+             INSERT INTO favorite_tags VALUES ('fav-alt','alternate-tag');"
+        ).unwrap();
+        let all = import_legacy_history(&db, 1).unwrap();
+        assert_eq!(all.len(), 4);
+        let alt = all.iter().find(|e| e.service == "DeepL").unwrap();
+        assert!(alt.favorite && alt.hidden && alt.pinned);
+        assert_eq!(alt.tags, ["alternate-tag"]);
+        assert_eq!(alt.translation, "alternate");
         assert_eq!(limited[1].tags, vec!["hidden-tag".to_owned()]);
         assert_eq!(imported[2].tags, vec!["hidden-tag".to_owned()]);
         std::fs::remove_file(db).unwrap();

@@ -4,6 +4,9 @@ use easydict_core::AppSettings;
 pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     let keys = shortcuts(s);
     tray::configure(&s.tray_icon_id, [keys[2], keys[4], keys[5]]);
+    ui.global::<Saved>().set_disabled(!s.history_enabled);
+    ui.global::<Saved>()
+        .set_retention_days(s.history_retention_days.clamp(1, 3650) as i32);
     ui.set_close_to_background(s.close_to_background);
     ui.set_minimize_to_tray(s.minimize_to_tray);
     ui.set_compact(s.compact_mode);
@@ -16,6 +19,8 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
 }
 fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
     window.set_tray_style(tray::icon_index(&s.tray_icon_id) as i32);
+    window.set_history_enabled(s.history_enabled);
+    window.set_history_days(s.history_retention_days.clamp(1, 3650) as i32);
     window.set_close_to_background(s.close_to_background);
     window.set_minimize_to_tray(s.minimize_to_tray);
     window.set_tray_on_startup(s.minimize_to_tray_on_startup);
@@ -29,6 +34,8 @@ fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
 }
 fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
     s.tray_icon_id = tray::ICON_IDS[window.get_tray_style().clamp(0, 3) as usize].to_owned();
+    s.history_enabled = window.get_history_enabled();
+    s.history_retention_days = window.get_history_days().clamp(1, 3650) as u32;
     s.close_to_background = window.get_close_to_background();
     s.minimize_to_tray = window.get_minimize_to_tray();
     s.minimize_to_tray_on_startup = window.get_tray_on_startup();

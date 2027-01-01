@@ -1,3 +1,4 @@
+mod batch;
 mod context;
 mod history;
 mod legacy;
@@ -9,7 +10,7 @@ use std::{path::PathBuf, rc::Rc};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, TextEdit, Button, LineEdit, SpinBox, ComboBox, CheckBox } from "std-widgets.slint";
+    import { ListView, HorizontalBox, VerticalBox, TextEdit, Button, LineEdit, SpinBox, ComboBox, CheckBox } from "std-widgets.slint";
     export component DocumentWindow inherits Window {
         title: "Easydict · 长文档翻译";
         width: 940px; height: 680px;
@@ -22,6 +23,12 @@ slint::slint! {
         in-out property <bool> busy;
         in-out property <bool> markdown;
         callback load();
+        in-out property <[string]> queue;
+        in-out property <string> folder;
+        in-out property <bool> batch-layout:true;
+        private property <bool> batching:root.queue.length>0;
+        callback remove-file(int);
+        callback choose-folder();
         in-out property <int> concurrency: 4;
         in-out property <int> pdf-mode;
         in-out property <bool> has-layout;
@@ -54,28 +61,44 @@ slint::slint! {
                 Text { text: root.service; vertical-alignment:center; }
             }
             HorizontalBox {
-                Button {text:"打开文档"; enabled:!root.busy; clicked=>{root.load();}}
+                Button {text:"打开文档（可多选）"; enabled:!root.busy; clicked=>{root.load();}}
                 LineEdit { placeholder-text:"PDF 页码，如 1-3,5（打开前填写）"; text<=>root.pages; enabled:!root.busy; horizontal-stretch:1; }
-                if root.has-layout: CheckBox {text:"保留 PDF 版面";checked <=> root.keep-layout;enabled:!root.busy;}
-                Button {text:root.markdown?"格式 · Markdown":"格式 · 纯文本"; enabled:!root.busy; clicked=>{root.markdown=!root.markdown;root.changed();}}
+                if root.batching: CheckBox {text:"保留 PDF 版面";checked <=> root.batch-layout;enabled:!root.busy;}
+                if !root.batching && root.has-layout: CheckBox {text:"保留 PDF 版面";checked <=> root.keep-layout;enabled:!root.busy;}
+                if !root.batching: Button {text:root.markdown?"格式 · Markdown":"格式 · 纯文本"; enabled:!root.busy; clicked=>{root.markdown=!root.markdown;root.changed();}}
             }
             HorizontalBox {
                 CheckBox {text:"保存到本机";checked <=> root.persistent;enabled:!root.busy;toggled=>{root.switch-store(self.checked);}}
-                ComboBox { model:root.job-labels;current-index <=> root.job-index; horizontal-stretch:1; enabled:!root.busy && root.has-jobs; selected(value)=>{root.pending-action=0;} }
-                Button {text:root.pending-action==1?"确认恢复":"恢复任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(false);}}
-                Button {text:root.pending-action==2?"确认删除":"删除任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(true);}}
+                ComboBox { model:root.job-labels;current-index <=> root.job-index; horizontal-stretch:1; enabled:!root.busy && !root.batching && root.has-jobs; selected(value)=>{root.pending-action=0;} }
+                Button {text:root.pending-action==1?"确认恢复":"恢复任务"; enabled:!root.busy && !root.batching && root.has-jobs;clicked=>{root.job-action(false);}}
+                Button {text:root.pending-action==2?"确认删除":"删除任务"; enabled:!root.busy && !root.batching && root.has-jobs;clicked=>{root.job-action(true);}}
             }
             if root.can-prompt: HorizontalBox {
                 CheckBox {text:"文档上下文（额外模型请求）";checked <=> root.context-enabled;enabled:!root.busy;}
                 LineEdit {placeholder-text:"自定义翻译提示（可选）";text <=> root.custom-prompt;enabled:!root.busy;horizontal-stretch:1;}
             }
             HorizontalBox {
-                Text {text:root.filename; overflow:elide; color:#64748b; horizontal-stretch:1;vertical-alignment:center;}
+                Text {text:root.batching ? "待处理文件 · "+root.queue.length : root.filename; overflow:elide; color:#64748b; horizontal-stretch:1;vertical-alignment:center;}
                 CheckBox {text:"复用已译片段";checked <=> root.reuse;enabled:!root.busy;}
                 if !root.guided && root.has-legacy && root.reuse: CheckBox {text:"查询原版缓存";checked <=> root.legacy-reuse;enabled:!root.busy;}
                 Button {text:"清空缓存";enabled:!root.busy;clicked=>{root.clear-cache();}}
             }
-            HorizontalBox {
+            if root.batching: VerticalBox {
+                HorizontalBox {
+                    Text {text:"PDF 输出目录";vertical-alignment:center;}
+                    LineEdit {text <=> root.folder;enabled:!root.busy;horizontal-stretch:1;}
+                    Button {text:"浏览";enabled:!root.busy;clicked=>{root.choose-folder();}}
+                    Button {text:"退出批量";enabled:!root.busy;clicked=>{root.remove-file(-1);}}
+                }
+                ListView {
+                    vertical-stretch:1;
+                    for item[i] in root.queue: HorizontalBox {
+                        Text {text:item;vertical-alignment:center;horizontal-stretch:1;overflow:elide;}
+                        Button {text:"移除";enabled:!root.busy;clicked=>{root.remove-file(i);}}
+                    }
+                }
+            }
+            if !root.batching: HorizontalBox {
                 spacing:12px;
                 VerticalBox {
                     if root.reuse && root.legacy-reuse: Text {text:"原版缓存仅核对服务、语言和原文，模型或术语表可能不同。";wrap:word-wrap;font-size:12px;}
@@ -91,11 +114,11 @@ slint::slint! {
             HorizontalBox {
                 Text { text:"并发"; vertical-alignment:center; }
                 SpinBox {minimum:1;maximum:16;value<=>root.concurrency;enabled:!root.busy;}
-                Button {text:"开始翻译";primary:true; enabled:!root.busy && root.source!=""; clicked=>{root.start(false);}}
-                if root.retryable: Button {text:"续译未完成片段";enabled:!root.busy;clicked=>{root.start(true);}}
+                Button {text:root.batching ? "批量翻译" : "开始翻译";primary:true; enabled:!root.busy && (root.batching || root.source!=""); clicked=>{root.start(false);}}
+                if !root.batching && root.retryable: Button {text:"续译未完成片段";enabled:!root.busy;clicked=>{root.start(true);}}
                 Button {text:"取消";enabled:root.busy;clicked=>{root.cancel();}}
                 ComboBox {model:["PDF · 译文","PDF · 双语","PDF · 两份"];current-index <=> root.pdf-mode;enabled:!root.busy;}
-                Button {text:"导出文件"; enabled:!root.busy && root.translation!="";clicked=>{root.save();}}
+                Button {text:"导出文件"; enabled:!root.busy && !root.batching && root.translation!="";clicked=>{root.save();}}
             }
         }
     }
@@ -130,17 +153,27 @@ fn scan_page(
     }
 }
 
-pub(super) fn choose(ui: &DocumentWindow, save: bool) -> Option<PathBuf> {
+fn owner(ui: &DocumentWindow) -> Option<isize> {
     let handle = ui.window().window_handle();
-    let owner = match HasWindowHandle::window_handle(&handle).ok()?.as_raw() {
-        RawWindowHandle::Win32(win) => win.hwnd.get(),
-        _ => return None,
+    match HasWindowHandle::window_handle(&handle).ok()?.as_raw() {
+        RawWindowHandle::Win32(win) => Some(win.hwnd.get()),
+        _ => None,
+    }
+}
+pub(super) fn choose(ui: &DocumentWindow, save: bool) -> Vec<PathBuf> {
+    let Some(owner) = owner(ui) else {
+        return vec![];
     };
-    match easydict_windows::files::choose_document(owner, save) {
+    let result = if save {
+        easydict_windows::files::choose_document(owner, true).map(|p| p.into_iter().collect())
+    } else {
+        easydict_windows::files::choose_documents(owner)
+    };
+    match result {
         Ok(choice) => choice,
         Err(error) => {
             ui.set_status(error.into());
-            None
+            vec![]
         }
     }
 }
@@ -152,7 +185,7 @@ pub(super) fn install(
     to: Arc<AtomicU8>,
     settings: Arc<Mutex<SettingsFile>>,
     journal_path: PathBuf,
-    choose: impl Fn(&DocumentWindow, bool) -> Option<PathBuf> + Clone + 'static,
+    choose: impl Fn(&DocumentWindow, bool) -> Vec<PathBuf> + Clone + 'static,
 ) -> Result<DocumentWindow, slint::PlatformError> {
     let window = DocumentWindow::new()?;
     if let Ok(file) = settings.lock() {
@@ -251,7 +284,9 @@ pub(super) fn install(
             }
         }
     });
+    let queue = batch::install(&window);
     window.on_load({
+        let queue = queue.clone();
         let settings = settings.clone();
         let choose = choose.clone();
         let weak = window.as_weak();
@@ -263,9 +298,25 @@ pub(super) fn install(
             if ui.get_busy() {
                 return;
             }
-            let Some(file) = choose(&ui, false) else {
+            let mut files = choose(&ui, false);
+            if files.is_empty() {
                 return;
-            };
+            }
+            if files.len() > 1 {
+                ui.set_folder(
+                    files[0]
+                        .parent()
+                        .unwrap_or(std::path::Path::new(""))
+                        .to_string_lossy()
+                        .as_ref()
+                        .into(),
+                );
+                *queue.borrow_mut() = files;
+                batch::refresh(&ui, &queue.borrow());
+                return;
+            }
+            ui.invoke_remove_file(-1);
+            let file = files.pop().unwrap();
             let pages = ui.get_pages().to_string();
             let options = settings
                 .lock()
@@ -341,8 +392,13 @@ pub(super) fn install(
         let cancel = cancel.clone();
         move |retry| {
             let Some(ui) = weak.upgrade() else { return };
-            let source = ui.get_source().to_string();
-            if ui.get_busy() || source.trim().is_empty() {
+            let files = queue.borrow().clone();
+            let source = if files.is_empty() {
+                ui.get_source().to_string()
+            } else {
+                String::new()
+            };
+            if ui.get_busy() || (files.is_empty() && source.trim().is_empty()) {
                 return;
             }
             let selection = current();
@@ -358,6 +414,7 @@ pub(super) fn install(
                 ui.set_status("请在主窗口切换到支持此语言组合的引擎。".into());
                 return;
             }
+            let mode = pdf_mode(&ui);
             let concurrency = ui.get_concurrency().clamp(1, 16);
             if let Ok(mut file) = settings.lock() {
                 if !file.settings().enable_international_services && international_only(index) {
@@ -365,13 +422,17 @@ pub(super) fn install(
                     return;
                 }
                 let current = file.settings();
-                if current.long_doc_max_concurrency != concurrency
+                if (!files.is_empty() && Mode::parse(&current.document_output_mode) != mode)
+                    || current.long_doc_max_concurrency != concurrency
                     || current.enable_translation_cache != ui.get_reuse()
                     || current.long_doc_enable_document_context_pass != ui.get_context_enabled()
                     || current.long_doc_custom_prompt != ui.get_custom_prompt().as_str()
                 {
                     let mut updated = file.clone();
                     let s = updated.settings_mut();
+                    if !files.is_empty() {
+                        s.document_output_mode = mode.setting().into();
+                    }
                     s.enable_translation_cache = ui.get_reuse();
                     s.long_doc_max_concurrency = concurrency;
                     s.long_doc_enable_document_context_pass = ui.get_context_enabled();
@@ -415,6 +476,24 @@ pub(super) fn install(
             let legacy_path =
                 (!pass.active() && reuse && ui.get_legacy_reuse() && ui.get_has_legacy())
                     .then(|| legacy_path.clone());
+            let run = Run {
+                translator,
+                pass,
+                base,
+                reuse,
+                legacy_service,
+                legacy_path,
+                concurrency,
+                history: history.clone(),
+                cancel: cancel.clone(),
+                weak: weak.clone(),
+            };
+            if !files.is_empty() {
+                let options = settings.lock().unwrap().settings().clone();
+                batch::start(&ui, files, run, service, options, mode);
+                return;
+            }
+            let pass = &run.pass;
             let (job_id, completed) = {
                 let mut journal = history.lock().unwrap();
                 if retry {
@@ -469,122 +548,13 @@ pub(super) fn install(
             let cancel = cancel.clone();
             let weak = weak.clone();
             std::thread::spawn(move || {
-                let mut last = std::time::Instant::now();
-                let mut save_error = None;
-                let mut initial = true;
-                let hits = std::sync::atomic::AtomicUsize::new(0);
-                let legacy = legacy::Legacy::new(legacy_path.as_deref(), legacy_service, from, to);
-                let mut guide = document::context::Guide::default();
-                let mut scope = reuse.then_some(base);
-                if pass.active() {
-                    let prior = history
-                        .lock()
-                        .unwrap()
-                        .store()
-                        .guide(job_id, &pass.key, &source, reuse)
-                        .ok()
-                        .flatten()
-                        .and_then(|s| serde_json::from_str(&s).ok());
-                    let fresh = prior.is_none();
-                    guide = prior.unwrap_or_else(|| {
-                        pass.prepare(
-                            &source,
-                            format,
-                            concurrency as usize,
-                            &cancel,
-                            &translator,
-                            &weak,
-                        )
-                    });
-                    let data = if fresh && cancel.load(Ordering::Acquire) {
-                        "null".to_owned()
-                    } else {
-                        serde_json::to_string(&guide).unwrap()
-                    };
-                    scope = reuse
-                        .then(|| document::context::scope(&pass.key, &data, pass.enabled, format));
-                    if let Err(e) = history.lock().unwrap().store().save_guide(
-                        job_id,
-                        &pass.key,
-                        &source,
-                        &data,
-                        reuse && guide.failed == 0 && !cancel.load(Ordering::Acquire),
-                    ) {
-                        save_error = Some(e.to_string());
-                    }
-                }
-                let report = document::translate(
-                    &source,
-                    format,
-                    &cancel,
-                    concurrency as usize,
-                    completed,
-                    |part| {
-                        if let Some(scope) = scope.as_deref() {
-                            let cached = history
-                                .lock()
-                                .unwrap()
-                                .store()
-                                .lookup(scope, part)
-                                .map_err(|e| format!("读取缓存失败：{e}"))?;
-                            if let Some(text) = cached {
-                                hits.fetch_add(1, Ordering::Relaxed);
-                                return Ok(text);
-                            }
-                        }
-                        if let Some(text) = legacy.lookup(part) {
-                            return Ok(text);
-                        }
-                        if guide.preserves(part) {
-                            return Ok(part.to_owned());
-                        }
-                        let request = pass.translate(&guide, part);
-                        translator
-                            .translate_span(request, &|| cancel.load(Ordering::Acquire))
-                            .map(|r| r.text)
-                            .map_err(|e| e.to_string())
-                    },
-                    |state, span| {
-                        let saved = if initial {
-                            initial = false;
-                            history
-                                .lock()
-                                .unwrap()
-                                .store()
-                                .set_total(job_id, state.total)
-                        } else if let Some((part, translation)) = span {
-                            history.lock().unwrap().store().save_scoped_span(
-                                job_id,
-                                part,
-                                translation,
-                                scope.as_deref().filter(|_| !legacy.contains(part)),
-                            )
-                        } else {
-                            Ok(())
-                        };
-                        if let Err(e) = saved {
-                            save_error.get_or_insert(e.to_string());
-                        }
-                        if cancel.load(Ordering::Acquire) {
-                            return;
-                        }
-                        if state.done != 0 && last.elapsed().as_millis() < 100 {
-                            return;
-                        }
-                        last = std::time::Instant::now();
-                        let _ = weak.upgrade_in_event_loop(move |ui| {
-                            ui.set_status(
-                                format!(
-                                    "已处理 {} / {} 个不重复片段 · 失败 {}",
-                                    state.done, state.total, state.failed
-                                )
-                                .into(),
-                            );
-                        });
-                    },
-                );
-                let legacy_summary = legacy.summary();
-                drop(legacy);
+                let Outcome {
+                    report,
+                    save_error,
+                    hits,
+                    legacy_summary,
+                    guide,
+                } = run.translate(job_id, &source, format, completed);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_busy(false);
                     if let Some(result) = report.filter(|_| !cancel.load(Ordering::Acquire)) {
@@ -656,7 +626,7 @@ pub(super) fn install(
         let weak = window.as_weak();
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            let Some(file) = choose(&ui, true) else {
+            let Some(file) = choose(&ui, true).into_iter().next() else {
                 return;
             };
             if path.lock().unwrap().as_ref().is_some_and(|p| {
@@ -665,11 +635,7 @@ pub(super) fn install(
                 ui.set_status("请另存为新文件，避免覆盖原文。".into());
                 return;
             }
-            let mode = match ui.get_pdf_mode() {
-                1 => Mode::Bilingual,
-                2 => Mode::Both,
-                _ => Mode::Monolingual,
-            };
+            let mode = pdf_mode(&ui);
             if file
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
@@ -756,3 +722,178 @@ pub(super) fn install(
 
 #[cfg(test)]
 mod tests;
+
+fn pdf_mode(ui: &DocumentWindow) -> Mode {
+    match ui.get_pdf_mode() {
+        1 => Mode::Bilingual,
+        2 => Mode::Both,
+        _ => Mode::Monolingual,
+    }
+}
+
+struct Run {
+    translator: Translator,
+    pass: context::Pass,
+    base: String,
+    reuse: bool,
+    legacy_service: String,
+    legacy_path: Option<PathBuf>,
+    concurrency: i32,
+    history: Arc<Mutex<history::History>>,
+    cancel: Arc<AtomicBool>,
+    weak: slint::Weak<DocumentWindow>,
+}
+struct Outcome {
+    report: Option<document::Report>,
+    save_error: Option<String>,
+    hits: std::sync::atomic::AtomicUsize,
+    legacy_summary: String,
+    guide: document::context::Guide,
+}
+impl Run {
+    fn translate(
+        &self,
+        job_id: i64,
+        source: &str,
+        format: Format,
+        completed: document::Completed,
+    ) -> Outcome {
+        let Self {
+            translator,
+            pass,
+            legacy_path,
+            history,
+            cancel,
+            weak,
+            ..
+        } = self;
+        let (from, to) = (pass.from, pass.to);
+        let reuse = self.reuse;
+        let base = self.base.clone();
+        let legacy_service = self.legacy_service.clone();
+        let concurrency = self.concurrency;
+        let mut last = std::time::Instant::now();
+        let mut save_error = None;
+        let mut initial = true;
+        let hits = std::sync::atomic::AtomicUsize::new(0);
+        let legacy = legacy::Legacy::new(legacy_path.as_deref(), legacy_service, from, to);
+        let mut guide = document::context::Guide::default();
+        let mut scope = reuse.then_some(base);
+        if pass.active() {
+            let prior = history
+                .lock()
+                .unwrap()
+                .store()
+                .guide(job_id, &pass.key, source, reuse)
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str(&s).ok());
+            let fresh = prior.is_none();
+            guide = prior.unwrap_or_else(|| {
+                pass.prepare(
+                    source,
+                    format,
+                    concurrency as usize,
+                    cancel,
+                    translator,
+                    weak,
+                )
+            });
+            let data = if fresh && cancel.load(Ordering::Acquire) {
+                "null".to_owned()
+            } else {
+                serde_json::to_string(&guide).unwrap()
+            };
+            scope = reuse.then(|| document::context::scope(&pass.key, &data, pass.enabled, format));
+            if let Err(e) = history.lock().unwrap().store().save_guide(
+                job_id,
+                &pass.key,
+                source,
+                &data,
+                reuse && guide.failed == 0 && !cancel.load(Ordering::Acquire),
+            ) {
+                save_error = Some(e.to_string());
+            }
+        }
+        let report = document::translate(
+            source,
+            format,
+            cancel,
+            concurrency as usize,
+            completed,
+            |part| {
+                if let Some(scope) = scope.as_deref() {
+                    let cached = history
+                        .lock()
+                        .unwrap()
+                        .store()
+                        .lookup(scope, part)
+                        .map_err(|e| format!("读取缓存失败：{e}"))?;
+                    if let Some(text) = cached {
+                        hits.fetch_add(1, Ordering::Relaxed);
+                        return Ok(text);
+                    }
+                }
+                if let Some(text) = legacy.lookup(part) {
+                    return Ok(text);
+                }
+                if guide.preserves(part) {
+                    return Ok(part.to_owned());
+                }
+                let request = pass.translate(&guide, part);
+                translator
+                    .translate_span(request, &|| cancel.load(Ordering::Acquire))
+                    .map(|r| r.text)
+                    .map_err(|e| e.to_string())
+            },
+            |state, span| {
+                let saved = if initial {
+                    initial = false;
+                    history
+                        .lock()
+                        .unwrap()
+                        .store()
+                        .set_total(job_id, state.total)
+                } else if let Some((part, translation)) = span {
+                    history.lock().unwrap().store().save_scoped_span(
+                        job_id,
+                        part,
+                        translation,
+                        scope.as_deref().filter(|_| !legacy.contains(part)),
+                    )
+                } else {
+                    Ok(())
+                };
+                if let Err(e) = saved {
+                    save_error.get_or_insert(e.to_string());
+                }
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                if state.done != 0 && last.elapsed().as_millis() < 100 {
+                    return;
+                }
+                last = std::time::Instant::now();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_status(
+                        format!(
+                            "已处理 {} / {} 个不重复片段 · 失败 {}",
+                            state.done, state.total, state.failed
+                        )
+                        .into(),
+                    );
+                });
+            },
+        );
+        let legacy_summary = legacy.summary();
+        drop(legacy);
+
+        Outcome {
+            report,
+            save_error,
+            hits,
+            legacy_summary,
+            guide,
+        }
+    }
+}

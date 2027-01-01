@@ -65,6 +65,29 @@ pub fn save_with_layout(
     cancel: &AtomicBool,
     origin: Option<(&Path, &super::pdf::Origin)>,
 ) -> Result<(Option<PathBuf>, Vec<usize>), String> {
+    publish(path, source, translated, mode, cancel, origin, true)
+}
+
+pub fn save_new_pdf(
+    path: &Path,
+    source: &str,
+    translated: &str,
+    mode: Mode,
+    cancel: &AtomicBool,
+    origin: Option<(&Path, &super::pdf::Origin)>,
+) -> Result<(Option<PathBuf>, Vec<usize>), String> {
+    publish(path, source, translated, mode, cancel, origin, false)
+}
+
+fn publish(
+    path: &Path,
+    source: &str,
+    translated: &str,
+    mode: Mode,
+    cancel: &AtomicBool,
+    origin: Option<(&Path, &super::pdf::Origin)>,
+    replace: bool,
+) -> Result<(Option<PathBuf>, Vec<usize>), String> {
     let check = || {
         if cancel.load(Ordering::Acquire) {
             Err("已取消导出")
@@ -125,7 +148,12 @@ pub fn save_with_layout(
     } else {
         check()?;
     }
-    if let Err(e) = fs::rename(&staged.0, path) {
+    let result = if replace {
+        fs::rename(&staged.0, path)
+    } else {
+        fs::hard_link(&staged.0, path)
+    };
+    if let Err(e) = result {
         return Err(match sibling {
             Some(other) => format!("双语文件已保存到 {}，主文件写入失败：{e}", other.display()),
             None => e.to_string(),
@@ -147,6 +175,8 @@ mod tests {
         assert!(save(&path, "original", "translation", Mode::Both, &stop).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"old");
         stop.store(false, Ordering::Release);
+        assert!(save_new_pdf(&path, "a", "b", Mode::Monolingual, &stop, None).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
         let second = save(&path, "original", "translation", Mode::Both, &stop)
             .unwrap()
             .unwrap();

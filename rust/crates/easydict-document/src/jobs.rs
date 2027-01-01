@@ -52,6 +52,10 @@ impl Store {
                 output TEXT,
                 updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS batch_outputs(
+                job INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                digest BLOB NOT NULL, path TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS document_guides(
                 job INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
                 identity BLOB NOT NULL, guide TEXT NOT NULL, reusable INTEGER NOT NULL
@@ -202,6 +206,7 @@ impl Store {
     pub fn clear_cache(&self) -> Result<usize> {
         let tx = self.0.unchecked_transaction()?;
         tx.execute("UPDATE document_guides SET reusable=0", [])?;
+        tx.execute("DELETE FROM batch_outputs", [])?;
         let count = tx.execute("DELETE FROM span_lookup", [])?;
         tx.commit()?;
         Ok(count)
@@ -230,6 +235,29 @@ impl Store {
         tx.execute(
             "UPDATE jobs SET updated=CURRENT_TIMESTAMP,output=NULL WHERE id=?",
             [id],
+        )?;
+        tx.commit()
+    }
+
+    pub fn batch_output(&self, digest: &[u8]) -> Result<Option<PathBuf>> {
+        self.0
+            .query_row(
+                "SELECT path FROM batch_outputs WHERE digest=? ORDER BY job DESC LIMIT 1",
+                [digest],
+                |row| row.get::<_, String>(0).map(PathBuf::from),
+            )
+            .optional()
+    }
+
+    pub fn record_batch(&mut self, id: i64, digest: &[u8], path: &Path) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT INTO batch_outputs(job,digest,path) VALUES (?,?,?)",
+            params![id, digest, path.to_string_lossy()],
+        )?;
+        tx.execute(
+            "UPDATE jobs SET output=?,updated=CURRENT_TIMESTAMP WHERE id=?",
+            params![path.to_string_lossy(), id],
         )?;
         tx.commit()
     }
@@ -351,7 +379,10 @@ mod tests {
         assert!(db.guide(next, "model", "one", false).unwrap().is_none());
         assert!(db.guide(next, "other", "one", true).unwrap().is_none());
         assert!(db.guide(next, "model", "two", true).unwrap().is_none());
+        db.record_batch(id, b"batch", Path::new("a.pdf")).unwrap();
+        assert!(db.batch_output(b"batch").unwrap().is_some());
         db.clear_cache().unwrap();
+        assert!(db.batch_output(b"batch").unwrap().is_none());
         assert!(db.guide(next, "model", "one", true).unwrap().is_none());
         assert_eq!(
             db.guide(id, "model", "one", false).unwrap().as_deref(),

@@ -149,7 +149,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Context and custom prompts bypass the legacy cache. Reusing a guide requires
   matching source, format, languages, service configuration and prompt. Clearing
   the cache keeps the guide available only to resume its original job.
-  Complex layout reconstruction and multi-file queues are outstanding. The current worker is an in-process Rust thread.
+  Select multiple files in Open to run a serial queue with per-file span
+  concurrency. Choose an existing output folder and start translation to
+  export PDFs. Exit the queue to return to the single draft or restore a job.
+  Errors leave subsequent files eligible. Batch outputs use hard links to
+  publish without overwriting, adding numeric suffixes for name conflicts.
+  With reuse enabled, matching inputs and settings skip completed jobs whose
+  outputs still exist in the selected folder. This follows the 50-job history
+  limit and cache clearing. Output contents are not revalidated.
+  Complex layout reconstruction is outstanding. The worker runs in-process.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted

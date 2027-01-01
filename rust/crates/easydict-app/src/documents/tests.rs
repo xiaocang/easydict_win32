@@ -76,6 +76,7 @@ fn document_window_import_translate_export() {
     let source = "# Example\n\nExample\n\nRetryMe\n\n~~~\nprivate_code\n~~~\n";
     std::fs::write(&input, source).unwrap();
     let engine = Arc::new(AtomicU8::new(10));
+    let selection = Rc::new(std::cell::RefCell::new(vec![input.clone()]));
     let create = || {
         install(
             providers.clone(),
@@ -87,14 +88,14 @@ fn document_window_import_translate_export() {
             )),
             dir.join("jobs.db"),
             {
-                let input = input.clone();
+                let input = selection.clone();
                 let output = destination.clone();
                 move |_, save| {
-                    Some(if save {
-                        output.borrow().clone()
+                    if save {
+                        vec![output.borrow().clone()]
                     } else {
-                        input.clone()
-                    })
+                        input.borrow().clone()
+                    }
                 }
             },
         )
@@ -285,6 +286,48 @@ fn document_window_import_translate_export() {
     // The mock server is gone. A current-scope hit here would be a leak.
     assert!(window.get_retryable());
     assert_eq!(window.get_translation(), "hello");
+    let a = dir.join("测试.txt");
+    let b = dir.join("测试.md");
+    let existing = dir.join("测试_translated.pdf");
+    std::fs::write(&a, "hello").unwrap();
+    std::fs::write(&b, "# hello").unwrap();
+    std::fs::write(&existing, "original").unwrap();
+    *selection.borrow_mut() = vec![a.clone(), dir.join("missing.txt"), b.clone(), input.clone()];
+    window.invoke_load();
+    window.invoke_remove_file(3);
+    window.set_legacy_reuse(true);
+    window.set_pdf_mode(2);
+    window.invoke_start(false);
+    drain(&window);
+    let status = window.get_status();
+    assert!(status.contains("完成 2 · 跳过 0 · 失败 1"), "{status}");
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "original");
+    window.invoke_start(false);
+    drain(&window);
+    assert!(window.get_status().contains("跳过 2"));
+    std::fs::remove_file(dir.join("测试_translated-2-bilingual.pdf")).unwrap();
+    window.invoke_start(false);
+    drain(&window);
+    assert!(window.get_status().contains("完成 1 · 跳过 1 · 失败 1"));
+    window.invoke_start(false);
+    window.invoke_cancel();
+    drain(&window);
+    assert!(window.get_status().contains("已取消"));
+    for n in [2, 3, 4] {
+        for suffix in ["", "-bilingual"] {
+            if n == 2 && !suffix.is_empty() {
+                continue;
+            }
+            let path = dir.join(format!("测试_translated-{n}{suffix}.pdf"));
+            assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF"));
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    window.invoke_remove_file(-1);
+    assert_eq!(window.get_source(), "hello");
+    for path in [a, b, existing] {
+        std::fs::remove_file(path).unwrap()
+    }
     window.hide().unwrap();
     drop(window);
     std::fs::remove_file(old).unwrap();

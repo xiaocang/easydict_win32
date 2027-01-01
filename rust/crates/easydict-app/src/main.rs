@@ -5,7 +5,9 @@ use easydict_gemini::GeminiProvider;
 use easydict_glossary;
 use easydict_google::GoogleProvider;
 use easydict_history::{HistoryEntry, HistoryStore, import_legacy_history};
-use easydict_openai::OpenAiCompatibleProvider;
+use easydict_openai::{
+    OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL, OpenAiCompatibleProvider, PromptStyle,
+};
 use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -247,6 +249,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let deepl_use_free_api = settings.deep_l_use_free_api;
     let deepl_use_quality_optimized = settings.deep_l_use_quality_optimized;
     let gemini_model = Arc::new(configured_gemini_model(&settings));
+    let ollama_config = Arc::new(configured_ollama_config(&settings));
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
     } else {
@@ -690,6 +693,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let cache = Arc::clone(&cache);
         let provider_keys = Arc::clone(&provider_keys);
         let gemini_model = Arc::clone(&gemini_model);
+        let ollama_config = Arc::clone(&ollama_config);
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
@@ -741,6 +745,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let cache = Arc::clone(&cache);
             let provider_keys_for_request = Arc::clone(&provider_keys);
             let gemini_model_for_request = Arc::clone(&gemini_model);
+            let ollama_config_for_request = Arc::clone(&ollama_config);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
@@ -779,6 +784,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     9 => GeminiProvider::new(keys.gemini.as_str())
                         .with_model(gemini_model_for_request.as_str())
                         .translate_stream(&request, |delta| paint_stream(delta)),
+                    10 => {
+                        let config = ollama_config_for_request.as_ref();
+                        OpenAiCompatibleProvider::ollama()
+                            .with_endpoint(config.endpoint.as_str())
+                            .with_model(config.model.as_str())
+                            .with_prompt_style(config.prompt_style.clone())
+                            .translate_stream(&request, |delta| paint_stream(delta))
+                    }
                     engine => {
                         let provider = openai_provider(engine, &keys.openai);
                         provider.translate_stream(&request, |delta| paint_stream(delta))
@@ -869,11 +882,12 @@ fn engine_name(index: u8) -> &'static str {
         7 => "GitHub Models",
         8 => "DeepL",
         9 => "Gemini",
+        10 => "Ollama",
         _ => "DeepSeek",
     }
 }
 
-const ENGINE_COUNT: u8 = 10;
+const ENGINE_COUNT: u8 = 11;
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
     "google_web",
@@ -885,6 +899,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "github",
     "deepl",
     "gemini",
+    "ollama",
 ];
 
 fn engine_id(index: u8) -> &'static str {
@@ -1079,6 +1094,62 @@ fn resolve_gemini_model(environment: Option<&str>, persisted: &str) -> String {
     }
 }
 
+#[derive(Clone)]
+struct OllamaConfig {
+    endpoint: String,
+    model: String,
+    prompt_style: PromptStyle,
+}
+
+fn configured_ollama_config(settings: &easydict_core::AppSettings) -> OllamaConfig {
+    let endpoint = environment_value(&["OLLAMA_ENDPOINT", "OLLAMA_BASE_URL", "OLLAMA_HOST"])
+        .map(|value| normalize_chat_completions_endpoint(&value))
+        .unwrap_or_else(|| nonempty_or(&settings.ollama_endpoint, OLLAMA_DEFAULT_ENDPOINT));
+    let model = environment_value(&["OLLAMA_MODEL"])
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_else(|| nonempty_or(&settings.ollama_model, OLLAMA_DEFAULT_MODEL));
+    OllamaConfig {
+        endpoint,
+        model,
+        prompt_style: resolve_ollama_prompt_style(
+            &settings.ollama_prompt_style,
+            &settings.ollama_custom_prompt,
+        ),
+    }
+}
+
+fn environment_value(names: &[&str]) -> Option<String> {
+    names.iter().find_map(|name| environment_api_key(name))
+}
+
+fn nonempty_or(value: &str, default: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        default.to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+fn normalize_chat_completions_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    if trimmed.to_ascii_lowercase().ends_with("/chat/completions") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}/chat/completions")
+    }
+}
+
+fn resolve_ollama_prompt_style(style: &str, custom_prompt: &str) -> PromptStyle {
+    match style.trim().to_ascii_lowercase().as_str() {
+        "concise" => PromptStyle::Concise,
+        "custom" if !custom_prompt.trim().is_empty() => {
+            PromptStyle::Custom(custom_prompt.trim().to_owned())
+        }
+        _ => PromptStyle::Standard,
+    }
+}
+
 fn engine_index_for_service(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
@@ -1091,6 +1162,7 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
         "github" | "github_models" => Some(7),
         "deepl" => Some(8),
         "gemini" => Some(9),
+        "ollama" => Some(10),
         _ => None,
     }
 }
@@ -1142,6 +1214,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
         2..=7 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
+        10 => easydict_openai::ollama_supports_language(language),
         _ => false,
     }
 }
@@ -1221,6 +1294,7 @@ mod tests {
         assert_eq!(engine_index_for_service("github"), Some(7));
         assert_eq!(engine_index_for_service("deepl"), Some(8));
         assert_eq!(engine_index_for_service("gemini"), Some(9));
+        assert_eq!(engine_index_for_service("ollama"), Some(10));
         for index in 0..ENGINE_COUNT {
             assert!(!engine_name(index).is_empty());
         }
@@ -1272,7 +1346,10 @@ mod tests {
         assert!(!keys.set(0, "not-used".into()));
         assert!(!keys.set(1, "not-used".into()));
         for engine in 2..ENGINE_COUNT {
-            let credential = engine_credential(engine).expect("keyed engine");
+            let Some(credential) = engine_credential(engine) else {
+                assert_eq!(engine, 10);
+                continue;
+            };
             assert!(!credential.setting_key.is_empty());
             assert!(!credential.environment_key.is_empty());
             let value = format!("runtime-key-{engine}");
@@ -1292,6 +1369,35 @@ mod tests {
     }
 
     #[test]
+    fn ollama_config_normalizes_endpoint_and_prompt_style() {
+        assert_eq!(
+            normalize_chat_completions_endpoint("http://localhost:11434/v1/chat/completions/"),
+            "http://localhost:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_completions_endpoint("http://localhost:11434/v1"),
+            "http://localhost:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            resolve_ollama_prompt_style("Concise", ""),
+            PromptStyle::Concise
+        );
+        assert_eq!(
+            resolve_ollama_prompt_style("Custom", "Use {from} to {to}"),
+            PromptStyle::Custom("Use {from} to {to}".into())
+        );
+        assert_eq!(
+            resolve_ollama_prompt_style("Custom", "   "),
+            PromptStyle::Standard
+        );
+        assert_eq!(
+            resolve_ollama_prompt_style("unknown", "ignored"),
+            PromptStyle::Standard
+        );
+        assert_eq!(nonempty_or("  ", "fallback"), "fallback");
+    }
+
+    #[test]
     fn language_cycles_only_choose_languages_supported_by_current_engine() {
         assert!(engine_supports_language(0, Language::Hindi));
         assert!(!engine_supports_language(0, Language::Romanian));
@@ -1302,6 +1408,8 @@ mod tests {
         assert!(engine_supports_language(8, Language::Filipino));
         assert!(!engine_supports_language(8, Language::ClassicalChinese));
         assert!(engine_supports_language(9, Language::Persian));
+        assert!(engine_supports_language(10, Language::English));
+        assert!(!engine_supports_language(10, Language::Hindi));
 
         for engine in 0..ENGINE_COUNT {
             for current in 0..LANGUAGE_COUNT {

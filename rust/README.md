@@ -36,14 +36,20 @@ target while the migration is incomplete; none of its files are removed here.
   network errors so the key cannot leak. `GeminiApiKey` (DPAPI) and
   `GEMINI_API_KEY` are honored.
 - `easydict-openai`: OpenAI-compatible chat-completions adapter with presets
-  for DeepSeek, Groq, Zhipu, Kimi, OpenRouter and GitHub Models, including the
-  legacy endpoints, default models and OpenRouter attribution headers. Both
+  for DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models and keyless
+  Ollama, including legacy endpoints, default models and OpenRouter
+  attribution headers. It now uses the legacy translation system prompt and
+  language-aware user prompt for every preset. Ollama adds `Standard`,
+  `Concise` and `Custom` prompt styles with `{from}`/`{to}` substitution and
+  clamps `max_tokens` to 2048..16384 based on UTF-16 input length. Both
   non-streaming and SSE `delta.content` streaming are ported; the Rust UI
-  paints streamed deltas incrementally. Each engine first reads its
+  paints streamed deltas incrementally. Each keyed engine first reads its
   environment key (`DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `ZHIPU_API_KEY`,
   `KIMI_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_MODELS_TOKEN`), then decrypts
   the legacy `*ApiKey` / `GitHubModelsToken` setting from in-memory settings.
   OpenAI-compatible services share the legacy `OpenAILanguages` gate.
+  Ollama uses its smaller legacy local-model language set and never sends an
+  Authorization header.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
   JSON; the app checks it on the UI thread before scheduling network work.
 - `easydict-glossary`: parses custom `source => target` rules (also `=` and
@@ -84,7 +90,8 @@ target while the migration is incomplete; none of its files are removed here.
   shared atomic runtime state immediately and persist both settings.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and runtime cycling across Youdao, Google,
-  DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL and Gemini.
+  DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
+  Ollama.
   Target language cycles through all 43 legacy languages in the shared catalog
   and persists into the
   shared settings file; source language independently cycles through Auto plus
@@ -108,14 +115,17 @@ target while the migration is incomplete; none of its files are removed here.
   falls back to an active environment override if present; environment keys
   remain higher priority than saved values on restart. Youdao and Google show
   the field disabled because they need no key. DeepL can still run keyless.
+  Ollama reads `OllamaEndpoint`, `OllamaModel`, `OllamaPromptStyle` and
+  `OllamaCustomPrompt`; legacy `OLLAMA_ENDPOINT`/`OLLAMA_BASE_URL`/
+  `OLLAMA_HOST` and `OLLAMA_MODEL` environment overrides are honored.
 
 ## Migration phases
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL, Gemini and six OpenAI-compatible providers are
-   connected, including SSE streaming; remaining provider families and the
-   legacy SQLite cache format are not migrated yet.
+   Youdao, Google, DeepL, Gemini and seven OpenAI-compatible providers
+   (including local Ollama) are connected, including SSE streaming; remaining
+   provider families and the legacy SQLite cache format are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

@@ -10,6 +10,20 @@ use std::time::Duration;
 
 pub const DEEPSEEK_DEFAULT_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/completions";
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
+pub const OLLAMA_DEFAULT_ENDPOINT: &str = "http://localhost:11434/v1/chat/completions";
+pub const OLLAMA_DEFAULT_MODEL: &str = "llama3.2";
+pub const OLLAMA_MIN_OUTPUT_TOKENS: u32 = 2048;
+pub const OLLAMA_MAX_OUTPUT_TOKENS: u32 = 16384;
+
+const TRANSLATION_SYSTEM_PROMPT: &str = "You are a translation expert proficient in various languages, focusing solely on translating text without interpretation. You accurately understand the meanings of proper nouns, idioms, metaphors, allusions, and other obscure words in sentences, translating them appropriately based on the context and language environment. The translation should be natural and fluent. Only return the translated text, without including redundant quotes or additional notes.";
+const OLLAMA_CONCISE_SYSTEM_PROMPT: &str = "You are a translation engine. Output only the translation of the given text: no explanations, notes, quotation marks or original text. Write entirely in the target language and never keep words from the source language. Translate idioms by meaning, not word for word.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptStyle {
+    Standard,
+    Concise,
+    Custom(String),
+}
 
 /// Common OpenAI-compatible language set from WinUI `BaseOpenAIService`.
 pub fn supports_language(language: Language) -> bool {
@@ -51,6 +65,32 @@ pub fn supports_language(language: Language) -> bool {
     )
 }
 
+/// Legacy Ollama's smaller local-LLM language set. Auto is accepted for source detection.
+pub fn ollama_supports_language(language: Language) -> bool {
+    matches!(
+        language,
+        Language::Auto
+            | Language::SimplifiedChinese
+            | Language::TraditionalChinese
+            | Language::English
+            | Language::Japanese
+            | Language::Korean
+            | Language::French
+            | Language::Spanish
+            | Language::German
+            | Language::Russian
+            | Language::Italian
+            | Language::Portuguese
+            | Language::Dutch
+            | Language::Polish
+            | Language::Vietnamese
+            | Language::Thai
+            | Language::Arabic
+            | Language::Turkish
+            | Language::Indonesian
+    )
+}
+
 pub struct OpenAiCompatibleProvider {
     client: reqwest::blocking::Client,
     service_id: String,
@@ -58,8 +98,11 @@ pub struct OpenAiCompatibleProvider {
     endpoint: String,
     api_key: String,
     model: String,
-    temperature: f32,
+    temperature: f64,
     extra_headers: Vec<(String, String)>,
+    requires_api_key: bool,
+    prompt_style: PromptStyle,
+    ollama_output_limit: bool,
 }
 
 impl OpenAiCompatibleProvider {
@@ -84,6 +127,9 @@ impl OpenAiCompatibleProvider {
             model: model.into(),
             temperature: 0.3,
             extra_headers: Vec::new(),
+            requires_api_key: true,
+            prompt_style: PromptStyle::Standard,
+            ollama_output_limit: false,
         }
     }
 
@@ -95,6 +141,19 @@ impl OpenAiCompatibleProvider {
             api_key,
             DEEPSEEK_DEFAULT_MODEL,
         )
+    }
+
+    pub fn ollama() -> Self {
+        let mut provider = Self::new(
+            "ollama",
+            "Ollama",
+            OLLAMA_DEFAULT_ENDPOINT,
+            "",
+            OLLAMA_DEFAULT_MODEL,
+        );
+        provider.requires_api_key = false;
+        provider.ollama_output_limit = true;
+        provider
     }
 
     pub fn groq(api_key: impl Into<String>) -> Self {
@@ -154,7 +213,21 @@ impl OpenAiCompatibleProvider {
         self
     }
 
-    pub fn with_temperature(mut self, temperature: f32) -> Self {
+    pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        let endpoint = endpoint.into();
+        let trimmed = endpoint.trim();
+        if !trimmed.is_empty() {
+            self.endpoint = trimmed.to_owned();
+        }
+        self
+    }
+
+    pub fn with_prompt_style(mut self, prompt_style: PromptStyle) -> Self {
+        self.prompt_style = prompt_style;
+        self
+    }
+
+    pub fn with_temperature(mut self, temperature: f64) -> Self {
         self.temperature = temperature.clamp(0.0, 2.0);
         self
     }
@@ -165,11 +238,58 @@ impl OpenAiCompatibleProvider {
     }
 
     fn chat_request(&self) -> reqwest::blocking::RequestBuilder {
-        let mut request = self.client.post(&self.endpoint).bearer_auth(&self.api_key);
+        let mut request = self.client.post(&self.endpoint);
+        if self.requires_api_key {
+            request = request.bearer_auth(&self.api_key);
+        }
         for (name, value) in &self.extra_headers {
             request = request.header(name.as_str(), value.as_str());
         }
         request
+    }
+
+    fn system_prompt(&self, request: &TranslationRequest) -> String {
+        match &self.prompt_style {
+            PromptStyle::Standard => TRANSLATION_SYSTEM_PROMPT.to_owned(),
+            PromptStyle::Concise => OLLAMA_CONCISE_SYSTEM_PROMPT.to_owned(),
+            PromptStyle::Custom(prompt) if !prompt.trim().is_empty() => {
+                let source = if is_auto_language(&request.from) {
+                    "the detected language".to_owned()
+                } else {
+                    language_display_name(&request.from)
+                };
+                let target = language_display_name(&request.to);
+                prompt
+                    .trim()
+                    .replace("{from}", &source)
+                    .replace("{to}", &target)
+            }
+            PromptStyle::Custom(_) => TRANSLATION_SYSTEM_PROMPT.to_owned(),
+        }
+    }
+
+    fn user_prompt(&self, request: &TranslationRequest) -> String {
+        let source = if is_auto_language(&request.from) {
+            "the detected language".to_owned()
+        } else {
+            language_display_name(&request.from)
+        };
+        let target = language_display_name(&request.to);
+        format!(
+            "Translate the following {source} text into {target} text: \"\"\"{}\"\"\"",
+            request.text
+        )
+    }
+
+    fn max_output_tokens(&self, request: &TranslationRequest) -> Option<u32> {
+        if !self.ollama_output_limit {
+            return None;
+        }
+        let input_length = request.text.encode_utf16().count();
+        Some(input_length.saturating_mul(4).clamp(
+            OLLAMA_MIN_OUTPUT_TOKENS as usize,
+            OLLAMA_MAX_OUTPUT_TOKENS as usize,
+        ) as u32)
     }
 
     pub fn translate_text(
@@ -189,7 +309,7 @@ impl OpenAiCompatibleProvider {
         request: &TranslationRequest,
         mut on_delta: impl FnMut(&str),
     ) -> Result<TranslationResult, ProviderError> {
-        if self.api_key.trim().is_empty() {
+        if self.requires_api_key && self.api_key.trim().is_empty() {
             return Err(ProviderError::Upstream(format!(
                 "{} API key is not configured",
                 self.display_name
@@ -199,10 +319,9 @@ impl OpenAiCompatibleProvider {
         if text.is_empty() {
             return Err(ProviderError::Upstream("empty source text".into()));
         }
-        let system_prompt = format!(
-            "You are a professional translation engine. Translate the user's text from {} to {}. Output only the translation, without explanations or quotes.",
-            request.from, request.to
-        );
+        let system_prompt = self.system_prompt(request);
+        let user_prompt = self.user_prompt(request);
+        let max_tokens = self.max_output_tokens(request);
         let body = ChatRequest {
             model: &self.model,
             messages: vec![
@@ -212,11 +331,12 @@ impl OpenAiCompatibleProvider {
                 },
                 Message {
                     role: "user",
-                    content: text,
+                    content: &user_prompt,
                 },
             ],
             temperature: self.temperature,
             stream: true,
+            max_tokens,
         };
         let response = self
             .chat_request()
@@ -292,8 +412,10 @@ impl OpenAiCompatibleProvider {
 struct ChatRequest<'a> {
     model: &'a str,
     messages: Vec<Message<'a>>,
-    temperature: f32,
+    temperature: f64,
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -329,7 +451,7 @@ impl TranslationProvider for OpenAiCompatibleProvider {
     }
 
     fn translate(&self, request: &TranslationRequest) -> Result<TranslationResult, ProviderError> {
-        if self.api_key.trim().is_empty() {
+        if self.requires_api_key && self.api_key.trim().is_empty() {
             return Err(ProviderError::Upstream(format!(
                 "{} API key is not configured",
                 self.display_name
@@ -339,10 +461,9 @@ impl TranslationProvider for OpenAiCompatibleProvider {
         if text.is_empty() {
             return Err(ProviderError::Upstream("empty source text".into()));
         }
-        let system_prompt = format!(
-            "You are a professional translation engine. Translate the user's text from {} to {}. Output only the translation, without explanations or quotes.",
-            request.from, request.to
-        );
+        let system_prompt = self.system_prompt(request);
+        let user_prompt = self.user_prompt(request);
+        let max_tokens = self.max_output_tokens(request);
         let body = ChatRequest {
             model: &self.model,
             messages: vec![
@@ -352,11 +473,12 @@ impl TranslationProvider for OpenAiCompatibleProvider {
                 },
                 Message {
                     role: "user",
-                    content: text,
+                    content: &user_prompt,
                 },
             ],
             temperature: self.temperature,
             stream: false,
+            max_tokens,
         };
         let response = self
             .chat_request()
@@ -409,6 +531,22 @@ fn network_error(error: reqwest::Error) -> ProviderError {
         ProviderError::Network(error.to_string())
     } else {
         ProviderError::Upstream(error.to_string())
+    }
+}
+
+fn is_auto_language(code: &str) -> bool {
+    matches!(
+        code.trim().to_ascii_lowercase().as_str(),
+        "" | "auto" | "automatic"
+    )
+}
+
+fn language_display_name(code: &str) -> String {
+    let language = Language::from_code(code);
+    if language.is_auto() {
+        code.trim().to_owned()
+    } else {
+        language.display_name().to_owned()
     }
 }
 
@@ -470,8 +608,15 @@ mod tests {
         assert!(lower.contains("\"model\":\"deepseek-chat\""));
         assert!(lower.contains("\"role\":\"system\""));
         assert!(lower.contains("\"role\":\"user\""));
-        assert!(lower.contains("\"content\":\"hello\""));
         assert!(lower.contains("\"stream\":false"));
+        let body = request.split("\r\n\r\n").nth(1).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["messages"][0]["content"], TRANSLATION_SYSTEM_PROMPT);
+        assert_eq!(
+            payload["messages"][1]["content"],
+            "Translate the following English text into Chinese (Simplified) text: \"\"\"hello\"\"\""
+        );
+        assert!(payload.get("max_tokens").is_none());
     }
 
     #[test]
@@ -505,6 +650,74 @@ mod tests {
         assert!(!supports_language(Language::Malay));
         assert!(!supports_language(Language::Bulgarian));
         assert!(!supports_language(Language::ClassicalChinese));
+    }
+
+    #[test]
+    fn ollama_is_keyless_with_concise_prompt_and_legacy_token_limit() {
+        let (endpoint, server) = one_shot_server(
+            "200 OK",
+            r#"{"choices":[{"message":{"role":"assistant","content":"你好"}}]}"#,
+        );
+        let provider = OpenAiCompatibleProvider::ollama()
+            .with_endpoint(endpoint)
+            .with_model("qwen3:8b")
+            .with_prompt_style(PromptStyle::Concise);
+        let result = provider.translate_text("hello", "en", "zh-CHS").unwrap();
+        assert_eq!(result.service, "Ollama");
+        assert_eq!(result.text, "你好");
+        let request = server.join().unwrap();
+        let lower = request.to_ascii_lowercase();
+        assert!(!lower.contains("authorization:"));
+        let body = request.split("\r\n\r\n").nth(1).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["model"], "qwen3:8b");
+        assert_eq!(
+            payload["max_tokens"].as_u64(),
+            Some(OLLAMA_MIN_OUTPUT_TOKENS as u64)
+        );
+        assert_eq!(
+            payload["messages"][0]["content"],
+            OLLAMA_CONCISE_SYSTEM_PROMPT
+        );
+        assert_eq!(
+            payload["messages"][1]["content"],
+            "Translate the following English text into Chinese (Simplified) text: \"\"\"hello\"\"\""
+        );
+
+        let provider = OpenAiCompatibleProvider::ollama();
+        assert_eq!(
+            provider.max_output_tokens(&TranslationRequest::new("a".repeat(5000), "en", "zh")),
+            Some(OLLAMA_MAX_OUTPUT_TOKENS)
+        );
+        assert_eq!(
+            provider.max_output_tokens(&TranslationRequest::new("hello", "en", "zh")),
+            Some(OLLAMA_MIN_OUTPUT_TOKENS)
+        );
+    }
+
+    #[test]
+    fn ollama_custom_prompt_substitutes_language_names_and_blank_falls_back() {
+        let request = TranslationRequest::new("hello", "en", "zh");
+        let custom = OpenAiCompatibleProvider::ollama()
+            .with_prompt_style(PromptStyle::Custom("Translate {from} into {to}".into()));
+        assert_eq!(
+            custom.system_prompt(&request),
+            "Translate English into Chinese (Simplified)"
+        );
+        let auto = OpenAiCompatibleProvider::ollama().with_prompt_style(PromptStyle::Custom(
+            "Source is {from}; target is {to}".into(),
+        ));
+        assert_eq!(
+            auto.system_prompt(&TranslationRequest::new("hello", "auto", "zh")),
+            "Source is the detected language; target is Chinese (Simplified)"
+        );
+        let blank =
+            OpenAiCompatibleProvider::ollama().with_prompt_style(PromptStyle::Custom(" ".into()));
+        assert_eq!(blank.system_prompt(&request), TRANSLATION_SYSTEM_PROMPT);
+        assert!(ollama_supports_language(Language::English));
+        assert!(ollama_supports_language(Language::Auto));
+        assert!(!ollama_supports_language(Language::Hindi));
+        assert!(!ollama_supports_language(Language::ClassicalChinese));
     }
 
     #[test]

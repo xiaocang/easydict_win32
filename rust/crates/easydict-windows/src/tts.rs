@@ -210,6 +210,16 @@ fn play_windows(
         thread::sleep(Duration::from_millis(10));
     }
     let stream = op.GetResults()?;
+    let result = play_stream(cancel, muted, |player| player.SetStreamSource(&stream));
+    let _ = stream.Close();
+    result
+}
+
+fn play_stream(
+    cancel: &dyn Fn() -> bool,
+    muted: bool,
+    source: impl FnOnce(&MediaPlayer) -> Result<()>,
+) -> Result<()> {
     let player = MediaPlayer::new()?;
     let result = (|| {
         if muted {
@@ -226,7 +236,7 @@ fn play_windows(
             Ok(())
         }))?;
         player.SetAutoPlay(false)?;
-        player.SetStreamSource(&stream)?;
+        source(&player)?;
         if cancel() {
             return Ok(());
         }
@@ -246,6 +256,110 @@ fn play_windows(
         Ok(())
     })();
     let _ = player.Close();
+    result
+}
+
+// Windows does not always ship a Vorbis decoder. Convert short clips in
+// memory on the speech worker and honor stop requests between packets.
+fn vorbis_wave(data: &[u8], cancel: &dyn Fn() -> bool) -> Option<Vec<u8>> {
+    let mut reader = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(data)).ok()?;
+    let channels = reader.ident_hdr.audio_channels;
+    let rate = reader.ident_hdr.audio_sample_rate;
+    if !(1..=2).contains(&channels) || !(8000..=96000).contains(&rate) {
+        return None;
+    }
+    let align = u16::from(channels) * 2;
+    let per_second = rate * u32::from(align);
+    let limit = (per_second as usize * 90).min(16 * 1024 * 1024);
+    let mut wav = vec![0; 44];
+    while !cancel() {
+        let Some(packet) = reader.read_dec_packet_itl().ok()? else {
+            break;
+        };
+        if reader.ident_hdr.audio_channels != channels
+            || reader.ident_hdr.audio_sample_rate != rate
+            || wav.len() - 44 + packet.len() * 2 > limit
+        {
+            return None;
+        }
+        wav.extend(packet.into_iter().flat_map(i16::to_le_bytes));
+    }
+    let size = wav.len() as u32 - 44;
+    if size == 0 || cancel() {
+        return None;
+    }
+    let mut header = &mut wav[..44];
+    use std::io::Write;
+    for field in [
+        b"RIFF".as_slice(),
+        &(size + 36).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &u16::from(channels).to_le_bytes(),
+        &rate.to_le_bytes(),
+        &per_second.to_le_bytes(),
+        &align.to_le_bytes(),
+        &16u16.to_le_bytes(),
+        b"data",
+        &size.to_le_bytes(),
+    ] {
+        header.write_all(field).ok()?;
+    }
+    Some(wav)
+}
+
+// Keep dictionary recordings in memory. The player never receives a URL or a file path.
+fn play_recording(data: &[u8], cancel: &dyn Fn() -> bool) -> Result<()> {
+    use windows::{
+        Media::Core::MediaSource,
+        Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
+    };
+    let decoded;
+    let first_packet = data
+        .get(26)
+        .and_then(|&segments| data.get(27 + usize::from(segments)..));
+    let data = if data.starts_with(b"OggS")
+        && first_packet.is_some_and(|packet| packet.starts_with(b"\x01vorbis"))
+    {
+        let wave = vorbis_wave(data, cancel);
+        if cancel() {
+            return Ok(());
+        }
+        decoded = wave.ok_or_else(|| {
+            windows::core::Error::new(
+                windows::Win32::Foundation::E_INVALIDARG,
+                "无法解码词典 Vorbis 音频",
+            )
+        })?;
+        decoded.as_slice()
+    } else {
+        data
+    };
+    let mime = match data {
+        _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") => "audio/wav",
+        [b'O', b'g', b'g', b'S', ..] => "audio/ogg",
+        [b'I', b'D', b'3', ..] | [0xff, 0xe0..=0xff, ..] => "audio/mpeg",
+        _ => {
+            return Err(windows::core::Error::new(
+                windows::Win32::Foundation::E_INVALIDARG,
+                "不支持的词典音频格式",
+            ));
+        }
+    };
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(data)?;
+    let stream = InMemoryRandomAccessStream::new()?;
+    stream.WriteAsync(&writer.DetachBuffer()?)?.join()?;
+    stream.Seek(0)?;
+    let source = MediaSource::CreateFromStream(&stream, &HSTRING::from(mime))?;
+    let start = std::time::Instant::now();
+    let result = play_stream(
+        &|| cancel() || start.elapsed() > Duration::from_secs(90),
+        cfg!(test),
+        |player| player.SetSource(&source),
+    );
+    let _ = source.Close();
     let _ = stream.Close();
     result
 }
@@ -259,7 +373,9 @@ struct Request {
     ticket: usize,
     done: Callback<()>,
 }
+pub type RecordingLoader = Box<dyn FnOnce() -> std::result::Result<Vec<u8>, String> + Send>;
 enum Command {
+    Recording(usize, RecordingLoader, Callback<()>),
     Speak(Request),
     Refresh(Callback<Vec<Voice>>),
 }
@@ -278,7 +394,8 @@ impl SpeechEngine {
                 let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
                 let mut catalog = None;
                 for command in rx {
-                    if initialized.is_ok()
+                    if !matches!(command, Command::Recording(..))
+                        && initialized.is_ok()
                         && (catalog.is_none() || matches!(command, Command::Refresh(_)))
                     {
                         catalog = Some(Catalog::load());
@@ -294,6 +411,26 @@ impl SpeechEngine {
                                 .unwrap_or_else(|| "No installed voices".into())
                         });
                     match command {
+                        Command::Recording(ticket, load, done) => {
+                            let cancelled = || current.load(Ordering::SeqCst) != ticket;
+                            let result = if cancelled() {
+                                Ok(())
+                            } else {
+                                initialized
+                                    .as_ref()
+                                    .map_err(ToString::to_string)
+                                    .and_then(|_| load())
+                                    .and_then(|bytes| {
+                                        if cancelled() {
+                                            Ok(())
+                                        } else {
+                                            play_recording(&bytes, &cancelled)
+                                                .map_err(|e| e.to_string())
+                                        }
+                                    })
+                            };
+                            done(result);
+                        }
                         Command::Refresh(done) => done(available.map(|c| c.voices.clone())),
                         Command::Speak(request) => {
                             let cancelled = || current.load(Ordering::SeqCst) != request.ticket;
@@ -321,6 +458,14 @@ impl SpeechEngine {
     pub fn refresh(&self, done: Callback<Vec<Voice>>) {
         if let Err(mpsc::SendError(Command::Refresh(done))) =
             self.sender.send(Command::Refresh(done))
+        {
+            done(Err("Speech worker stopped".into()))
+        }
+    }
+    pub fn recording(&self, load: RecordingLoader, done: Callback<()>) {
+        let ticket = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Err(mpsc::SendError(Command::Recording(_, _, done))) =
+            self.sender.send(Command::Recording(ticket, load, done))
         {
             done(Err("Speech worker stopped".into()))
         }
@@ -356,6 +501,67 @@ impl Drop for SpeechEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Exercises muted Windows MediaPlayer with an in-memory PCM recording"]
+    fn muted_recording() {
+        let engine = SpeechEngine::new().unwrap();
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(4836u32.to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend(32000u32.to_le_bytes());
+        wav.extend([2, 0, 16, 0]);
+        wav.extend(b"data");
+        wav.extend(4800u32.to_le_bytes());
+        wav.resize(4844, 0);
+        for (bytes, ok) in [
+            (b"https://invalid.example".to_vec(), false),
+            (wav, true),
+            (include_bytes!("tts/silence.ogg").to_vec(), true),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            engine.recording(
+                Box::new(move || Ok(bytes)),
+                Box::new(move |r| tx.send(r).unwrap()),
+            );
+            let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(result.is_ok(), ok, "{result:?}");
+        }
+    }
+
+    #[test]
+    fn vorbis_clip_limits_and_cancellation() {
+        // 1.75 s of mono digital silence, encoded at 44.1 kHz.
+        let data = include_bytes!("tts/silence.ogg");
+        let wav = vorbis_wave(data, &|| false).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 44100);
+        assert!((150000..160000).contains(&wav.len()));
+        assert!(vorbis_wave(data, &|| true).is_none());
+        assert!(vorbis_wave(&data[..40], &|| false).is_none());
+    }
+    #[test]
+    fn stopping_during_load_skips_the_decoder() {
+        let engine = SpeechEngine::new().unwrap();
+        let (started, ready) = mpsc::channel();
+        let (resume, wait) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        engine.recording(
+            Box::new(move || {
+                started.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                Ok(b"invalid audio".to_vec())
+            }),
+            Box::new(move |r| tx.send(r).unwrap()),
+        );
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        engine.stop();
+        resume.send(()).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    }
     #[test]
     fn voice_selection() {
         let voices = ["en-US", "zh-CN", "zh-TW", "en-GB"].map(|s| Voice {

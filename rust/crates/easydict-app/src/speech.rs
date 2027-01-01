@@ -10,6 +10,7 @@ pub(super) struct Speech {
     options: Arc<Mutex<(String, f64)>>,
     latest: Arc<AtomicUsize>,
     preview: Arc<AtomicUsize>,
+    recording: Arc<AtomicUsize>,
 }
 impl Speech {
     fn engine(&self) -> Result<&tts::SpeechEngine, String> {
@@ -27,6 +28,49 @@ impl Speech {
             engine.stop()
         }
     }
+    pub fn stop_recording(&self, ui: &AppWindow) {
+        let ticket = self.recording.swap(0, Ordering::SeqCst);
+        if ticket != 0 && self.latest.load(Ordering::SeqCst) == ticket {
+            self.stop()
+        }
+        ui.set_recording_row(-1);
+        ui.set_recording_index(-1);
+    }
+
+    pub fn recording(&self, ui: &AppWindow, row: i32, index: i32, load: tts::RecordingLoader) {
+        let engine = match self.engine() {
+            Ok(v) => v,
+            Err(e) => return ui.set_status_text(format!("词典发音失败：{e}").into()),
+        };
+        let ticket = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        self.recording.store(ticket, Ordering::SeqCst);
+        ui.set_recording_row(row);
+        ui.set_recording_index(index);
+        let weak = ui.as_weak();
+        let speech = self.clone();
+        engine.recording(
+            load,
+            Box::new(move |result| {
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if speech
+                        .recording
+                        .compare_exchange(ticket, 0, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        return;
+                    }
+                    ui.set_recording_row(-1);
+                    ui.set_recording_index(-1);
+                    if let Err(e) = result
+                        && speech.latest.load(Ordering::SeqCst) == ticket
+                    {
+                        ui.set_status_text(format!("词典发音失败：{e}").into());
+                    }
+                });
+            }),
+        );
+    }
+
     pub fn play(&self, ui: &AppWindow, text: &str, language: Language) {
         if text.trim().is_empty() {
             return;

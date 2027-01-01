@@ -30,12 +30,32 @@ fn keys(raw: &str) -> Vec<String> {
     static SRC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?is)<img\b[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap()
     });
+    references(raw, &SRC, false)
+}
+
+pub(super) fn recordings(raw: &str) -> Vec<String> {
+    static LINKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)<(?:a\b[^>]*?\s+href|(?:audio|source)\b[^>]*?\s+src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap()
+    });
+    references(raw, &LINKS, true)
+}
+
+fn references(raw: &str, pattern: &Regex, audio: bool) -> Vec<String> {
     let mut keys = vec![];
-    for captures in SRC.captures_iter(raw).take(32) {
+    for captures in pattern.captures_iter(raw).take(32) {
         let Some(src) = captures.iter().skip(1).flatten().next() else {
             continue;
         };
         let src = src.as_str().trim().split(['?', '#']).next().unwrap_or("");
+        let src = if audio
+            && src
+                .get(..8)
+                .is_some_and(|s| s.eq_ignore_ascii_case("sound://"))
+        {
+            &src[8..]
+        } else {
+            src
+        };
         if src.len() > 2048 {
             continue;
         }
@@ -44,6 +64,13 @@ fn keys(raw: &str) -> Vec<String> {
         };
         let path = path.replace("&amp;", "&").replace('/', "\\");
         if path.starts_with("\\\\") || path.contains(':') || path.chars().any(char::is_control) {
+            continue;
+        }
+        if audio
+            && !path.rsplit_once('.').is_some_and(|(_, ext)| {
+                matches!(ext.to_ascii_lowercase().as_str(), "wav" | "mp3" | "ogg")
+            })
+        {
             continue;
         }
         let mut parts = vec![];
@@ -70,6 +97,31 @@ fn keys(raw: &str) -> Vec<String> {
     keys
 }
 
+pub(super) fn recording(
+    cache: &mut Cache,
+    path: &Path,
+    paths: &[PathBuf],
+    key: &str,
+) -> Result<Vec<u8>, String> {
+    let fallback;
+    let paths = if paths.is_empty() {
+        fallback = discover(path);
+        fallback.as_slice()
+    } else {
+        paths
+    };
+    for archive in paths.iter().take(100) {
+        let Ok((reader, mut f)) = cache.get(archive, true) else {
+            continue;
+        };
+        if let Ok(data) = reader.bytes(&mut f, key, 8 * 1024 * 1024)
+            && !data.is_empty()
+        {
+            return Ok(data);
+        }
+    }
+    Err("未找到词典发音，请检查 MDD 资源包".into())
+}
 fn decode(bytes: Vec<u8>) -> Option<RgbaImage> {
     let format = image::guess_format(&bytes).ok()?;
     if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
@@ -148,6 +200,12 @@ mod tests {
     use super::*;
     #[test]
     fn local_keys_only() {
+        assert_eq!(
+            recordings(
+                r#"<a href="sound://voice/us%20one.mp3">US</a><a href="sound://voice/us%20one.mp3"><audio src='voice/cn.wav'><source src='/voice/jp.ogg'><a href="entry://other"><audio src="http://host/b.mp3"><a href="sound://../x.wav"><img src="skip.wav">"#
+            ),
+            [r"\voice\us one.mp3", r"\voice\cn.wav", r"\voice\jp.ogg"]
+        );
         assert_eq!(
             keys(
                 r#"<img src="https://host/logo.png"><img src="//host/x"><img src='C:\x'><img src='%2e%2e/secret'><img data-src="x" src='./pic/a%20b.png?x=1'><IMG SRC=/pic/a%20b.png><img src=data:image/png>"#

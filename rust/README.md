@@ -44,13 +44,18 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 - In service settings choose 导入 MDX 词典, select a local file, choose
   windows and save. Existing WinUI dictionary entries are also recognized.
   Rust reads unencrypted MDX 1.x/2.x directories and opens only the required
-  raw or zlib blocks. It follows up to five redirects and displays plain
+  raw, zlib or LZO1X blocks. It follows up to five redirects and displays plain
   text, including when a definition spans multiple record blocks. Blocks
-  over 32 MiB, entries over 2 MiB, LZO and protected dictionaries are
+  over 32 MiB, entries over 2 MiB and protected dictionaries are
   unsupported. The live card can show up to six PNG or JPEG illustrations
   referenced by an entry in local MDD archives (same stem or numbered
-  companions). Each encoded image is limited to 8 MiB. External URLs,
-  scripts, audio and CSS are not loaded. Only readable text goes into
+  companions). Click a 词典发音 button to load a local WAV, MP3 or Ogg
+  recording from the MDD archive. Click again to stop. Rust decodes mono
+  and stereo Vorbis (8–96 kHz, up to 16 MiB of PCM). Other codecs depend
+  on Windows. The app reads up to six recording links,
+  loads audio on demand and keeps it in memory. Each encoded image or clip
+  is limited to 8 MiB. Playback ends after at most 90 seconds. External URLs,
+  scripts and CSS are not loaded. Only readable text goes into
   history and Anki. Local results support copying, speech,
   history, individual and grouped favorites, and Anki. Both `{Definition}`
   and `{Translation}` use the readable text. Screenshot lookups retain

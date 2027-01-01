@@ -125,11 +125,12 @@ impl Cache {
         path: &Path,
         query: &str,
         paths: &[PathBuf],
-    ) -> Result<(String, Vec<image::RgbaImage>), &'static str> {
+    ) -> Result<(String, Vec<image::RgbaImage>, Vec<String>), &'static str> {
         let (reader, mut file) = self.get(path, false)?;
         let (text, raw) = reader.lookup(&mut file, query)?;
         let images = resources::images(self, path, paths, &raw);
-        Ok((text, images))
+        let sounds = resources::recordings(&raw);
+        Ok((text, images, sounds))
     }
     pub(super) fn suggest(
         &mut self,
@@ -209,14 +210,64 @@ fn entry(
     }
 }
 
+fn locations(file: &Mutex<SettingsFile>, id: &str) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let f = file.lock().ok()?;
+    let (_, _, path) = f.dictionary_sources().find(|(key, _, _)| *key == id)?;
+    Some((path.into(), f.dictionary_resources(id)))
+}
 pub(super) fn install(
     ui: &AppWindow,
+    speech: super::speech::Speech,
     file: Arc<Mutex<SettingsFile>>,
     ledger: Arc<Mutex<HistoryStore>>,
     current: Arc<saved::Current>,
 ) {
     let weak = ui.as_weak();
     let cache = Arc::new(Mutex::new(Cache::default()));
+    ui.on_stop_recording({
+        let weak = weak.clone();
+        let speech = speech.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                speech.stop_recording(&ui)
+            }
+        }
+    });
+    ui.on_play_recording({
+        let weak = weak.clone();
+        let cache = cache.clone();
+        let file = file.clone();
+        move |idx, index| {
+            let Some(ui) = weak.upgrade() else { return };
+            if idx == ui.get_recording_row() && index == ui.get_recording_index() {
+                ui.invoke_stop_recording();
+                return;
+            }
+            let Some(row) = ui.get_results().row_data(idx as usize) else {
+                return;
+            };
+            if !row.success || row.busy {
+                return;
+            }
+            let Some(recording) = row.recordings.row_data(index as usize) else {
+                return;
+            };
+            let Some((path, paths)) = locations(&file, &row.dictionary_id) else {
+                return;
+            };
+            let key = recording.key.to_string();
+            let cache = cache.clone();
+            speech.recording(
+                &ui,
+                idx,
+                index,
+                Box::new(move || {
+                    let mut cache = cache.lock().map_err(|_| "无法读取词典缓存")?;
+                    resources::recording(&mut cache, &path, &paths, &key)
+                }),
+            );
+        }
+    });
     let counter = std::cell::Cell::new(0i32);
     ui.on_query_dictionary(move |idx| {
         let Some(ui) = weak.upgrade() else { return };
@@ -227,12 +278,13 @@ pub(super) fn install(
         if row.busy || row.dictionary_id.is_empty() {
             return;
         }
-        let path = file.lock().ok().and_then(|f| {
-            f.dictionary_sources()
-                .find(|(id, _, _)| *id == row.dictionary_id.as_str())
-                .map(|(id, _, p)| (PathBuf::from(p), f.dictionary_resources(id)))
-        });
-        let Some((path, paths)) = path else { return };
+        let Some((path, paths)) = locations(&file, &row.dictionary_id) else {
+            return;
+        };
+        if idx == ui.get_recording_row() {
+            ui.invoke_stop_recording()
+        }
+        row.recordings = Default::default();
         let ticket = counter.get().wrapping_add(1);
         counter.set(ticket);
         row.illustrations = Default::default();
@@ -262,8 +314,25 @@ pub(super) fn install(
                     return;
                 }
                 match result {
-                    Ok((text, images)) => {
-                        if !images.is_empty() {
+                    Ok((text, images, sounds)) => {
+                        if !images.is_empty() || !sounds.is_empty() {
+                            let clips = sounds
+                                .into_iter()
+                                .map(|key| {
+                                    let label = key
+                                        .rsplit('\\')
+                                        .next()
+                                        .unwrap_or("")
+                                        .chars()
+                                        .take(24)
+                                        .collect::<String>();
+                                    super::Pronunciation {
+                                        key: key.into(),
+                                        label: label.into(),
+                                    }
+                                })
+                                .collect::<Vec<_>>();
+                            row.recordings = Rc::new(VecModel::from(clips)).into();
                             row.illustrations = resources::model(images);
                             ui.get_results().set_row_data(idx as usize, row.clone());
                         }
@@ -295,17 +364,31 @@ mod tests {
             .join(name)
     }
     #[test]
+    fn mdd_sound_and_mdx_v1_lzo_blocks() {
+        // LZO1X blocks encoded with the original MDict.Csharp compressor.
+        let path = fixture("sound.mdx");
+        let mut cache = Cache::default();
+        let (text, images, sounds) = cache.lookup(&path, "APPLE", &[]).unwrap();
+        assert_eq!(text, "Listen\nApple fruit");
+        assert!(images.is_empty());
+        assert_eq!(sounds, [r"\voice\apple.wav"]);
+        let data = resources::recording(&mut cache, &path, &[], &sounds[0]).unwrap();
+        assert_eq!(&data[..4], b"RIFF");
+        assert_eq!(data.len(), 4844);
+        assert!(resources::recording(&mut cache, &path, &[], r"\absent.wav").is_err());
+    }
+    #[test]
     fn illustrations_follow_redirects_but_are_optional() {
         let mut cache = Cache::default();
         let path = fixture("fruit.mdx");
-        let (text, images) = cache.lookup(&path, "alias", &[]).unwrap();
+        let (text, images, _) = cache.lookup(&path, "alias", &[]).unwrap();
         assert_eq!(images.len(), 1);
-        let (plain, missing) = cache
+        let (plain, missing, _) = cache
             .lookup(&path, "alias", &[fixture("absent.mdd")])
             .unwrap();
         assert_eq!(plain, text);
         assert!(missing.is_empty());
-        let (_, explicit) = cache
+        let (_, explicit, _) = cache
             .lookup(&fixture("split.mdx"), "Apple", &[fixture("fruit.mdd")])
             .unwrap();
         assert_eq!(explicit.len(), 1);

@@ -61,7 +61,8 @@ slint::slint! {
     export struct Suggestion {word:string,dictionary:string}
     export struct DictionaryChoice {resources:[string],path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
-    export struct ServiceRow {illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export struct Pronunciation {key:string,label:string}
+    export struct ServiceRow {recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component SaveTools inherits HorizontalLayout {
         in property<bool> anki;
         in property<bool> prefer-anki;
@@ -197,6 +198,10 @@ slint::slint! {
         in-out property <bool> grammar-fallback;
         in-out property <bool> include-explanations;
         in-out property <string> query-language;
+        in-out property<int> recording-row:-1;
+        in-out property<int> recording-index:-1;
+        callback play-recording(int,int);
+        callback stop-recording();
         callback query-dictionary(int);
         callback query-service(int,int,bool);
         callback use-answer(int,bool);
@@ -560,6 +565,11 @@ slint::slint! {
                                             if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
                                             if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
                                             if row.engine>=0 || row.dictionary-id!="": Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{if row.dictionary-id!="" {root.query-dictionary(i);}else{root.query-service(row.engine,i,root.screenshot-query);}}}
+                                        }
+                                        for sound[j] in row.recordings: Button {
+                                            text: root.recording-row==i && root.recording-index==j ? "停止播放" : "词典发音 · " + sound.label;
+                                            enabled:row.success && !root.ocr-active;
+                                            clicked=>{root.play-recording(i,j);}
                                         }
                                         for picture in row.illustrations: Image {
                                             source:picture;
@@ -1631,6 +1641,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_file = Arc::new(Mutex::new(settings_file));
     mdx::install(
         &ui,
+        speech_engine.clone(),
         settings_file.clone(),
         history_store.clone(),
         history_selected.clone(),
@@ -2653,6 +2664,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Ok(mut active) = selected.lock() {
                     active.clear();
                 }
+                ui.invoke_stop_recording();
                 saved::reset_query(&ui);
                 clear_history_detail(&ui);
                 ui.set_result_text("".into());

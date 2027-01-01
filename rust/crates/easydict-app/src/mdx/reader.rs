@@ -36,6 +36,12 @@ fn unpack(mut b: &[u8], n: usize) -> Result<Vec<u8>> {
     let sum = num(&mut b, 4)?;
     let out = match kind {
         [0, 0, 0, 0] => b.to_vec(),
+        [1, 0, 0, 0] => {
+            let mut out = vec![0; n];
+            let written = lzokay::decompress::decompress(b, &mut out).map_err(|_| BAD)?;
+            check(written == n)?;
+            out
+        }
         [2, 0, 0, 0] => {
             let mut out = Vec::new();
             flate2::read::ZlibDecoder::new(b)
@@ -334,7 +340,8 @@ fn readable(input: &str) -> String {
         LazyLock::new(|| Regex::new(r"&(#x[\da-fA-F]+|#[0-9]+|[a-z]+);").unwrap());
     let body = TAGS.replace_all(input, |cap: &regex::Captures| {
         match cap[0].to_ascii_lowercase().as_str() {
-            "<br>" | "<br/>" | "<br />" | "</p>" | "</div>" | "</li>" => "\n",
+            "<br>" | "<br/>" | "<br />" | "<p>" | "<div>" | "<li>" | "</p>" | "</div>"
+            | "</li>" => "\n",
             _ => "",
         }
     });
@@ -370,4 +377,24 @@ pub(super) fn open(path: &Path, resource: bool) -> Result<File> {
         return Err("请选择本地 MDX 文件");
     }
     File::open(path).map_err(|_| IO)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn truncated_or_wrong_sized_lzo_cannot_produce_a_record() {
+        let mut block = vec![1, 0, 0, 0];
+        block.extend(adler2::adler32_slice(b"apple").to_be_bytes());
+        block.extend(b"\x16apple\x11\0\0");
+        assert_eq!(unpack(&block, 5).unwrap(), b"apple");
+        for n in [0, 1, 4, 6, LIMIT + 1] {
+            assert!(unpack(&block, n).is_err());
+        }
+        for i in 0..block.len() {
+            assert!(unpack(&block[..i], 5).is_err())
+        }
+        block[4] ^= 1;
+        assert!(unpack(&block, 5).is_err());
+    }
 }

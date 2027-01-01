@@ -45,6 +45,7 @@ pub(super) fn read(path: &Path, root: &Path) -> Option<String> {
 }
 
 struct Bridge {
+    storage: Option<storage::Storage>,
     root: PathBuf,
     client: Option<reqwest::blocking::Client>,
     calls: u8,
@@ -101,8 +102,28 @@ fn http(client: &reqwest::blocking::Client, s: &str) -> Option<Value> {
     )
 }
 impl Bridge {
-    fn invoke(&mut self, op: &str, arg: &str) -> Option<String> {
-        if arg.len() > MAX {
+    fn invoke(
+        &mut self,
+        op: &str,
+        arg: &str,
+        data: Option<&str>,
+        iv: Option<&str>,
+    ) -> Option<String> {
+        if arg.len() > MAX
+            && !(matches!(
+                op,
+                "decode"
+                    | "length"
+                    | "hex"
+                    | "sha1"
+                    | "sha256"
+                    | "sha512"
+                    | "md5"
+                    | "unlatin1"
+                    | "encrypt"
+                    | "decrypt"
+            ) && arg.len() <= MAX.div_ceil(3) * 4)
+        {
             return None;
         }
         match op {
@@ -115,41 +136,8 @@ impl Bridge {
                 (self.stream)(Event::Stream(serde_json::from_str(arg).ok()?));
                 None
             }
-            "read" | "exists" | "list" => {
-                let name = arg.strip_prefix("./").unwrap_or(arg);
-                if name.contains([':', '\\', '\0'])
-                    || name.starts_with('/')
-                    || name
-                        .split('/')
-                        .any(|p| p == ".." || p.ends_with(' ') || p.ends_with('.') && p != ".")
-                {
-                    return None;
-                }
-                let path = self.root.join(name).canonicalize().ok()?;
-                if !path.starts_with(&self.root) {
-                    return None;
-                }
-                if op == "exists" {
-                    return Some("yes".to_owned());
-                }
-                if op == "list" {
-                    let names = std::fs::read_dir(path)
-                        .ok()?
-                        .take(1024)
-                        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                        .collect::<Vec<_>>();
-                    return serde_json::to_string(&names).ok();
-                }
-                if !path.is_file() {
-                    return None;
-                }
-                let mut data = vec![];
-                std::fs::File::open(path)
-                    .ok()?
-                    .take(MAX as u64 + 1)
-                    .read_to_end(&mut data)
-                    .ok()?;
-                (data.len() <= MAX).then(|| B64.encode(data))
+            "read" | "exists" | "list" | "write" | "delete" | "mkdir" => {
+                self.storage.as_mut()?.invoke(&self.root, op, arg, data)
             }
             "module" => {
                 let name = arg.trim_start_matches("./");
@@ -172,6 +160,8 @@ impl Bridge {
                 self.calls += 1;
                 Some(http(self.client.as_ref()?, arg)?.to_string())
             }
+            "sha1" | "sha256" | "sha512" | "md5" | "latin1" | "unlatin1" | "encrypt"
+            | "decrypt" => crypto::invoke(op, arg, data, iv),
             "encode" => Some(B64.encode(arg)),
             "decode" => Some(String::from_utf8_lossy(&B64.decode(arg).ok()?).into_owned()),
             "hex" => Some(
@@ -202,7 +192,14 @@ impl Bridge {
 pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Value> {
     let parent = job.directory.parent()?.parent()?.canonicalize().ok()?;
     let root = job.directory.canonicalize().ok()?;
-    if !root.starts_with(&parent) || root == parent {
+    let relative = root.strip_prefix(&parent).ok()?;
+    if relative.components().count() != 2
+        || relative
+            .iter()
+            .next()?
+            .to_str()?
+            .eq_ignore_ascii_case("_sandbox")
+    {
         return None;
     }
     let manifest = read(&root.join("info.json"), &root)?;
@@ -223,6 +220,7 @@ pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Val
         None
     };
     STATE.set(Some(Bridge {
+        storage: storage::Storage::new(parent, &job.identifier, &job.instance),
         root,
         client,
         calls: 0,
@@ -238,13 +236,17 @@ pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Val
         2,
         NativeFunction::from_fn_ptr(|_, args, _| {
             let get = |i: usize| args.get(i)?.as_string()?.to_std_string().ok();
-            let result = STATE.with_borrow_mut(|b| b.as_mut()?.invoke(&get(0)?, &get(1)?));
+            let result = STATE.with_borrow_mut(|b| {
+                b.as_mut()?
+                    .invoke(&get(0)?, &get(1)?, get(2).as_deref(), get(3).as_deref())
+            });
             Ok(result.map_or_else(JsValue::null, |s| JsString::from(s.as_str()).into()))
         }),
     )
     .ok()?;
     let eval = |ctx: &mut Context, src: &str| ctx.eval(Source::from_bytes(src)).ok();
     eval(&mut ctx, include_str!("bridge.js"))?;
+    eval(&mut ctx, include_str!("crypto-js-shim.js"))?;
     eval(&mut ctx, include_str!("bob-prelude.js"))?;
     let encode = |v: &Value| serde_json::to_string(&v.to_string()).unwrap();
     eval(

@@ -15,9 +15,11 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+mod crypto;
 pub(crate) mod manage;
 mod package;
 mod runtime;
+mod storage;
 #[cfg(test)]
 mod tests;
 pub use runtime::run;
@@ -55,6 +57,7 @@ pub struct Plugin {
     secure: Vec<String>,
     options: Options,
     directory: PathBuf,
+    instance: String,
     identifier: String,
     version: String,
     network: bool,
@@ -113,6 +116,7 @@ impl Plugin {
             secure: p.secure_option_ids,
             options: p.option_values,
             directory: p.install_directory,
+            instance: p.instance_id,
             identifier: p.plugin_identifier,
             version: p.version,
             network: file.settings().rust_bob_https,
@@ -154,6 +158,7 @@ impl Plugin {
         let query = json!({"text":r.text,"originalText":r.text,"from":code(from),"to":code(to),"detectFrom":code(detected),"detectTo":code(to)});
         let job = Job {
             directory: self.directory.clone(),
+            instance: self.instance.clone(),
             identifier: self.identifier.clone(),
             version: self.version.clone(),
             network: self.network,
@@ -218,6 +223,7 @@ impl Plugin {
 #[derive(Serialize, Deserialize)]
 struct Job {
     directory: PathBuf,
+    instance: String,
     identifier: String,
     version: String,
     network: bool,

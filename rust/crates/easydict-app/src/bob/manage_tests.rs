@@ -124,6 +124,7 @@ pub(super) fn verify(ui: &SettingsWindow) {
     let response = runtime::execute(
         Job {
             directory: p.directory.clone(),
+            instance: p.instance.clone(),
             identifier: p.identifier.clone(),
             version: p.version.clone(),
             network: false,

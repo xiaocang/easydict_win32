@@ -38,6 +38,18 @@ function __tick() {
 function __ed_fileRead(path) { return __rust("read", path); }
 function __ed_fileExists(path) { return __rust("exists", path) === "yes"; }
 function __ed_fileList(path) { return __rust("list", path) || "[]"; }
-function __ed_fileWrite() { return false; }
-function __ed_fileDelete() { return false; }
-function __ed_fileMkdir() { return false; }
+function __ed_fileWrite(path, data) { return __rust("write", path, data) === "yes"; }
+function __ed_fileDelete(path) { return __rust("delete", path) === "yes"; }
+function __ed_fileMkdir(path) { return __rust("mkdir", path) === "yes"; }
+
+function __ed_latin1ToB64(s) { return __rust("latin1", s); }
+function __ed_b64ToLatin1(s) { return __rust("unlatin1", s); }
+function checkedCrypto(result) {
+    if (result === null) throw Error("Invalid CryptoJS input");
+    return result;
+}
+function __ed_hash(algorithm, data) { return checkedCrypto(__rust(algorithm, data)); }
+function __ed_hmac(algorithm, key, data) { return checkedCrypto(__rust(algorithm, data, key)); }
+function __ed_aes(encrypt, key, iv, data) {
+    return checkedCrypto(__rust(encrypt ? "encrypt" : "decrypt", data, key, iv));
+}

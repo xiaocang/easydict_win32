@@ -1253,6 +1253,12 @@ options and only that instance's protected `BobOption:` values. The original
 Bob SDK prelude runs in Boa, inside a disposable worker with a 384 MiB process
 limit and a 30-second deadline. It handles CommonJS modules, callbacks,
 promises, timers, $data, read-only package files, partial results and dictionaries.
+The $file API stores private files in plugins/bob/_sandbox/<identifier>/<instance>.
+Relative reads prefer packaged files. Use $sandbox/ to read the private copy.
+Writes, mkdir and delete target private storage only. Files persist across updates.
+Removing a Rust-managed installation also removes its sandbox. Files are limited
+to 8 MiB, with up to 64 MiB written per translation. Plugin files are ordinary
+local data, so avoid plugins that store credentials there.
 The host honors the instance's cache and retry flags. Completed document spans
 are still stored for manual resume.
 
@@ -1260,8 +1266,9 @@ Network access starts off. Enabling Bob HTTPS under 翻译服务 allows **all**
 installed plugins to send text and their own options to HTTPS endpoints they
 choose, including private hosts. Only enable this for trusted installations.
 GET and POST have a 4 MiB response cap, no redirects and up to 16 calls per
-translation. HTTP streams are delivered as one buffered chunk. Writable sandbox,
-CryptoJS and persistent script state are still pending.
+translation. HTTP streams are delivered as one buffered chunk. The bundled CryptoJS shim supports MD5, SHA-1, SHA-256, SHA-512, their HMAC
+variants and AES-CBC with PKCS7 padding and explicit keys and IVs. Passphrase
+derivation is unsupported. Script globals reset between translations.
 This preview uses the built-in engine and needs no Node or .NET runtime.
 
 ## Local toolchain used

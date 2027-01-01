@@ -335,13 +335,23 @@ pub fn commit(session: &Shared, before: &SettingsFile, after: &SettingsFile) {
             .any(|v| v["InstallDirectory"] == old["InstallDirectory"])
             && let Some(p) = Plugin::load(before, old)
         {
-            retired.push((p.directory, p.identifier))
+            let removed = !after
+                .bob_plugins()
+                .iter()
+                .any(|v| v["ServiceId"] == old["ServiceId"]);
+            retired.push((p.directory, p.identifier, p.instance, removed))
         }
     }
     if !retired.is_empty() {
         std::thread::spawn(move || {
-            for (path, id) in retired {
-                let _ = package::retire(&root, &path, &id);
+            for (path, id, instance, removed) in retired {
+                if package::retire(&root, &path, &id).is_some()
+                    && removed
+                    && instance == package::instance(&id)
+                    && let Some(storage) = storage::Storage::new(root.clone(), &id, &instance)
+                {
+                    storage.retire()
+                }
             }
         });
     }

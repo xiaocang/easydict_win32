@@ -1486,8 +1486,10 @@ name = "easydict-app"
 version = "0.1.0"
 dependencies = [
  "adler2",
+ "aes 0.8.4",
  "base64 0.22.1",
  "boa_engine",
+ "cbc 0.1.2",
  "chrono",
  "easydict-cache",
  "easydict-core",
@@ -1507,9 +1509,11 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures-util",
+ "hmac",
  "i-slint-core",
  "image",
  "lzokay",
+ "md-5 0.11.0",
  "percent-encoding",
  "png",
  "pulldown-cmark",
@@ -1519,6 +1523,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "slint",
  "tokio",
@@ -5294,6 +5299,17 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.2",
+ "digest 0.11.3",
 ]
 
 [[package]]

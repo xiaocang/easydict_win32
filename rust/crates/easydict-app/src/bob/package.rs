@@ -23,7 +23,7 @@ impl Drop for Pending {
         }
     }
 }
-fn safe(name: &str) -> bool {
+pub(super) fn safe(name: &str) -> bool {
     if name.is_empty()
         || name.ends_with([' ', '.'])
         || name

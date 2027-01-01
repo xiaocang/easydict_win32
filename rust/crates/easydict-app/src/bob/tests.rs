@@ -16,10 +16,31 @@ impl Fixture {
         const helper=require('./util');
         exports.translate=async function(query,completion){
             if(query.text==='wait') {setTimeout(()=>completion({}),10000);return;}
+            const C=require('crypto-js');
+            if(C.MD5('abc').toString()!=='900150983cd24fb0d6963f7d28e17f72' ||
+               C.SHA1('abc').toString()!=='a9993e364706816aba3e25717850c26c9cd0d89d' ||
+               C.HmacSHA256('The quick brown fox jumps over the lazy dog','key').toString()!=='f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8' ||
+               C.enc.Latin1.parse('ÿ').toString()!=='ff') throw Error('hash');
+            const key=C.enc.Hex.parse('2b7e151628aed2a6abf7158809cf4f3c');
+            const cfg={iv:C.enc.Hex.parse('000102030405060708090a0b0c0d0e0f')};
+            const pt=C.enc.Hex.parse('6bc1bee22e409f96e93d7e117393172a');
+            const ct=C.AES.encrypt(pt,key,cfg);
+            if(!ct.ciphertext.toString().startsWith('7649abac8119b246cee98e9b12e9197d') ||
+               C.AES.decrypt(ct,key,cfg).toString()!==pt.toString()) throw Error('aes');
+            if(query.text==='word' && $file.read('$sandbox/util.js').toUTF8()!=='缓存') throw Error('persist');
             const blocked=await $http.get({url:"https://example.invalid/"});
             if(!blocked.error || query.to!=='zh-Hans' || query.detectFrom!=='en') throw Error("unexpected");
             query.onStream({result:{toParagraphs:['partial']}});
             if (!$file.exists('info.json') || $file.read('../info.json') || !$file.read('util.js').toUTF8().includes('翻译')) throw Error('files');
+            if (!$file.mkdir('$sandbox/cache') || !$file.exists('$sandbox/cache') ||
+                !$file.write({path:'cache/test', data:$data.fromHex('00ff')}) ||
+                $file.read('$sandbox/cache/test').toBase64()!=='AP8=' ||
+                !$file.list('$sandbox/cache').includes('test') ||
+                !$file.delete('cache/test') || $file.exists('cache/test') ||
+                !$file.write({path:'util.js',data:'缓存'}) ||
+                $file.read('$sandbox/util.js').toUTF8()!=='缓存' ||
+                !$file.read('util.js').toUTF8().includes('翻译') ||
+                $file.write({path:'$sandbox/../escape',data:'bad'})) throw Error('sandbox');
             const message=$data.fromUTF8(query.text).toUTF8();
             setTimeout(()=>completion({result:{from:'en',to:'zh-Hans',
                 toParagraphs:[helper.label+$option.prefix,message],
@@ -60,6 +81,7 @@ fn installed_bob_options_manifest_and_callbacks() {
         runtime::execute(
             Job {
                 directory: p.directory.clone(),
+                instance: p.instance.clone(),
                 identifier: p.identifier.clone(),
                 version: version.into(),
                 network: false,
@@ -72,6 +94,15 @@ fn installed_bob_options_manifest_and_callbacks() {
     assert!(run("2").is_none());
     let v = run("1").unwrap();
     assert!(matches!(events.borrow().as_slice(), [Event::Stream(_)]));
+    assert_eq!(
+        fs::read_to_string(
+            fixture
+                .0
+                .join("plugins/bob/_sandbox/test.plugin/test/util.js")
+        )
+        .unwrap(),
+        "缓存"
+    );
     let result = map(&p.label, &TranslationRequest::new("test🐤", "en", "zh"), &v).unwrap();
     assert_eq!(result.text, "翻译!\ntest🐤");
     assert_eq!(result.to, "zh");
@@ -117,4 +148,59 @@ fn isolated_bob_translation_and_cancel() {
             .text,
         "翻译!\nword"
     );
+}
+
+#[test]
+fn sandbox_separates_instances_and_refuses_unsafe_paths() {
+    let f = Fixture::new();
+    let base = f.0.join("plugins/bob");
+    let package = base.join("test.plugin/1");
+    let open = |id| storage::Storage::new(base.clone(), "test.plugin", id).unwrap();
+    let mut a = open("first");
+    for name in [
+        "..",
+        r"..\x",
+        "/root",
+        "$sandbox/../x",
+        "file:stream",
+        r"C:\dir\file",
+        "COM1.txt",
+        "$sandbox/a./x",
+        "$sandbox/nul",
+        "a/../../x",
+    ] {
+        assert!(
+            a.invoke(&package, "write", name, Some("eA==")).is_none(),
+            "{name}"
+        );
+    }
+    let key = r"$sandbox\dir\file";
+    assert!(a.invoke(&package, "write", key, Some("eA==")).is_some());
+    assert!(a.invoke(&package, "write", key, Some("invalid")).is_none());
+    assert!(
+        a.invoke(
+            &package,
+            "write",
+            key,
+            Some(&"A".repeat(MAX.div_ceil(3) * 4))
+        )
+        .is_none()
+    );
+    assert_eq!(
+        open("first")
+            .invoke(&package, "read", "dir/file", None)
+            .as_deref(),
+        Some("eA==")
+    );
+    assert!(open("second").invoke(&package, "read", key, None).is_none());
+    let dir = base.join("_sandbox/test.plugin/first");
+    fs::hard_link(package.join("util.js"), dir.join("alias")).unwrap();
+    assert!(a.invoke(&package, "write", "alias", Some("eA==")).is_some());
+    assert!(
+        fs::read_to_string(package.join("util.js"))
+            .unwrap()
+            .contains("翻译")
+    );
+    a.retire();
+    assert!(!dir.exists());
 }

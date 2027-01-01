@@ -1,9 +1,9 @@
 //! A topmost, non-activating preview on the UI thread.
+pub use super::strip::StripAction;
 use super::*;
 struct Content {
     dark: bool,
-    selection: bool,
-    actions: Vec<String>,
+    strip: Option<strip::Strip>,
     clicked: Cell<usize>,
     word: String,
     body: String,
@@ -19,66 +19,6 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
     let mut y = px(12);
     unsafe {
         SetBkMode(dc, TRANSPARENT as i32);
-        if content.selection {
-            if !measure {
-                let mut rect = RECT {
-                    left: 0,
-                    top: 0,
-                    right: px(36),
-                    bottom: px(36),
-                };
-                let brush = CreateSolidBrush(0xd16b29);
-                FillRect(dc, &rect, brush);
-                DeleteObject(brush);
-                let font = CreateFontW(
-                    -px(19),
-                    0,
-                    0,
-                    0,
-                    600,
-                    0,
-                    0,
-                    0,
-                    1,
-                    0,
-                    0,
-                    5,
-                    0,
-                    windows_sys::w!("Microsoft YaHei UI"),
-                );
-                let old = SelectObject(dc, font);
-                SetTextColor(dc, 0xffffff);
-                let mut text = ['译' as u16];
-                DrawTextW(
-                    dc,
-                    text.as_mut_ptr(),
-                    1,
-                    &mut rect,
-                    DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-                );
-                SetTextColor(dc, color(0x473729, 0xf0e9e3));
-                for (index, title) in content.actions.iter().enumerate() {
-                    let start = 36 + index as i32 * 80;
-                    let mut bounds = RECT {
-                        left: px(start + 4),
-                        top: 0,
-                        right: px(start + 76),
-                        bottom: px(36),
-                    };
-                    let mut label: Vec<_> = title.encode_utf16().collect();
-                    DrawTextW(
-                        dc,
-                        label.as_mut_ptr(),
-                        label.len() as i32,
-                        &mut bounds,
-                        DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                    );
-                }
-                SelectObject(dc, old);
-                DeleteObject(font);
-            }
-            return px(36);
-        }
         for (line, size, weight, color, limit) in [
             (&content.word, 20, 600, color(0x37271b, 0xffffff), 1),
             (&content.readings, 14, 400, color(0x755e15, 0xffdc85), 2),
@@ -170,25 +110,22 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
         if msg == WM_MOUSEACTIVATE {
             return MA_NOACTIVATE as LRESULT;
         }
-        if msg == WM_LBUTTONDOWN {
-            let data = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Content;
-            if let Some(content) = data.as_ref() {
+        let data = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Content;
+        if let Some(content) = data.as_ref() {
+            if let Some(strip) = &content.strip {
+                if strip.message(hwnd, msg, w, l, &content.clicked, &content.open) {
+                    return 0;
+                }
+                return DefWindowProcW(hwnd, msg, w, l);
+            }
+            if msg == WM_LBUTTONDOWN {
                 let x = (l as i16 as i32) * 96 / content.dpi;
                 let y = ((l >> 16) as i16 as i32) * 96 / content.dpi;
-                if content.selection || ((228..308).contains(&x) && (8..43).contains(&y)) {
-                    if content.selection && x >= 36 {
-                        let index = (x - 36) as usize / 80;
-                        if index >= content.actions.len() {
-                            return 0;
-                        }
-                        content.clicked.set(index + 1);
-                    } else {
-                        content.clicked.set(0);
-                    }
+                if (228..308).contains(&x) && (8..43).contains(&y) {
                     content.open.set(true);
                 }
+                return 0;
             }
-            return 0;
         }
         if msg == WM_PAINT {
             let mut ps = zeroed();
@@ -209,7 +146,7 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
 }
 
 enum Anchor {
-    Selection(Position),
+    Selection(Position, Vec<StripAction>, String),
     Word(WordBounds),
 }
 fn place(b: WordBounds, width: i32, height: i32, work: RECT, gap: i32) -> Position {
@@ -248,18 +185,23 @@ impl Popup {
         service: &str,
         dark: bool,
     ) -> Option<Self> {
-        Self::create(
-            Anchor::Word(bounds),
-            word,
-            readings,
-            body,
-            service,
-            dark,
-            vec![],
-        )
+        Self::create(Anchor::Word(bounds), word, readings, body, service, dark)
     }
-    pub fn selection(p: Position, word: &str, actions: Vec<String>, dark: bool) -> Option<Self> {
-        Self::create(Anchor::Selection(p), word, "", "", "", dark, actions)
+    pub fn selection(
+        p: Position,
+        word: &str,
+        actions: Vec<StripAction>,
+        dark: bool,
+        style: &str,
+    ) -> Option<Self> {
+        Self::create(
+            Anchor::Selection(p, actions, style.to_owned()),
+            word,
+            "",
+            "",
+            "",
+            dark,
+        )
     }
     fn create(
         anchor: Anchor,
@@ -268,12 +210,11 @@ impl Popup {
         body: &str,
         service: &str,
         dark: bool,
-        actions: Vec<String>,
     ) -> Option<Self> {
         unsafe {
-            let selection = matches!(anchor, Anchor::Selection(_));
+            let selection = matches!(anchor, Anchor::Selection(..));
             let p = match anchor {
-                Anchor::Selection(p) => p,
+                Anchor::Selection(p, ..) => p,
                 Anchor::Word(b) => Position(b.left.midpoint(b.right), b.top.midpoint(b.bottom)),
             };
             let class = if selection {
@@ -293,14 +234,17 @@ impl Popup {
             }
             RegisterClassW(&WNDCLASSW {
                 lpfnWndProc: Some(paint),
-                style: CS_DROPSHADOW,
+                style: if selection { 0 } else { CS_DROPSHADOW },
                 hInstance: module,
                 lpszClassName: class,
                 hCursor: LoadCursorW(null_mut(), if selection { IDC_HAND } else { IDC_ARROW }),
                 ..zeroed()
             });
             let hwnd = CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_TOPMOST
+                    | if selection { WS_EX_LAYERED } else { 0 },
                 class,
                 null(),
                 WS_POPUP,
@@ -317,10 +261,27 @@ impl Popup {
                 return None;
             }
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+            let (bounds, strip) = match anchor {
+                Anchor::Selection(_, actions, style) => {
+                    let Some(strip) = strip::Strip::new(actions, dark, &style, dpi) else {
+                        DestroyWindow(hwnd);
+                        return None;
+                    };
+                    (
+                        WordBounds {
+                            left: p.0,
+                            top: p.1,
+                            right: p.0,
+                            bottom: p.1,
+                        },
+                        Some(strip),
+                    )
+                }
+                Anchor::Word(b) => (b, None),
+            };
             let content = Box::new(Content {
                 dark,
-                selection,
-                actions,
+                strip,
                 clicked: Cell::new(0),
                 word: word.to_owned(),
                 readings: readings.chars().take(128).collect(),
@@ -331,32 +292,24 @@ impl Popup {
             });
             // The allocation stays stable until Drop disconnects the window.
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&*content as *const Content) as isize);
-            let dc = GetDC(hwnd);
-            let height = draw(dc, &content, true);
-            ReleaseDC(hwnd, dc);
-            let width = if selection {
-                (36 + 80 * content.actions.len() as i32) * dpi / 96
-            } else {
-                320 * dpi / 96
-            };
-            let gap = 20 * dpi / 96;
             let work = monitor.rcWork;
-            let bounds = match anchor {
-                Anchor::Selection(_) => WordBounds {
-                    left: p.0 - gap,
-                    top: p.1,
-                    right: p.0,
-                    bottom: p.1,
-                },
-                Anchor::Word(b) => b,
+            let (width, height, Position(x, y)) = if let Some(strip) = &content.strip {
+                (
+                    strip.width,
+                    strip.height,
+                    strip::place(p, strip.width, strip.height, work, dpi),
+                )
+            } else {
+                let dc = GetDC(hwnd);
+                let height = draw(dc, &content, true);
+                ReleaseDC(hwnd, dc);
+                let width = 320 * dpi / 96;
+                (
+                    width,
+                    height,
+                    place(bounds, width, height, work, 8 * dpi / 96),
+                )
             };
-            let Position(x, y) = place(
-                bounds,
-                width,
-                height,
-                work,
-                if selection { gap } else { 8 * dpi / 96 },
-            );
             let zone = safe_zone(
                 bounds,
                 RECT {
@@ -367,15 +320,24 @@ impl Popup {
                 },
                 12 * dpi / 96,
             );
-            let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, gap, gap);
-            if SetWindowRgn(hwnd, region, 0) == 0 {
-                DeleteObject(region);
+            if !selection {
+                let gap = 20 * dpi / 96;
+                let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, gap, gap);
+                if SetWindowRgn(hwnd, region, 0) == 0 {
+                    DeleteObject(region);
+                }
             }
             let popup = Self {
                 hwnd,
                 content,
                 zone,
             };
+            if let Some(strip) = &popup.content.strip {
+                if !strip.show(hwnd, Position(x, y)) {
+                    return None;
+                }
+                strip.tips(hwnd);
+            }
             if SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -456,20 +418,51 @@ mod tests {
             let button = Popup::selection(
                 Position(200, 200),
                 "sample",
-                vec!["A".into(), "B".into()],
+                ["A", "B"]
+                    .map(|s| StripAction {
+                        title: s.into(),
+                        icon: None,
+                        glyph: 'A',
+                    })
+                    .into(),
                 true,
+                "default",
             )
             .unwrap();
             UpdateWindow(button.hwnd);
+            assert_eq!(button.content.strip.as_ref().unwrap().tip_count(), 3);
+            let mut bounds = zeroed();
+            assert_ne!(GetWindowRect(button.hwnd, &mut bounds), 0);
+            let dpi = button.content.dpi;
+            assert_eq!(bounds.right - bounds.left, 97 * dpi / 96);
+            assert_eq!(bounds.bottom - bounds.top, 30 * dpi / 96);
+            let separator = 0x00100000 | (32 * dpi / 96) as isize;
+            SendMessageW(button.hwnd, WM_LBUTTONDOWN, 1, separator);
+            SendMessageW(button.hwnd, WM_LBUTTONUP, 0, separator);
+            SendMessageW(button.hwnd, WM_LBUTTONDOWN, 1, 0x00100010);
+            SendMessageW(button.hwnd, WM_CANCELMODE, 0, 0);
+            SendMessageW(button.hwnd, WM_LBUTTONUP, 0, 0x00100010);
             assert!(button.take_open().is_none());
             SendMessageW(button.hwnd, WM_LBUTTONDOWN, 1, 0x00100010);
+            assert!(button.take_open().is_none());
+            SendMessageW(button.hwnd, WM_LBUTTONUP, 0, 0x00100010);
             assert_eq!(button.take_open().as_deref(), Some("sample"));
             assert_eq!(button.clicked(), 0);
+            SendMessageW(button.hwnd, WM_LBUTTONDOWN, 1, 0x00100010);
+            SendMessageW(button.hwnd, WM_LBUTTONUP, 0, 0x0010ffff);
+            assert!(button.take_open().is_none());
             SendMessageW(
                 button.hwnd,
                 WM_LBUTTONDOWN,
                 1,
-                0x00100000 | (130 * button.content.dpi / 96) as isize,
+                0x00100000 | (80 * button.content.dpi / 96) as isize,
+            );
+            assert!(button.take_open().is_none());
+            SendMessageW(
+                button.hwnd,
+                WM_LBUTTONUP,
+                0,
+                0x00100000 | (80 * button.content.dpi / 96) as isize,
             );
             assert_eq!(button.take_open().as_deref(), Some("sample"));
             assert_eq!(button.clicked(), 2);

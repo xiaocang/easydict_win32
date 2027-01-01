@@ -99,7 +99,12 @@ pub(super) struct Icon(pub HICON);
 impl Icon {
     pub fn load(id: usize, dark: bool) -> Option<Self> {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
-        let bytes = frame(FILES.get(id)?[dark as usize], size)?;
+        Self::sized(id, dark, size)
+    }
+    pub fn sized(id: usize, dark: bool, size: i32) -> Option<Self> {
+        Self::resource(frame(FILES.get(id)?[dark as usize], size)?, size)
+    }
+    pub fn resource(bytes: &[u8], size: i32) -> Option<Self> {
         let handle = unsafe {
             CreateIconFromResourceEx(
                 bytes.as_ptr(),

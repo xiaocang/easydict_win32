@@ -31,6 +31,7 @@ fn rows(values: &[Value]) -> Vec<ActionDraft> {
                 .as_str()
                 .unwrap_or_default();
             Some(ActionDraft {
+                glyph: v["IconGlyph"].as_str().unwrap_or_default().into(),
                 key: key.into(),
                 label: v["Title"].as_str().unwrap_or(key).into(),
                 service,

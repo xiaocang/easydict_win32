@@ -70,6 +70,14 @@ thread_local! {
     // Slint images are thread-affine. Only bundled keys can enter this cache.
     static ICONS:RefCell<HashMap<SharedString,Image>>=RefCell::new(HashMap::new());
 }
+pub fn strip(slot: u8, dark: bool) -> Option<&'static [u8]> {
+    let key = provider(slot);
+    bytes(if key == "github" && !dark {
+        "github-light"
+    } else {
+        &key
+    })
+}
 pub fn load(provider: SharedString, dark: bool) -> Image {
     let key = if provider == "github" && !dark {
         "github-light".into()

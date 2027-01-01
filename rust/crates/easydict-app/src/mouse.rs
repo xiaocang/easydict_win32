@@ -1,6 +1,6 @@
 //! The button holds the selection locally until the user clicks it.
 use super::*;
-use ocr::hover::popup::Popup;
+use ocr::hover::popup::{Popup, StripAction};
 use selection::mouse::{Gesture, Observer};
 use std::{
     sync::mpsc,
@@ -88,9 +88,28 @@ impl Mouse {
                 match rx.try_recv() {
                     Ok(Some(text)) => {
                         let actions = actions::enabled(&file, true);
-                        let labels = actions.iter().map(|a| a.label.to_string()).collect();
+                        let dark = ui.get_popup_dark();
+                        let buttons = actions
+                            .iter()
+                            .map(|a| StripAction {
+                                title: a.label.to_string(),
+                                icon: u8::try_from(a.choice)
+                                    .ok()
+                                    .filter(|_| a.service)
+                                    .and_then(|slot| icons::strip(slot, dark)),
+                                glyph: if a.service {
+                                    '\u{e8c1}'
+                                } else {
+                                    a.glyph
+                                        .chars()
+                                        .next()
+                                        .filter(|c| !c.is_control())
+                                        .unwrap_or('\u{e721}')
+                                },
+                            })
+                            .collect();
                         if let Some(popup) =
-                            Popup::selection(gesture.point, &text, labels, ui.get_popup_dark())
+                            Popup::selection(gesture.point, &text, buttons, dark, &s.tray_icon_id)
                         {
                             self.visible = Some((gesture, popup, Instant::now(), actions));
                         }

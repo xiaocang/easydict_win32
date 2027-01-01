@@ -13,6 +13,7 @@ use windows::Win32::{
 use windows_sys::Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::*};
 pub mod popup;
 mod recognition;
+mod strip;
 use recognition::{capture_rect, monitor_scale, word_at};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

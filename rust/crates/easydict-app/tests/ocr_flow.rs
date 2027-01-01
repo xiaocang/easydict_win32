@@ -1816,14 +1816,24 @@ fn mouse_selection_to_mini() {
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
         );
-        let x = if service_action { 64 } else { 16 };
+        let x = if service_action { 50 } else { 15 };
         let dpi = GetDpiForWindow(popup) as isize;
-        PostMessageW(
-            popup,
-            WM_LBUTTONDOWN,
-            1,
-            ((16 * dpi / 96) << 16) | (x * dpi / 96),
-        );
+        // Check native hit testing as well as dispatch. Alpha-zero areas
+        // of a layered window would otherwise click through to the source.
+        let mut bounds = std::mem::zeroed();
+        assert_ne!(GetWindowRect(popup, &mut bounds), 0);
+        assert_eq!(bounds.right - bounds.left, (65 * dpi / 96) as i32);
+        assert_eq!(bounds.bottom - bounds.top, (30 * dpi / 96) as i32);
+        for offset in [1, 15, 36, 50] {
+            let p = windows_sys::Win32::Foundation::POINT {
+                x: bounds.left + (offset * dpi / 96) as i32,
+                y: bounds.top + (15 * dpi / 96) as i32,
+            };
+            assert_eq!(WindowFromPoint(p), popup);
+        }
+        let hit = ((15 * dpi / 96) << 16) | (x * dpi / 96);
+        PostMessageW(popup, WM_LBUTTONDOWN, 1, hit);
+        PostMessageW(popup, WM_LBUTTONUP, 0, hit);
         let (mut stream, request, _) = receive(&listener);
         let text = request["messages"][1]["content"].as_str().unwrap();
         assert!(text.contains("translation") && !text.contains("example"));

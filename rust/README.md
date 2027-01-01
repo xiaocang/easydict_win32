@@ -686,8 +686,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Placeholder hosts, credentials and unknown placeholders are rejected.
 
   鼠标划词翻译 watches for a drag or repeated click in another application.
-  A non-activating 译 button appears near the selection for up to five
-  seconds. Click it to run the Mini profile. The observer itself sends
+  A transparent strip appears above the end of the selection for up to five
+  seconds. It uses the selected tray icon for Mini translation and up to
+  four service icons or URL glyphs with hover tooltips. Buttons scale with
+  the monitor DPI and stay in its work area. Press and release on the
+  same button to run it without activating the strip. Drag away to cancel.
+  The observer itself sends
   no text to a translation service. MouseSelectionTranslate defaults to
   true, and changing it in settings takes effect without restarting.
   MouseSelectionPopDelayMs caps the pre-query wait. MouseSelectionExcludedApps

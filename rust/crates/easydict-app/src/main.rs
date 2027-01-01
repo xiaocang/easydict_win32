@@ -60,7 +60,7 @@ slint::slint! {
     import { WindowServices, ServiceOption } from "profiles.slint";
     export { ProviderIcons, Palette, ServiceOption, Saved, SavedRow, SavedAction, DraftChoice }
 
-    export struct ActionDraft {key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
+    export struct ActionDraft {glyph:string, key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct Suggestion {word:string,dictionary:string}
@@ -1098,7 +1098,7 @@ slint::slint! {
                     Button {text:"Anki 制卡与字段模板";clicked=>{root.configure-anki();}}
                     Button {text:root.actions-open?"收起文本操作":"文本操作与划词按钮";clicked=>{root.actions-open=!root.actions-open;}}
                     if root.actions-open: VerticalBox {
-                        Text {text:"勾选「划词」后，前四个启用的操作会显示在「译」旁。网页操作将在浏览器打开并发送对应文本。";wrap:word-wrap;font-size:12px;}
+                        Text {text:"勾选「划词」后，前四个启用的操作会显示在翻译图标旁。网页操作将在浏览器打开并发送对应文本。";wrap:word-wrap;font-size:12px;}
                         Text {text:"网页占位符   {encodedText} 原文   {encodedTranslation} 译文   {from} 源语言   {to} 目标语言";wrap:word-wrap;font-size:12px;}
                         for item[i] in root.action-rows: VerticalBox {
                             HorizontalBox {
@@ -1125,7 +1125,7 @@ slint::slint! {
                             Text {text:"弹出延迟（毫秒）";vertical-alignment:center;}
                             SpinBox {minimum:0;maximum:600;value <=> root.mouse-delay;}
                         }
-                        Text {text:"拖选或双击文字后，点击「译」翻译。以下进程名用逗号分隔。";wrap:word-wrap;font-size:12px;}
+                        Text {text:"拖选或双击文字后，点击弹条左侧的图标翻译。以下进程名用逗号分隔。";wrap:word-wrap;font-size:12px;}
                         HorizontalBox { Text {text:"排除应用";vertical-alignment:center;} LineEdit {text <=> root.mouse-excluded;horizontal-stretch:1;} }
                         HorizontalBox { Text {text:"允许模拟复制";vertical-alignment:center;} LineEdit {text <=> root.mouse-copy-apps;placeholder-text:"默认不模拟 Ctrl+C";horizontal-stretch:1;} }
                     }

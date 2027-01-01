@@ -122,6 +122,7 @@ pub(super) fn install(
             window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
             window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
             window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
+            window.set_native_snip(snapshot.rust_use_windows_snipping);
             window.set_ocr_language(snapshot.ocr_language.clone().into());
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.into());
@@ -270,6 +271,7 @@ fn create(
                     settings.silent_ocr_hotkey =
                         nonempty_or(&window.get_silent_ocr_hotkey(), "Ctrl+Alt+Shift+S");
                     hover::save(&window, settings);
+                    settings.rust_use_windows_snipping = window.get_native_snip();
                     settings.ocr_language = nonempty_or(&window.get_ocr_language(), "auto");
                     settings.enable_show_window_hotkey = show_hotkey_enabled;
                     settings.show_window_hotkey = nonempty_or(&show_hotkey, "Ctrl+Alt+T");
@@ -350,6 +352,7 @@ fn create(
             window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
             window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
             window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
+            window.set_native_snip(snapshot.rust_use_windows_snipping);
             window.set_ocr_language(snapshot.ocr_language.clone().into());
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.clone().into());

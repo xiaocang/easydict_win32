@@ -550,6 +550,7 @@ slint::slint! {
         in-out property <bool> silent-ocr-hotkey-enabled;
         in-out property <string> ocr-hotkey;
         in-out property <string> silent-ocr-hotkey;
+        in-out property <bool> native-snip;
         in-out property <string> ocr-language;
         in-out property <bool> hover-enabled;
         in-out property <int> hover-key;
@@ -668,7 +669,9 @@ slint::slint! {
                         Text { text: "OCR 语言"; }
                         LineEdit { placeholder-text: "auto"; text <=> root.ocr-language; horizontal-stretch: 1; }
                     }
-                    Text { text: "auto 跟随系统，已安装语言：" + root.installed-ocr + "。静默识别仅复制文字。"; wrap: word-wrap; font-size: 12px; }
+                    CheckBox { text: "使用 Windows 截图工具"; checked <=> root.native-snip; }
+                    if root.native-snip: Text { text: "系统会将截图写入剪贴板，也可能自动保存图片。静默识别成功后会用文字覆盖剪贴板。"; wrap: word-wrap; font-size: 12px; }
+                    Text { text: "auto 跟随系统，已安装语言：" + root.installed-ocr + "。"; wrap: word-wrap; font-size: 12px; }
                     Text {
                         text: "保存后立即注册；若组合无效或被占用，下方会显示具体原因。";
                         font-size: 12px;

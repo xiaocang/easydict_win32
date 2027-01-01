@@ -4,8 +4,10 @@ pub mod hover;
 mod layout;
 mod pdf;
 mod selector;
+mod snipping;
 pub use pdf::PdfReader;
 pub use selector::CaptureStop;
+pub use snipping::capture_native_until;
 use std::{
     cell::Cell,
     mem::{size_of, zeroed},

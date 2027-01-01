@@ -299,7 +299,12 @@ pub fn capture(
         // A replacement waits only for the previous overlay to release its
         // window class, never for its network or recognition work.
         let _guard = CAPTURE.lock().map_err(|_| "无法启动截图")?;
-        let Some(image) = ocr::capture_image_until(&job.stop)? else {
+        let capture = if s.rust_use_windows_snipping {
+            ocr::capture_native_until
+        } else {
+            ocr::capture_image_until
+        };
+        let Some(image) = capture(&job.stop)? else {
             return Ok(None);
         };
         image

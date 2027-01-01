@@ -494,7 +494,17 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and prevents further retries. A server may continue processing data already
   sent. The client still limits each response to 4 MiB.
   Only recognized text enters the normal translation pipeline, which may send
-  it to the selected provider. No screenshot is saved or copied to the clipboard.
+  it to the selected provider. The built-in selector never saves or copies
+  the image. In 全局热键, enable 使用 Windows 截图工具 (RustUseWindowsSnipping)
+  to use the WinUI app's ms-screenclip flow for both screenshot shortcuts.
+  Windows then copies the image and may save it automatically. Silent OCR
+  replaces the clipboard image with text on success. On failure or cancellation
+  the image can remain. Cancelling the job stops waiting for the system tool.
+  Press Escape to dismiss its overlay. The app waits up to 60 seconds for
+  a new bitmap from the Windows snipping app or a system clipboard proxy
+  observed during selection. It rechecks ownership and sequence under the
+  clipboard lock. Unrecognized install paths may require switching back to
+  the built-in selector. Both paths use the same OCR endpoint permissions.
   Install Windows OCR language features for the desired languages. Oversized
   regions are rejected at the engine limit. The settings window lists installed
   OCR language tags and accepts a tag or auto. The recognition worker retries

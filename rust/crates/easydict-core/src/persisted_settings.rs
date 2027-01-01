@@ -163,6 +163,7 @@ pub struct AppSettings {
     pub translate_selection_hotkey: String,
     #[serde(default = "default_hotkey_ocr")]
     pub ocr_translate_hotkey: String,
+    pub rust_use_windows_snipping: bool,
     pub ocr_language: String,
     pub ocr_engine: i32,
     pub pp_ocr_v6_model_id: String,
@@ -252,6 +253,7 @@ selected_tts_voice_id:String::new(),
             show_window_hotkey: default_hotkey_show(),
             translate_selection_hotkey: default_hotkey_selection(),
             ocr_translate_hotkey: default_hotkey_ocr(),
+            rust_use_windows_snipping:false,
             ocr_language: "auto".into(),
             ocr_engine: 0,
             pp_ocr_v6_model_id:"PP-OCRv6_small".into(),
@@ -685,6 +687,8 @@ mod tests {
         file.settings_mut().selected_tts_voice_id = "Test".into();
         file.settings_mut().enable_ocr_translate_hotkey = true;
         file.settings_mut().enable_silent_ocr_hotkey = true;
+        assert!(!file.settings().rust_use_windows_snipping);
+        file.settings_mut().rust_use_windows_snipping = true;
         file.settings_mut().ocr_language = "zh-Hans".into();
         file.settings_mut().enable_translate_selection_hotkey = true;
         file.settings_mut().translate_selection_hotkey = "Ctrl+Alt+Q".into();
@@ -701,6 +705,7 @@ mod tests {
         assert_eq!(raw["AutoPlayTranslation"], true);
         assert_eq!(raw["TtsSpeed"], 1.5);
         assert_eq!(raw["SelectedTtsVoiceId"], "Test");
+        assert_eq!(raw["RustUseWindowsSnipping"], true);
         assert_eq!(raw["OcrLanguage"], "zh-Hans");
         assert_eq!(raw["EnableOcrTranslateHotkey"], true);
         assert_eq!(raw["EnableSilentOcrHotkey"], true);

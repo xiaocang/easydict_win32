@@ -303,6 +303,14 @@ fn foreground_app(window: HWND) -> Option<ForegroundApp> {
 }
 
 fn process_image_stem(process_id: u32) -> Option<String> {
+    let path = process_image_path(process_id)?;
+    Path::new(&path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::to_owned)
+}
+
+pub(crate) fn process_image_path(process_id: u32) -> Option<String> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
     if handle.is_null() {
         return None;
@@ -317,11 +325,7 @@ fn process_image_stem(process_id: u32) -> Option<String> {
         return None;
     }
     buffer.truncate(length as usize);
-    let path = String::from_utf16(&buffer).ok()?;
-    Path::new(&path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .map(str::to_owned)
+    String::from_utf16(&buffer).ok()
 }
 
 fn is_electron_process_name(process_name: &str) -> bool {

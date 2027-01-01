@@ -71,11 +71,18 @@ target while the migration is incomplete; none of its files are removed here.
   SetClipboardData and wired to the app's Paste source / Copy result buttons.
   Global hotkey parsing plus RegisterHotKey/UnregisterHotKey and thread-queue
   polling are implemented; the app optionally registers ShowWindowHotkey when
-  enabled in migrated settings and toggles the Slint window on WM_HOTKEY.
+  enabled in migrated settings. WM_HOTKEY hides only a visible foreground
+  window; a background or hidden window is shown, restored if minimized, and
+  activated.
   System tray uses Shell_NotifyIconW with a subclassed Slint window procedure;
-  left-click events are polled by the app to toggle window visibility. Only the
-  system default icon and tooltip are present so far; the full WinUI tray menu
-  and its actions are still pending.
+  left/double-click shows and activates the main window. Right-click builds a
+  native Win32 popup menu with Show, Translate Clipboard and Exit commands;
+  command IDs are queued atomically and executed on the Slint timer thread.
+  Show activates the window, Translate Clipboard fills the source box and
+  invokes the selected engine, and Exit quits the Slint event loop. Only the
+  system default icon/tooltip and these three commands are present; the
+  remaining WinUI OCR/mini/fixed/settings/quick-start/browser menu actions are
+  still pending.
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
   CryptUnprotectData with the original scope-specific optional entropy. Rust
   writes legacy-compatible current-user `edcred1:user:` envelopes via

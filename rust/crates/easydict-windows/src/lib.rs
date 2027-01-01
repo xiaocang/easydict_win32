@@ -353,21 +353,55 @@ pub mod hotkey {
 pub mod tray {
     use std::mem::zeroed;
     use std::ptr::null_mut;
-    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
     use thiserror::Error;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::UI::Shell::{
         DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
         RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, WM_LBUTTONUP, WM_RBUTTONUP};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, IsIconic,
+        LoadIconW, MF_SEPARATOR, MF_STRING, PostMessageW, SW_RESTORE, SW_SHOW, SetForegroundWindow,
+        ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_LBUTTONDBLCLK,
+        WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    };
 
     const CALLBACK_MESSAGE: u32 = 0x8000 + 0x311; // WM_APP + stable TrayIcon id
     const SUBCLASS_ID: usize = 0x4544;
     const ICON_ID: u32 = 1;
     const LEFT_CLICKED: u8 = 1;
-    const RIGHT_CLICKED: u8 = 2;
+    const MENU_SHOW: u32 = 1;
+    const MENU_TRANSLATE_CLIPBOARD: u32 = 2;
+    const MENU_EXIT: u32 = 3;
     static PENDING_CLICKS: AtomicU8 = AtomicU8::new(0);
+    static PENDING_COMMAND: AtomicU32 = AtomicU32::new(0);
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TrayCommand {
+        ShowWindow,
+        TranslateClipboard,
+        Exit,
+    }
+
+    impl TrayCommand {
+        fn id(self) -> u32 {
+            match self {
+                Self::ShowWindow => MENU_SHOW,
+                Self::TranslateClipboard => MENU_TRANSLATE_CLIPBOARD,
+                Self::Exit => MENU_EXIT,
+            }
+        }
+
+        fn from_id(id: u32) -> Option<Self> {
+            match id {
+                MENU_SHOW => Some(Self::ShowWindow),
+                MENU_TRANSLATE_CLIPBOARD => Some(Self::TranslateClipboard),
+                MENU_EXIT => Some(Self::Exit),
+                _ => None,
+            }
+        }
+    }
 
     #[derive(Debug, Error)]
     pub enum TrayError {
@@ -430,9 +464,8 @@ pub mod tray {
         std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32
     }
 
-    /// Returns and clears pending clicks since the previous poll. Bit 0 is a
-    /// left click, bit 1 a right click. The bitset avoids calling user code
-    /// from inside the Win32 window procedure.
+    /// Returns and clears pending left clicks since the previous poll. The
+    /// bitset avoids calling user code from inside the Win32 window procedure.
     pub fn take_clicks() -> u8 {
         PENDING_CLICKS.swap(0, Ordering::AcqRel)
     }
@@ -441,8 +474,75 @@ pub mod tray {
         events & LEFT_CLICKED != 0
     }
 
-    pub fn right_clicked(events: u8) -> bool {
-        events & RIGHT_CLICKED != 0
+    /// Returns and clears the command selected from the native tray context
+    /// menu. Menu labels are handled inside Win32; the UI thread performs the
+    /// actual action on its next timer tick.
+    pub fn take_command() -> Option<TrayCommand> {
+        TrayCommand::from_id(PENDING_COMMAND.swap(0, Ordering::AcqRel))
+    }
+
+    pub fn activate_window(hwnd: isize) {
+        unsafe {
+            let hwnd = hwnd as HWND;
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            SetForegroundWindow(hwnd);
+        }
+    }
+
+    pub fn is_foreground(hwnd: isize) -> bool {
+        unsafe { GetForegroundWindow() == hwnd as HWND }
+    }
+
+    unsafe fn append_menu_item(menu: *mut core::ffi::c_void, id: u32, label: &str) {
+        let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            AppendMenuW(menu, MF_STRING, id as usize, wide.as_ptr());
+        }
+    }
+
+    unsafe fn show_context_menu(hwnd: HWND) {
+        let menu = unsafe { CreatePopupMenu() };
+        if menu.is_null() {
+            return;
+        }
+        unsafe {
+            append_menu_item(menu, MENU_SHOW, "显示 Easydict");
+            append_menu_item(menu, MENU_TRANSLATE_CLIPBOARD, "翻译剪贴板");
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            append_menu_item(menu, MENU_EXIT, "退出");
+        }
+        let mut point = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut point) } == 0 {
+            unsafe {
+                DestroyMenu(menu);
+            }
+            return;
+        }
+        unsafe {
+            SetForegroundWindow(hwnd);
+        }
+        let command = unsafe {
+            TrackPopupMenu(
+                menu,
+                TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                point.x,
+                point.y,
+                0,
+                hwnd,
+                std::ptr::null(),
+            )
+        };
+        unsafe {
+            DestroyMenu(menu);
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        }
+        if let Some(command) = TrayCommand::from_id(command as u32) {
+            PENDING_COMMAND.store(command.id(), Ordering::Release);
+        }
     }
 
     unsafe extern "system" fn subclass_proc(
@@ -455,14 +555,40 @@ pub mod tray {
     ) -> LRESULT {
         if message == CALLBACK_MESSAGE {
             let raw = lparam as u32;
-            if raw == WM_LBUTTONUP {
+            if raw == WM_LBUTTONUP || raw == WM_LBUTTONDBLCLK {
                 PENDING_CLICKS.fetch_or(LEFT_CLICKED, Ordering::AcqRel);
             } else if raw == WM_RBUTTONUP {
-                PENDING_CLICKS.fetch_or(RIGHT_CLICKED, Ordering::AcqRel);
+                unsafe {
+                    show_context_menu(hwnd);
+                }
             }
             return 0;
         }
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn tray_menu_command_ids_roundtrip() {
+            for command in [
+                TrayCommand::ShowWindow,
+                TrayCommand::TranslateClipboard,
+                TrayCommand::Exit,
+            ] {
+                assert_eq!(TrayCommand::from_id(command.id()), Some(command));
+            }
+            assert_eq!(TrayCommand::from_id(0), None);
+            assert_eq!(TrayCommand::from_id(99), None);
+        }
+
+        #[test]
+        fn left_click_bitset_is_stable() {
+            assert!(left_clicked(LEFT_CLICKED));
+            assert!(!left_clicked(0));
+        }
     }
 }
 

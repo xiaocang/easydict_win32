@@ -325,12 +325,65 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(ui) = weak.upgrade() else { return };
                 let hotkey_pressed = hotkey::poll_pressed() == Some(1);
                 let tray_clicks = tray::take_clicks();
-                if hotkey_pressed || tray::left_clicked(tray_clicks) {
+                if hotkey_pressed {
                     let window = ui.window();
-                    if window.is_visible() {
+                    if should_hide_on_hotkey(
+                        window.is_visible(),
+                        hwnd.is_some_and(tray::is_foreground),
+                    ) {
                         let _ = window.hide();
                     } else {
                         let _ = window.show();
+                        if let Some(hwnd) = hwnd {
+                            tray::activate_window(hwnd);
+                        }
+                    }
+                    return;
+                }
+                if tray::left_clicked(tray_clicks) {
+                    let _ = ui.window().show();
+                    if let Some(hwnd) = hwnd {
+                        tray::activate_window(hwnd);
+                    }
+                    return;
+                }
+                if let Some(command) = tray::take_command() {
+                    match command {
+                        tray::TrayCommand::ShowWindow => {
+                            let _ = ui.window().show();
+                            if let Some(hwnd) = hwnd {
+                                tray::activate_window(hwnd);
+                            }
+                            ui.set_status_text("已从托盘显示 Easydict".into());
+                        }
+                        tray::TrayCommand::TranslateClipboard => {
+                            let _ = ui.window().show();
+                            if let Some(hwnd) = hwnd {
+                                tray::activate_window(hwnd);
+                            }
+                            let result = clipboard::read_text();
+                            clipboard_sequence
+                                .store(clipboard::sequence_number(), Ordering::Relaxed);
+                            match result {
+                                Ok(Some(text)) if !text.trim().is_empty() => {
+                                    let count = text.chars().count();
+                                    ui.set_source_text(text.into());
+                                    ui.set_status_text(
+                                        format!("托盘翻译剪贴板 · {count} 个字符").into(),
+                                    );
+                                    ui.invoke_translate();
+                                }
+                                Ok(_) => {
+                                    ui.set_status_text("剪贴板中没有可翻译的文本".into());
+                                }
+                                Err(error) => {
+                                    ui.set_status_text(format!("读取剪贴板失败：{error}").into());
+                                }
+                            }
+                        }
+                        tray::TrayCommand::Exit => {
+                            let _ = slint::quit_event_loop();
+                        }
                     }
                     return;
                 }
@@ -1255,6 +1308,10 @@ fn theme_name(code: u8) -> &'static str {
     }
 }
 
+fn should_hide_on_hotkey(visible: bool, foreground: bool) -> bool {
+    visible && foreground
+}
+
 fn apply_theme(ui: &AppWindow, code: u8) {
     ui.global::<Palette>().set_color_scheme(match code {
         1 => i_slint_core::items::ColorScheme::Light,
@@ -1395,6 +1452,14 @@ mod tests {
             PromptStyle::Standard
         );
         assert_eq!(nonempty_or("  ", "fallback"), "fallback");
+    }
+
+    #[test]
+    fn show_hotkey_hides_only_a_visible_foreground_window() {
+        assert!(should_hide_on_hotkey(true, true));
+        assert!(!should_hide_on_hotkey(true, false));
+        assert!(!should_hide_on_hotkey(false, true));
+        assert!(!should_hide_on_hotkey(false, false));
     }
 
     #[test]

@@ -1,0 +1,50 @@
+//! Unicode shell dialogs. Keep the caller's working directory unchanged.
+use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+use windows_sys::Win32::UI::Controls::Dialogs::*;
+
+pub fn choose_document(owner: isize, save: bool) -> Result<Option<PathBuf>, String> {
+    let filter = if save {
+        "纯文本 (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0双语 HTML (*.html)\0*.html\0\0"
+    } else {
+        "文档 (*.txt;*.md;*.markdown;*.pdf)\0*.txt;*.md;*.markdown;*.pdf\0\0"
+    }
+    .encode_utf16()
+    .collect::<Vec<_>>();
+    let mut buffer = vec![0u16; 32768];
+    let mut options = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner as _,
+        lpstrFile: buffer.as_mut_ptr(),
+        nMaxFile: buffer.len() as u32,
+        nFilterIndex: 1,
+        lpstrFilter: filter.as_ptr(),
+        lpstrDefExt: windows_sys::w!("txt"),
+        Flags: OFN_EXPLORER
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_HIDEREADONLY
+            | if save {
+                OFN_OVERWRITEPROMPT
+            } else {
+                OFN_FILEMUSTEXIST
+            },
+        ..unsafe { std::mem::zeroed() }
+    };
+    let ok = unsafe {
+        if save {
+            GetSaveFileNameW(&mut options)
+        } else {
+            GetOpenFileNameW(&mut options)
+        }
+    };
+    if ok == 0 {
+        let error = unsafe { CommDlgExtendedError() };
+        return if error == 0 {
+            Ok(None)
+        } else {
+            Err(format!("文件对话框错误 {error}"))
+        };
+    }
+    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..len]))))
+}

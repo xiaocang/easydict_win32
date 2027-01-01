@@ -6,6 +6,26 @@ target while the migration is incomplete; none of its files are removed here.
 
 ## Current bootstrap
 
+- `easydict-document`: open 长文档翻译 from the main window. Paste text or
+  import UTF-8 / BOM-marked UTF-16 text and Markdown, or select PDF pages
+  (for example `1-3,5`). PDF text is extracted with lopdf. Pages without usable
+  text fall back to local Windows.Data.Pdf rendering and Windows.Media.Ocr
+  using the configured language. Blank pages are skipped. Inspect the
+  editable source before starting translation.
+  The window snapshots the main provider and languages, applies the glossary,
+  translates distinct text spans once per job, retries each failed span once,
+  and keeps the source for failed spans with a warning. Requests run serially;
+  cancellation stops subsequent requests and discards the draft after an
+  in-flight operation finishes. Markdown parsing retains syntax, code blocks,
+  link destinations and math. Plain text protects common formulas and URLs.
+  Save UTF-8 TXT, Markdown or escaped bilingual HTML. PDF layout reconstruction,
+  PDF export, context passes, parallel scheduling, checkpoints and document
+  history are outstanding. The current worker is an in-process Rust thread.
+  Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
+  with English OCR to verify recognition of a generated PDF without text.
+  The regular app test `document_window_import_translate_export` uses a
+  headless Slint window, injected file paths and a loopback streaming provider.
+
 - `easydict-core`: platform-independent domain models plus typed settings with
   lossless WinUI `settings.json` compatibility: known PascalCase fields are
   loaded/migrated, unknown fields are retained on save, writes are atomic.

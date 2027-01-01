@@ -9,6 +9,7 @@ name = "easydict-rust"
 path = "src/main.rs"
 
 [dependencies]
+easydict-document = { path = "../easydict-document" }
 easydict-core = { path = "../easydict-core" }
 easydict-youdao = { path = "../easydict-youdao" }
 easydict-google = { path = "../easydict-google" }

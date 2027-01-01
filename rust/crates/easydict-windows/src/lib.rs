@@ -4,6 +4,8 @@
 //! and no .NET helper). More platform modules are added as migration proceeds.
 
 #[cfg(windows)]
+pub mod files;
+#[cfg(windows)]
 pub mod ocr;
 #[cfg(windows)]
 pub mod clipboard {

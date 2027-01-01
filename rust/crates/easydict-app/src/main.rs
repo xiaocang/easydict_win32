@@ -1,3 +1,4 @@
+mod documents;
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{Language, SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_deepl::DeepLProvider;
@@ -69,17 +70,22 @@ slint::slint! {
         callback save-api-key();
         callback clear-api-key();
         callback open-settings();
+        callback open-documents();
 
         VerticalBox {
             padding: 20px;
             spacing: 10px;
 
+            HorizontalBox {
             Text {
+                horizontal-stretch: 1;
                 text: "Easydict";
                 font-size: 28px;
                 font-weight: 700;
                 color: #155e75;
                 horizontal-alignment: left;
+            }
+            Button {text: "长文档翻译"; clicked => { root.open-documents(); }}
             }
             Text {
                 text: "Rust 原生窗口 — 多引擎、密钥与系统集成";
@@ -1681,19 +1687,38 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("只看收藏：{}", if next { "开" } else { "关" }).into());
         }
     });
+    let providers = Providers {
+        provider_keys,
+        deepl_use_free_api,
+        deepl_use_quality_optimized,
+        gemini_model,
+        ollama_config,
+        custom_openai_config,
+        openai_config,
+        glossary_terms,
+    };
+    let _documents = documents::install(
+        &ui,
+        providers.clone(),
+        engine_index.clone(),
+        source_index.clone(),
+        target_index.clone(),
+        {
+            let settings_file = settings_file.clone();
+            move || {
+                settings_file
+                    .lock()
+                    .map(|f| f.settings().ocr_language.clone())
+                    .unwrap_or_default()
+            }
+        },
+        documents::choose,
+    )?;
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
-        let provider_keys = Arc::clone(&provider_keys);
-        let deepl_use_free_api = Arc::clone(&deepl_use_free_api);
-        let deepl_use_quality_optimized = Arc::clone(&deepl_use_quality_optimized);
-        let gemini_model = Arc::clone(&gemini_model);
-        let ollama_config = Arc::clone(&ollama_config);
-        let custom_openai_config = Arc::clone(&custom_openai_config);
-        let openai_config = Arc::clone(&openai_config);
         let auto_play_translation = Arc::clone(&auto_play_translation);
         let speech_engine = speech_engine.clone();
-        let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
         let history_selected = Arc::clone(&history_selected);
@@ -1760,15 +1785,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
-            let provider_keys_for_request = Arc::clone(&provider_keys);
-            let deepl_use_free_api_for_request = Arc::clone(&deepl_use_free_api);
-            let deepl_use_quality_optimized_for_request =
-                Arc::clone(&deepl_use_quality_optimized);
-            let gemini_model_for_request = Arc::clone(&gemini_model);
-            let ollama_config_for_request = Arc::clone(&ollama_config);
-            let custom_openai_config_for_request = Arc::clone(&custom_openai_config);
-            let openai_config_for_request = Arc::clone(&openai_config);
-            let glossary_terms_for_request = Arc::clone(&glossary_terms);
+            let translator = providers.snapshot(selected_engine);
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
             let history_selected_for_request = Arc::clone(&history_selected);
@@ -1780,36 +1797,12 @@ fn main() -> Result<(), slint::PlatformError> {
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
                 let request = TranslationRequest::new(input, source, target);
-                let keys = provider_keys_for_request
-                    .lock()
-                    .map(|keys| keys.clone())
-                    .unwrap_or_default();
-                let deepl_use_free_api =
-                    deepl_use_free_api_for_request.load(Ordering::Relaxed);
-                let deepl_use_quality_optimized =
-                    deepl_use_quality_optimized_for_request.load(Ordering::Relaxed);
-                let gemini_model = gemini_model_for_request
-                    .lock()
-                    .map(|model| model.clone())
-                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
-                let ollama_config = ollama_config_for_request
-                    .lock()
-                    .map(|config| config.clone())
-                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
-                let custom_openai_config = custom_openai_config_for_request
-                    .lock()
-                    .map(|config| config.clone())
-                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
-                let openai_config = openai_config_for_request
-                    .lock()
-                    .map(|config| config.clone())
-                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
                 let stream_weak = weak.clone();
                 let mut streamed = String::new();
                 let mut last_paint = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(1))
                     .unwrap_or_else(std::time::Instant::now);
-                let mut paint_stream = move |delta: &str| {
+                let paint_stream = move |delta: &str| {
                     streamed.push_str(delta);
                     if last_paint.elapsed() >= std::time::Duration::from_millis(80) {
                         last_paint = std::time::Instant::now();
@@ -1819,62 +1812,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         });
                     }
                 };
-                let result = match selected_engine {
-                    0 => YoudaoProvider::new().translate(&request),
-                    1 => GoogleProvider::new().translate(&request),
-                    8 => DeepLProvider::new(keys.deepl.as_str())
-                        .with_web_first(deepl_use_free_api)
-                        .with_quality_optimized(deepl_use_quality_optimized)
-                        .translate(&request),
-                    9 => GeminiProvider::new(keys.gemini.as_str())
-                        .with_model(gemini_model.as_str())
-                        .translate_stream(&request, |delta| paint_stream(delta)),
-                    10 => {
-                        let config = &ollama_config;
-                        OpenAiCompatibleProvider::ollama()
-                            .with_endpoint(config.endpoint.as_str())
-                            .with_model(config.model.as_str())
-                            .with_prompt_style(config.prompt_style.clone())
-                            .translate_stream(&request, |delta| paint_stream(delta))
-                    }
-                    12 => {
-                        if custom_openai_config.endpoint.trim().is_empty() {
-                            Err(easydict_core::ProviderError::Upstream(
-                                "Custom OpenAI endpoint is not configured".into(),
-                            ))
-                        } else {
-                            let provider = OpenAiCompatibleProvider::new(
-                                "custom-openai",
-                                "Custom OpenAI",
-                                custom_openai_config.endpoint.as_str(),
-                                keys.get(12).to_owned(),
-                                custom_openai_config.model.as_str(),
-                            )
-                            .with_optional_api_key()
-                            .with_api_format(ApiFormat::detect_from_endpoint(
-                                custom_openai_config.endpoint.as_str(),
-                            ));
-                            provider.translate_stream(&request, |delta| paint_stream(delta))
-                        }
-                    }
-                    13 => {
-                        let format = ApiFormat::detect_from_endpoint(openai_config.endpoint.as_str());
-                        OpenAiCompatibleProvider::openai(keys.get(13).to_owned())
-                            .with_endpoint(openai_config.endpoint.as_str())
-                            .with_model(openai_config.model.as_str())
-                            .with_api_format(format)
-                            .translate_stream(&request, |delta| paint_stream(delta))
-                    }
-                    engine => {
-                        let provider = openai_provider(engine, &keys.openai);
-                        provider.translate_stream(&request, |delta| paint_stream(delta))
-                    }
-                };
-                let result = result.map(|mut result| {
-                    result.text =
-                        easydict_glossary::replace_terms(&result.text, &glossary_terms_for_request);
-                    result
-                });
+                let result = translator.run(request, paint_stream);
                 let _ = weak.upgrade_in_event_loop(move |ui| match result {
                     Ok(result) => {
                         let persisted = cache.put(cache_key, result.clone()).is_ok();
@@ -1928,6 +1866,148 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::run_event_loop_until_quit()
 }
 
+#[derive(Clone)]
+struct Providers {
+    provider_keys: Arc<Mutex<ProviderKeys>>,
+    deepl_use_free_api: Arc<AtomicBool>,
+    deepl_use_quality_optimized: Arc<AtomicBool>,
+    gemini_model: Arc<Mutex<String>>,
+    ollama_config: Arc<Mutex<OllamaConfig>>,
+    custom_openai_config: Arc<Mutex<CustomOpenAiConfig>>,
+    openai_config: Arc<Mutex<OpenAiConfig>>,
+    glossary_terms: Arc<Vec<(String, String)>>,
+}
+
+struct Translator {
+    selected_engine: u8,
+    keys: ProviderKeys,
+    deepl_use_free_api: bool,
+    deepl_use_quality_optimized: bool,
+    gemini_model: String,
+    ollama_config: OllamaConfig,
+    custom_openai_config: CustomOpenAiConfig,
+    openai_config: OpenAiConfig,
+    glossary_terms: Arc<Vec<(String, String)>>,
+}
+impl Providers {
+    fn snapshot(&self, selected_engine: u8) -> Translator {
+        let keys = self
+            .provider_keys
+            .lock()
+            .map(|keys| keys.clone())
+            .unwrap_or_default();
+        let deepl_use_free_api = self.deepl_use_free_api.load(Ordering::Relaxed);
+        let deepl_use_quality_optimized = self.deepl_use_quality_optimized.load(Ordering::Relaxed);
+        let gemini_model = self
+            .gemini_model
+            .lock()
+            .map(|model| model.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+        let ollama_config = self
+            .ollama_config
+            .lock()
+            .map(|config| config.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+        let custom_openai_config = self
+            .custom_openai_config
+            .lock()
+            .map(|config| config.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+        let openai_config = self
+            .openai_config
+            .lock()
+            .map(|config| config.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+
+        Translator {
+            selected_engine,
+            keys,
+            deepl_use_free_api,
+            deepl_use_quality_optimized,
+            gemini_model,
+            ollama_config,
+            custom_openai_config,
+            openai_config,
+            glossary_terms: self.glossary_terms.clone(),
+        }
+    }
+}
+impl Translator {
+    fn run(
+        &self,
+        request: TranslationRequest,
+        mut paint_stream: impl FnMut(&str),
+    ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
+        let Self {
+            selected_engine,
+            keys,
+            deepl_use_free_api,
+            deepl_use_quality_optimized,
+            gemini_model,
+            ollama_config,
+            custom_openai_config,
+            openai_config,
+            glossary_terms,
+        } = self;
+        let result = match *selected_engine {
+            0 => YoudaoProvider::new().translate(&request),
+            1 => GoogleProvider::new().translate(&request),
+            8 => DeepLProvider::new(keys.deepl.as_str())
+                .with_web_first(*deepl_use_free_api)
+                .with_quality_optimized(*deepl_use_quality_optimized)
+                .translate(&request),
+            9 => GeminiProvider::new(keys.gemini.as_str())
+                .with_model(gemini_model.as_str())
+                .translate_stream(&request, |delta| paint_stream(delta)),
+            10 => {
+                let config = ollama_config;
+                OpenAiCompatibleProvider::ollama()
+                    .with_endpoint(config.endpoint.as_str())
+                    .with_model(config.model.as_str())
+                    .with_prompt_style(config.prompt_style.clone())
+                    .translate_stream(&request, |delta| paint_stream(delta))
+            }
+            12 => {
+                if custom_openai_config.endpoint.trim().is_empty() {
+                    Err(easydict_core::ProviderError::Upstream(
+                        "Custom OpenAI endpoint is not configured".into(),
+                    ))
+                } else {
+                    let provider = OpenAiCompatibleProvider::new(
+                        "custom-openai",
+                        "Custom OpenAI",
+                        custom_openai_config.endpoint.as_str(),
+                        keys.get(12).to_owned(),
+                        custom_openai_config.model.as_str(),
+                    )
+                    .with_optional_api_key()
+                    .with_api_format(ApiFormat::detect_from_endpoint(
+                        custom_openai_config.endpoint.as_str(),
+                    ));
+                    provider.translate_stream(&request, |delta| paint_stream(delta))
+                }
+            }
+            13 => {
+                let format = ApiFormat::detect_from_endpoint(openai_config.endpoint.as_str());
+                OpenAiCompatibleProvider::openai(keys.get(13).to_owned())
+                    .with_endpoint(openai_config.endpoint.as_str())
+                    .with_model(openai_config.model.as_str())
+                    .with_api_format(format)
+                    .translate_stream(&request, |delta| paint_stream(delta))
+            }
+            engine => {
+                let provider = openai_provider(engine, &keys.openai);
+                provider.translate_stream(&request, |delta| paint_stream(delta))
+            }
+        };
+        let result = result.map(|mut result| {
+            result.text = easydict_glossary::replace_terms(&result.text, glossary_terms);
+            result
+        });
+
+        result
+    }
+}
 fn finish_silent_ocr<E: std::fmt::Display>(
     ui: &AppWindow,
     result: Result<Option<String>, String>,

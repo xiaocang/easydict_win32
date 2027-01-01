@@ -1,5 +1,7 @@
 //! Interactive region capture and local Windows OCR. Run on a dedicated worker.
 mod layout;
+mod pdf;
+pub use pdf::PdfReader;
 use std::{
     cell::Cell,
     mem::{size_of, zeroed},

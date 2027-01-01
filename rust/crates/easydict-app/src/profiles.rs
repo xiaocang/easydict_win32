@@ -252,6 +252,7 @@ fn grammar_capable(engine: u8, language: Language, keys: &ProviderKeys, s: &AppS
     }
     engine_supports_language(engine, language)
         && match engine {
+            LOCAL_AI => keys.foundry.configured(),
             MAGPIE => keys.magpie.configured(),
             10 => true,
             12 => !configured_custom_openai_config(s)

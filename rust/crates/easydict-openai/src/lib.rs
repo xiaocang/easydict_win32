@@ -2,6 +2,7 @@
 //! OpenRouter and GitHub Models. Supports complete responses and SSE streaming.
 
 pub mod catalog;
+pub mod foundry;
 pub mod magpie;
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
@@ -976,6 +977,22 @@ mod tests {
             request
         });
         (endpoint, handle)
+    }
+
+    #[test]
+    fn foundry_corrects_grammar_without_credentials() {
+        let (url, server) = one_shot_server(
+            "200 OK",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"I am.\\n---\\nUse am.\"}}]}\n\ndata: [DONE]\n\n",
+        );
+        let mut request = TranslationRequest::new("I is.", "en", "en");
+        request.grammar = Some(true);
+        let result = foundry::translate(&url, "fixture", &request, |_| {}).unwrap();
+        let sent = server.join().unwrap();
+        assert!(!sent.to_lowercase().contains("authorization:"));
+        assert!(sent.contains("Correct the grammar"));
+        assert_eq!(result.text, "I am.");
+        assert_eq!(result.explanation.as_deref(), Some("Use am."));
     }
 
     #[test]

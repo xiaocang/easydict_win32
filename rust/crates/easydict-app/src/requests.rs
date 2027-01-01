@@ -110,6 +110,11 @@ impl Translator {
                 field(&preset.endpoint);
             }
             match self.selected_engine {
+                crate::LOCAL_AI => {
+                    field(&self.keys.foundry.mode);
+                    field(&self.keys.foundry.endpoint);
+                    field(&self.keys.foundry.model);
+                }
                 crate::MAGPIE => {
                     field(&self.keys.magpie.endpoint);
                     field(&self.keys.magpie.model);
@@ -220,6 +225,13 @@ mod tests {
             }
             assert!(scopes.insert(translator.lookup_key("en", "zh", "hello")));
         }
+        translator.selected_engine = crate::LOCAL_AI;
+        let old = translator.cache_scope();
+        translator.keys.foundry.model = "test".into();
+        assert_ne!(old, translator.cache_scope());
+        let old = translator.cache_scope();
+        translator.keys.foundry.endpoint = "http://localhost:1222".into();
+        assert_ne!(old, translator.cache_scope());
         translator.selected_engine = crate::MAGPIE;
         assert!(
             translator

@@ -142,6 +142,11 @@ fn screenshot_routes_winui_accounts_and_isolates_cache() {
 
 #[test]
 #[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
+fn screenshot_foundry_local_translation_and_cache() {
+    exercise("foundry");
+}
+#[test]
+#[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_magpie_translation_and_cache() {
     exercise("magpie");
 }
@@ -231,7 +236,7 @@ fn exercise(path: &str) {
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
         "RustUseWindowsSnipping":path=="native",
         "EnableSilentOcrHotkey":path=="native","SilentOcrHotkey":"Ctrl+Alt+Shift+F24",
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"native"|"grammar"|"doubao"|"magpie"|"accounts"=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
@@ -260,6 +265,14 @@ fn exercise(path: &str) {
         settings["MiniWindowEnabledServices"] =
             serde_json::json!(["ai-profile:disabled", "ai-profile:two", "custom-openai"]);
         settings["MiniWindowServiceEnabledQuery"] = serde_json::json!({"custom-openai":false});
+    }
+    if path == "foundry" {
+        settings["MiniWindowEnabledServices"] = serde_json::json!(["windows-local-ai"]);
+        settings["LocalAIProvider"] = "FoundryLocal".into();
+        settings["FoundryLocalEndpoint"] =
+            format!("http://{}/openai/status", listener.local_addr().unwrap()).into();
+        settings["FoundryLocalModel"] = "fixture-foundry".into();
+        settings["EnableInternationalServices"] = false.into();
     }
     if path == "magpie" {
         settings["MiniWindowEnabledServices"] = serde_json::json!(["magpie"]);
@@ -488,6 +501,11 @@ fn exercise(path: &str) {
     };
     capture(pid, true, "HELLO WORLD");
     let (mut stream, request, headers) = receive(&listener);
+    if path == "foundry" {
+        assert!(!headers.contains("authorization:"));
+        assert_eq!(request["model"], "fixture-foundry");
+        assert_eq!(request["stream"], true);
+    }
     if path == "magpie" {
         assert!(headers.contains("authorization: bearer magpie-easydict"));
         assert_eq!(request["model"], "fixture-magpie");
@@ -549,6 +567,10 @@ fn exercise(path: &str) {
     if path == "accounts" {
         assert_eq!(record["service"], "Shared label");
         assert_eq!(record["service_id"], "ai-profile:two");
+    }
+    if path == "foundry" {
+        assert_eq!(record["service"], "Foundry Local");
+        assert_eq!(record["service_id"], "windows-local-ai");
     }
     if path == "magpie" {
         assert_eq!(record["service"], "Magpie");
@@ -618,7 +640,7 @@ fn exercise(path: &str) {
     }
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
-    if path.is_empty() || grammar || matches!(path, "magpie" | "accounts") {
+    if path.is_empty() || grammar || matches!(path, "magpie" | "accounts" | "foundry") {
         assert!(dir.join("rust-translation-cache.db").is_file());
         fs::rename(&history, dir.join("second.json")).unwrap();
         let restarted = spawn();

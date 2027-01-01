@@ -154,6 +154,22 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   as the legacy query parameter, but reqwest URLs are stripped from surfaced
   network errors so the key cannot leak. `GeminiApiKey` (DPAPI) and
   `GEMINI_API_KEY` are honored.
+- Windows 本地 AI (`windows-local-ai`) supports an already-running Foundry
+  Local server for translation, screenshots and grammar correction. Select
+  the service in 翻译服务. In Windows 本地 AI, set the loaded model ID
+  (`FoundryLocalModel`, default `qwen2.5-0.5b`) and optionally a loopback
+  URL (`FoundryLocalEndpoint`). Status, load and /v1 URLs are normalized
+  to Chat Completions. With no URL, the first request runs
+  `foundry service status` via foundry.exe on PATH. A network failure
+  before streamed text causes one refresh of a cached CLI endpoint.
+  Requests bypass proxies, do not follow redirects and send no API key.
+  The cache separates provider mode, endpoint setting and model ID.
+  The Rust implementation of `LocalAIProvider` supports FoundryLocal and
+  Auto (Foundry only). Explicit WindowsAI and OpenVINO settings are
+  preserved and remain unavailable unless changed. Model installation,
+  automatic startup, alias resolution and local runtime management are
+  still pending. The desktop regression uses loopback SSE and English
+  OCR, so it does not require an installed model or CLI.
 - Magpie (`magpie`) supports streaming translation and grammar correction.
   In Settings, use 连接 Magpie to verify the gateway and list its models,
   or enter a model ID directly. The default gateway is

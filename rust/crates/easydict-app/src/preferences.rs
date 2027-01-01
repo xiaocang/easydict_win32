@@ -80,6 +80,7 @@ pub(super) fn install(
                 accounts::populate(window, &file);
                 profiles::populate(window, &file);
                 mt_settings::populate(window, &file);
+                foundry::populate(window, &file);
                 magpie::populate(window, &file);
                 presets::populate(window, &file);
                 file.settings().clone()
@@ -237,6 +238,7 @@ fn create(
                         return Err(());
                     }
                     if let Err(error) = mt_settings::apply(&window, &mut file)
+                        .and_then(|_| foundry::apply(&window, &mut file))
                         .and_then(|_| magpie::apply(&window, &mut file))
                     {
                         window.set_settings_status(error.into());
@@ -303,6 +305,7 @@ fn create(
                 accounts::populate(&window, &file);
                 presets::populate(&window, &file);
                 mt_settings::refresh(&window, &file, &provider_keys);
+                foundry::populate(&window, &file);
                 magpie::populate(&window, &file);
                 file.settings().clone()
             }) else {

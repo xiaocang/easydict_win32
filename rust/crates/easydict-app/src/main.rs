@@ -2,6 +2,7 @@
 
 mod accounts;
 mod documents;
+mod foundry;
 mod guide;
 mod hover;
 mod languages;
@@ -497,6 +498,10 @@ slint::slint! {
         callback discover-magpie();
         callback cancel-magpie();
         in-out property <bool> magpie-busy;
+        in-out property <string> foundry-url;
+        in-out property <string> foundry-model;
+        in-out property <string> local-mode;
+        in-out property <bool> foundry-selected;
         in-out property <string> ollama-endpoint: "http://localhost:11434/v1/chat/completions";
         in-out property <string> ollama-model: "llama3.2";
         in-out property <string> ollama-prompt-label: "Standard";
@@ -944,6 +949,21 @@ slint::slint! {
                         CheckBox {text:"允许远程 HTTPS";checked <=> root.magpie-remote;toggled=>{root.cancel-magpie();}}
                     }
                     if root.magpie-status!="": Text {text:root.magpie-status;wrap:word-wrap;}
+                }
+            }
+            GroupBox {
+                title: "Windows 本地 AI";
+                VerticalBox {
+                    CheckBox {text:"指定 Foundry Local";checked <=> root.foundry-selected;}
+                    Text {text:root.foundry-selected?"请先在本机启动服务并加载模型。":(root.local-mode=="Auto" || root.local-mode=="FoundryLocal" ? "自动模式目前仅支持 Foundry Local。":"原版配置为 "+root.local-mode+"。如需使用 Foundry Local，请勾选上方选项。");wrap:word-wrap;}
+                    HorizontalBox {
+                        Text {text:"本机地址";}
+                        LineEdit {text <=> root.foundry-url;placeholder-text:"留空时通过 foundry service status 查找";horizontal-stretch:1;}
+                    }
+                    HorizontalBox {
+                        Text {text:"模型 ID";}
+                        LineEdit {text <=> root.foundry-model;placeholder-text:"qwen2.5-0.5b";horizontal-stretch:1;}
+                    }
                 }
             }
             GroupBox {
@@ -2728,6 +2748,9 @@ impl Translator {
                     DICT.get_or_init(Default::default).translate(&request)
                 }
                 CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
+                LOCAL_AI => keys
+                    .foundry
+                    .translate(&request, |delta| paint_stream(delta)),
                 MAGPIE => keys.magpie.translate(&request, |delta| paint_stream(delta)),
                 VOLCANO => MachineTranslation::Volcano.translate_with_id(
                     &keys.volcano.id,
@@ -2897,6 +2920,7 @@ fn builtin_name(index: u8) -> &'static str {
         CAIYUN => MachineTranslation::Caiyun.name(),
         NIUTRANS => MachineTranslation::NiuTrans.name(),
         VOLCANO => MachineTranslation::Volcano.name(),
+        LOCAL_AI => "Windows 本地 AI",
         MAGPIE => "Magpie",
         _ => "DeepSeek",
     }
@@ -2907,7 +2931,8 @@ const NIUTRANS: u8 = 16;
 const VOLCANO: u8 = 17;
 const MAGPIE: u8 = 18;
 const GOOGLE_DICT: u8 = 19;
-const ENGINE_COUNT: u8 = 20;
+const LOCAL_AI: u8 = 20;
+const ENGINE_COUNT: u8 = 21;
 fn international_only(engine: u8) -> bool {
     matches!(
         ENGINE_IDS.get(engine as usize).copied(),
@@ -2945,6 +2970,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "volcano",
     "magpie",
     "google_web",
+    "windows-local-ai",
 ];
 
 fn engine_id(index: u8) -> String {
@@ -3046,6 +3072,7 @@ struct ProviderKeys {
     volcano: mt_settings::VolcanoKeys,
     registry: Arc<accounts::Registry>,
     account_keys: Arc<std::collections::BTreeMap<u8, String>>,
+    foundry: foundry::Config,
     magpie: easydict_openai::magpie::Gateway,
 }
 
@@ -3058,6 +3085,7 @@ impl Default for ProviderKeys {
             registry: accounts::current(),
             account_keys: Default::default(),
             international: true,
+            foundry: Default::default(),
             magpie: Default::default(),
             volcano: Default::default(),
             deepl: String::new(),
@@ -3070,6 +3098,7 @@ impl ProviderKeys {
     fn load(settings_file: &SettingsFile) -> Self {
         let mut keys = Self {
             international: settings_file.settings().enable_international_services,
+            foundry: foundry::Config::load(settings_file),
             magpie: magpie::load(settings_file),
             volcano: mt_settings::VolcanoKeys::load(settings_file),
             ..Self::default()
@@ -3179,6 +3208,8 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
     ui.set_api_key_input("".into());
     let placeholder = if accounts::get(engine).is_some() {
         "请在设置中的 AI 账户管理密钥"
+    } else if engine == LOCAL_AI {
+        "请在 Windows 本地 AI 中配置 Foundry Local"
     } else if engine == MAGPIE {
         "请在设置的 Magpie 分组管理网关、模型和密钥"
     } else if engine == VOLCANO {
@@ -3388,6 +3419,7 @@ fn builtin_index(service: &str) -> Option<u8> {
         "caiyun" => Some(CAIYUN),
         "niutrans" => Some(NIUTRANS),
         "volcano" => Some(VOLCANO),
+        "windows-local-ai" => Some(LOCAL_AI),
         "magpie" => Some(MAGPIE),
         _ => None,
     }
@@ -3442,7 +3474,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
         NIUTRANS => MachineTranslation::NiuTrans.supports(language),
         VOLCANO => MachineTranslation::Volcano.supports(language),
         DOUBAO => easydict_openai::doubao_supports_language(language),
-        MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
+        LOCAL_AI | MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
         10 => easydict_openai::ollama_supports_language(language),
@@ -3791,6 +3823,7 @@ mod tests {
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
         preferences::verify_appearance(&config);
         mt_settings::verify(&config);
+        foundry::verify(&config);
         magpie::verify(&config);
         speech::verify(&config);
         accounts::verify(&config);
@@ -3932,7 +3965,10 @@ mod tests {
         assert!(!keys.set(1, "not-used".into()));
         for engine in 2..ENGINE_COUNT {
             let Some(credential) = engine_credential(engine) else {
-                assert!(matches!(engine, 10 | VOLCANO | MAGPIE | GOOGLE_DICT));
+                assert!(matches!(
+                    engine,
+                    10 | VOLCANO | MAGPIE | GOOGLE_DICT | LOCAL_AI
+                ));
                 continue;
             };
             assert!(!credential.setting_key.is_empty());

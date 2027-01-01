@@ -190,7 +190,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   language and EOS. Greedy decoding stops at EOS, padding or 256 tokens.
   The reusable encoder honors `OpenVinoDevice` (Auto/NPU/GPU/CPU) with
   a CPU fallback. The CPU decoder requests logits only. Inference sessions
-  are released after 2–3 idle minutes.
+  are released after 2–3 idle minutes. Cancelling a request or replacing
+  a screenshot stops NLLB between inference steps. A waiting request checks
+  for cancellation every 15 ms. Cold initialization finishes so the next
+  request can reuse the model. An active ONNX call runs to completion.
   下载模型和运行库 retrieves the WinUI-pinned Xenova NLLB-200 distilled 600M
   int8 export from Hugging Face and Intel.ML.OnnxRuntime.OpenVino 1.21.0
   for Windows x64 from NuGet (about 952 MB total). The portable ZIP

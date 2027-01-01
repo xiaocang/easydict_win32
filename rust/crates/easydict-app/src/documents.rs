@@ -413,7 +413,7 @@ pub(super) fn install(
                         }
                         let request = TranslationRequest::new(part, from.code(), to.code());
                         translator
-                            .translate_span(request)
+                            .translate_span(request, &|| cancel.load(Ordering::Acquire))
                             .map(|r| r.text)
                             .map_err(|e| e.to_string())
                     },

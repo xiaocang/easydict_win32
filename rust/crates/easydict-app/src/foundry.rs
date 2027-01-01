@@ -51,6 +51,7 @@ impl Config {
         &self,
         req: &TranslationRequest,
         mut paint: impl FnMut(&str),
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
         if !self.mode.eq_ignore_ascii_case("OpenVINO") {
             let mut started = false;
@@ -59,6 +60,7 @@ impl Config {
                 paint(part)
             });
             if result.is_ok()
+                || cancelled()
                 || started
                 || req.grammar.is_some()
                 || !self.mode.eq_ignore_ascii_case("Auto")
@@ -75,7 +77,7 @@ impl Config {
                     .code()
                     .into();
         }
-        easydict_nllb::translate(&self.device, &input, paint)
+        easydict_nllb::translate(&self.device, &input, cancelled, paint)
             .map_err(easydict_core::ProviderError::Upstream)
     }
     fn foundry_translate(

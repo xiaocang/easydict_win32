@@ -2589,7 +2589,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         });
                     }
                 };
-                let result = translator.run(request, paint_stream);
+                let result = translator.run(request, paint_stream, &|| !current.current(&id));
                 if !current.current(&id) {
                     return;
                 }
@@ -2717,20 +2717,23 @@ impl Translator {
         &self,
         request: TranslationRequest,
         paint_stream: impl FnMut(&str),
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
-        self.execute(request, true, paint_stream)
+        self.execute(request, true, paint_stream, cancelled)
     }
     fn translate_span(
         &self,
         request: TranslationRequest,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
-        self.execute(request, false, |_| {})
+        self.execute(request, false, |_| {}, cancelled)
     }
     fn execute(
         &self,
         request: TranslationRequest,
         interactive: bool,
         mut paint_stream: impl FnMut(&str),
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
         let Self {
             preset,
@@ -2744,6 +2747,9 @@ impl Translator {
             openai_config,
             glossary_terms,
         } = self;
+        if cancelled() {
+            return Err(easydict_core::ProviderError::Upstream("翻译已取消".into()));
+        }
         if !keys.international && international_only(*selected_engine) {
             return Err(easydict_core::ProviderError::Upstream(
                 "国际服务已关闭".into(),
@@ -2784,9 +2790,10 @@ impl Translator {
                     DICT.get_or_init(Default::default).translate(&request)
                 }
                 CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
-                LOCAL_AI => keys
-                    .foundry
-                    .translate(&request, |delta| paint_stream(delta)),
+                LOCAL_AI => {
+                    keys.foundry
+                        .translate(&request, |delta| paint_stream(delta), cancelled)
+                }
                 MAGPIE => keys.magpie.translate(&request, |delta| paint_stream(delta)),
                 VOLCANO => MachineTranslation::Volcano.translate_with_id(
                     &keys.volcano.id,

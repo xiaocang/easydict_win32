@@ -266,11 +266,14 @@ pub fn install(
                             hit
                         } else {
                             let request = TranslationRequest::new(&word, "auto", to.code());
-                            let Ok(result) = translator.run(request, |_| {}) else {
+                            let Ok(result) = translator.run(request, |_| {}, &|| !active()) else {
                                 continue;
                             };
                             if result.text.trim().is_empty() {
                                 continue;
+                            }
+                            if !active() {
+                                return;
                             }
                             let _ = cache.put(key, result.clone());
                             result

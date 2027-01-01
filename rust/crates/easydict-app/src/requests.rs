@@ -181,10 +181,9 @@ impl Translator {
 mod tests {
     use super::*;
     use HistoryKind::{ScreenshotTranslation, Translation};
-    #[test]
-    fn scope_follows_effective_settings_without_storing_private_fields() {
+    fn test_translator() -> Translator {
         let settings = easydict_core::AppSettings::default();
-        let mut translator = Translator {
+        Translator {
             preset: None,
             selected_engine: 10,
             keys: Default::default(),
@@ -195,7 +194,28 @@ mod tests {
             openai_config: crate::configured_openai_config(&settings),
             custom_openai_config: crate::configured_custom_openai_config(&settings),
             glossary_terms: Default::default(),
-        };
+        }
+    }
+    #[test]
+    fn superseded_screenshot_skips_provider() {
+        let mut translator = test_translator();
+        translator.selected_engine = crate::LOCAL_AI;
+        let requests = Requests::default();
+        let old = requests.begin("old", ScreenshotTranslation).unwrap();
+        let latest = requests.begin("latest", ScreenshotTranslation).unwrap();
+        let err = translator
+            .run(
+                easydict_core::TranslationRequest::new("old", "en", "zh"),
+                |_| panic!("obsolete stream"),
+                &|| !requests.current(&old),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("翻译已取消"));
+        assert!(requests.current(&latest));
+    }
+    #[test]
+    fn scope_follows_effective_settings_without_storing_private_fields() {
+        let mut translator = test_translator();
         let mut scopes = std::collections::HashSet::new();
         translator.keys.international = false;
         translator.selected_engine = crate::GOOGLE_DICT;
@@ -203,7 +223,8 @@ mod tests {
             translator
                 .run(
                     easydict_core::TranslationRequest::new("world", "en", "zh"),
-                    |_| {}
+                    |_| {},
+                    &|| false
                 )
                 .unwrap_err()
                 .to_string()
@@ -219,8 +240,8 @@ mod tests {
             translator.selected_engine = engine;
             let request = || easydict_core::TranslationRequest::new("hello", "en", "zh");
             for err in [
-                translator.run(request(), |_| {}).unwrap_err(),
-                translator.translate_span(request()).unwrap_err(),
+                translator.run(request(), |_| {}, &|| false).unwrap_err(),
+                translator.translate_span(request(), &|| false).unwrap_err(),
             ] {
                 assert!(err.to_string().contains(&crate::engine_name(engine)));
                 assert!(err.to_string().contains("密钥"));
@@ -237,7 +258,10 @@ mod tests {
         translator.selected_engine = crate::MAGPIE;
         assert!(
             translator
-                .translate_span(easydict_core::TranslationRequest::new("hello", "en", "zh"))
+                .translate_span(
+                    easydict_core::TranslationRequest::new("hello", "en", "zh"),
+                    &|| false
+                )
                 .unwrap_err()
                 .to_string()
                 .contains("Magpie")

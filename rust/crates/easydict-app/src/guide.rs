@@ -185,7 +185,11 @@ pub fn install(
                             .get(&key)
                             .or_else(|| {
                                 let request = TranslationRequest::new(&text, "auto", target.code());
-                                let result = translator.run(request, |_| {}).ok()?;
+                                let result = translator
+                                    .run(request, |_| {}, &|| {
+                                        generation.load(Ordering::SeqCst) != ticket
+                                    })
+                                    .ok()?;
                                 if result.text.trim().is_empty() {
                                     return None;
                                 }

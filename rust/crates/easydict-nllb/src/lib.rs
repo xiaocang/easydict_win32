@@ -12,7 +12,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, MutexGuard, OnceLock, TryLockError},
     time::{Duration, Instant},
 };
 
@@ -238,8 +238,10 @@ impl Engine {
     fn generate(
         &mut self,
         req: &TranslationRequest,
+        cancelled: &dyn Fn() -> bool,
         mut delta: impl FnMut(&str),
     ) -> Result<String, String> {
+        check(cancelled)?;
         let input = self
             .tokenizer
             .encode(&req.text, Language::from_code(&req.from))?;
@@ -247,10 +249,13 @@ impl Engine {
         let n = input.len();
         let ids = Tensor::from_array(([1, n], input)).map_err(msg)?;
         let mask = Tensor::from_array(([1, n], vec![1i64; n])).map_err(msg)?;
+        check(cancelled)?;
         let hidden = match encode(&mut self.encoder, &ids, &mask) {
             Err(_) if self.accelerated => {
+                check(cancelled)?;
                 self.encoder = session(&self.encoder_path, "CPU")?;
                 self.accelerated = false;
+                check(cancelled)?;
                 encode(&mut self.encoder, &ids, &mask)?
             }
             result => result?,
@@ -262,12 +267,14 @@ impl Engine {
         let mut pieces = Vec::new();
         let mut text = String::new();
         for _ in 0..256 {
+            check(cancelled)?;
             let next = {
                 let input = TensorRef::from_array_view(([1, prefix.len()], prefix.as_slice()))
                     .map_err(msg)?;
                 let outputs=self.decoder.run_with_options(ort::inputs![
                     "input_ids"=>input,"encoder_attention_mask"=>&mask,"encoder_hidden_states"=>&hidden
                 ],&opts).map_err(msg)?;
+                check(cancelled)?;
                 let (shape, values) = outputs[0].try_extract_tensor::<f32>().map_err(msg)?;
                 if shape.len() != 3 || shape[2] <= 0 || values.len() < shape[2] as usize {
                     return Err("NLLB 解码器输出形状异常".into());
@@ -284,10 +291,12 @@ impl Engine {
             pieces.push((next - 1) as usize);
             let decoded = self.tokenizer.sp.decode_ids(&pieces).map_err(msg)?;
             if let Some(chunk) = decoded.strip_prefix(&text).filter(|s| !s.is_empty()) {
+                check(cancelled)?;
                 delta(chunk)
             }
             text = decoded;
         }
+        check(cancelled)?;
         if text.trim().is_empty() {
             return Err("NLLB 未返回译文".into());
         }
@@ -296,9 +305,31 @@ impl Engine {
 }
 
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+
+fn check(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        Err("翻译已取消".into())
+    } else {
+        Ok(())
+    }
+}
+
+// A superseded request must be able to leave the worker queue even during a cold start.
+fn acquire(cancelled: &dyn Fn() -> bool) -> Result<MutexGuard<'static, Option<Engine>>, String> {
+    loop {
+        check(cancelled)?;
+        match ENGINE.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(_)) => return Err("NLLB 会话已失效".into()),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(15)),
+        }
+    }
+}
+
 pub fn translate(
     device: &str,
     req: &TranslationRequest,
+    cancelled: &dyn Fn() -> bool,
     delta: impl FnMut(&str),
 ) -> Result<TranslationResult, String> {
     if req.grammar.is_some()
@@ -307,7 +338,7 @@ pub fn translate(
     {
         return Err("NLLB 需要原文和明确的目标语言，不支持语法纠错".into());
     }
-    let mut state = ENGINE.lock().map_err(|_| "NLLB 会话已失效")?;
+    let mut state = acquire(cancelled)?;
     if !state.as_ref().is_some_and(|e| e.device == device) {
         let first = state.take().is_none();
         *state = Some(Engine::load(&models::root()?, device)?);
@@ -328,7 +359,7 @@ pub fn translate(
         }
     }
     let engine = state.as_mut().unwrap();
-    let result = engine.generate(req, delta);
+    let result = engine.generate(req, cancelled, delta);
     engine.last_use = Instant::now();
     Ok(TranslationResult {
         service: "OpenVINO NLLB".into(),
@@ -343,6 +374,47 @@ pub fn translate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_waiter_leaves_busy_session() {
+        let _busy = ENGINE.lock().unwrap();
+        let polls = std::cell::Cell::new(0);
+        let cancelled = || {
+            polls.set(polls.get() + 1);
+            polls.get() > 1
+        };
+        assert_eq!(acquire(&cancelled).err().as_deref(), Some("翻译已取消"));
+        assert_eq!(polls.get(), 2);
+    }
+
+    #[test]
+    #[ignore = "requires pinned NLLB-200 bundle and ONNX Runtime"]
+    fn installed_model_superseded_request() {
+        let req = TranslationRequest::new(
+            "This long sentence should stop after the first translated fragment.",
+            "en",
+            "zh",
+        );
+        let stopped = std::cell::Cell::new(None);
+        let mut chunks = 0;
+        let result = translate("CPU", &req, &|| stopped.get().is_some(), |_| {
+            chunks += 1;
+            stopped.set(Some(Instant::now()));
+        });
+        assert_eq!(result.unwrap_err(), "翻译已取消");
+        assert_eq!(chunks, 1);
+        let start = stopped.get().unwrap();
+        eprintln!("Stopped after {:?}", start.elapsed());
+        let next = translate(
+            "CPU",
+            &TranslationRequest::new("Hello world!", "en", "zh"),
+            &|| false,
+            |_| {},
+        )
+        .unwrap();
+        eprintln!("Next translation {} in {:?}", next.text, start.elapsed());
+        assert!(next.text.contains("世界"));
+    }
+
     #[test]
     fn greedy_and_language_boundaries() {
         assert_eq!(best_token(&[-1., 3., f32::NAN, 3.]).unwrap(), 1);
@@ -368,7 +440,7 @@ mod tests {
             let mut streamed = String::new();
             let start = Instant::now();
             let text = engine
-                .generate(&TranslationRequest::new(source, from, to), |s| {
+                .generate(&TranslationRequest::new(source, from, to), &|| false, |s| {
                     streamed.push_str(s)
                 })
                 .unwrap();

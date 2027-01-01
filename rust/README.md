@@ -76,12 +76,13 @@ target while the migration is incomplete; none of its files are removed here.
   activated.
   System tray uses Shell_NotifyIconW with a subclassed Slint window procedure;
   left/double-click shows and activates the main window. Right-click builds a
-  native Win32 popup menu with Show, Translate Clipboard and Exit commands;
+  native Win32 popup menu with Show, Translate Clipboard, Settings and Exit commands;
   command IDs are queued atomically and executed on the Slint timer thread.
   Show activates the window, Translate Clipboard fills the source box and
-  invokes the selected engine, and Exit quits the Slint event loop. Only the
-  system default icon/tooltip and these three commands are present; the
-  remaining WinUI OCR/mini/fixed/settings/quick-start/browser menu actions are
+  invokes the selected engine, Settings opens the engine settings window, and
+  Exit quits the Slint event loop. Only the system default icon/tooltip and
+  these four commands are present; the remaining WinUI OCR/mini/fixed/
+  quick-start/browser menu actions are
   still pending.
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
   CryptUnprotectData with the original scope-specific optional entropy. Rust
@@ -125,6 +126,13 @@ target while the migration is incomplete; none of its files are removed here.
   Ollama reads `OllamaEndpoint`, `OllamaModel`, `OllamaPromptStyle` and
   `OllamaCustomPrompt`; legacy `OLLAMA_ENDPOINT`/`OLLAMA_BASE_URL`/
   `OLLAMA_HOST` and `OLLAMA_MODEL` environment overrides are honored.
+  A second native Slint window ("设置") is reachable from the main toolbar and
+  tray menu. It edits the Gemini model, Ollama endpoint/model/prompt style and
+  custom prompt, plus DeepL web-first and quality-optimized modes. Saving
+  writes them atomically to `settings.json`, normalizes blank models/endpoints
+  to defaults, disables web-first when quality mode is enabled, and swaps the
+  in-memory config used by subsequent translations. Environment overrides
+  remain higher priority at runtime.
 
 ## Migration phases
 

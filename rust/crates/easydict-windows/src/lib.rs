@@ -373,7 +373,8 @@ pub mod tray {
     const LEFT_CLICKED: u8 = 1;
     const MENU_SHOW: u32 = 1;
     const MENU_TRANSLATE_CLIPBOARD: u32 = 2;
-    const MENU_EXIT: u32 = 3;
+    const MENU_SETTINGS: u32 = 3;
+    const MENU_EXIT: u32 = 4;
     static PENDING_CLICKS: AtomicU8 = AtomicU8::new(0);
     static PENDING_COMMAND: AtomicU32 = AtomicU32::new(0);
 
@@ -381,6 +382,7 @@ pub mod tray {
     pub enum TrayCommand {
         ShowWindow,
         TranslateClipboard,
+        OpenSettings,
         Exit,
     }
 
@@ -389,6 +391,7 @@ pub mod tray {
             match self {
                 Self::ShowWindow => MENU_SHOW,
                 Self::TranslateClipboard => MENU_TRANSLATE_CLIPBOARD,
+                Self::OpenSettings => MENU_SETTINGS,
                 Self::Exit => MENU_EXIT,
             }
         }
@@ -397,6 +400,7 @@ pub mod tray {
             match id {
                 MENU_SHOW => Some(Self::ShowWindow),
                 MENU_TRANSLATE_CLIPBOARD => Some(Self::TranslateClipboard),
+                MENU_SETTINGS => Some(Self::OpenSettings),
                 MENU_EXIT => Some(Self::Exit),
                 _ => None,
             }
@@ -512,6 +516,7 @@ pub mod tray {
         unsafe {
             append_menu_item(menu, MENU_SHOW, "显示 Easydict");
             append_menu_item(menu, MENU_TRANSLATE_CLIPBOARD, "翻译剪贴板");
+            append_menu_item(menu, MENU_SETTINGS, "设置");
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             append_menu_item(menu, MENU_EXIT, "退出");
         }
@@ -576,6 +581,7 @@ pub mod tray {
             for command in [
                 TrayCommand::ShowWindow,
                 TrayCommand::TranslateClipboard,
+                TrayCommand::OpenSettings,
                 TrayCommand::Exit,
             ] {
                 assert_eq!(TrayCommand::from_id(command.id()), Some(command));

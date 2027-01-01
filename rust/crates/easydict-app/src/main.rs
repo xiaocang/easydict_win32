@@ -52,6 +52,7 @@ slint::slint! {
         callback toggle-auto-translate();
         callback save-api-key();
         callback clear-api-key();
+        callback open-settings();
 
         VerticalBox {
             padding: 20px;
@@ -106,6 +107,10 @@ slint::slint! {
                 Button {
                     text: root.history-label;
                     clicked => { root.show-history(); }
+                }
+                Button {
+                    text: "设置";
+                    clicked => { root.open-settings(); }
                 }
             }
             HorizontalBox {
@@ -185,10 +190,138 @@ slint::slint! {
             }
         }
     }
+
+    export component SettingsWindow inherits Window {
+        title: "Easydict · 设置";
+        width: 640px;
+        height: 560px;
+        in-out property <string> gemini-model: "gemini-2.5-flash";
+        in-out property <string> ollama-endpoint: "http://localhost:11434/v1/chat/completions";
+        in-out property <string> ollama-model: "llama3.2";
+        in-out property <string> ollama-prompt-label: "Standard";
+        in-out property <string> ollama-custom-prompt;
+        in-out property <bool> deep-l-use-free-api: true;
+        in-out property <bool> deep-l-use-quality-optimized;
+        in-out property <string> settings-status: "修改后点击保存，立即应用到后续翻译。";
+        callback save-settings();
+        callback cycle-ollama-prompt();
+
+        VerticalBox {
+            padding: 20px;
+            spacing: 12px;
+
+            Text {
+                text: "引擎设置";
+                font-size: 24px;
+                font-weight: 700;
+                color: #155e75;
+                horizontal-alignment: left;
+            }
+            GroupBox {
+                title: "Gemini";
+                HorizontalBox {
+                    spacing: 10px;
+                    Text {
+                        text: "模型";
+                        vertical-alignment: center;
+                    }
+                    LineEdit {
+                        placeholder-text: "gemini-2.5-flash";
+                        text <=> root.gemini-model;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+            GroupBox {
+                title: "Ollama（本地模型）";
+                VerticalBox {
+                    spacing: 10px;
+                    HorizontalBox {
+                        spacing: 10px;
+                        Text {
+                            text: "端点";
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            placeholder-text: "http://localhost:11434/v1/chat/completions";
+                            text <=> root.ollama-endpoint;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalBox {
+                        spacing: 10px;
+                        Text {
+                            text: "模型";
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            placeholder-text: "llama3.2";
+                            text <=> root.ollama-model;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalBox {
+                        spacing: 10px;
+                        Button {
+                            text: "提示词 · " + root.ollama-prompt-label;
+                            clicked => { root.cycle-ollama-prompt(); }
+                        }
+                        LineEdit {
+                            placeholder-text: "自定义提示词，可用 {from} / {to}";
+                            text <=> root.ollama-custom-prompt;
+                            enabled: root.ollama-prompt-label == "Custom";
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+            GroupBox {
+                title: "DeepL";
+                HorizontalBox {
+                    spacing: 10px;
+                    Button {
+                        text: "免密钥网页优先 · " + (root.deep-l-use-free-api ? "开" : "关");
+                        clicked => { root.deep-l-use-free-api = !root.deep-l-use-free-api; }
+                    }
+                    Button {
+                        text: "质量优先 · " + (root.deep-l-use-quality-optimized ? "开" : "关");
+                        clicked => { root.deep-l-use-quality-optimized = !root.deep-l-use-quality-optimized; }
+                    }
+                }
+            }
+            Text {
+                text: "质量优先启用时会关闭免密钥网页优先；端点、模型为空时保存为默认值。环境变量覆盖仍优先。";
+                font-size: 12px;
+                color: #64748b;
+                wrap: word-wrap;
+                horizontal-alignment: left;
+            }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
+                    text: "保存设置";
+                    primary: true;
+                    clicked => { root.save-settings(); }
+                }
+            }
+            Text {
+                text: root.settings-status;
+                font-size: 12px;
+                color: #64748b;
+                wrap: word-wrap;
+                horizontal-alignment: left;
+            }
+        }
+    }
 }
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    let settings_ui = SettingsWindow::new()?;
+    let _ = settings_ui.window().hide();
+    settings_ui
+        .window()
+        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -246,10 +379,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_history_label(format!("历史 · {history_count}").into());
     let history_cursor = Arc::new(AtomicUsize::new(0));
     let provider_keys = Arc::new(Mutex::new(ProviderKeys::load(&settings_file)));
-    let deepl_use_free_api = settings.deep_l_use_free_api;
-    let deepl_use_quality_optimized = settings.deep_l_use_quality_optimized;
-    let gemini_model = Arc::new(configured_gemini_model(&settings));
-    let ollama_config = Arc::new(configured_ollama_config(&settings));
+    let deepl_use_free_api = Arc::new(AtomicBool::new(settings.deep_l_use_free_api));
+    let deepl_use_quality_optimized =
+        Arc::new(AtomicBool::new(settings.deep_l_use_quality_optimized));
+    let gemini_model = Arc::new(Mutex::new(configured_gemini_model(&settings)));
+    let ollama_config = Arc::new(Mutex::new(configured_ollama_config(&settings)));
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
     } else {
@@ -282,6 +416,90 @@ fn main() -> Result<(), slint::PlatformError> {
         .into(),
     );
     let settings_file = Arc::new(Mutex::new(settings_file));
+    settings_ui.on_cycle_ollama_prompt({
+        let settings_weak = settings_ui.as_weak();
+        move || {
+            let Some(settings) = settings_weak.upgrade() else {
+                return;
+            };
+            let next = match settings.get_ollama_prompt_label().as_str() {
+                "Standard" => "Concise",
+                "Concise" => "Custom",
+                _ => "Standard",
+            };
+            settings.set_ollama_prompt_label(next.into());
+        }
+    });
+    settings_ui.on_save_settings({
+        let settings_weak = settings_ui.as_weak();
+        let settings_file = Arc::clone(&settings_file);
+        let gemini_model = Arc::clone(&gemini_model);
+        let ollama_config = Arc::clone(&ollama_config);
+        let deepl_use_free_api = Arc::clone(&deepl_use_free_api);
+        let deepl_use_quality_optimized = Arc::clone(&deepl_use_quality_optimized);
+        move || {
+            let Some(window) = settings_weak.upgrade() else {
+                return;
+            };
+            let gemini_input = window.get_gemini_model().to_string();
+            let ollama_endpoint = window.get_ollama_endpoint().to_string();
+            let ollama_model = window.get_ollama_model().to_string();
+            let custom_prompt = window.get_ollama_custom_prompt().to_string();
+            let custom_prompt = custom_prompt.trim().to_owned();
+            let prompt_style = match window.get_ollama_prompt_label().as_str() {
+                "Concise" => "Concise",
+                "Custom" if !custom_prompt.is_empty() => "Custom",
+                _ => "Standard",
+            };
+            let quality_optimized = window.get_deep_l_use_quality_optimized();
+            let use_web_first = !quality_optimized && window.get_deep_l_use_free_api();
+
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    let settings = file.settings_mut();
+                    settings.gemini_model =
+                        nonempty_or(&gemini_input, easydict_gemini::DEFAULT_MODEL);
+                    settings.ollama_endpoint =
+                        nonempty_or(&ollama_endpoint, OLLAMA_DEFAULT_ENDPOINT);
+                    settings.ollama_model = nonempty_or(&ollama_model, OLLAMA_DEFAULT_MODEL);
+                    settings.ollama_prompt_style = prompt_style.to_owned();
+                    settings.ollama_custom_prompt = custom_prompt;
+                    settings.deep_l_use_free_api = use_web_first;
+                    settings.deep_l_use_quality_optimized = quality_optimized;
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            if !saved {
+                window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
+                return;
+            }
+            let Some(snapshot) = settings_file
+                .lock()
+                .ok()
+                .map(|file| file.settings().clone())
+            else {
+                window.set_settings_status("设置已写入，但无法刷新运行时配置".into());
+                return;
+            };
+            refresh_runtime_engine_config(
+                &snapshot,
+                &gemini_model,
+                &ollama_config,
+                &deepl_use_free_api,
+                &deepl_use_quality_optimized,
+            );
+            window.set_gemini_model(snapshot.gemini_model.clone().into());
+            window.set_ollama_endpoint(snapshot.ollama_endpoint.clone().into());
+            window.set_ollama_model(snapshot.ollama_model.clone().into());
+            window.set_ollama_prompt_label(snapshot.ollama_prompt_style.clone().into());
+            window.set_ollama_custom_prompt(snapshot.ollama_custom_prompt.clone().into());
+            window.set_deep_l_use_free_api(snapshot.deep_l_use_free_api);
+            window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
+            window.set_settings_status("设置已保存并应用到后续翻译；环境变量覆盖仍优先".into());
+        }
+    });
     let cache_path = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -380,6 +598,9 @@ fn main() -> Result<(), slint::PlatformError> {
                                     ui.set_status_text(format!("读取剪贴板失败：{error}").into());
                                 }
                             }
+                        }
+                        tray::TrayCommand::OpenSettings => {
+                            ui.invoke_open_settings();
                         }
                         tray::TrayCommand::Exit => {
                             let _ = slint::quit_event_loop();
@@ -540,6 +761,33 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 ui.set_status_text(format!("{name} 已保存的密钥已清除").into());
             }
+        }
+    });
+    ui.on_open_settings({
+        let settings_weak = settings_ui.as_weak();
+        let settings_file = Arc::clone(&settings_file);
+        move || {
+            let Some(window) = settings_weak.upgrade() else {
+                return;
+            };
+            let Ok(snapshot) = settings_file.lock().map(|file| file.settings().clone()) else {
+                return;
+            };
+            window.set_gemini_model(snapshot.gemini_model.into());
+            window.set_ollama_endpoint(snapshot.ollama_endpoint.into());
+            window.set_ollama_model(snapshot.ollama_model.into());
+            window.set_ollama_prompt_label(
+                prompt_style_name(&resolve_ollama_prompt_style(
+                    &snapshot.ollama_prompt_style,
+                    &snapshot.ollama_custom_prompt,
+                ))
+                .into(),
+            );
+            window.set_ollama_custom_prompt(snapshot.ollama_custom_prompt.into());
+            window.set_deep_l_use_free_api(snapshot.deep_l_use_free_api);
+            window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
+            window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
+            let _ = window.show();
         }
     });
     ui.on_toggle_clipboard({
@@ -745,6 +993,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
         let provider_keys = Arc::clone(&provider_keys);
+        let deepl_use_free_api = Arc::clone(&deepl_use_free_api);
+        let deepl_use_quality_optimized = Arc::clone(&deepl_use_quality_optimized);
         let gemini_model = Arc::clone(&gemini_model);
         let ollama_config = Arc::clone(&ollama_config);
         let glossary_terms = Arc::clone(&glossary_terms);
@@ -797,6 +1047,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
             let provider_keys_for_request = Arc::clone(&provider_keys);
+            let deepl_use_free_api_for_request = Arc::clone(&deepl_use_free_api);
+            let deepl_use_quality_optimized_for_request =
+                Arc::clone(&deepl_use_quality_optimized);
             let gemini_model_for_request = Arc::clone(&gemini_model);
             let ollama_config_for_request = Arc::clone(&ollama_config);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
@@ -812,6 +1065,18 @@ fn main() -> Result<(), slint::PlatformError> {
                     .lock()
                     .map(|keys| keys.clone())
                     .unwrap_or_default();
+                let deepl_use_free_api =
+                    deepl_use_free_api_for_request.load(Ordering::Relaxed);
+                let deepl_use_quality_optimized =
+                    deepl_use_quality_optimized_for_request.load(Ordering::Relaxed);
+                let gemini_model = gemini_model_for_request
+                    .lock()
+                    .map(|model| model.clone())
+                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+                let ollama_config = ollama_config_for_request
+                    .lock()
+                    .map(|config| config.clone())
+                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
                 let stream_weak = weak.clone();
                 let mut streamed = String::new();
                 let mut last_paint = std::time::Instant::now()
@@ -835,10 +1100,10 @@ fn main() -> Result<(), slint::PlatformError> {
                         .with_quality_optimized(deepl_use_quality_optimized)
                         .translate(&request),
                     9 => GeminiProvider::new(keys.gemini.as_str())
-                        .with_model(gemini_model_for_request.as_str())
+                        .with_model(gemini_model.as_str())
                         .translate_stream(&request, |delta| paint_stream(delta)),
                     10 => {
-                        let config = ollama_config_for_request.as_ref();
+                        let config = &ollama_config;
                         OpenAiCompatibleProvider::ollama()
                             .with_endpoint(config.endpoint.as_str())
                             .with_model(config.model.as_str())
@@ -1203,6 +1468,31 @@ fn resolve_ollama_prompt_style(style: &str, custom_prompt: &str) -> PromptStyle 
     }
 }
 
+fn prompt_style_name(style: &PromptStyle) -> &'static str {
+    match style {
+        PromptStyle::Standard => "Standard",
+        PromptStyle::Concise => "Concise",
+        PromptStyle::Custom(_) => "Custom",
+    }
+}
+
+fn refresh_runtime_engine_config(
+    settings: &easydict_core::AppSettings,
+    gemini_model: &Mutex<String>,
+    ollama_config: &Mutex<OllamaConfig>,
+    deepl_use_free_api: &AtomicBool,
+    deepl_use_quality_optimized: &AtomicBool,
+) {
+    if let Ok(mut runtime) = gemini_model.lock() {
+        *runtime = configured_gemini_model(settings);
+    }
+    if let Ok(mut runtime) = ollama_config.lock() {
+        *runtime = configured_ollama_config(settings);
+    }
+    deepl_use_free_api.store(settings.deep_l_use_free_api, Ordering::Relaxed);
+    deepl_use_quality_optimized.store(settings.deep_l_use_quality_optimized, Ordering::Relaxed);
+}
+
 fn engine_index_for_service(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
@@ -1460,6 +1750,30 @@ mod tests {
         assert!(!should_hide_on_hotkey(true, false));
         assert!(!should_hide_on_hotkey(false, true));
         assert!(!should_hide_on_hotkey(false, false));
+    }
+
+    #[test]
+    fn prompt_style_names_and_deepl_runtime_refresh_are_consistent() {
+        assert_eq!(prompt_style_name(&PromptStyle::Standard), "Standard");
+        assert_eq!(prompt_style_name(&PromptStyle::Concise), "Concise");
+        assert_eq!(
+            prompt_style_name(&PromptStyle::Custom("prompt".into())),
+            "Custom"
+        );
+        let mut settings = easydict_core::AppSettings::default();
+        settings.deep_l_use_free_api = false;
+        settings.deep_l_use_quality_optimized = true;
+        let gemini = Mutex::new(String::new());
+        let ollama = Mutex::new(OllamaConfig {
+            endpoint: OLLAMA_DEFAULT_ENDPOINT.into(),
+            model: OLLAMA_DEFAULT_MODEL.into(),
+            prompt_style: PromptStyle::Standard,
+        });
+        let free = AtomicBool::new(true);
+        let quality = AtomicBool::new(false);
+        refresh_runtime_engine_config(&settings, &gemini, &ollama, &free, &quality);
+        assert!(!free.load(Ordering::Relaxed));
+        assert!(quality.load(Ordering::Relaxed));
     }
 
     #[test]

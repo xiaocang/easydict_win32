@@ -54,6 +54,7 @@ pub(super) fn install(
     providers: Providers,
     auto_play_translation: Arc<AtomicBool>,
     speech: speech::Speech,
+    history: Arc<Mutex<HistoryStore>>,
     hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
 ) {
     ui.on_open_settings({
@@ -67,6 +68,7 @@ pub(super) fn install(
                     providers.clone(),
                     auto_play_translation.clone(),
                     speech.clone(),
+                    history.clone(),
                     hotkey_runtime.clone(),
                 )
             };
@@ -89,6 +91,8 @@ pub(super) fn install(
                     .upgrade()
                     .is_some_and(|ui| ui.get_tray_available()),
             );
+            window.set_confirming_clear(false);
+            window.set_history_status(Default::default());
             populate_appearance(window, &snapshot);
             speech::populate(window, &snapshot);
             vision::populate(window, &snapshot);
@@ -133,6 +137,7 @@ fn create(
     providers: Providers,
     auto_play_translation: Arc<AtomicBool>,
     speech: speech::Speech,
+    history: Arc<Mutex<HistoryStore>>,
     hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
 ) -> Result<SettingsWindow, slint::PlatformError> {
     let Providers {
@@ -149,9 +154,11 @@ fn create(
     let settings_ui = SettingsWindow::new()?;
     let _ = settings_ui.window().hide();
     speech.install(&settings_ui);
+    saved::bind_cleanup(&settings_ui, main_weak.clone(), history);
     let weak = settings_ui.as_weak();
     settings_ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
+            ui.set_confirming_clear(false);
             ui.invoke_stop_preview();
             ui.invoke_reset_account_action();
         }
@@ -359,8 +366,14 @@ fn create(
             };
             window.set_settings_status(settings_status.into());
             if let Some(main) = main_weak.upgrade() {
+                let previous = main.global::<Saved>().get_retention_days();
                 if let Ok(file) = settings_file.lock() {
                     apply_appearance(&main, file.settings());
+                }
+                window.set_confirming_clear(false);
+                let days = main.global::<Saved>().get_retention_days();
+                if days < previous {
+                    window.invoke_cleanup_history(days);
                 }
                 if accounts_changed {
                     main.set_engines(slint::ModelRc::new(slint::VecModel::from(

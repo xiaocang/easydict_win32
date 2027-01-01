@@ -6,6 +6,7 @@ export struct SavedRow {source:string, answer:string, info:string, date:string, 
 export global Saved {
     callback dispatch(SavedAction, int);
     in-out property <bool> opened;
+    in-out property <int> cleaning;
     in-out property <bool> favorites;
     in-out property <bool> disabled;
     in-out property <int> retention-days: 30;

@@ -281,7 +281,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   The one-time read-only import from `saved_items.db` includes hidden favorites,
   pins, tags, notes and starred results from other providers. A preview result
   favorite takes precedence over a query favorite for the same entry.
-  Existing Rust ledgers are not backfilled. Clear-all UI remains pending.
+  Existing Rust ledgers are not backfilled. In Settings → 历史记录, 清空历史记录
+  requires confirmation and runs independently of Save. Clearing or expiring
+  history hides starred items from History while keeping Favorites, pins,
+  notes and tags. The Rust ledger is replaced atomically. The original WinUI
+  database stays read-only. Retention runs at startup, every 24 hours, after
+  saving a shorter limit, and when adding a record.
   Search for OCR to find screenshot translations and imported OCR records.
   Search for 截图翻译 or 文字识别 to distinguish them. Manual and screenshot
   translations remain separate even on cache hits. Silent OCR does not add history.

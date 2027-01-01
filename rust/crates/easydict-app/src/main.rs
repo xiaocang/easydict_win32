@@ -495,6 +495,10 @@ slint::slint! {
         in-out property <int> tray-style;
         in-out property <bool> history-enabled;
         in-out property <int> history-days;
+        in-out property <bool> confirming-clear;
+        in-out property <bool> cleaning-history;
+        in-out property <string> history-status;
+        callback cleanup-history(int);
         in-out property <bool> close-to-background;
         in property <bool> tray-available;
         in-out property <bool> minimize-to-tray;
@@ -979,7 +983,20 @@ slint::slint! {
                         Text {text:"保留天数";vertical-alignment:center;}
                         SpinBox {minimum:1;maximum:3650;value <=> root.history-days;enabled:root.history-enabled;}
                     }
-                    Text {text:"关闭后仍可手动收藏。收藏不受历史记录保留期限影响。";font-size:12px;wrap:word-wrap;}
+                    Text {text:"关闭后仍可手动收藏。过期记录将从历史中移除，收藏仍会保留。";font-size:12px;wrap:word-wrap;}
+                    if !root.confirming-clear: Button {
+                        text:root.cleaning-history ? "正在清理…" : "清空历史记录";
+                        enabled:!root.cleaning-history;
+                        clicked => {root.history-status="";root.confirming-clear=true;}
+                    }
+                    if root.confirming-clear: VerticalBox {
+                        Text {text:"确定清空全部历史记录？此操作无法撤销，收藏、笔记和标签将保留。";wrap:word-wrap;}
+                        HorizontalBox {
+                            Button {text:"取消";clicked=>{root.confirming-clear=false;}}
+                            Button {text:"确认清空";enabled:!root.cleaning-history;clicked=>{root.cleanup-history(0);}}
+                        }
+                    }
+                    if root.history-status != "": Text {text:root.history-status;wrap:word-wrap;}
                 }
             }
             GroupBox {
@@ -1074,7 +1091,7 @@ slint::slint! {
                 spacing: 10px;
                 Button {
                     text: "保存设置";
-                    enabled: !root.model-busy;
+                    enabled: !root.model-busy && !root.cleaning-history;
                     primary: true;
                     clicked => { root.save-settings(); }
                 }
@@ -1216,6 +1233,9 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             Err(error) => eprintln!("[rust-history] legacy import skipped: {error}"),
         }
+    }
+    if let Err(error) = history.prune_expired(history_retention_days) {
+        eprintln!("[rust-history] could not prune expired history: {error}");
     }
     let history_store = Arc::new(Mutex::new(history));
     let history_selected = Arc::new(Mutex::new(None));
@@ -2120,6 +2140,7 @@ fn main() -> Result<(), slint::PlatformError> {
             );
         }
     });
+    let _daily_cleanup = saved::daily_cleanup(&ui, history_store.clone());
     saved::install(
         &ui,
         history_store.clone(),
@@ -2151,6 +2172,7 @@ fn main() -> Result<(), slint::PlatformError> {
         providers.clone(),
         auto_play_translation.clone(),
         speech_engine.clone(),
+        history_store.clone(),
         hotkey_runtime,
     );
     ui.on_open_documents({
@@ -3630,7 +3652,6 @@ mod tests {
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
         presets::verify(&config);
-        verify_saved_items();
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));
         let mut hover_settings = easydict_core::AppSettings::default();
         hover_settings.hover_word_lookup_service_id = "mdx::local".into();
@@ -3877,7 +3898,7 @@ mod tests {
         );
     }
 
-    fn verify_saved_items() {
+    pub(super) fn verify_saved_items(pump: impl Fn()) {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -3923,7 +3944,7 @@ mod tests {
             },
             30,
         );
-        saved::verify(store);
+        saved::verify(store, pump);
         std::fs::remove_file(path).unwrap();
     }
 

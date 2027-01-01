@@ -433,8 +433,10 @@ impl HistoryStore {
         self.entries.insert(0, entry);
         if retention_days > 0 {
             let cutoff = now.saturating_sub(retention_days as u64 * 86_400);
-            self.entries
-                .retain(|item| item.favorite || item.created_at >= cutoff);
+            self.entries.retain_mut(|item| {
+                item.hidden |= item.created_at < cutoff;
+                item.favorite || !item.hidden
+            });
         }
         let before = self.entries.len();
         while self.entries.len() > self.capacity {
@@ -444,6 +446,43 @@ impl HistoryStore {
             self.entries.remove(index);
         }
         before - self.entries.len()
+    }
+
+    /// Remove visible history, keeping starred results available in Favorites.
+    /// None means all history, including rows with future timestamps.
+    pub fn clear_history(&mut self, older_than: Option<u64>) -> std::io::Result<usize> {
+        let mut removed = 0;
+        let mut retained = Vec::new();
+        for item in &self.entries {
+            let expire = !item.hidden && older_than.is_none_or(|cutoff| item.created_at < cutoff);
+            if expire {
+                removed += 1;
+            }
+            if !expire || item.favorite {
+                let mut copy = item.clone();
+                copy.hidden |= expire;
+                retained.push(copy);
+            }
+        }
+        if removed != 0 || older_than.is_none() {
+            // Write the new ledger before publishing it to readers or dropping the index.
+            self.save_entries(&retained)?;
+            self.entries = retained;
+            self.search.take();
+        }
+        Ok(removed)
+    }
+
+    pub fn prune_expired(&mut self, days: u32) -> std::io::Result<usize> {
+        let cutoff = now_seconds().saturating_sub(u64::from(days.clamp(1, 3650)) * 86_400);
+        if self
+            .entries
+            .iter()
+            .all(|e| e.hidden || e.created_at >= cutoff)
+        {
+            return Ok(0);
+        }
+        self.clear_history(Some(cutoff))
     }
 
     pub fn clear(&mut self) {
@@ -615,16 +654,24 @@ impl HistoryStore {
 
     /// Atomic temp-file + rename replacement.
     pub fn save(&self) -> Result<(), std::io::Error> {
+        self.save_entries(&self.entries)
+    }
+
+    fn save_entries(&self, entries: &[HistoryEntry]) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let bytes = serde_json::to_vec_pretty(&self.entries)
+        let bytes = serde_json::to_vec_pretty(entries)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         let temp = self
             .path
             .with_extension(format!("tmp-{}", std::process::id()));
-        std::fs::write(&temp, bytes)?;
-        std::fs::rename(&temp, &self.path)?;
+        if let Err(error) =
+            std::fs::write(&temp, bytes).and_then(|_| std::fs::rename(&temp, &self.path))
+        {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -800,6 +847,53 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["c", "a"]
         );
+    }
+
+    #[test]
+    fn cleaning_history_preserves_ocr_favorites_and_invalidates_search() {
+        let file = path("clear-history");
+        let mut store = HistoryStore::load(&file, 10);
+        let mut shot = entry("starred");
+        shot.kind = HistoryKind::ScreenshotTranslation;
+        shot.favorite = true;
+        shot.pinned = true;
+        shot.note = "keep".into();
+        shot.tags = vec!["work".into()];
+        store.add(shot.clone(), 0);
+        store.add(entry("ordinary"), 0);
+        let mut recent = entry("recent");
+        recent.created_at = 200;
+        store.add(recent, 0);
+        assert_eq!(store.matching_indices("starred"), [2]);
+        assert_eq!(store.clear_history(Some(200)).unwrap(), 2);
+        assert_eq!(store.matching_indices("recent"), [0]);
+        assert!(store.matching_indices("starred").is_empty());
+        assert_eq!(store.matching_indices_filtered("work", true), [1]);
+        assert_eq!(store.clear_history(None).unwrap(), 1);
+        let mut db = HistoryStore::load(&file, 10);
+        shot.hidden = true;
+        assert_eq!(db.entries(), &[shot.clone()]);
+        assert_eq!(db.clear_history(None).unwrap(), 0);
+        shot.hidden = false;
+        db.add(shot, 0);
+        assert_eq!(db.matching_indices("starred"), [0]);
+        assert_eq!(db.favorite_count(), 1);
+        assert_eq!(db.prune_expired(1).unwrap(), 1);
+        assert!(db.matching_indices("starred").is_empty());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn failed_clear_preserves_search_and_rows() {
+        let file = path("clear-blocked");
+        std::fs::write(&file, "block parent directory").unwrap();
+        let mut db = HistoryStore::load(&file.join("ledger.json"), 10);
+        db.add(entry("preserve"), 0);
+        assert_eq!(db.matching_indices("preserve"), [0]);
+        assert!(db.clear_history(None).is_err());
+        assert_eq!(db.entries()[0].source, "preserve");
+        assert_eq!(db.matching_indices("preserve"), [0]);
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

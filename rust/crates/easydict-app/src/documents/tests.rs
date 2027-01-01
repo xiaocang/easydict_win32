@@ -38,6 +38,9 @@ impl platform::EventLoopProxy for Headless {
 fn document_window_import_translate_export() {
     let (tx, rx) = mpsc::channel();
     platform::set_platform(Box::new(Headless(tx))).unwrap();
+    // Slint supports a single event-loop proxy per process. Exercise the
+    // saved-items worker on this same UI thread before starting the server.
+    crate::tests::verify_saved_items(|| rx.recv_timeout(Duration::from_secs(5)).unwrap()());
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let settings = easydict_core::AppSettings::default();
     let mut ollama = configured_ollama_config(&settings);

@@ -1123,3 +1123,56 @@ fn quick_start_offline_then_selected_text_practice() {
     drop(app);
     fs::remove_dir_all(profile).unwrap();
 }
+
+#[test]
+#[ignore = "launches the desktop executable with an isolated history ledger"]
+fn startup_expires_ocr_history_without_deleting_favorites() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let profile = std::env::temp_dir().join(format!(
+        "easydict-expiry-{}-{}",
+        std::process::id(),
+        now.as_nanos()
+    ));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("settings.json"),
+        r#"{"HistoryRetentionDays":1,"HistoryEnabled":false}"#,
+    )
+    .unwrap();
+    let file = dir.join("rust-history.json");
+    let old = now.as_secs() - 2 * 86400;
+    let row = |source: &str, created_at: u64| {
+        serde_json::json!({
+            "kind":"screenshot_translation","created_at":created_at,"service":"Local",
+            "source":source,"translation":"你好","from":"en","to":"zh"
+        })
+    };
+    let mut starred = row("saved", old);
+    starred["favorite"] = true.into();
+    starred["pinned"] = true.into();
+    starred["tags"] = serde_json::json!(["OCR"]);
+    starred["note"] = "work".into();
+    let rows = [row("recent", now.as_secs()), starred, row("expired", old)];
+    fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
+    let app = App(Command::new(desktop_binary())
+        .env("LOCALAPPDATA", &profile)
+        .spawn()
+        .unwrap());
+    let kept = wait_for("startup pruning", || {
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
+        (rows.len() == 2).then_some(rows)
+    });
+    assert_eq!(kept[0]["source"], "recent");
+    assert_eq!(kept[0]["hidden"], false);
+    assert_eq!(kept[1]["source"], "saved");
+    assert_eq!(kept[1]["hidden"], true);
+    for field in ["favorite", "pinned", "tags", "note", "kind", "translation"] {
+        assert_eq!(kept[1][field], rows[1][field]);
+    }
+    drop(app);
+    fs::remove_dir_all(profile).unwrap();
+}

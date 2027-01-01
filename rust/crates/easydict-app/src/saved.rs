@@ -302,6 +302,101 @@ pub fn dismiss(ui: &AppWindow) {
     }
 }
 
+fn finish_cleanup(
+    main: &AppWindow,
+    window: Option<&SettingsWindow>,
+    days: i32,
+    result: std::io::Result<usize>,
+) {
+    let v = main.global::<Saved>();
+    v.set_cleaning((v.get_cleaning() - 1).max(0));
+    v.set_message(Default::default());
+    if v.get_opened() {
+        v.invoke_dispatch(SavedAction::Refresh, 0);
+    }
+    let Some(window) = window else {
+        if let Err(error) = result {
+            eprintln!("[rust-history] periodic cleanup failed: {error}");
+        }
+        return;
+    };
+    window.set_cleaning_history(false);
+    let message = match result {
+        Ok(n) if days == 0 => format!("历史记录已清空，共移除 {n} 条。"),
+        Ok(n) => format!("已移除 {n} 条过期记录。"),
+        Err(error) => format!("清理失败，原记录已保留。{error}"),
+    };
+    window.set_history_status(message.into());
+}
+
+pub(super) fn bind_cleanup(
+    window: &SettingsWindow,
+    main: slint::Weak<AppWindow>,
+    ledger: Arc<Mutex<HistoryStore>>,
+) {
+    let weak = window.as_weak();
+    window.on_cleanup_history(move |days| {
+        let (Some(ui), Some(window)) = (main.upgrade(), weak.upgrade()) else {
+            return;
+        };
+        if window.get_cleaning_history()
+            || days < 0
+            || (days == 0 && !window.get_confirming_clear())
+        {
+            return;
+        }
+        window.set_confirming_clear(false);
+        window.set_cleaning_history(true);
+        window.set_history_status(Default::default());
+        cleanup(&ui, Some(weak.clone()), ledger.clone(), days);
+    });
+}
+
+fn cleanup(
+    ui: &AppWindow,
+    window: Option<slint::Weak<SettingsWindow>>,
+    ledger: Arc<Mutex<HistoryStore>>,
+    days: i32,
+) {
+    let view = ui.global::<Saved>();
+    view.set_cleaning(view.get_cleaning() + 1);
+    let main = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = ledger
+            .lock()
+            .map_err(|_| std::io::Error::other("无法读取历史记录"))
+            .and_then(|mut store| {
+                if days == 0 {
+                    store.clear_history(None)
+                } else {
+                    store.prune_expired(days as u32)
+                }
+            });
+        let _ = main.upgrade_in_event_loop(move |ui| {
+            let window = window.and_then(|weak| weak.upgrade());
+            finish_cleanup(&ui, window.as_ref(), days, result);
+        });
+    });
+}
+
+pub(super) fn daily_cleanup(ui: &AppWindow, ledger: Arc<Mutex<HistoryStore>>) -> slint::Timer {
+    let timer = slint::Timer::default();
+    let main = ui.as_weak();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(24 * 3600),
+        move || {
+            if let Some(ui) = main.upgrade() {
+                let view = ui.global::<Saved>();
+                if view.get_cleaning() == 0 {
+                    cleanup(&ui, None, ledger.clone(), view.get_retention_days().max(1));
+                }
+            }
+        },
+    );
+    timer
+}
+
 pub fn install(
     ui: &AppWindow,
     ledger: Arc<Mutex<HistoryStore>>,
@@ -317,6 +412,11 @@ pub fn install(
     ui.global::<Saved>().on_dispatch(move |action, value| {
         let Some(ui) = weak.upgrade() else { return };
         let v = ui.global::<Saved>();
+        // Page slots refer to the old ledger until the worker publishes a fresh view.
+        if v.get_cleaning() > 0 && !matches!(action, Leave | Refresh | History | Favorites) {
+            v.set_message("正在清理历史记录，请稍候".into());
+            return;
+        }
         if action == Search {
             let weak = ui.as_weak();
             timer.start(
@@ -500,7 +600,7 @@ pub fn install(
 }
 
 #[cfg(test)]
-pub fn verify(mut store: HistoryStore) {
+pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
     let ui = AppWindow::new().unwrap();
     store.set_favorite(1, true);
     store
@@ -604,4 +704,34 @@ pub fn verify(mut store: HistoryStore) {
     v.invoke_dispatch(SavedAction::Page, 1);
     v.invoke_dispatch(SavedAction::Select, 0);
     assert_eq!(v.get_item().source, "record 974");
+    let config = SettingsWindow::new().unwrap();
+    bind_cleanup(&config, ui.as_weak(), ledger.clone());
+    config.invoke_cleanup_history(0);
+    assert!(!config.get_cleaning_history());
+    assert_eq!(ledger.lock().unwrap().len(), 1000);
+    config.set_confirming_clear(true);
+    config.invoke_cleanup_history(0);
+    assert!(config.get_cleaning_history());
+    assert!(!config.get_confirming_clear());
+    v.invoke_dispatch(SavedAction::Page, -1);
+    assert_eq!(v.get_page(), 1);
+    while config.get_cleaning_history() {
+        pump();
+    }
+    assert!(v.get_message().is_empty());
+    assert_eq!(v.get_count(), 0);
+    assert_eq!(v.get_rows().row_count(), 0);
+    assert_eq!(v.get_selected(), -1);
+    assert!(!config.get_cleaning_history());
+    assert!(config.get_history_status().contains("1000"));
+    fresh.favorite = true;
+    fresh.created_at = 1;
+    ledger.lock().unwrap().add(fresh, 0);
+    config.invoke_cleanup_history(7);
+    while config.get_cleaning_history() {
+        pump();
+    }
+    assert_eq!(v.get_count(), 0);
+    v.invoke_dispatch(SavedAction::Favorites, 0);
+    assert_eq!(v.get_count(), 1);
 }

@@ -210,16 +210,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let history_count = history_store.lock().map(|store| store.len()).unwrap_or(0);
     ui.set_history_label(format!("历史 · {history_count}").into());
     let history_cursor = Arc::new(AtomicUsize::new(0));
-    let legacy_deepseek_key = settings_file
-        .raw_string("DeepSeekApiKey")
-        .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())
-        .unwrap_or_default();
-    let deepseek_api_key = Arc::new(
-        std::env::var("DEEPSEEK_API_KEY")
-            .ok()
-            .filter(|key| !key.is_empty())
-            .unwrap_or(legacy_deepseek_key),
-    );
+    let api_keys = Arc::new([
+        configured_api_key(&settings_file, "DeepSeekApiKey", "DEEPSEEK_API_KEY"),
+        configured_api_key(&settings_file, "GroqApiKey", "GROQ_API_KEY"),
+        configured_api_key(&settings_file, "ZhipuApiKey", "ZHIPU_API_KEY"),
+        configured_api_key(&settings_file, "KimiApiKey", "KIMI_API_KEY"),
+        configured_api_key(&settings_file, "OpenRouterApiKey", "OPENROUTER_API_KEY"),
+        configured_api_key(&settings_file, "GitHubModelsToken", "GITHUB_MODELS_TOKEN"),
+    ]);
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
     } else {
@@ -336,10 +334,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             let previous = engine_index
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
-                    Some((index + 1) % 3)
+                    Some((index + 1) % ENGINE_COUNT)
                 })
                 .unwrap_or(0);
-            let name = engine_name((previous + 1) % 3);
+            let name = engine_name((previous + 1) % ENGINE_COUNT);
             ui.set_service_name(name.into());
             ui.set_status_text(format!("当前 Rust 翻译引擎：{name}").into());
         }
@@ -546,7 +544,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
-        let deepseek_api_key = Arc::clone(&deepseek_api_key);
+        let api_keys = Arc::clone(&api_keys);
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
@@ -586,7 +584,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
-            let deepseek_api_key_for_request = Arc::clone(&deepseek_api_key);
+            let api_keys_for_request = Arc::clone(&api_keys);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
@@ -599,10 +597,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let result = match selected_engine {
                     0 => YoudaoProvider::new().translate(&request),
                     1 => GoogleProvider::new().translate(&request),
-                    _ => {
-                        let provider = OpenAiCompatibleProvider::deepseek(
-                            deepseek_api_key_for_request.as_str().to_owned(),
-                        );
+                    engine => {
+                        let provider = openai_provider(engine, &api_keys_for_request);
                         let stream_weak = weak.clone();
                         let mut streamed = String::new();
                         let mut last_paint = std::time::Instant::now()
@@ -695,16 +691,60 @@ fn engine_name(index: u8) -> &'static str {
     match index {
         0 => "Youdao",
         1 => "Google Translate",
+        2 => "DeepSeek",
+        3 => "Groq",
+        4 => "Zhipu (智谱)",
+        5 => "Kimi (Moonshot AI)",
+        6 => "OpenRouter",
+        7 => "GitHub Models",
         _ => "DeepSeek",
     }
+}
+
+const ENGINE_COUNT: u8 = 8;
+
+const OPENAI_API_KEY_COUNT: usize = 6;
+
+fn openai_provider(
+    engine: u8,
+    api_keys: &Arc<[String; OPENAI_API_KEY_COUNT]>,
+) -> OpenAiCompatibleProvider {
+    match engine {
+        3 => OpenAiCompatibleProvider::groq(api_keys[1].clone()),
+        4 => OpenAiCompatibleProvider::zhipu(api_keys[2].clone()),
+        5 => OpenAiCompatibleProvider::kimi(api_keys[3].clone()),
+        6 => OpenAiCompatibleProvider::openrouter(api_keys[4].clone()),
+        7 => OpenAiCompatibleProvider::github_models(api_keys[5].clone()),
+        _ => OpenAiCompatibleProvider::deepseek(api_keys[0].clone()),
+    }
+}
+
+fn configured_api_key(
+    settings_file: &SettingsFile,
+    setting_name: &str,
+    environment_name: &str,
+) -> String {
+    if let Ok(value) = std::env::var(environment_name) {
+        if !value.trim().is_empty() {
+            return value;
+        }
+    }
+    settings_file
+        .raw_string(setting_name)
+        .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())
+        .unwrap_or_default()
 }
 
 fn engine_index(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
         "google" | "google_web" => Some(1),
-        "deepseek" | "openai" | "custom_openai" | "groq" | "zhipu" | "kimi" | "openrouter"
-        | "orcarouter" | "github_models" | "doubao" => Some(2),
+        "deepseek" => Some(2),
+        "groq" => Some(3),
+        "zhipu" => Some(4),
+        "kimi" => Some(5),
+        "openrouter" => Some(6),
+        "github" | "github_models" => Some(7),
         _ => None,
     }
 }
@@ -820,6 +860,19 @@ mod tests {
         assert_eq!(engine_index("youdao"), Some(0));
         assert_eq!(engine_index("google_web"), Some(1));
         assert_eq!(engine_index("DeepSeek"), Some(2));
+        assert_eq!(engine_index("groq"), Some(3));
+        assert_eq!(engine_index("zhipu"), Some(4));
+        assert_eq!(engine_index("kimi"), Some(5));
+        assert_eq!(engine_index("openrouter"), Some(6));
+        assert_eq!(engine_index("github_models"), Some(7));
+        assert_eq!(engine_index("github"), Some(7));
+        for index in 0..ENGINE_COUNT {
+            assert!(!engine_name(index).is_empty());
+        }
+        assert_eq!(engine_index("openai"), None);
+        assert_eq!(engine_index("custom_openai"), None);
+        assert_eq!(engine_index("orcarouter"), None);
+        assert_eq!(engine_index("doubao"), None);
         assert_eq!(engine_index("unknown"), None);
     }
 

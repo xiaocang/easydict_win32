@@ -1,5 +1,5 @@
-//! OpenAI-compatible chat-completions provider for DeepSeek and compatible services.
-//! This is the non-streaming first port of the WinUI BaseOpenAIService path.
+//! OpenAI-compatible chat-completions provider for DeepSeek, Groq, Zhipu, Kimi,
+//! OpenRouter and GitHub Models. Supports complete responses and SSE streaming.
 
 use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,7 @@ pub struct OpenAiCompatibleProvider {
     api_key: String,
     model: String,
     temperature: f32,
+    extra_headers: Vec<(String, String)>,
 }
 
 impl OpenAiCompatibleProvider {
@@ -40,6 +41,7 @@ impl OpenAiCompatibleProvider {
             api_key: api_key.into(),
             model: model.into(),
             temperature: 0.3,
+            extra_headers: Vec::new(),
         }
     }
 
@@ -53,6 +55,58 @@ impl OpenAiCompatibleProvider {
         )
     }
 
+    pub fn groq(api_key: impl Into<String>) -> Self {
+        Self::new(
+            "groq",
+            "Groq",
+            "https://api.groq.com/openai/v1/chat/completions",
+            api_key,
+            "llama-3.3-70b-versatile",
+        )
+    }
+
+    pub fn zhipu(api_key: impl Into<String>) -> Self {
+        Self::new(
+            "zhipu",
+            "Zhipu (智谱)",
+            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            api_key,
+            "glm-4.5-flash",
+        )
+    }
+
+    pub fn kimi(api_key: impl Into<String>) -> Self {
+        Self::new(
+            "kimi",
+            "Kimi (Moonshot AI)",
+            "https://api.moonshot.cn/v1/chat/completions",
+            api_key,
+            "kimi-k2-turbo-preview",
+        )
+    }
+
+    pub fn openrouter(api_key: impl Into<String>) -> Self {
+        Self::new(
+            "openrouter",
+            "OpenRouter",
+            "https://openrouter.ai/api/v1/chat/completions",
+            api_key,
+            "openrouter/free",
+        )
+        .with_extra_header("HTTP-Referer", "https://github.com/xiaocang/easydict_win32")
+        .with_extra_header("X-Title", "Easydict for Windows")
+    }
+
+    pub fn github_models(token: impl Into<String>) -> Self {
+        Self::new(
+            "github",
+            "GitHub Models",
+            "https://models.github.ai/inference/chat/completions",
+            token,
+            "gpt-4.1",
+        )
+    }
+
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = model.into();
         self
@@ -61,6 +115,19 @@ impl OpenAiCompatibleProvider {
     pub fn with_temperature(mut self, temperature: f32) -> Self {
         self.temperature = temperature.clamp(0.0, 2.0);
         self
+    }
+
+    fn with_extra_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.extra_headers.push((name.into(), value.into()));
+        self
+    }
+
+    fn chat_request(&self) -> reqwest::blocking::RequestBuilder {
+        let mut request = self.client.post(&self.endpoint).bearer_auth(&self.api_key);
+        for (name, value) in &self.extra_headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        request
     }
 
     pub fn translate_text(
@@ -110,9 +177,7 @@ impl OpenAiCompatibleProvider {
             stream: true,
         };
         let response = self
-            .client
-            .post(&self.endpoint)
-            .bearer_auth(&self.api_key)
+            .chat_request()
             .header("Accept", "text/event-stream")
             .header("Content-Type", "application/json")
             .json(&body)
@@ -252,9 +317,7 @@ impl TranslationProvider for OpenAiCompatibleProvider {
             stream: false,
         };
         let response = self
-            .client
-            .post(&self.endpoint)
-            .bearer_auth(&self.api_key)
+            .chat_request()
             .header("Content-Type", "application/json")
             .json(&body)
             .send()
@@ -390,6 +453,74 @@ mod tests {
         let provider = OpenAiCompatibleProvider::deepseek("");
         let error = provider.translate_text("hello", "en", "zh").unwrap_err();
         assert!(error.to_string().contains("API key is not configured"));
+    }
+
+    #[test]
+    fn presets_match_legacy_service_metadata() {
+        let presets = [
+            (
+                OpenAiCompatibleProvider::groq(""),
+                "groq",
+                "Groq",
+                "https://api.groq.com/openai/v1/chat/completions",
+                "llama-3.3-70b-versatile",
+            ),
+            (
+                OpenAiCompatibleProvider::zhipu(""),
+                "zhipu",
+                "Zhipu (智谱)",
+                "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                "glm-4.5-flash",
+            ),
+            (
+                OpenAiCompatibleProvider::kimi(""),
+                "kimi",
+                "Kimi (Moonshot AI)",
+                "https://api.moonshot.cn/v1/chat/completions",
+                "kimi-k2-turbo-preview",
+            ),
+            (
+                OpenAiCompatibleProvider::openrouter(""),
+                "openrouter",
+                "OpenRouter",
+                "https://openrouter.ai/api/v1/chat/completions",
+                "openrouter/free",
+            ),
+            (
+                OpenAiCompatibleProvider::github_models(""),
+                "github",
+                "GitHub Models",
+                "https://models.github.ai/inference/chat/completions",
+                "gpt-4.1",
+            ),
+        ];
+        for (provider, id, name, endpoint, model) in presets {
+            assert_eq!(provider.service_id, id);
+            assert_eq!(provider.display_name, name);
+            assert_eq!(provider.endpoint, endpoint);
+            assert_eq!(provider.model, model);
+            if id == "openrouter" {
+                assert_eq!(
+                    provider.extra_headers,
+                    [
+                        (
+                            "HTTP-Referer".to_owned(),
+                            "https://github.com/xiaocang/easydict_win32".to_owned()
+                        ),
+                        ("X-Title".to_owned(), "Easydict for Windows".to_owned()),
+                    ]
+                );
+            } else {
+                assert!(provider.extra_headers.is_empty());
+            }
+            assert!(
+                provider
+                    .translate_text("hello", "en", "zh")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("API key is not configured")
+            );
+        }
     }
 
     #[test]

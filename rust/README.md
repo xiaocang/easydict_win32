@@ -13,11 +13,14 @@ target while the migration is incomplete; none of its files are removed here.
   key, MD5 signature, native TLS request, AES-128-CBC response decoding).
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429.
-- `easydict-openai`: OpenAI-compatible chat-completions adapter with DeepSeek
-  defaults. Both non-streaming and SSE `delta.content` streaming are ported;
-  the DeepSeek UI engine paints streamed deltas incrementally. The third UI
-  engine uses `DEEPSEEK_API_KEY` when set, otherwise decrypts legacy
-  `DeepSeekApiKey` from settings in memory.
+- `easydict-openai`: OpenAI-compatible chat-completions adapter with presets
+  for DeepSeek, Groq, Zhipu, Kimi, OpenRouter and GitHub Models, including the
+  legacy endpoints, default models and OpenRouter attribution headers. Both
+  non-streaming and SSE `delta.content` streaming are ported; the Rust UI
+  paints streamed deltas incrementally. Each engine first reads its
+  environment key (`DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `ZHIPU_API_KEY`,
+  `KIMI_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_MODELS_TOKEN`), then decrypts
+  the legacy `*ApiKey` / `GitHubModelsToken` setting from in-memory settings.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
   JSON; the app checks it on the UI thread before scheduling network work.
 - `easydict-glossary`: parses custom `source => target` rules (also `=` and
@@ -54,8 +57,9 @@ target while the migration is incomplete; none of its files are removed here.
   clipboard events. Clipboard-monitoring and auto-translate buttons update
   shared atomic runtime state immediately and persist both settings.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
-  with background translation and UI switching between Youdao and Google plus
-  DeepSeek. Target language cycles through Chinese, English, Japanese, Korean,
+  with background translation and runtime cycling across Youdao, Google,
+  DeepSeek, Groq, Zhipu, Kimi, OpenRouter and GitHub Models. Target language
+  cycles through Chinese, English, Japanese, Korean,
   French, German and Spanish and persists into the shared settings file;
   source language independently cycles through Auto plus those seven languages
   and persists as `FirstLanguage`. Cache keys and provider requests use both
@@ -72,8 +76,9 @@ target while the migration is incomplete; none of its files are removed here.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao and Google web paths are connected; remaining providers, streaming
-   and the legacy SQLite cache format are not migrated yet.
+   Youdao, Google and six OpenAI-compatible providers are connected, including
+   SSE streaming; remaining provider families and the legacy SQLite cache
+   format are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

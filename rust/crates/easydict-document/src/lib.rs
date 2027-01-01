@@ -1,6 +1,6 @@
 //! Native document import, structural translation and export.
 mod plan;
-pub use plan::{Progress, Report, translate};
+pub use plan::{Completed, Progress, Report, translate};
 use std::{collections::BTreeSet, fs, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -66,7 +66,7 @@ fn document_window_import_translate_export() {
     std::fs::create_dir(&dir).unwrap();
     let input = dir.join("input.md");
     let output = dir.join("result.html");
-    let source = "# Example\n\nExample\n\n~~~\nprivate_code\n~~~\n";
+    let source = "# Example\n\nExample\n\nRetryMe\n\n~~~\nprivate_code\n~~~\n";
     std::fs::write(&input, source).unwrap();
     let main = AppWindow::new().unwrap();
     let engine = Arc::new(AtomicU8::new(10));
@@ -76,7 +76,9 @@ fn document_window_import_translate_export() {
         engine.clone(),
         Arc::new(AtomicU8::new(source_language_index("en"))),
         Arc::new(AtomicU8::new(language_index("zh"))),
-        || "en-US".to_owned(),
+        Arc::new(Mutex::new(SettingsFile::defaults(
+            &dir.join("settings.json"),
+        ))),
         {
             let input = input.clone();
             let output = output.clone();
@@ -90,45 +92,75 @@ fn document_window_import_translate_export() {
         }
     };
     main.invoke_open_documents();
+    assert_eq!(window.get_concurrency(), 4);
+    window.set_concurrency(2);
     window.invoke_load();
     drain();
     assert_eq!(window.get_source(), source);
     assert!(window.get_markdown());
     engine.store(0, Ordering::Relaxed);
-    window.invoke_start();
+    window.invoke_start(false);
     assert!(!window.get_busy());
     engine.store(10, Ordering::Relaxed);
     main.invoke_open_documents();
     let responder = std::thread::spawn(move || {
-        let (mut stream, _) = server.accept().unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut reader = BufReader::new(&stream);
-        let mut size = 0;
-        for line in reader.by_ref().lines() {
-            let line = line.unwrap();
-            if line.is_empty() {
-                break;
+        let mut attempts = 0;
+        let mut successes = 0;
+        for _ in 0..4 {
+            let (mut stream, _) = server.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut size = 0;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    size = n.trim().parse().unwrap();
+                }
             }
-            if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
-                size = n.trim().parse().unwrap();
+            assert!((1..=65536).contains(&size));
+            let mut body = vec![0; size];
+            reader.read_exact(&mut body).unwrap();
+            let body = String::from_utf8(body).unwrap();
+            assert!(!body.contains("private_code"));
+            if body.contains("RetryMe") {
+                attempts += 1;
+                if attempts <= 2 {
+                    write!(
+                        stream,
+                        "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    continue;
+                }
+            } else {
+                assert!(body.contains("Example"));
+                successes += 1;
             }
+            let data =
+                "data: {\"choices\":[{\"delta\":{\"content\":\"术语\"}}]}\n\ndata: [DONE]\n\n";
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
         }
-        assert!((1..=65536).contains(&size));
-        let mut body = vec![0; size];
-        reader.read_exact(&mut body).unwrap();
-        let body = String::from_utf8(body).unwrap();
-        assert!(body.contains("Example") && !body.contains("private_code"));
-        let data = "data: {\"choices\":[{\"delta\":{\"content\":\"术语\"}}]}\n\ndata: [DONE]\n\n";
-        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        assert_eq!((successes, attempts), (1, 3));
     });
-    window.invoke_start();
+    window.invoke_start(false);
     drain();
-    responder.join().unwrap();
+    assert!(window.get_retryable());
     assert_eq!(
         window.get_translation().as_str(),
         source.replace("Example", "词汇")
+    );
+    window.invoke_start(true);
+    drain();
+    assert!(!window.get_retryable());
+    responder.join().unwrap();
+    assert_eq!(
+        window.get_translation().as_str(),
+        source.replace("Example", "词汇").replace("RetryMe", "词汇")
     );
     window.invoke_save();
     let html = std::fs::read_to_string(&output).unwrap();
@@ -136,5 +168,14 @@ fn document_window_import_translate_export() {
     assert_eq!(std::fs::read_to_string(&input).unwrap(), source);
     std::fs::remove_file(input).unwrap();
     std::fs::remove_file(output).unwrap();
+    let settings_path = dir.join("settings.json");
+    assert_eq!(
+        SettingsFile::load_or_default(&settings_path)
+            .unwrap()
+            .settings()
+            .long_doc_max_concurrency,
+        2
+    );
+    std::fs::remove_file(settings_path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }

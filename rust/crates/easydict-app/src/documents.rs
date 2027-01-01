@@ -5,7 +5,7 @@ use std::{path::PathBuf, rc::Rc};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, TextEdit, Button, LineEdit } from "std-widgets.slint";
+    import { HorizontalBox, VerticalBox, TextEdit, Button, LineEdit, SpinBox } from "std-widgets.slint";
     export component DocumentWindow inherits Window {
         title: "Easydict · 长文档翻译";
         width: 940px; height: 680px;
@@ -18,7 +18,9 @@ slint::slint! {
         in-out property <bool> busy;
         in-out property <bool> markdown;
         callback load();
-        callback start();
+        in-out property <int> concurrency: 4;
+        in-out property <bool> retryable;
+        callback start(bool);
         callback cancel();
         callback save();
         callback changed();
@@ -47,7 +49,10 @@ slint::slint! {
             }
             Text {text:root.status;wrap:word-wrap; font-size:13px;}
             HorizontalBox {
-                Button {text:"开始翻译";primary:true; enabled:!root.busy && root.source!=""; clicked=>{root.start();}}
+                Text { text:"并发"; vertical-alignment:center; }
+                SpinBox {minimum:1;maximum:16;value<=>root.concurrency;enabled:!root.busy;}
+                Button {text:"开始翻译";primary:true; enabled:!root.busy && root.source!=""; clicked=>{root.start(false);}}
+                if root.retryable: Button {text:"只重试失败片段";enabled:!root.busy;clicked=>{root.start(true);}}
                 Button {text:"取消";enabled:root.busy;clicked=>{root.cancel();}}
                 Button {text:"导出译文 / 双语 HTML"; enabled:!root.busy && root.translation!="";clicked=>{root.save();}}
             }
@@ -76,10 +81,14 @@ pub(super) fn install(
     engine: Arc<AtomicU8>,
     from: Arc<AtomicU8>,
     to: Arc<AtomicU8>,
-    ocr_language: impl Fn() -> String + 'static,
+    settings: Arc<Mutex<SettingsFile>>,
     choose: impl Fn(&DocumentWindow, bool) -> Option<PathBuf> + Clone + 'static,
 ) -> Result<DocumentWindow, slint::PlatformError> {
     let window = DocumentWindow::new()?;
+    if let Ok(file) = settings.lock() {
+        window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
+    }
+    let checkpoint = Arc::new(Mutex::new(None::<(String, document::Completed)>));
     let path = Arc::new(Mutex::new(None::<PathBuf>));
     let cancel = Arc::new(AtomicBool::new(false));
     let current = Rc::new(move || {
@@ -110,15 +119,19 @@ pub(super) fn install(
         }
     });
     window.on_changed({
+        let checkpoint = checkpoint.clone();
         let weak = window.as_weak();
         move || {
             if let Some(ui) = weak.upgrade() {
+                checkpoint.lock().unwrap().take();
+                ui.set_retryable(false);
                 ui.set_translation("".into());
                 ui.set_status("原文或格式已更新，请重新翻译。".into());
             }
         }
     });
     window.on_load({
+        let settings = settings.clone();
         let choose = choose.clone();
         let weak = window.as_weak();
         let path = path.clone();
@@ -132,7 +145,10 @@ pub(super) fn install(
                 return;
             };
             let pages = ui.get_pages().to_string();
-            let language = ocr_language();
+            let language = settings
+                .lock()
+                .map(|f| f.settings().ocr_language.clone())
+                .unwrap_or_default();
             ui.set_busy(true);
             ui.set_status("正在读取文档…".into());
             cancel.store(false, Ordering::Release);
@@ -179,7 +195,7 @@ pub(super) fn install(
                             ui.set_filename(file.display().to_string().into());
                             ui.set_markdown(format == Format::Markdown);
                             ui.set_source(source.into());
-                            ui.set_translation("".into());
+                            ui.invoke_changed();
                             ui.set_status(
                                 "请检查原文及主窗口所选引擎，开始后将向该引擎发送文字。".into(),
                             );
@@ -194,7 +210,7 @@ pub(super) fn install(
     window.on_start({
         let weak = window.as_weak();
         let cancel = cancel.clone();
-        move || {
+        move |retry| {
             let Some(ui) = weak.upgrade() else { return };
             let source = ui.get_source().to_string();
             if ui.get_busy() || source.trim().is_empty() {
@@ -211,6 +227,31 @@ pub(super) fn install(
             if !engine_supports_language(index, from) || !engine_supports_language(index, to) {
                 ui.set_status("请在主窗口切换到支持此语言组合的引擎。".into());
                 return;
+            }
+            let completed = if retry {
+                let guard = checkpoint.lock().unwrap();
+                match guard.as_ref() {
+                    Some((previous, completed)) if *previous == service => completed.clone(),
+                    _ => {
+                        ui.set_status("引擎或语言已更改，请重新翻译全部内容。".into());
+                        return;
+                    }
+                }
+            } else {
+                document::Completed::default()
+            };
+            let checkpoint = checkpoint.clone();
+            let concurrency = ui.get_concurrency().clamp(1, 16);
+            if let Ok(mut file) = settings.lock() {
+                let old = file.settings().long_doc_max_concurrency;
+                if old != concurrency {
+                    file.settings_mut().long_doc_max_concurrency = concurrency;
+                    if let Err(e) = file.save() {
+                        file.settings_mut().long_doc_max_concurrency = old;
+                        ui.set_status(format!("保存并发设置失败：{e}").into());
+                        return;
+                    }
+                }
             }
             let translator = providers.snapshot(index);
             let format = if ui.get_markdown() {
@@ -229,6 +270,8 @@ pub(super) fn install(
                     &source,
                     format,
                     &cancel,
+                    concurrency as usize,
+                    completed,
                     |part| {
                         let request = TranslationRequest::new(part, from.code(), to.code());
                         translator
@@ -255,6 +298,12 @@ pub(super) fn install(
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_busy(false);
                     if let Some(result) = report.filter(|_| !cancel.load(Ordering::Acquire)) {
+                        ui.set_retryable(result.progress.failed > 0);
+                        *checkpoint.lock().unwrap() = if result.progress.failed > 0 {
+                            Some((service, result.completed))
+                        } else {
+                            None
+                        };
                         let status = if let Some(error) = result.first_error {
                             format!(
                                 "{} 个片段失败，已保留原文。首个错误：{}",

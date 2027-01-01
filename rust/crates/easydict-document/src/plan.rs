@@ -1,6 +1,7 @@
 use super::Format;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use regex::Regex;
+use std::sync::{atomic::AtomicUsize, mpsc};
 use std::{
     collections::HashMap,
     ops::Range,
@@ -23,6 +24,7 @@ pub struct Report {
     pub text: String,
     pub progress: Progress,
     pub first_error: Option<String>,
+    pub completed: Completed,
 }
 
 const LIMIT: usize = 1400;
@@ -114,67 +116,110 @@ fn split(mut text: &str, mut offset: usize, out: &mut Vec<Range<usize>>) {
     }
 }
 
-/// Translate each distinct span once. Original bytes fill untouched regions and
-/// failed spans. Cancellation discards the draft before it can replace the UI.
+/// Successful spans from a single job, scoped to that input and language pair.
+#[derive(Default, Debug, Clone)]
+pub struct Completed(HashMap<String, String>);
+
+/// Requests can finish in any order. Only the coordinator updates progress,
+/// records results, and restores the source order after the workers join.
 pub fn translate(
     source: &str,
     format: Format,
     cancel: &AtomicBool,
-    mut request: impl FnMut(&str) -> Result<String, String>,
+    concurrency: usize,
+    mut completed: Completed,
+    request: impl Fn(&str) -> Result<String, String> + Sync,
     mut progress: impl FnMut(Progress),
 ) -> Option<Report> {
-    let pieces = pieces(source, format);
-    let mut results = HashMap::<&str, Option<String>>::new();
-    for span in &pieces {
-        results.insert(&source[span.clone()], None);
+    if cancel.load(Ordering::Acquire) {
+        return None;
     }
+    let pieces = pieces(source, format);
+    let mut unique = std::collections::HashSet::new();
+    let pending: Vec<_> = pieces
+        .iter()
+        .map(|span| &source[span.clone()])
+        .filter(|text| unique.insert(*text) && !completed.0.contains_key(*text))
+        .collect();
     let mut state = Progress {
-        total: results.len(),
-        done: 0,
+        total: unique.len(),
+        done: unique.len() - pending.len(),
         failed: 0,
     };
     progress(state);
+    let mut first_error = None;
+    let cursor = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..concurrency.clamp(1, 16).min(pending.len()) {
+            let tx = tx.clone();
+            let (pending, cursor, request) = (&pending, &cursor, &request);
+            scope.spawn(move || {
+                while !cancel.load(Ordering::Acquire) {
+                    let index = cursor.fetch_add(1, Ordering::Relaxed);
+                    let Some(&text) = pending.get(index) else {
+                        break;
+                    };
+                    let mut result = Err("翻译服务返回空文本".to_string());
+                    for _ in 0..=1 {
+                        if cancel.load(Ordering::Acquire) {
+                            return;
+                        }
+                        result =
+                            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                request(text)
+                            })) {
+                                Ok(Ok(value)) if !value.trim().is_empty() => {
+                                    Ok(value.trim().to_owned())
+                                }
+                                Ok(Ok(_)) => Err("翻译服务返回空文本".into()),
+                                Ok(Err(error)) => Err(error),
+                                Err(_) => Err("翻译线程异常".into()),
+                            };
+                        if result.is_ok() {
+                            break;
+                        }
+                    }
+                    if tx.send((text, result)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        for (text, result) in rx {
+            match result {
+                Ok(value) => {
+                    completed.0.insert(text.to_owned(), value);
+                }
+                Err(error) => {
+                    state.failed += 1;
+                    first_error.get_or_insert(error);
+                }
+            }
+            state.done += 1;
+            if !cancel.load(Ordering::Acquire) {
+                progress(state);
+            }
+        }
+    });
+    if cancel.load(Ordering::Acquire) {
+        return None;
+    }
     let mut output = String::with_capacity(source.len());
     let mut cursor = 0;
-    let mut first_error = None;
     for span in pieces {
-        if cancel.load(Ordering::Acquire) {
-            return None;
-        }
         output.push_str(&source[cursor..span.start]);
         cursor = span.end;
         let text = &source[span];
-        let slot = results.get_mut(text).unwrap();
-        if slot.is_none() {
-            let mut error = String::new();
-            for _ in 0..=1 {
-                if cancel.load(Ordering::Acquire) {
-                    return None;
-                }
-                match request(text) {
-                    Ok(value) if !value.trim().is_empty() => {
-                        *slot = Some(value.trim().to_owned());
-                        break;
-                    }
-                    Ok(_) => error = "翻译服务返回空文本".into(),
-                    Err(e) => error = e,
-                }
-            }
-            if slot.is_none() {
-                state.failed += 1;
-                first_error.get_or_insert(error);
-                *slot = Some(text.to_owned());
-            }
-            state.done += 1;
-            progress(state);
-        }
-        output.push_str(slot.as_deref().unwrap());
+        output.push_str(completed.0.get(text).map(String::as_str).unwrap_or(text));
     }
     output.push_str(&source[cursor..]);
-    (!cancel.load(Ordering::Acquire)).then_some(Report {
+    Some(Report {
         text: output,
         progress: state,
         first_error,
+        completed,
     })
 }
 
@@ -186,6 +231,8 @@ mod tests {
             input,
             format,
             &AtomicBool::new(false),
+            1,
+            Completed::default(),
             |s| Ok(s.to_uppercase()),
             |_| {},
         )
@@ -220,13 +267,15 @@ mod tests {
     }
     #[test]
     fn reports_partial_results_and_retries_once_per_unique_span() {
-        let mut calls = Vec::new();
+        let calls = std::sync::Mutex::new(Vec::new());
         let r = translate(
             "a\n\nb\n\nb",
             Format::Text,
             &AtomicBool::new(false),
+            1,
+            Completed::default(),
             |s| {
-                calls.push(s.to_owned());
+                calls.lock().unwrap().push(s.to_owned());
                 if s == "b" {
                     Err("failed".into())
                 } else {
@@ -236,21 +285,71 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        assert_eq!(calls, ["a", "b", "b"]);
+        assert_eq!(calls.into_inner().unwrap(), ["a", "b", "b"]);
         assert_eq!(r.progress.failed, 1);
         assert_eq!(r.text, "A\n\nb\n\nb");
     }
     #[test]
+    fn parallel_work_reassembles_in_order_and_retries_only_failed_spans() {
+        let source = "one\n\ntwo\n\none\n\nthree";
+        let stop = AtomicBool::new(false);
+        let (signal, wait) = mpsc::channel();
+        let wait = std::sync::Mutex::new(wait);
+        let mut steps = Vec::new();
+        let first = translate(
+            source,
+            Format::Text,
+            &stop,
+            2,
+            Completed::default(),
+            |s| match s {
+                "one" => {
+                    wait.lock()
+                        .unwrap()
+                        .recv_timeout(std::time::Duration::from_secs(3))
+                        .unwrap();
+                    Ok("1".into())
+                }
+                "two" => {
+                    signal.send(()).unwrap();
+                    Ok("2".into())
+                }
+                _ => Err("offline".into()),
+            },
+            |p| steps.push(p.done),
+        )
+        .unwrap();
+        assert_eq!(steps, [0, 1, 2, 3]);
+        assert_eq!(first.text, "1\n\n2\n\n1\n\nthree");
+        let second = translate(
+            source,
+            Format::Text,
+            &stop,
+            4,
+            first.completed,
+            |s| {
+                assert_eq!(s, "three");
+                Ok("3".into())
+            },
+            |p| assert!(p.done >= 2),
+        )
+        .unwrap();
+        assert_eq!(second.text, "1\n\n2\n\n1\n\n3");
+        assert_eq!(second.progress.failed, 0);
+    }
+    #[test]
     fn cancellation_prevents_retries_and_followup_requests() {
         let cancel = AtomicBool::new(false);
-        let mut n = 0;
+        let n = AtomicUsize::new(0);
         assert!(
             translate(
                 "a\n\nb",
                 Format::Text,
                 &cancel,
+                1,
+                Completed::default(),
                 |_| {
-                    n += 1;
+                    n.fetch_add(1, Ordering::Relaxed);
                     cancel.store(true, Ordering::Release);
                     Err("stop".into())
                 },
@@ -258,6 +357,6 @@ mod tests {
             )
             .is_none()
         );
-        assert_eq!(n, 1);
+        assert_eq!(n.load(Ordering::Relaxed), 1);
     }
 }

@@ -87,6 +87,7 @@ pub struct AppSettings {
     pub history_enabled: bool,
     #[serde(default = "default_history_days")]
     pub history_retention_days: u32,
+    pub long_doc_max_concurrency: i32,
     pub auto_play_translation: bool,
     #[serde(default = "default_true")]
     pub deep_l_use_free_api: bool,
@@ -147,6 +148,7 @@ impl Default for AppSettings {
             mouse_selection_translate: true,
             history_enabled: false,
             history_retention_days: default_history_days(),
+            long_doc_max_concurrency: 4,
             auto_play_translation: false,
             deep_l_use_free_api: true,
             deep_l_use_quality_optimized: false,
@@ -282,6 +284,7 @@ mod tests {
         let path = temp("missing");
         let file = SettingsFile::load_or_default(&path).unwrap();
         assert_eq!(file.settings().main_window_enabled_services, ["youdao"]);
+        assert_eq!(file.settings().long_doc_max_concurrency, 4);
         assert!(!file.settings().enable_show_window_hotkey);
         assert_eq!(file.settings().app_theme, "System");
         assert!(file.settings().deep_l_use_free_api);

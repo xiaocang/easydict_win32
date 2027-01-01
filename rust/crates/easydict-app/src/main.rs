@@ -1703,15 +1703,7 @@ fn main() -> Result<(), slint::PlatformError> {
         engine_index.clone(),
         source_index.clone(),
         target_index.clone(),
-        {
-            let settings_file = settings_file.clone();
-            move || {
-                settings_file
-                    .lock()
-                    .map(|f| f.settings().ocr_language.clone())
-                    .unwrap_or_default()
-            }
-        },
+        settings_file.clone(),
         documents::choose,
     )?;
     ui.on_translate({

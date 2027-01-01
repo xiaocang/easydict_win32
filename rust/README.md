@@ -14,12 +14,16 @@ target while the migration is incomplete; none of its files are removed here.
   editable source before starting translation.
   The window snapshots the main provider and languages, applies the glossary,
   translates distinct text spans once per job, retries each failed span once,
-  and keeps the source for failed spans with a warning. Requests run serially;
-  cancellation stops subsequent requests and discards the draft after an
+  and keeps the source for failed spans with a warning. The concurrency
+  control honors LongDocMaxConcurrency (default 4, range 1–16). Workers
+  translate unique spans concurrently and the coordinator restores their
+  source order. Retry failed spans without resending successful text in the
+  same window. Changing the input or format resets that in-memory checkpoint.
+  Cancellation stops subsequent requests and discards the draft after an
   in-flight operation finishes. Markdown parsing retains syntax, code blocks,
   link destinations and math. Plain text protects common formulas and URLs.
   Save UTF-8 TXT, Markdown or escaped bilingual HTML. PDF layout reconstruction,
-  PDF export, context passes, parallel scheduling, checkpoints and document
+  PDF export, context passes, persistent checkpoints and document
   history are outstanding. The current worker is an in-process Rust thread.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.

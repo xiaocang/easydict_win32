@@ -17,6 +17,7 @@ mod panel;
 mod preferences;
 mod presets;
 mod profiles;
+mod region;
 use easydict_mt::Service as MachineTranslation;
 use presets::DOUBAO;
 mod icons;
@@ -1558,16 +1559,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let loaded = SettingsFile::load_or_default(&settings_path);
     let can_save_size = loaded.is_ok();
     let mut settings_file = loaded.unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    let fresh_profile = !settings_path.exists();
+    region::initialize(&mut settings_file);
     let initial_size = settings_file.window_size();
     easydict_http::init(settings_file.settings());
     foundry::migrate(&mut settings_file);
     accounts::init(&settings_file);
     let settings = settings_file.settings().clone();
-    let show_guide = guide::should_show(
-        &settings,
-        !settings_path.exists(),
-        std::env::args_os().len() == 1,
-    );
+    let show_guide = guide::should_show(&settings, fresh_profile, std::env::args_os().len() == 1);
     let initial_theme = theme_code(&settings.app_theme);
     let theme_index = Arc::new(AtomicU8::new(initial_theme));
     ui.set_theme_label(theme_name(initial_theme).into());
@@ -2119,6 +2118,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
+                    file.settings_mut().has_user_configured_services = true;
                     file.set_raw_string("RustSelectedService", engine_id(next));
                     file.save().map_err(|_| ())
                 })
@@ -2723,6 +2723,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.on_query_service({
+        let settings_file = settings_file.clone();
         let cache = Arc::clone(&cache);
         let auto_play_translation = Arc::clone(&auto_play_translation);
         let speech_engine = speech_engine.clone();
@@ -2822,6 +2823,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let stream_ticket = ticket.clone();
             let started = std::time::Instant::now();
             let completed_engine = engine.clone();
+            let region_file = settings_file.clone();
+            let region_keys = providers.provider_keys.clone();
             let service_id = engine_id(selected_engine);
             let complete = move |ui: AppWindow,
                                  result: Result<
@@ -2902,6 +2905,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             false,
                         );
                         ui.set_status_text("请检查 API 密钥或网络连接后重试".into());
+                        region::failed(&ui, &region_file, &region_keys, selected_engine, &error);
                     }
                 }
             };

@@ -147,6 +147,20 @@ fn readiness() -> Result<AIFeatureReadyState> {
     })
 }
 
+/// Probe only on first launch of a packaged build. Never request a download.
+pub fn supported_for_default() -> bool {
+    packaged()
+        && std::thread::Builder::new()
+            .name("phi-default".into())
+            .spawn(|| {
+                let Ok(_apartment) = init() else { return false };
+                matches!(
+                    readiness(),
+                    Ok(AIFeatureReadyState::Ready | AIFeatureReadyState::NotReady)
+                )
+            })
+            .is_ok_and(|thread| thread.join().unwrap_or(false))
+}
 pub fn ready() -> bool {
     let Ok(_apartment) = init() else {
         return false;

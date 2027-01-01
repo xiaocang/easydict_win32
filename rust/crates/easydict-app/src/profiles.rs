@@ -280,6 +280,7 @@ fn save_profile(
 pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
     let single = single_override(file);
     let s = file.settings_mut();
+    s.has_user_configured_services = true;
     s.enable_international_services = window.get_international_enabled();
     s.proxy_enabled = window.get_proxy_enabled();
     s.proxy_uri = window.get_proxy_uri().trim().to_owned();

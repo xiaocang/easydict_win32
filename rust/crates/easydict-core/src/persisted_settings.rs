@@ -76,6 +76,7 @@ pub struct AppSettings {
     pub grammar_include_explanations: bool,
     #[serde(default = "default_true")]
     pub enable_international_services: bool,
+    pub has_user_configured_services: bool,
     pub proxy_enabled: bool,
     pub proxy_uri: String,
     pub proxy_bypass_local: bool,
@@ -212,6 +213,7 @@ impl Default for AppSettings {
             second_language: default_target(),
             grammar_include_explanations:true,
             enable_international_services:true,
+            has_user_configured_services:false,
             proxy_enabled:false,
             proxy_uri:String::new(),
             proxy_bypass_local:true,
@@ -331,6 +333,7 @@ pub struct SettingsFile {
     path: PathBuf,
     values: Map<String, Value>,
     settings: AppSettings,
+    valid_profile: bool,
 }
 
 impl SettingsFile {
@@ -341,6 +344,7 @@ impl SettingsFile {
             path: path.to_owned(),
             values: Map::new(),
             settings: AppSettings::default(),
+            valid_profile: false,
         }
     }
 
@@ -353,8 +357,9 @@ impl SettingsFile {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
             Err(error) => return Err(error.into()),
         };
-        let mut settings: AppSettings =
-            serde_json::from_value(Value::Object(values.clone())).unwrap_or_default();
+        let parsed = serde_json::from_value::<AppSettings>(Value::Object(values.clone()));
+        let valid_profile = parsed.is_ok();
+        let mut settings = parsed.unwrap_or_default();
         // Rust originally treated FirstLanguage and SecondLanguage as
         // fixed source/target selectors. Preserve explicit distinct pairs.
         if !values.contains_key("RustAutoDirection") {
@@ -369,6 +374,7 @@ impl SettingsFile {
             path: path.to_owned(),
             values,
             settings,
+            valid_profile,
         })
     }
 
@@ -636,6 +642,13 @@ impl SettingsFile {
     pub fn set_text_actions(&mut self, actions: Vec<Value>) {
         self.values
             .insert("TextActions".into(), Value::Array(actions));
+    }
+
+    pub fn valid_profile(&self) -> bool {
+        self.valid_profile
+    }
+    pub fn has_setting(&self, key: &str) -> bool {
+        self.values.contains_key(key)
     }
 
     /// Read a single raw legacy value without deserializing it into the typed,

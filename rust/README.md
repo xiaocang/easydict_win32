@@ -518,8 +518,17 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   translations, including screenshots, hover, practice and documents.
   Saved profile order and automatic/manual choices survive toggling. This
   setting only covers the listed service IDs. Other online services and
-  custom endpoints can still send requests. Automatic region detection
-  and migration to Bing are pending.
+  custom endpoints can still send requests.
+  Fresh profiles use Google or, for zh-CN and zh-Hans-CN Windows display
+  languages, Bing with international services off. A fresh packaged profile
+  also includes Windows Local AI when Phi Silica reports Ready or NotReady.
+  This probe never prepares a model. Existing lists, including empty ones,
+  skip the model probe. A saved international switch overrides locale defaults.
+  For other display languages a network failure on an international service
+  in China Standard Time can also switch unconfigured profiles to Bing.
+  The switch updates Main, Mini and Fixed without resending the failed text.
+  Saving Settings or explicitly selecting a provider prevents automatic
+  migration. A window-size save alone does not count as a user choice.
   A second hotkey can trigger selection translation using the legacy
   `TranslateSelectionHotkey`/`EnableTranslateSelectionHotkey` settings. A
   dedicated UI Automation worker reads the focused element's TextPattern

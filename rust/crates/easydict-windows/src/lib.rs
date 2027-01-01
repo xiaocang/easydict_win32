@@ -14,6 +14,8 @@ pub mod ocr;
 #[cfg(windows)]
 pub mod phi;
 #[cfg(windows)]
+pub mod region;
+#[cfg(windows)]
 pub mod shell_menu;
 #[cfg(windows)]
 pub mod window;

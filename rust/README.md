@@ -742,7 +742,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and MouseSelectionGameExcludedApps use process names, with or without .exe.
   The default game list follows WinUI DefaultGameExclusions.cs.
   The worker checks foreground ownership and password state, then uses
-  Windows UI Automation or the native EDIT selection range. Only applications
+  Windows UI Automation or the native EDIT selection range. Selection
+  shortcuts capture the original window and process at WM_HOTKEY delivery.
+  Changing focus before the request starts or finishes discards stale text.
+  Mouse and hotkey reads share a lazy MTA worker with a 200 ms queue wait
+  and 800 ms UIA timeout. TextPattern2 can recover a selection missed by
+  TextPattern. A stalled provider cannot spawn additional UIA workers.
+  Two confirmed non-text clipboard responses pause selection for that
+  application for five minutes. A successful text read resets its counter,
+  a timeout leaves it unchanged, and Electron and terminals are exempt.
+  Only applications
   explicitly listed in MouseSelectionCopyAllowedApps can fall back to Ctrl+C
   on an unavailable selection provider. Terminals and VS Code are excluded
   from automatic copy. Set EASYDICT_DEBUG_DISABLE_MOUSE_SELECTION_TRANSLATE=1

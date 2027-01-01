@@ -175,24 +175,25 @@ fn screenshot_magpie_translation_and_cache() {
 #[test]
 #[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_doubao_translation_and_cache() {
+    if !isolated_desktop("screenshot_doubao_translation_and_cache") {
+        exercise("doubao");
+    }
+}
+
+fn isolated_desktop(name: &str) -> bool {
     // Isolate foreground ownership from earlier tests that destroy their
     // active windows and leave Windows with no foreground test thread.
     if std::env::var_os("EASYDICT_FOCUS_FIXTURE").is_some() {
-        exercise("doubao");
-        return;
+        return false;
     }
     let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
     let status = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "screenshot_doubao_translation_and_cache",
-            "--ignored",
-            "--nocapture",
-        ])
+        .args(["--exact", name, "--ignored", "--nocapture"])
         .env("EASYDICT_FOCUS_FIXTURE", "1")
         .status()
         .unwrap();
     assert!(status.success());
+    true
 }
 
 #[test]
@@ -1924,6 +1925,116 @@ fn mouse_selection_to_mini() {
             Some(())
         });
         DestroyWindow(host);
+    }
+    drop(app);
+    fs::remove_dir_all(profile).unwrap();
+}
+
+#[test]
+#[ignore = "interactive desktop and free Ctrl+Alt+Shift+F24"]
+fn selection_shortcut_discards_stale_focus_and_reads_edit_without_copy() {
+    if isolated_desktop("selection_shortcut_discards_stale_focus_and_reads_edit_without_copy") {
+        return;
+    }
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = std::env::temp_dir().join(format!("easydict-shortcut-{}", uuid::Uuid::new_v4()));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    fs::write(
+        dir.join("settings.json"),
+        serde_json::json!({
+            "EnableTranslateSelectionHotkey":true,"TranslateSelectionHotkey":"Ctrl+Alt+Shift+F24",
+            "MouseSelectionTranslate":false,"HoverWordLookupEnabled":false,
+            "MainWindowEnabledServices":["ollama"],"RustSelectedService":"ollama",
+            "FirstLanguage":"en","SecondLanguage":"zh","RustAutoDirection":false,
+            "ClipboardMonitoring":false,"QuickStartHasBeenShown":true,"OllamaEndpoint":endpoint
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let app = App(Command::new(desktop_binary())
+        .env("LOCALAPPDATA", &profile)
+        .env("OLLAMA_ENDPOINT", &endpoint)
+        .env("NO_PROXY", "127.0.0.1")
+        .spawn()
+        .unwrap());
+    let key = wait_for("selection shortcut", || {
+        let hwnd = window(
+            app.0.id(),
+            HWND_MESSAGE,
+            windows_sys::w!("STATIC"),
+            windows_sys::w!("EasydictRustHotkey"),
+        );
+        (!hwnd.is_null()).then_some(hwnd)
+    });
+    thread::sleep(Duration::from_millis(450));
+    unsafe {
+        let fixture = || {
+            let module = GetModuleHandleW(null());
+            let host = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                windows_sys::w!("STATIC"),
+                null(),
+                WS_POPUP | WS_VISIBLE,
+                100,
+                100,
+                300,
+                60,
+                null_mut(),
+                null_mut(),
+                module,
+                null(),
+            );
+            assert!(!host.is_null());
+            let edit = CreateWindowExW(
+                0,
+                windows_sys::w!("EDIT"),
+                windows_sys::w!("orchard example"),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                300,
+                60,
+                host,
+                null_mut(),
+                module,
+                null(),
+            );
+            assert!(!edit.is_null());
+            SetForegroundWindow(host);
+            SetFocus(edit);
+            SendMessageW(edit, 0xb1, 0, 7);
+            assert_eq!(GetForegroundWindow(), host);
+            host
+        };
+        let first = fixture();
+        let baseline = easydict_windows::clipboard::sequence_number();
+        // Synchronous dispatch fixes the source before a second window in
+        // the same process takes focus during the shortcut's settling delay.
+        SendMessageW(key, WM_HOTKEY, 2, 0);
+        let second = fixture();
+        let started = Instant::now();
+        wait_for("stale selection ignored", || {
+            assert!(listener.accept().is_err());
+            assert_eq!(GetForegroundWindow(), second);
+            (started.elapsed() >= Duration::from_millis(650)).then_some(())
+        });
+        SendMessageW(key, WM_HOTKEY, 2, 0);
+        let (mut stream, request, _) = receive(&listener);
+        let prompt = request["messages"][1]["content"].as_str().unwrap();
+        assert!(prompt.contains("orchard") && !prompt.contains("example"));
+        assert_eq!(baseline, easydict_windows::clipboard::sequence_number());
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"果园\"}}]}\n\ndata: [DONE]\n\n";
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        DestroyWindow(second);
+        DestroyWindow(first);
     }
     drop(app);
     fs::remove_dir_all(profile).unwrap();

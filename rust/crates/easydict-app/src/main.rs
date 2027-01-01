@@ -2071,7 +2071,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     let _ = ui.window().hide();
                     ui.window().set_minimized(false);
                 }
-                let hotkey_id = hotkey::poll_pressed();
+                let pressed = hotkey::poll_with_source();
+                let hotkey_id = pressed.map(|(id, _)| id);
                 let tray_clicks = tray::take_clicks();
                 if ui.get_ocr_active() {
                     match tray::take_command() {
@@ -2123,7 +2124,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     return;
                 }
-                if let Some(slot @ (2 | 5 | 6)) = hotkey_id {
+                if let Some((slot @ (2 | 5 | 6), source)) = pressed {
+                    if !source.current() {
+                        return;
+                    }
                     let profile = match slot {
                         5 => 1,
                         6 => 2,
@@ -2152,11 +2156,13 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(150));
-                        let selected =
-                            selection::capture_selected_text(std::time::Duration::from_millis(800));
+                        let selected = source.capture(std::time::Duration::from_millis(800));
                         clipboard_sequence.store(clipboard::sequence_number(), Ordering::Relaxed);
                         selection_capture_active.store(false, Ordering::SeqCst);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
+                            if !source.current() {
+                                return;
+                            }
                             if profile != 0 {
                                 let text = selected.ok().flatten().unwrap_or_default();
                                 ui.invoke_open_profile(profile, text.into());

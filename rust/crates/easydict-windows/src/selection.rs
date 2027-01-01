@@ -24,7 +24,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::clipboard;
+mod automation;
 pub mod mouse;
+mod suppression;
+use suppression::Outcome;
 
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(30);
 const CLIPBOARD_FALLBACK_TIMEOUT: Duration = Duration::from_millis(450);
@@ -121,137 +124,149 @@ enum UiaSelection {
 /// clipboard contents. Terminals, our own process, unknown targets, and
 /// explicitly empty UIA selections never receive Ctrl+C.
 pub fn capture_selected_text(timeout: Duration) -> Result<Option<String>, SelectionError> {
-    let source_window = foreground_window();
-    if source_window.is_null() {
-        return Ok(None);
-    }
-    let target = foreground_app(source_window);
-    if target
-        .as_ref()
-        .is_some_and(|app| app.process_id == std::process::id())
-    {
-        return Ok(None);
-    }
+    Source::foreground().capture(timeout)
+}
 
-    let is_electron = target
-        .as_ref()
-        .is_some_and(|app| is_electron_process_name(&app.raw_name));
-    let mut clipboard_attempted = false;
-    let mut electron_clipboard_error = None;
-    if is_electron {
-        clipboard_attempted = true;
-        match capture_selection_with_clipboard(source_window, ELECTRON_CLIPBOARD_TIMEOUT) {
-            Ok(Some(text)) => return Ok(Some(text)),
-            Ok(None) => {}
-            Err(error) => electron_clipboard_error = Some(error),
+/// Snapshot only the HWND and PID in WM_HOTKEY. Process queries and UIA
+/// stay off the message thread, even while waiting for modifiers to settle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source {
+    hwnd: usize,
+    pid: Option<u32>,
+}
+impl Source {
+    pub fn foreground() -> Self {
+        let hwnd = foreground_window();
+        Self {
+            hwnd: hwnd as usize,
+            pid: window_process_id(hwnd),
         }
     }
+    pub fn current(self) -> bool {
+        self == Self::foreground()
+    }
+    pub fn capture(self, timeout: Duration) -> Result<Option<String>, SelectionError> {
+        let source_window = self.hwnd as HWND;
+        if self.pid.is_none() || !self.current() {
+            return Ok(None);
+        }
+        let target = foreground_app(source_window);
+        if target
+            .as_ref()
+            .is_some_and(|app| app.process_id == std::process::id() || app.paused())
+        {
+            return Ok(None);
+        }
 
-    if foreground_window() != source_window {
-        return Ok(None);
-    }
-    let uia_result = capture_selection_with_uia(timeout);
-    if foreground_window() != source_window {
-        return Ok(None);
-    }
-    match &uia_result {
-        Ok(UiaSelection::Text(text)) => return Ok(Some(text.clone())),
-        Ok(UiaSelection::Empty) => return Ok(None),
-        Ok(UiaSelection::Unavailable) | Err(_) => {}
-    }
+        let is_electron = target
+            .as_ref()
+            .is_some_and(|app| is_electron_process_name(&app.raw_name));
+        let mut clipboard_attempted = false;
+        let mut electron_clipboard_error = None;
+        if is_electron {
+            clipboard_attempted = true;
+            match guarded_copy(source_window, ELECTRON_CLIPBOARD_TIMEOUT, || self.current()) {
+                Ok(Some(text)) => return Ok(Some(text)),
+                Ok(None) => {}
+                Err(error) => electron_clipboard_error = Some(error),
+            }
+        }
 
-    if clipboard_attempted {
-        return match uia_result {
-            Err(error) => Err(error),
-            Ok(_) => match electron_clipboard_error {
-                Some(error) => Err(error),
-                None => Ok(None),
+        if !self.current() {
+            return Ok(None);
+        }
+        let uia_result = automation::read(source_window, None, timeout);
+        if !self.current() {
+            return Ok(None);
+        }
+        match uia_result {
+            Ok(UiaSelection::Text(text)) => {
+                if text.trim().is_empty() {
+                    return Ok(None);
+                }
+                if let Some(app) = &target {
+                    app.record(Outcome::Text)
+                }
+                return Ok(Some(text));
+            }
+            Ok(UiaSelection::Empty) => return Ok(None),
+            Ok(UiaSelection::Unavailable) | Err(_) => {}
+        }
+
+        if clipboard_attempted {
+            return match uia_result {
+                Err(error) => Err(error),
+                Ok(_) => match electron_clipboard_error {
+                    Some(error) => Err(error),
+                    None => Ok(None),
+                },
+            };
+        }
+        let is_terminal = target
+            .as_ref()
+            .is_some_and(|app| is_terminal_process_name(&app.raw_name));
+        if is_terminal {
+            return match uia_result {
+                Err(error) => Err(error),
+                Ok(_) => Ok(None),
+            };
+        }
+
+        match guarded_copy(source_window, CLIPBOARD_FALLBACK_TIMEOUT, || self.current()) {
+            Ok(Some(text)) => Ok(Some(text)),
+            Ok(None) => uia_result.map(|_| None),
+            Err(clipboard_error) => match uia_result {
+                Err(uia_error) => Err(uia_error),
+                Ok(_) => Err(clipboard_error),
             },
-        };
-    }
-    let is_terminal = target
-        .as_ref()
-        .is_some_and(|app| is_terminal_process_name(&app.raw_name));
-    if is_terminal {
-        return match uia_result {
-            Err(error) => Err(error),
-            Ok(_) => Ok(None),
-        };
-    }
-
-    match capture_selection_with_clipboard(source_window, CLIPBOARD_FALLBACK_TIMEOUT) {
-        Ok(Some(text)) => Ok(Some(text)),
-        Ok(None) => uia_result.map(|_| None),
-        Err(clipboard_error) => match uia_result {
-            Err(uia_error) => Err(uia_error),
-            Ok(_) => Err(clipboard_error),
-        },
-    }
-}
-
-fn capture_selection_with_uia(timeout: Duration) -> Result<UiaSelection, SelectionError> {
-    let (sender, receiver) = mpsc::sync_channel(1);
-    thread::Builder::new()
-        .name("easydict-uia-selection".into())
-        .spawn(move || {
-            let result = capture_in_thread();
-            let _ = sender.send(result);
-        })
-        .map_err(|error| SelectionError::Worker(error.to_string()))?;
-    match receiver.recv_timeout(timeout) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SelectionError::Timeout),
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            Err(SelectionError::Worker("capture thread disconnected".into()))
         }
     }
 }
 
-fn capture_in_thread() -> Result<UiaSelection, SelectionError> {
-    capture_for_process(None)
-}
-fn capture_for_process(pid: Option<u32>) -> Result<UiaSelection, SelectionError> {
-    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    if initialized.is_err() {
-        return Err(SelectionError::Initialization(
-            "COM apartment initialization failed".into(),
-        ));
-    }
-    let result = capture_with_automation(pid);
-    unsafe {
-        CoUninitialize();
-    }
-    result
-}
-
-fn capture_with_automation(pid: Option<u32>) -> Result<UiaSelection, SelectionError> {
-    let automation: IUIAutomation =
-        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL) }
-            .map_err(|error| SelectionError::Automation(error.to_string()))?;
+fn capture_with_automation(
+    automation: &IUIAutomation,
+    source: HWND,
+    pid: Option<u32>,
+) -> Result<UiaSelection, SelectionError> {
     let focused = match unsafe { automation.GetFocusedElement() } {
         Ok(element) => element,
         Err(_) if pid.is_some() => return Ok(UiaSelection::Empty),
         Err(_) => return Ok(UiaSelection::Unavailable),
     };
+    let password = unsafe { focused.CurrentIsPassword() };
+    if password.as_ref().is_ok_and(|v| v.as_bool()) {
+        return Ok(UiaSelection::Empty);
+    }
+    let native = |owner| {
+        let handle = unsafe { focused.CurrentNativeWindowHandle() }.ok()?;
+        if handle.0.is_null() {
+            return None;
+        }
+        mouse::standard_edit(handle.0, owner)
+    };
     if let Some(pid) = pid {
-        if unsafe { focused.CurrentProcessId() }.ok() != Some(pid as i32)
-            || !matches!(unsafe{focused.CurrentIsPassword()},Ok(value) if !value.as_bool())
-        {
+        if password.is_err() || unsafe { focused.CurrentProcessId() }.ok() != Some(pid as i32) {
             return Ok(UiaSelection::Empty);
         }
+        if let Some(selection) = native(pid) {
+            return Ok(selection);
+        }
     }
-    if let Some(pid) = pid
-        && let Ok(handle) = unsafe { focused.CurrentNativeWindowHandle() }
-        && !handle.0.is_null()
-        && let Some(selection) = mouse::standard_edit(handle.0, pid)
+    let result = automation::patterns(&focused);
+    // Legacy EDIT controls can expose neither pattern. For an explicit
+    // shortcut, try the bounded native range before falling back to Ctrl+C.
+    if pid.is_none()
+        && result == UiaSelection::Unavailable
+        && foreground_window() == source
+        && let Some(owner) = window_process_id(source)
+        && let Some(selection) = native(owner)
     {
         return Ok(selection);
     }
-    let pattern: Result<IUIAutomationTextPattern, _> =
-        unsafe { focused.GetCurrentPatternAs(UIA_TextPatternId) };
-    let Ok(pattern) = pattern else {
-        return Ok(UiaSelection::Unavailable);
-    };
+    Ok(result)
+}
+
+fn read_ranges(pattern: &IUIAutomationTextPattern) -> Result<UiaSelection, SelectionError> {
     let ranges = match unsafe { pattern.GetSelection() } {
         Ok(ranges) => ranges,
         Err(_) => return Ok(UiaSelection::Unavailable),
@@ -304,7 +319,7 @@ fn foreground_window() -> HWND {
     unsafe { GetForegroundWindow() }
 }
 
-fn foreground_app(window: HWND) -> Option<ForegroundApp> {
+fn window_process_id(window: HWND) -> Option<u32> {
     if window.is_null() {
         return None;
     }
@@ -312,6 +327,11 @@ fn foreground_app(window: HWND) -> Option<ForegroundApp> {
     if unsafe { GetWindowThreadProcessId(window, &mut process_id) } == 0 || process_id == 0 {
         return None;
     }
+    Some(process_id)
+}
+
+fn foreground_app(window: HWND) -> Option<ForegroundApp> {
+    let process_id = window_process_id(window)?;
     let raw_name = process_image_stem(process_id)?;
     let normalized_name = normalize_process_name(&raw_name);
     Some(ForegroundApp {
@@ -438,10 +458,12 @@ fn strip_trailing_numeric_suffix(value: &str) -> String {
 }
 
 struct ClipboardWaitResult {
+    outcome: Outcome,
     text: Option<String>,
     cleanup_sequence: Option<u32>,
 }
 
+#[cfg(test)]
 fn capture_selection_with_clipboard(
     source_window: HWND,
     timeout: Duration,
@@ -459,7 +481,10 @@ fn guarded_copy(
     let Some(target) = foreground_app(source_window) else {
         return Ok(None);
     };
-    if target.process_id == std::process::id() || is_terminal_process_name(&target.raw_name) {
+    if target.process_id == std::process::id()
+        || is_terminal_process_name(&target.raw_name)
+        || target.paused()
+    {
         return Ok(None);
     }
 
@@ -476,22 +501,18 @@ fn guarded_copy(
     if foreground_window() != source_window {
         return Ok(None);
     }
-    let Some(current_target) = foreground_app(source_window) else {
-        return Ok(None);
-    };
-    if current_target.process_id != target.process_id
-        || current_target.process_id == std::process::id()
-        || is_terminal_process_name(&current_target.raw_name)
-    {
-        return Ok(None);
-    }
-
-    if !valid() {
+    if window_process_id(source_window) != Some(target.process_id) || !valid() {
         return Ok(None);
     }
     send_ctrl_c()?;
     let wait_result = wait_for_copied_text(baseline_sequence, timeout);
-    let selected_text = wait_result.text.filter(|text| !text.trim().is_empty());
+    if valid()
+        && foreground_window() == source_window
+        && window_process_id(source_window) == Some(target.process_id)
+    {
+        target.record(wait_result.outcome);
+    }
+    let selected_text = wait_result.text;
 
     // Clipboard restoration is guarded by the sequence number produced by the
     // Ctrl+C. If another app (or the user) changed the clipboard since then,
@@ -514,7 +535,11 @@ fn guarded_copy(
             }
         }
     }
-    Ok(selected_text)
+    Ok(selected_text.filter(|_| {
+        valid()
+            && foreground_window() == source_window
+            && window_process_id(source_window) == Some(target.process_id)
+    }))
 }
 
 fn clipboard_failure(error: clipboard::ClipboardError) -> SelectionError {
@@ -524,7 +549,7 @@ fn clipboard_failure(error: clipboard::ClipboardError) -> SelectionError {
 fn wait_for_copied_text(baseline_sequence: u32, timeout: Duration) -> ClipboardWaitResult {
     let deadline = Instant::now() + timeout;
     let mut stable_empty_sequence = None;
-    let mut consecutive_non_text_ticks = 0u8;
+    let mut non_text_sequence = None;
 
     loop {
         if Instant::now() >= deadline {
@@ -535,6 +560,7 @@ fn wait_for_copied_text(baseline_sequence: u32, timeout: Duration) -> ClipboardW
             if let Some(stable_sequence) = stable_empty_sequence {
                 if current_sequence != stable_sequence {
                     return ClipboardWaitResult {
+                        outcome: Outcome::Timeout,
                         text: None,
                         cleanup_sequence: Some(stable_sequence),
                     };
@@ -545,11 +571,12 @@ fn wait_for_copied_text(baseline_sequence: u32, timeout: Duration) -> ClipboardW
             let read = clipboard::read_text();
             let confirmed_sequence = clipboard::sequence_number();
             if observed_sequence != confirmed_sequence {
-                consecutive_non_text_ticks = 0;
+                non_text_sequence = None;
             } else {
                 match read {
                     Ok(Some(text)) if !text.trim().is_empty() => {
                         return ClipboardWaitResult {
+                            outcome: Outcome::Text,
                             text: Some(text),
                             cleanup_sequence: Some(observed_sequence),
                         };
@@ -562,29 +589,31 @@ fn wait_for_copied_text(baseline_sequence: u32, timeout: Duration) -> ClipboardW
                         if stable_empty_sequence.is_none() {
                             stable_empty_sequence = Some(observed_sequence);
                         }
-                        consecutive_non_text_ticks = 0;
+                        non_text_sequence = None;
                     }
                     Ok(None) => {
                         if clipboard::format_count() > 0 {
-                            consecutive_non_text_ticks =
-                                consecutive_non_text_ticks.saturating_add(1);
-                            if consecutive_non_text_ticks >= 2 {
+                            if non_text_sequence.replace(observed_sequence)
+                                == Some(observed_sequence)
+                                && clipboard::sequence_number() == observed_sequence
+                            {
                                 return ClipboardWaitResult {
+                                    outcome: Outcome::NonText,
                                     text: None,
                                     cleanup_sequence: Some(observed_sequence),
                                 };
                             }
                         } else {
-                            consecutive_non_text_ticks = 0;
+                            non_text_sequence = None;
                         }
                     }
                     Err(_) => {
-                        consecutive_non_text_ticks = 0;
+                        non_text_sequence = None;
                     }
                 }
             }
         } else {
-            consecutive_non_text_ticks = 0;
+            non_text_sequence = None;
         }
 
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -595,6 +624,7 @@ fn wait_for_copied_text(baseline_sequence: u32, timeout: Duration) -> ClipboardW
     }
 
     ClipboardWaitResult {
+        outcome: Outcome::Timeout,
         text: None,
         cleanup_sequence: stable_empty_sequence,
     }
@@ -989,7 +1019,7 @@ mod tests {
     #[test]
     #[ignore = "reads the current desktop focus through UI Automation"]
     fn uia_capture_probe_does_not_crash() {
-        match capture_selection_with_uia(Duration::from_secs(2)) {
+        match automation::read(foreground_window(), None, Duration::from_secs(2)) {
             Ok(UiaSelection::Text(text)) => {
                 println!("selected character count={}", text.chars().count())
             }

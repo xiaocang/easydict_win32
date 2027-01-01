@@ -238,6 +238,7 @@ pub mod clipboard {
 
 #[cfg(windows)]
 pub mod hotkey {
+    use super::selection::Source;
     use std::ptr::null_mut;
     use std::{cell::RefCell, collections::VecDeque};
     use thiserror::Error;
@@ -342,7 +343,7 @@ pub mod hotkey {
 
     // A thread-level WM_HOTKEY can be consumed by the Slint/winit event
     // loop before our timer sees it. Address a message-only window instead.
-    thread_local! {static PRESSES:RefCell<VecDeque<i32>>=const{RefCell::new(VecDeque::new())};}
+    thread_local! {static PRESSES:RefCell<VecDeque<(i32,Source)>>=const{RefCell::new(VecDeque::new())};}
 
     unsafe extern "system" fn on_message(
         hwnd: HWND,
@@ -353,7 +354,7 @@ pub mod hotkey {
         _data: usize,
     ) -> LRESULT {
         if msg == WM_HOTKEY && w == id {
-            PRESSES.with_borrow_mut(|queue| queue.push_back(id as i32));
+            PRESSES.with_borrow_mut(|queue| queue.push_back((id as i32, Source::foreground())));
             return 0;
         }
         unsafe { DefSubclassProc(hwnd, msg, w, l) }
@@ -411,11 +412,15 @@ pub mod hotkey {
                 RemoveWindowSubclass(self.hwnd, Some(on_message), self.id as usize);
                 DestroyWindow(self.hwnd);
             }
-            PRESSES.with_borrow_mut(|queue| queue.retain(|&id| id != self.id));
+            PRESSES.with_borrow_mut(|queue| queue.retain(|&(id, _)| id != self.id));
         }
     }
 
     pub fn poll_pressed() -> Option<i32> {
+        poll_with_source().map(|(id, _)| id)
+    }
+
+    pub fn poll_with_source() -> Option<(i32, Source)> {
         PRESSES.with_borrow_mut(VecDeque::pop_front)
     }
 

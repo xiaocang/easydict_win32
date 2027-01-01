@@ -224,20 +224,19 @@ impl Gesture {
         }
         let hwnd = self.source as HWND;
         let app = foreground_app(hwnd)?;
-        if app.process_id == std::process::id() || listed(&app.raw_name, excluded) {
+        if app.process_id == std::process::id() || listed(&app.raw_name, excluded) || app.paused() {
             return None;
         }
         let pid = app.process_id;
-        let valid = || {
-            self.current()
-                && !self.expired()
-                && foreground_app(hwnd).is_some_and(|a| a.process_id == pid)
-        };
+        let valid = || self.current() && !self.expired() && window_process_id(hwnd) == Some(pid);
         if !valid() {
             return None;
         }
-        let text = match capture_for_process(Some(pid)).ok()? {
-            UiaSelection::Text(s) => s,
+        let text = match automation::read(hwnd, Some(pid), Duration::from_millis(800)).ok()? {
+            UiaSelection::Text(s) if valid() => {
+                app.record(Outcome::Text);
+                s
+            }
             UiaSelection::Unavailable if valid() && copy_allowed(&app.raw_name, allowed) => {
                 if busy.swap(true, Ordering::SeqCst) {
                     return None;
@@ -388,24 +387,44 @@ mod tests {
                 SetFocus(edit);
                 assert_eq!(GetForegroundWindow(), hwnd, "fixture not foreground");
                 SendMessageW(edit, 0xb1, 0, 6); // EM_SETSEL
-                let (tx, rx) = mpsc::channel();
-                thread::spawn(move || {
-                    let _ = tx.send(capture_for_process(Some(std::process::id())));
-                });
-                let start = Instant::now();
-                let result = loop {
-                    let mut msg = std::mem::zeroed();
-                    while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                        TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
+                let source = Source::foreground();
+                // Exercise both the native EDIT path and the hotkey's UIA
+                // provider chain. Never attempt clipboard fallback in this fixture.
+                let check = |pid| {
+                    let (tx, rx) = mpsc::channel();
+                    thread::spawn(move || {
+                        let _ = tx.send(automation::read(
+                            source.hwnd as HWND,
+                            pid,
+                            Duration::from_secs(2),
+                        ));
+                    });
+                    let start = Instant::now();
+                    loop {
+                        let mut msg = std::mem::zeroed();
+                        while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                        if let Ok(result) = rx.try_recv() {
+                            break result.unwrap();
+                        }
+                        assert!(start.elapsed() < Duration::from_secs(4));
+                        thread::sleep(Duration::from_millis(5));
                     }
-                    if let Ok(result) = rx.try_recv() {
-                        break result.unwrap();
-                    }
-                    assert!(start.elapsed() < Duration::from_secs(4));
-                    thread::sleep(Duration::from_millis(5));
                 };
+                let result = check(Some(std::process::id()));
+                assert_eq!(
+                    check(None),
+                    if password {
+                        UiaSelection::Empty
+                    } else {
+                        UiaSelection::Text("sample".into())
+                    }
+                );
                 DestroyWindow(hwnd);
+                assert!(!source.current());
+                assert_eq!(source.capture(Duration::from_millis(50)).unwrap(), None);
                 if password {
                     assert!(matches!(result, UiaSelection::Empty));
                 } else {

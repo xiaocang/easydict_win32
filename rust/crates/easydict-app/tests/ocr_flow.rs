@@ -85,6 +85,35 @@ fn screenshot_grammar_and_cached_explanation() {
     exercise("grammar");
 }
 
+// Follow the actual worker PID across repeated captures and parent exit.
+// The ONNX runtime DLL in the isolated profile stays mapped until that exit.
+fn workers(parent: u32) -> Vec<u32> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::Diagnostics::ToolHelp::*,
+    };
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        assert_ne!(snap, INVALID_HANDLE_VALUE);
+        let mut row: PROCESSENTRY32W = std::mem::zeroed();
+        row.dwSize = std::mem::size_of_val(&row) as u32;
+        let mut ids = vec![];
+        let mut ok = Process32FirstW(snap, &mut row);
+        while ok != 0 {
+            if row.th32ParentProcessID == parent
+                && String::from_utf16_lossy(&row.szExeFile)
+                    .trim_end_matches('\0')
+                    .eq_ignore_ascii_case("easydict-rust.exe")
+            {
+                ids.push(row.th32ProcessID)
+            }
+            ok = Process32NextW(snap, &mut row);
+        }
+        CloseHandle(snap);
+        ids
+    }
+}
+
 fn exercise(path: &str) {
     let grammar = path == "grammar";
     let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
@@ -290,6 +319,8 @@ fn exercise(path: &str) {
     }
     // Move the isolated ledger aside to observe a fresh save even within
     // the same clock second. The running app still holds the first record.
+    let warm = workers(pid);
+    assert_eq!(warm.len(), usize::from(path == "ppocr"));
     fs::rename(&history, dir.join("first.json")).unwrap();
     capture(false, "HELLO WORLD");
     let cached = wait_for("cached OCR translation", || {
@@ -306,7 +337,13 @@ fn exercise(path: &str) {
         DestroyWindow(fixture);
         DeleteObject(font);
     }
+    assert_eq!(
+        workers(pid),
+        warm,
+        "worker changed between identical captures"
+    );
     drop(app);
+    wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
     fs::remove_dir_all(profile).unwrap();
 }
 

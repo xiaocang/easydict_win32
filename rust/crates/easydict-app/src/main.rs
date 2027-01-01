@@ -1,6 +1,7 @@
 mod documents;
 mod hover;
 mod languages;
+mod ocr_worker;
 mod preferences;
 mod profiles;
 mod requests;
@@ -747,6 +748,12 @@ fn main_handle(ui: &AppWindow) -> Option<isize> {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == ocr_worker::FLAG)
+    {
+        return ocr_worker::run().map_err(|e| slint::PlatformError::Other(e.to_string()));
+    }
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -937,7 +944,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 let _ = progress.upgrade_in_event_loop(move |ui| {
                                     if pending.load(Ordering::SeqCst) == id {
                                         let _ = ui.window().show();
-                                        ui.set_status_text("正在使用视觉模型识别选区…".into());
+                                        ui.set_status_text("正在识别选区…".into());
                                     }
                                 });
                             }

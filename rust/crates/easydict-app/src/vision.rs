@@ -144,38 +144,16 @@ pub fn capture(
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<String>, String> {
     let s = file.settings();
-    if s.ocr_engine == 3 {
-        let Some(image) = ocr::capture_image()? else {
-            return Ok(None);
-        };
-        ready();
-        let result = easydict_ppocr::models::root().and_then(|root| {
-            let options = easydict_ppocr::Options {
-                root,
-                model: s.pp_ocr_v6_model_id.clone(),
-                threads: s.pp_ocr_v6_thread_count.clamp(1, 16) as usize,
-                gpu: s.pp_ocr_v6_use_gpu,
-            };
-            easydict_ppocr::recognize(&options, &image.bgra, image.width, image.height, &cancelled)
-        });
-        if let Err(error) = &result {
-            if s.pp_ocr_v6_allow_fallback && !cancelled() {
-                return ocr::recognize_image(&image, &s.ocr_language)
-                    .map(Some)
-                    .map_err(|e| format!("{error}，Windows OCR 也失败了：{e}"));
-            }
-        }
-        return result.map(Some);
-    }
-    if !allowed(s) {
-        return ocr::capture_and_recognize(&s.ocr_language);
-    }
-    let service = Service::new(file)?;
+    let service = allowed(s).then(|| Service::new(file)).transpose()?;
     let Some(image) = ocr::capture_image()? else {
         return Ok(None);
     };
     ready();
-    service.recognize(image, cancelled).map(Some)
+    match service {
+        Some(service) => service.recognize(image, cancelled),
+        None => super::ocr_worker::recognize(s, &image, cancelled),
+    }
+    .map(Some)
 }
 
 fn encode(mut image: ocr::Capture) -> Result<String, String> {

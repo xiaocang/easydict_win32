@@ -245,6 +245,15 @@ target while the migration is incomplete; none of its files are removed here.
   desktop to select a region. Escape or right-click cancels. A dedicated
   worker captures the region after the overlay closes. By default it runs Windows.Media.Ocr
   locally using the legacy OcrLanguage setting or Windows profile languages.
+  Both local screenshot modes send bounded BGRA frames over private pipes to
+  the same Rust executable in worker mode. The worker starts before any UI,
+  hotkey or single-instance initialization. Windows OCR uses one process per
+  capture with a 60-second deadline. PP-OCRv6 reuses one process for matching
+  model, thread count and GPU settings, with a 120-second deadline per capture.
+  Stop waiting terminates an active local worker, including blocked pipe I/O.
+  For Windows OCR diagnostics only, `EASYDICT_DISABLE_OCR_WORKER=1` opts out
+  of isolation and its timeout. Stored `UseOcrWorker=false` is ignored.
+  Hover lookup and PDF recognition do not use this screenshot worker.
   In Settings, 截图与静默识别 also offers Ollama Generate and custom vision
   services using Chat Completions or Responses. Set the full endpoint, model,
   prompt and optional custom API key. Check the image permission and save

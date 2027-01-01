@@ -70,12 +70,21 @@ fn scan_rows(
     let mut source = src.split("\n\n");
     let mut translated = dst.split("\n\n");
     let mut rows = Vec::new();
-    let mut bottom = 0;
-    for &[l, t, r, b] in &scan.rows {
-        if l == 0 || t <= bottom || l >= r || t >= b || r >= scan.width || b >= scan.height {
+    if scan.rows.len() > 500 {
+        return None;
+    }
+    for (i, &[l, t, r, b]) in scan.rows.iter().enumerate() {
+        if l == 0 || t == 0 || l >= r || t >= b || r >= scan.width || b >= scan.height {
             return None;
         }
-        bottom = b;
+        // Cell lines may share a baseline. Disallow overlapping ink or
+        // masks that touch a neighbour, including for restored metadata.
+        if scan.rows[..i]
+            .iter()
+            .any(|&[x, y, right, bottom]| l <= right && r >= x && t <= bottom && b >= y)
+        {
+            return None;
+        }
         let before = source.next()?.trim();
         let text = translated.next()?.trim();
         if text == before {

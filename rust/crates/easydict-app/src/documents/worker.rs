@@ -68,23 +68,40 @@ pub fn run() -> io::Result<()> {
                 }
             }
             let image = reader.as_ref().unwrap().page_capture(page)?;
-            let Capture {
-                width,
-                height,
-                ref bgra,
-            } = image;
-            let mut text = if let Some(engine) = &windows {
-                engine.recognize(&image)?
-            } else {
+            let mut recognize = |image: &Capture| -> Result<String, String> {
+                if let Some(engine) = &windows {
+                    return engine.recognize(image);
+                }
+                let Capture {
+                    width,
+                    height,
+                    ref bgra,
+                } = *image;
                 let mut out = output.borrow_mut();
                 send(&mut *out, &Event::Capture { width, height }, CONTROL)
                     .and_then(|_| out.write_all(bgra))
                     .and_then(|_| out.flush())
                     .map_err(|e| e.to_string())?;
                 receive::<Result<String, String>>(&mut input, PAGE_TEXT)
-                    .map_err(|e| e.to_string())??
+                    .map_err(|e| e.to_string())?
             };
-            scans.record(page, width, height, bgra, &mut text);
+            if let Some(text) = scans.recognize_table(
+                page,
+                image.width,
+                image.height,
+                &image.bgra,
+                |width, height, bgra| {
+                    recognize(&Capture {
+                        width,
+                        height,
+                        bgra,
+                    })
+                },
+            )? {
+                return Ok(text);
+            }
+            let mut text = recognize(&image)?;
+            scans.record(page, image.width, image.height, &image.bgra, &mut text);
             Ok(text)
         },
     );

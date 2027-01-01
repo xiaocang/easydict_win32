@@ -1,5 +1,6 @@
-//! A conservative row map for white, single-column scans. Positions use the
+//! A conservative row map for single-column scans and ruled tables. Positions use the
 //! rendered page coordinate system, including cropping and page rotation.
+mod grid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -36,9 +37,7 @@ impl ScanMap {
         }
         let n = text.lines().filter(|l| !l.trim().is_empty()).count();
         // Reserve space for page numbers, paths and framing in the 1 MiB IPC header.
-        if !(1..=500).contains(&n)
-            || self.0.values().map(|p| p.rows.len()).sum::<usize>() + n > 12000
-        {
+        if !self.room(n) {
             return;
         }
         let Some(rows) = bands(w as usize, h as usize, pixels, n) else {
@@ -50,6 +49,12 @@ impl ScanMap {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
+        self.store(page, w, h, rows, text);
+    }
+    fn room(&self, n: usize) -> bool {
+        (1..=500).contains(&n) && self.0.values().map(|p| p.rows.len()).sum::<usize>() + n <= 12000
+    }
+    fn store(&mut self, page: u32, w: u32, h: u32, rows: Vec<[u16; 4]>, text: &str) {
         self.0.insert(
             page,
             Scan {
@@ -70,6 +75,7 @@ fn bands(w: usize, h: usize, bgra: &[u8], count: usize) -> Option<Vec<[u16; 4]>>
     let mut columns = vec![false; w];
     let mut top = 0;
     let mut ink = 0;
+    let mut edges = (0, 0);
     for y in 0..=h {
         let mut hits = 0;
         if y < h {
@@ -88,6 +94,10 @@ fn bands(w: usize, h: usize, bgra: &[u8], count: usize) -> Option<Vec<[u16; 4]>>
             if ink == 0 {
                 top = y
             }
+            if ink == 0 {
+                edges.0 = hits
+            }
+            edges.1 = hits;
             ink += hits;
         } else if ink > 0 {
             let left = columns.iter().position(|&v| v)?;
@@ -102,6 +112,7 @@ fn bands(w: usize, h: usize, bgra: &[u8], count: usize) -> Option<Vec<[u16; 4]>>
                 || left == 0
                 || right == w
                 || y == h
+                || (height >= 32 && edges == (right - left, right - left))
                 || ink * 100 < area * 3
                 || ink * 100 > area * 68
                 || columns[left..right]

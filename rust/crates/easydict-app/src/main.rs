@@ -59,7 +59,8 @@ slint::slint! {
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct Suggestion {word:string,dictionary:string}
-    export struct DictionaryChoice {resources:[string],path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
+    export enum DictionaryAction {add,rescan,check,detach,remove}
+    export struct DictionaryChoice {removed:bool,automatic-resources:bool,resources-changed:bool,status:string,resources:[string],path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
     export struct Pronunciation {key:string,label:string}
     export struct ServiceRow {recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
@@ -615,6 +616,9 @@ slint::slint! {
         in property<string> dictionary-status;
         in property<bool> importing;
         callback import-dictionary();
+        callback dictionary-action(DictionaryAction,int,int);
+        in property<int> dictionary-generation;
+        in-out property<int> dictionary-open:-1;
         title: "Easydict · 设置";
         width: 640px;
         height: 640px;
@@ -967,11 +971,37 @@ slint::slint! {
                             text:"输入前缀查看候选词，或输入含 *、? 的词后按回车匹配。";
                             wrap:word-wrap;font-size:12px;
                         }
-                        for item in root.dictionaries: HorizontalLayout {
-                            Text {text:item.name;horizontal-stretch:1;overflow:elide;}
-                            CheckBox {text:"主窗口";checked:item.main;toggled=>{item.main=self.checked;}}
-                            CheckBox {text:"迷你";checked:item.mini;toggled=>{item.mini=self.checked;}}
-                            CheckBox {text:"固定";checked:item.fixed;toggled=>{item.fixed=self.checked;}}
+                        for item[i] in root.dictionaries: VerticalLayout {
+                            spacing:5px;
+                            HorizontalLayout {
+                                spacing:6px;
+                                Text {text:item.name;horizontal-stretch:1;overflow:elide;vertical-alignment:center;}
+                                if !item.removed: CheckBox {text:"主窗口";checked:item.main;toggled=>{item.main=self.checked;}}
+                                if !item.removed: CheckBox {text:"迷你";checked:item.mini;toggled=>{item.mini=self.checked;}}
+                                if !item.removed: CheckBox {text:"固定";checked:item.fixed;toggled=>{item.fixed=self.checked;}}
+                                if !item.removed: Button {text:root.dictionary-open==i?"收起":"管理";clicked=>{root.dictionary-open=root.dictionary-open==i ? -1 : i;}}
+                                if item.removed: Text {text:"保存后移除，保留磁盘文件";vertical-alignment:center;font-size:12px;}
+                                if item.removed: Button {text:"撤销移除";enabled:!root.importing;clicked=>{root.dictionary-action(DictionaryAction.remove,i,0);}}
+                            }
+                            if root.dictionary-open==i && !item.removed: VerticalLayout {
+                                padding-left:10px;spacing:5px;
+                                Text {text:item.path;wrap:char-wrap;font-size:12px;color:Ink.muted;}
+                                Text {text:item.automatic-resources?"自动查找同名 MDD 资源包":"MDD 资源包（"+item.resources.length+"）";font-weight:600;font-size:13px;}
+                                for path[j] in item.resources: HorizontalLayout {
+                                    spacing:6px;
+                                    Text {text:path;wrap:char-wrap;horizontal-stretch:1;vertical-alignment:center;font-size:12px;}
+                                    Button {text:"解除关联";enabled:!root.importing;clicked=>{root.dictionary-action(DictionaryAction.detach,i,j);}}
+                                }
+                                HorizontalLayout {
+                                    spacing:6px;
+                                    Button {text:"添加 MDD";enabled:!root.importing;clicked=>{root.dictionary-action(DictionaryAction.add,i,0);}}
+                                    Button {text:"重新扫描";enabled:!root.importing;clicked=>{root.dictionary-action(DictionaryAction.rescan,i,0);}}
+                                    Button {text:"检查文件";enabled:!root.importing;clicked=>{root.dictionary-action(DictionaryAction.check,i,0);}}
+                                    Button {text:"移除词典";enabled:!root.importing;clicked=>{root.dictionary-action(DictionaryAction.remove,i,0);}}
+                                }
+                                Text {text:"重新扫描会用同名和连续编号的 MDD 文件替换当前列表。保存后生效。";wrap:word-wrap;font-size:12px;color:Ink.muted;}
+                                if item.status!="": Text {text:item.status;wrap:word-wrap;font-size:12px;}
+                            }
                         }
                         WindowServices {
                             heading: "主窗口";

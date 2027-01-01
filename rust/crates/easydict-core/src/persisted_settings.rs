@@ -410,19 +410,82 @@ impl SettingsFile {
         self.save()
     }
 
-    pub fn dictionary_resources(&self, id: &str) -> Vec<std::path::PathBuf> {
-        self.values
-            .get("ImportedMdxDictionaries")
-            .and_then(Value::as_array)
-            .and_then(|items| items.iter().find(|item| item["ServiceId"] == id))
-            .and_then(|d| d.get("MddFilePaths"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .take(100)
-            .map(Into::into)
-            .collect()
+    /// A missing list allows automatic discovery. An empty list explicitly detaches all archives.
+    pub fn dictionary_resources(&self, id: &str) -> Option<Vec<std::path::PathBuf>> {
+        let row = self
+            .values
+            .get("ImportedMdxDictionaries")?
+            .as_array()?
+            .iter()
+            .find(|item| item["ServiceId"] == id)?;
+        Some(
+            row.get("MddFilePaths")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .map(Into::into)
+                .collect(),
+        )
+    }
+
+    pub fn set_dictionary_resources(&mut self, id: &str, paths: &[String]) {
+        if let Some(row) = self
+            .values
+            .get_mut("ImportedMdxDictionaries")
+            .and_then(Value::as_array_mut)
+            .and_then(|items| items.iter_mut().find(|item| item["ServiceId"] == id))
+        {
+            row["MddFilePaths"] = serde_json::json!(paths);
+        }
+    }
+
+    pub fn remove_dictionary(&mut self, id: &str) {
+        if !id.starts_with("mdx::") {
+            return;
+        }
+        let Some(items) = self
+            .values
+            .get_mut("ImportedMdxDictionaries")
+            .and_then(Value::as_array_mut)
+        else {
+            return;
+        };
+        let count = items.len();
+        items.retain(|d| d["ServiceId"] != id);
+        if items.len() == count {
+            return;
+        }
+        let s = &mut self.settings;
+        for (list, flags) in [
+            (
+                &mut s.main_window_enabled_services,
+                &mut s.main_window_service_enabled_query,
+            ),
+            (
+                &mut s.mini_window_enabled_services,
+                &mut s.mini_window_service_enabled_query,
+            ),
+            (
+                &mut s.fixed_window_enabled_services,
+                &mut s.fixed_window_service_enabled_query,
+            ),
+        ] {
+            list.retain(|key| key != id);
+            flags.remove(id);
+        }
+        if s.hover_word_lookup_service_id == id {
+            s.hover_word_lookup_service_id.clear()
+        }
+        if self.raw_string("RustSelectedService") == Some(id) {
+            self.set_raw_string("RustSelectedService", "")
+        }
+        if let Some(status) = self
+            .values
+            .get_mut("ServiceTestStatus")
+            .and_then(Value::as_object_mut)
+        {
+            status.remove(id);
+        }
     }
 
     pub fn import_dictionary(&mut self, id: &str, name: &str, path: &str, resources: &[String]) {
@@ -872,6 +935,44 @@ mod tests {
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();
         assert_eq!(reloaded.settings().app_theme, "Dark");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn dictionary_updates_preserve_metadata_and_other_services() {
+        let path = temp("mdx");
+        let original = serde_json::json!({
+            "ImportedMdxDictionaries":[{"ServiceId":"mdx::x","DisplayName":"X","FilePath":"x.mdx","FutureKey":7,"RegistrationCode":"opaque"},{"ServiceId":"mdx::other","DisplayName":"X","FilePath":"y.mdx","MddFilePaths":["y.mdd"]}],
+            "ServiceTestStatus":{"mdx::x":"old","mdx::other":"ok"},"MiniWindowServiceEnabledQuery":{"mdx::x":false,"mdx::other":true},
+            "HoverWordLookupServiceId":"mdx::x"
+        });
+        std::fs::write(&path, original.to_string()).unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.dictionary_resources("mdx::x"), None);
+        file.set_dictionary_resources("mdx::x", &["extra.mdd".into()]);
+        file.save().unwrap();
+        let data: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            data["ImportedMdxDictionaries"][0]["RegistrationCode"],
+            "opaque"
+        );
+        assert_eq!(data["ImportedMdxDictionaries"][0]["FutureKey"], 7);
+        file.remove_dictionary("mdx::x");
+        file.save().unwrap();
+        let data: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            data["ImportedMdxDictionaries"][0],
+            original["ImportedMdxDictionaries"][1]
+        );
+        assert_eq!(
+            data["ServiceTestStatus"],
+            serde_json::json!({"mdx::other":"ok"})
+        );
+        assert_eq!(
+            data["MiniWindowServiceEnabledQuery"],
+            serde_json::json!({"mdx::other":true})
+        );
+        assert_eq!(data["HoverWordLookupServiceId"], "");
         std::fs::remove_file(path).unwrap();
     }
 

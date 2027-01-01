@@ -13,6 +13,9 @@ pub fn choose_document(owner: isize, save: bool) -> Result<Option<PathBuf>, Stri
 pub fn choose_dictionary(owner: isize) -> Result<Option<PathBuf>, String> {
     choose(owner, false, "MDict 词典 (*.mdx)\0*.mdx\0\0")
 }
+pub fn choose_resource(owner: isize) -> Result<Option<PathBuf>, String> {
+    choose(owner, false, "MDict 资源包 (*.mdd)\0*.mdd\0\0")
+}
 fn choose(owner: isize, save: bool, filter: &str) -> Result<Option<PathBuf>, String> {
     let filter = filter.encode_utf16().collect::<Vec<_>>();
     let mut buffer = vec![0u16; 32768];

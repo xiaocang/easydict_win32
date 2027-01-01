@@ -224,6 +224,9 @@ impl Reader {
         check(at as u64 <= size && at - start == record_size)?;
         Ok(reader)
     }
+    pub(super) fn entry_count(&self) -> usize {
+        self.keys.iter().map(|k| k.count).sum()
+    }
     pub(super) fn visit(
         &self,
         f: &mut File,
@@ -374,7 +377,11 @@ pub(super) fn open(path: &Path, resource: bool) -> Result<File> {
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case(if resource { "mdd" } else { "mdx" }))
     {
-        return Err("请选择本地 MDX 文件");
+        return Err(if resource {
+            "请选择本地 MDD 资源包"
+        } else {
+            "请选择本地 MDX 文件"
+        });
     }
     File::open(path).map_err(|_| IO)
 }

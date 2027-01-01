@@ -1,8 +1,8 @@
+pub(super) mod manage;
 mod reader;
 mod resources;
 use super::{
-    AppWindow, DictionaryChoice, HistoryEntry, HistoryKind, HistoryStore, Language, SettingsFile,
-    SettingsWindow, profiles, saved,
+    AppWindow, HistoryEntry, HistoryKind, HistoryStore, Language, SettingsFile, profiles, saved,
 };
 use reader::Reader;
 use slint::{ComponentHandle, Model, VecModel};
@@ -32,82 +32,6 @@ fn service_id(name: &str, path: &str) -> String {
     )
 }
 
-pub(super) fn importer(ui: &SettingsWindow) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let weak = ui.as_weak();
-    ui.on_import_dictionary(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let handle = ui.window().window_handle();
-        let Ok(raw) = handle.window_handle() else {
-            return;
-        };
-        let RawWindowHandle::Win32(win) = raw.as_raw() else {
-            return;
-        };
-        let path = match easydict_windows::files::choose_dictionary(win.hwnd.get()) {
-            Ok(Some(p)) => p,
-            Ok(None) => return,
-            Err(e) => {
-                ui.set_dictionary_status(e.into());
-                return;
-            }
-        };
-        if ui
-            .get_dictionaries()
-            .iter()
-            .any(|d| d.path.eq_ignore_ascii_case(&path.to_string_lossy()))
-        {
-            ui.set_dictionary_status("已导入该词典".into());
-            return;
-        }
-        let weak = weak.clone();
-        ui.set_dictionary_status("正在检查词典…".into());
-        ui.set_importing(true);
-        std::thread::spawn(move || {
-            let result = reader::open(&path, false)
-                .and_then(|mut f| Reader::parse(&mut f, false))
-                .map(|_| resources::discover(&path));
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.set_importing(false);
-                let paths = match result {
-                    Ok(paths) => paths,
-                    Err(e) => {
-                        ui.set_dictionary_status(e.into());
-                        return;
-                    }
-                };
-                let count = paths.len();
-                let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
-                    ui.set_dictionary_status("文件名无效".into());
-                    return;
-                };
-                let path = path.to_string_lossy();
-                let mut items = ui.get_dictionaries().iter().collect::<Vec<_>>();
-                items.push(DictionaryChoice {
-                    id: service_id(name, &path).into(),
-                    path: path.as_ref().into(),
-                    name: format!("📚 {name}").into(),
-                    main: true,
-                    mini: true,
-                    fixed: true,
-                    pending: true,
-                    resources: Rc::new(VecModel::from(
-                        paths
-                            .into_iter()
-                            .map(|p| slint::SharedString::from(p.to_string_lossy().as_ref()))
-                            .collect::<Vec<_>>(),
-                    ))
-                    .into(),
-                });
-                ui.set_dictionaries(Rc::new(VecModel::from(items)).into());
-                ui.set_dictionary_status(
-                    format!("已检查词典，找到 {count} 个 MDD 资源包。保存设置后生效。").into(),
-                );
-            });
-        });
-    });
-}
-
 struct Cached {
     path: PathBuf,
     stamp: (u64, SystemTime),
@@ -118,18 +42,22 @@ pub(super) struct Cache(Vec<Cached>);
 impl Cache {
     #[cfg(test)]
     fn query(&mut self, path: &Path, query: &str) -> Result<String, &'static str> {
-        self.lookup(path, query, &[]).map(|r| r.0)
+        self.lookup(path, query, None).map(|r| r.0)
     }
     fn lookup(
         &mut self,
         path: &Path,
         query: &str,
-        paths: &[PathBuf],
+        paths: Option<&[PathBuf]>,
     ) -> Result<(String, Vec<image::RgbaImage>, Vec<String>), &'static str> {
         let (reader, mut file) = self.get(path, false)?;
         let (text, raw) = reader.lookup(&mut file, query)?;
         let images = resources::images(self, path, paths, &raw);
-        let sounds = resources::recordings(&raw);
+        let sounds = if paths.is_some_and(|p| p.is_empty()) {
+            vec![]
+        } else {
+            resources::recordings(&raw)
+        };
         Ok((text, images, sounds))
     }
     pub(super) fn suggest(
@@ -210,7 +138,7 @@ fn entry(
     }
 }
 
-fn locations(file: &Mutex<SettingsFile>, id: &str) -> Option<(PathBuf, Vec<PathBuf>)> {
+fn locations(file: &Mutex<SettingsFile>, id: &str) -> Option<(PathBuf, Option<Vec<PathBuf>>)> {
     let f = file.lock().ok()?;
     let (_, _, path) = f.dictionary_sources().find(|(key, _, _)| *key == id)?;
     Some((path.into(), f.dictionary_resources(id)))
@@ -263,7 +191,7 @@ pub(super) fn install(
                 index,
                 Box::new(move || {
                     let mut cache = cache.lock().map_err(|_| "无法读取词典缓存")?;
-                    resources::recording(&mut cache, &path, &paths, &key)
+                    resources::recording(&mut cache, &path, paths.as_deref(), &key)
                 }),
             );
         }
@@ -301,7 +229,7 @@ pub(super) fn install(
             let result = cache
                 .lock()
                 .map_err(|_| "无法读取词典缓存")
-                .and_then(|mut c| c.lookup(&path, query.trim(), &paths));
+                .and_then(|mut c| c.lookup(&path, query.trim(), paths.as_deref()));
             let elapsed = now.elapsed();
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 let Some(mut row) = ui.get_results().row_data(idx as usize) else {
@@ -368,28 +296,34 @@ mod tests {
         // LZO1X blocks encoded with the original MDict.Csharp compressor.
         let path = fixture("sound.mdx");
         let mut cache = Cache::default();
-        let (text, images, sounds) = cache.lookup(&path, "APPLE", &[]).unwrap();
+        let (text, images, sounds) = cache.lookup(&path, "APPLE", None).unwrap();
         assert_eq!(text, "Listen\nApple fruit");
         assert!(images.is_empty());
         assert_eq!(sounds, [r"\voice\apple.wav"]);
-        let data = resources::recording(&mut cache, &path, &[], &sounds[0]).unwrap();
+        let data = resources::recording(&mut cache, &path, None, &sounds[0]).unwrap();
         assert_eq!(&data[..4], b"RIFF");
         assert_eq!(data.len(), 4844);
-        assert!(resources::recording(&mut cache, &path, &[], r"\absent.wav").is_err());
+        assert!(resources::recording(&mut cache, &path, None, r"\absent.wav").is_err());
     }
     #[test]
     fn illustrations_follow_redirects_but_are_optional() {
         let mut cache = Cache::default();
         let path = fixture("fruit.mdx");
-        let (text, images, _) = cache.lookup(&path, "alias", &[]).unwrap();
+        let (text, images, _) = cache.lookup(&path, "alias", None).unwrap();
         assert_eq!(images.len(), 1);
+        let (_, detached, _) = cache.lookup(&path, "alias", Some(&[])).unwrap();
+        assert!(detached.is_empty());
         let (plain, missing, _) = cache
-            .lookup(&path, "alias", &[fixture("absent.mdd")])
+            .lookup(&path, "alias", Some(&[fixture("absent.mdd")]))
             .unwrap();
         assert_eq!(plain, text);
         assert!(missing.is_empty());
         let (_, explicit, _) = cache
-            .lookup(&fixture("split.mdx"), "Apple", &[fixture("fruit.mdd")])
+            .lookup(
+                &fixture("split.mdx"),
+                "Apple",
+                Some(&[fixture("fruit.mdd")]),
+            )
             .unwrap();
         assert_eq!(explicit.len(), 1);
     }

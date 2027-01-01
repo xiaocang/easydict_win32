@@ -177,7 +177,7 @@ pub(super) fn install(
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 accounts::populate(window, &file);
                 profiles::populate(window, &file);
-                super::suggestions::populate(window, &file);
+                super::mdx::manage::populate(window, &file);
                 mt_settings::populate(window, &file);
                 foundry::populate(window, &file);
                 magpie::populate(window, &file);
@@ -255,7 +255,7 @@ fn create(
         ..
     } = providers;
     let settings_ui = SettingsWindow::new()?;
-    super::mdx::importer(&settings_ui);
+    super::mdx::manage::install(&settings_ui);
     settings_ui.global::<ProviderIcons>().on_load(icons::load);
     let _ = settings_ui.window().hide();
     settings_ui.on_browser_support(easydict_windows::activation::browser_support);
@@ -277,6 +277,7 @@ fn create(
             ui.invoke_stop_preview();
             ui.invoke_cancel_foundry();
             ui.invoke_reset_account_action();
+            super::mdx::manage::cancel(&ui);
         }
         slint::CloseRequestResponse::HideWindow
     });
@@ -361,7 +362,6 @@ fn create(
                         return Err(());
                     }
                     profiles::save(&window, &mut file);
-                    super::suggestions::save(&window, &mut file);
                     if let Err(error) = easydict_http::validate(file.settings()) {
                         window.set_settings_status(error.into());
                         return Err(());
@@ -411,6 +411,8 @@ fn create(
                     accounts_changed = accounts::apply(&window, &mut file).map_err(|error| {
                         window.set_settings_status(error.into());
                     })?;
+                    super::mdx::manage::save(&window, &mut file)
+                        .map_err(|e| window.set_settings_status(e.into()))?;
                     file.save().map_err(|_| {
                         window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
                     })?;
@@ -428,9 +430,9 @@ fn create(
                     *provider_keys.lock().unwrap_or_else(|e| e.into_inner()) =
                         ProviderKeys::load(&file);
                     profiles::populate(&window, &file);
-                    super::suggestions::populate(&window, &file);
-                    hover::load(&window, file.settings());
                 }
+                super::mdx::manage::populate(&window, &file);
+                hover::load(&window, file.settings());
                 accounts::populate(&window, &file);
                 presets::populate(&window, &file);
                 actions::populate(&window, &file);

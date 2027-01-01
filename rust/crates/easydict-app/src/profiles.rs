@@ -997,7 +997,7 @@ pub(super) mod tests {
         let mut file = SettingsFile::load_or_default(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(
-            file.dictionary_resources("mdx::x"),
+            file.dictionary_resources("mdx::x").unwrap(),
             [std::path::PathBuf::from("配图.mdd")]
         );
         let s = file.settings_mut();

@@ -43,6 +43,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 
 - In service settings choose 导入 MDX 词典, select a local file, choose
   windows and save. Existing WinUI dictionary entries are also recognized.
+  Expand 管理 for the path, associated MDD files and a header and directory
+  check. Add individual archives with 添加 MDD or detach one with 解除关联.
+  重新扫描 replaces the list with the same-stem archive followed by numbered
+  companions up to the first missing number. An explicitly empty resource
+  list disables media. An absent list allows automatic discovery.
+  移除词典 stages removal from all three windows. Undo before saving or close
+  settings to discard the draft. Source and resource files stay on disk.
   Rust reads unencrypted MDX 1.x/2.x directories and opens only the required
   raw, zlib or LZO1X blocks. It follows up to five redirects and displays plain
   text, including when a definition spans multiple record blocks. Blocks

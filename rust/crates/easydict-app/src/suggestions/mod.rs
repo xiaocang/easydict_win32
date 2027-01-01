@@ -1,6 +1,6 @@
 //! Offline completions for imported WinUI MDX indexes.
 mod index;
-use super::{AppWindow, DictionaryChoice, SettingsFile, SettingsWindow, Suggestion};
+use super::{AppWindow, SettingsFile, Suggestion};
 use slint::{ComponentHandle, Model, VecModel};
 use std::{
     collections::HashSet,
@@ -43,57 +43,6 @@ fn configured(file: &SettingsFile, profile: i32) -> Vec<Dictionary> {
         })
         .collect()
 }
-pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
-    let s = file.settings();
-    window.set_dictionary_status(Default::default());
-    window.set_suggestions_enabled(s.enable_local_dictionary_suggestions);
-    let items = file
-        .dictionary_sources()
-        .map(|(id, name, path)| {
-            let selected = |list: &[String]| list.iter().any(|key| key == id);
-            DictionaryChoice {
-                path: path.into(),
-                pending: false,
-                resources: Default::default(),
-                id: id.into(),
-                name: name.into(),
-                main: selected(&s.main_window_enabled_services),
-                mini: selected(&s.mini_window_enabled_services),
-                fixed: selected(&s.fixed_window_enabled_services),
-            }
-        })
-        .collect::<Vec<_>>();
-    window.set_dictionaries(Rc::new(VecModel::from(items)).into());
-}
-pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
-    for row in window.get_dictionaries().iter().filter(|r| r.pending) {
-        file.import_dictionary(
-            &row.id,
-            &row.name,
-            &row.path,
-            &row.resources
-                .iter()
-                .map(|p| p.to_string())
-                .collect::<Vec<_>>(),
-        );
-    }
-    let s = file.settings_mut();
-    s.enable_local_dictionary_suggestions = window.get_suggestions_enabled();
-    for row in window.get_dictionaries().iter() {
-        for (list, selected) in [
-            (&mut s.main_window_enabled_services, row.main),
-            (&mut s.mini_window_enabled_services, row.mini),
-            (&mut s.fixed_window_enabled_services, row.fixed),
-        ] {
-            if !selected {
-                list.retain(|id| id != row.id.as_str())
-            } else if !list.iter().any(|id| id == row.id.as_str()) {
-                list.push(row.id.to_string())
-            }
-        }
-    }
-}
-
 fn token(text: &str, caret: usize, wild: bool) -> Option<Range<usize>> {
     if text.len() > 480
         || text.encode_utf16().count() > 120

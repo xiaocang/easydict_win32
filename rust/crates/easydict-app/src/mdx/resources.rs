@@ -100,15 +100,15 @@ fn references(raw: &str, pattern: &Regex, audio: bool) -> Vec<String> {
 pub(super) fn recording(
     cache: &mut Cache,
     path: &Path,
-    paths: &[PathBuf],
+    paths: Option<&[PathBuf]>,
     key: &str,
 ) -> Result<Vec<u8>, String> {
     let fallback;
-    let paths = if paths.is_empty() {
+    let paths = if let Some(paths) = paths {
+        paths
+    } else {
         fallback = discover(path);
         fallback.as_slice()
-    } else {
-        paths
     };
     for archive in paths.iter().take(100) {
         let Ok((reader, mut f)) = cache.get(archive, true) else {
@@ -143,7 +143,7 @@ fn decode(bytes: Vec<u8>) -> Option<RgbaImage> {
 pub(super) fn images(
     cache: &mut Cache,
     path: &Path,
-    paths: &[PathBuf],
+    paths: Option<&[PathBuf]>,
     raw: &str,
 ) -> Vec<RgbaImage> {
     let keys = keys(raw);
@@ -151,11 +151,11 @@ pub(super) fn images(
         return vec![];
     }
     let fallback;
-    let paths = if paths.is_empty() {
+    let paths = if let Some(paths) = paths {
+        paths
+    } else {
         fallback = discover(path);
         fallback.as_slice()
-    } else {
-        paths
     };
     let mut found = vec![None; keys.len()];
     for archive in paths.iter().take(100) {
@@ -229,7 +229,7 @@ mod tests {
         let pictures = images(
             &mut cache,
             &path,
-            &[],
+            None,
             r#"<img src='missing'><img src='images/苹果%20pear.png'>"#,
         );
         assert_eq!(pictures.len(), 1);

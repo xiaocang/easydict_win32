@@ -122,6 +122,7 @@ pub struct AppSettings {
     pub quick_start_practice_succeeded: bool,
     pub support_invitation_was_shown: bool,
     pub support_invitation_was_dismissed: bool,
+    pub app_icon_id: String,
     pub tray_icon_id: String,
     pub minimize_to_tray: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -294,7 +295,7 @@ impl Default for AppSettings {
             quick_start_practice_succeeded:false,
             support_invitation_was_shown:false,
             support_invitation_was_dismissed:false,
-            tray_icon_id:"default".into(),
+            app_icon_id:"default".into(),tray_icon_id:"default".into(),
             minimize_to_tray:true,
             launch_at_startup:None,
             shell_context_menu:None,

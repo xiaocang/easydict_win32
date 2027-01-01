@@ -268,6 +268,7 @@ slint::slint! {
         in-out property <string> source-language: "自动";
         in-out property <bool> auto-direction;
         callback change-direction(bool);
+        in-out property <int> app-icon-style;
         in-out property <bool> pin-window;
         in property <bool> close-to-background:true;
         in property <bool> minimize-to-tray;
@@ -952,6 +953,8 @@ slint::slint! {
         in-out property <bool> compact-mode;
         in-out property <bool> hide-empty:true;
         callback browser-support(bool,bool);
+        pure callback icon-preview(int, bool) -> image;
+        in-out property <int> app-icon-style;
         in-out property <int> tray-style;
         in-out property <bool> history-enabled;
         in-out property <int> history-days;
@@ -1799,11 +1802,15 @@ slint::slint! {
                         SpinBox {minimum:100;maximum:240;value <=> root.phonetic-percent;}
                     }
                     HorizontalBox {
+                        Text {text:"应用与任务栏图标";vertical-alignment:center;}
+                        Image {width:24px;height:24px;source:root.icon-preview(root.app-icon-style,Ink.dark);}
+                        ComboBox {model:["默认","E","AJP","文"];current-index <=> root.app-icon-style;}
                         Text {text:"托盘图标";vertical-alignment:center;}
+                        Image {width:24px;height:24px;source:root.icon-preview(root.tray-style,Ink.dark);}
                         ComboBox {model:["默认","E","AJP","文"];current-index <=> root.tray-style;}
-                        CheckBox {text:"关闭后在后台运行";checked <=> root.close-to-background;}
                     }
                     HorizontalBox {
+                        CheckBox {text:"关闭后在后台运行";checked <=> root.close-to-background;}
                         CheckBox {text:"最小化到托盘";checked <=> root.minimize-to-tray;}
                         CheckBox {text:"开机启动时隐藏主窗口";checked <=> root.tray-on-startup;enabled:root.minimize-to-tray;}
                     }
@@ -4658,7 +4665,7 @@ fn next_supported_source(engine: u8, current: u8) -> u8 {
 
 fn theme_code(theme: &str) -> u8 {
     match theme.trim().to_ascii_lowercase().as_str() {
-        "light" => 1,
+        "light" | "minimal" => 1,
         "dark" => 2,
         _ => 0,
     }

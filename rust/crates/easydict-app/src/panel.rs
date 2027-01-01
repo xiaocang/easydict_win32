@@ -45,6 +45,7 @@ impl Deactivation {
 }
 
 pub struct Panel {
+    icons: easydict_windows::window_icons::WindowIcons,
     placement: Placement,
     initial: ((f64, f64), bool),
     last_refresh: Option<std::time::Instant>,
@@ -53,6 +54,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(initial: ((f64, f64), bool)) -> Self {
         Self {
+            icons: Default::default(),
             placement: Placement::default(),
             initial,
             last_refresh: None,
@@ -61,18 +63,21 @@ impl Panel {
     }
     pub fn poll(&mut self, ui: &AppWindow) -> bool {
         if ui.window().is_visible()
-            && !ui.window().is_minimized()
             && let Some(hwnd) = main_handle(ui)
         {
-            self.placement.caption.update(
-                hwnd,
-                self.last_refresh.is_some()
-                    && !ui.get_wide()
-                    && !ui.get_guide_open()
-                    && !ui.global::<Saved>().get_opened()
-                    && !ui.get_timing_open()
-                    && !ui.window().is_maximized(),
-            );
+            self.icons
+                .update(hwnd, ui.get_app_icon_style() as usize, ui.get_popup_dark());
+            if !ui.window().is_minimized() {
+                self.placement.caption.update(
+                    hwnd,
+                    self.last_refresh.is_some()
+                        && !ui.get_wide()
+                        && !ui.get_guide_open()
+                        && !ui.global::<Saved>().get_opened()
+                        && !ui.get_timing_open()
+                        && !ui.window().is_maximized(),
+                );
+            }
         }
         if !ui.window().is_visible()
             || ui.window().is_minimized()

@@ -95,6 +95,7 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     ui.set_suggestions_enabled(s.enable_local_dictionary_suggestions);
     ui.invoke_dismiss_suggestions();
     let keys = shortcuts(s);
+    ui.set_app_icon_style(tray::icon_index(&s.app_icon_id) as i32);
     tray::configure(&s.tray_icon_id, [keys[2], keys[4], keys[5]]);
     ui.global::<Saved>().set_disabled(!s.history_enabled);
     ui.global::<Saved>()
@@ -114,7 +115,14 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     ui.set_result_scale(s.result_font_scale.clamp(0.85, 1.4) as f32);
     ui.set_phonetic_scale(s.phonetic_font_scale.clamp(1., 2.4) as f32);
 }
+fn icon_preview(style: i32, dark: bool) -> slint::Image {
+    tray::preview(style as usize, dark)
+        .and_then(|bytes| slint::Image::load_from_data(bytes, Some("png")).ok())
+        .unwrap_or_default()
+}
+
 fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
+    window.set_app_icon_style(tray::icon_index(&s.app_icon_id) as i32);
     window.set_tray_style(tray::icon_index(&s.tray_icon_id) as i32);
     window.set_history_enabled(s.history_enabled);
     window.set_history_days(s.history_retention_days.clamp(1, 3650) as i32);
@@ -134,6 +142,7 @@ fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
     window.set_phonetic_percent((100. * s.phonetic_font_scale.clamp(1., 2.4)).round() as i32);
 }
 fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
+    s.app_icon_id = tray::ICON_IDS[window.get_app_icon_style().clamp(0, 3) as usize].to_owned();
     s.tray_icon_id = tray::ICON_IDS[window.get_tray_style().clamp(0, 3) as usize].to_owned();
     s.ai_context_lab_enabled = window.get_ai_context();
     s.ai_word_refinement_lab_enabled = window.get_ai_words();
@@ -330,6 +339,7 @@ fn create(
         ..
     } = providers;
     let settings_ui = SettingsWindow::new()?;
+    settings_ui.on_icon_preview(icon_preview);
     settings_ui.on_detected_openai(|url| {
         match ApiFormat::detect_from_endpoint(&openai_endpoint(&url)) {
             ApiFormat::Responses => "Responses API".into(),
@@ -702,7 +712,7 @@ fn create(
 #[cfg(test)]
 pub(super) fn verify_appearance(config: &SettingsWindow) {
     let ui = AppWindow::new().unwrap();
-    let mut settings:AppSettings=serde_json::from_str(r#"{"CompactMode":true,"ShowPinButton":false,"ResultFontScale":2.0,"PhoneticFontScale":0.5}"#).unwrap();
+    let mut settings:AppSettings=serde_json::from_str(r#"{"AppIconId":" E ","CompactMode":true,"ShowPinButton":false,"ResultFontScale":2.0,"PhoneticFontScale":0.5}"#).unwrap();
     populate_appearance(config, &settings);
     apply_appearance(&ui, &settings);
     assert_eq!(config.get_result_percent(), 140);
@@ -712,6 +722,14 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     assert!(ui.get_hide_empty() && config.get_hide_empty());
     config.set_hide_empty(false);
     config.set_markdown_enabled(true);
+    assert_eq!(config.get_app_icon_style(), 1);
+    assert_eq!(ui.get_app_icon_style(), 1);
+    for style in 0..4 {
+        for dark in [false, true] {
+            assert_eq!(icon_preview(style, dark).size().width, 48);
+        }
+    }
+    config.set_app_icon_style(2);
     config.set_tray_style(3);
     config.set_close_to_background(false);
     config.set_minimize_to_tray(true);
@@ -722,6 +740,8 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     apply_appearance(&ui, &settings);
     assert!(!ui.get_show_pin() && ui.get_show_play() && ui.get_show_ocr() && ui.get_show_swap());
     assert_eq!(settings.tray_icon_id, "wen");
+    assert_eq!(ui.get_app_icon_style(), 2);
+    assert_eq!(serde_json::to_value(&settings).unwrap()["AppIconId"], "ajp");
     assert!(ui.get_minimize_to_tray());
     assert!(settings.minimize_to_tray_on_startup && !ui.get_close_to_background());
     assert!(!ui.get_hide_empty());

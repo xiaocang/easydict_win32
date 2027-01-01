@@ -39,7 +39,10 @@ const FILES: [[&[u8]; 2]; 4] = [
     ],
 ];
 
-pub fn dark() -> bool {
+pub fn preview(id: usize, dark: bool) -> Option<&'static [u8]> {
+    frame(FILES.get(id)?[dark as usize], 48).filter(|bytes| bytes.starts_with(b"\x89PNG"))
+}
+pub(super) fn high_contrast_dark() -> Option<bool> {
     unsafe {
         let mut contrast: HIGHCONTRASTW = std::mem::zeroed();
         contrast.cbSize = size_of::<HIGHCONTRASTW>() as u32;
@@ -53,8 +56,16 @@ pub fn dark() -> bool {
         {
             let c = GetSysColor(COLOR_WINDOW);
             let rgb = [c & 255, (c >> 8) & 255, (c >> 16) & 255];
-            return rgb.iter().max().unwrap() + rgb.iter().min().unwrap() < 255;
+            return Some(rgb.iter().max().unwrap() + rgb.iter().min().unwrap() < 255);
         }
+        None
+    }
+}
+pub fn dark() -> bool {
+    if let Some(dark) = high_contrast_dark() {
+        return dark;
+    }
+    unsafe {
         let mut light = 0u32;
         let mut size = 4;
         RegGetValueW(
@@ -136,6 +147,7 @@ mod tests {
         assert_eq!(index("custom"), 0);
         for i in 0..IDS.len() {
             for theme in [true, false] {
+                assert!(preview(i, theme).is_some());
                 assert!(Icon::load(i, theme).is_some(), "icon {i}, dark {theme}");
             }
         }

@@ -813,6 +813,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   show the current shortcut or disabled state. The tray embeds the original
   Default, E, AJP and 文 artwork for light and dark taskbars. It refreshes
   after a theme or icon change and handles Explorer's TaskbarCreated broadcast.
+  In 外观, AppIconId controls the shared window and taskbar independently
+  of TrayIconId. Both selectors preview the embedded artwork against the
+  settings theme. Windows uses the window theme for the small and large
+  application icons and the taskbar theme for the tray. Moving between DPIs
+  refreshes the window icon sizes without loading new images on every poll.
   Command IDs are queued atomically and executed on the Slint timer thread.
   Show activates the window, Translate Clipboard fills the source box and
   invokes the selected engine, Settings opens the engine settings window, and

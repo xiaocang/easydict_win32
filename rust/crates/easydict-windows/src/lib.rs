@@ -23,6 +23,7 @@ pub mod region;
 pub mod shell_menu;
 #[cfg(windows)]
 pub mod window;
+pub mod window_icons;
 #[cfg(windows)]
 pub mod clipboard {
     use std::ptr::{self, null_mut};
@@ -613,7 +614,7 @@ pub mod hotkey {
 mod tray_art;
 pub mod tray {
     use super::tray_art::{self, Icon};
-    pub use super::tray_art::{IDS as ICON_IDS, index as icon_index};
+    pub use super::tray_art::{IDS as ICON_IDS, index as icon_index, preview};
     use std::cell::{Cell, RefCell};
     use windows_sys::Win32::UI::{
         Shell::NIM_MODIFY,
@@ -1095,6 +1096,7 @@ pub mod tray {
             message,
             WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DISPLAYCHANGE
         ) {
+            crate::window_icons::invalidate();
             DIRTY.set(true);
         }
         if message == CALLBACK_MESSAGE {

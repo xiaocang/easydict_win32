@@ -1083,7 +1083,7 @@ fn shared_panel_restores_outer_dips_and_preserves_legacy_profiles() {
     let dir = profile.join("Easydict");
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("settings.json");
-    fs::write(&path,r#"{"WindowWidth":430,"WindowHeight":503,"CloseToBackground":false,"AlwaysOnTop":true,"MiniWindowXDips":-960,"FixedWindowIsPinned":false}"#).unwrap();
+    fs::write(&path,r#"{"AppIconId":"wen","TrayIconId":"e","AppTheme":"Dark","WindowWidth":430,"WindowHeight":503,"CloseToBackground":false,"AlwaysOnTop":true,"MiniWindowXDips":-960,"FixedWindowIsPinned":false}"#).unwrap();
     let start = |w: f64, h: f64| {
         let app = App(Command::new(desktop_binary())
             .env("LOCALAPPDATA", &profile)
@@ -1101,6 +1101,28 @@ fn shared_panel_restores_outer_dips_and_preserves_legacy_profiles() {
             }
             let (actual_w, actual_h) = easydict_windows::window::dimensions(hwnd as isize)?;
             ((actual_w - w).abs() < 1. && (actual_h - h).abs() < 1.).then_some(hwnd)
+        });
+        wait_for("small and large application icons", || unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+                let icon = SendMessageW(hwnd, WM_GETICON, kind as usize, 0) as HICON;
+                let mut info: ICONINFO = std::mem::zeroed();
+                if icon.is_null() || GetIconInfo(icon, &mut info) == 0 {
+                    return None;
+                }
+                let mut bitmap: BITMAP = std::mem::zeroed();
+                let bytes = GetObjectW(
+                    info.hbmColor,
+                    size_of::<BITMAP>() as i32,
+                    (&mut bitmap as *mut BITMAP).cast(),
+                );
+                DeleteObject(info.hbmColor);
+                DeleteObject(info.hbmMask);
+                if bytes == 0 || bitmap.bmWidth != GetSystemMetricsForDpi(metric, dpi).max(16) {
+                    return None;
+                }
+            }
+            Some(())
         });
         // Let Slint apply both size constraints before checking the settled frame.
         thread::sleep(Duration::from_millis(650));
@@ -1149,6 +1171,8 @@ fn shared_panel_restores_outer_dips_and_preserves_legacy_profiles() {
     }
     assert!(wait_for("shared window close", || app.0.try_wait().unwrap()).success());
     let data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data["AppIconId"], "wen");
+    assert_eq!(data["TrayIconId"], "e");
     assert_eq!(data["MiniWindowXDips"], -960);
     assert_eq!(data["FixedWindowIsPinned"], false);
     assert!((data["WindowWidthDips"].as_f64().unwrap() - 499.).abs() < 1.);

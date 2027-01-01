@@ -14,6 +14,8 @@ pub struct Origin {
     pub(crate) pages: Vec<u32>,
     #[serde(default, skip_serializing_if = "ScanMap::empty")]
     pub scans: ScanMap,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    order: std::collections::BTreeMap<u32, Vec<u16>>,
 }
 
 impl Origin {
@@ -22,10 +24,28 @@ impl Origin {
             digest: Sha256::digest(bytes).into(),
             pages: vec![],
             scans: ScanMap::default(),
+            order: Default::default(),
         }
     }
-    pub(crate) fn extract(doc: &lopdf::Document, id: lopdf::ObjectId) -> Option<String> {
-        geometry::analyze(doc, id).map(|p| p.text())
+    pub(crate) fn extract(
+        &mut self,
+        doc: &lopdf::Document,
+        id: lopdf::ObjectId,
+        page: u32,
+        detect: &mut impl FnMut(u32, bool) -> Option<TextLayout>,
+    ) -> Option<String> {
+        let mut geometry = geometry::analyze(doc, id)?;
+        // Bound extra serialized data in the import/render worker control frame.
+        if geometry.rows.len() >= 2
+            && self.order.len() < 1500
+            && self.order.values().map(Vec::len).sum::<usize>() + geometry.rows.len() <= 16000
+            && let Some(indices) =
+                order::detect(doc, id, &geometry.rows, |multi| detect(page, multi))
+            && geometry.reorder(&indices).is_some()
+        {
+            self.order.insert(page, indices);
+        }
+        Some(geometry.text())
     }
 }
 
@@ -178,7 +198,10 @@ impl Template {
                 scan_rows(scan, w, h, src, dst, &mut typesetter)
             } else {
                 (|| {
-                    let geometry = geometry::analyze(&doc, id)?;
+                    let mut geometry = geometry::analyze(&doc, id)?;
+                    if let Some(order) = origin.order.get(&number) {
+                        geometry.reorder(order)?;
+                    }
                     if geometry.text() != src {
                         return None;
                     }
@@ -459,6 +482,94 @@ mod tests {
         }
     }
 
+    #[test]
+    fn text_layer_order_is_validated_and_restored() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("columns.pdf");
+        fixture(&file);
+        let make = |bounds| Region {
+            bounds,
+            preserve: false,
+            cells: None,
+        };
+        let input = crate::import_with_layout(
+            &file,
+            "2",
+            |_| true,
+            |_| panic!("must not OCR"),
+            |page, multi| {
+                assert_eq!(page, 2);
+                assert!(multi);
+                Some(TextLayout {
+                    width: 800,
+                    height: 500,
+                    regions: vec![make([360, 60, 740, 220]), make([40, 60, 340, 220])],
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(input.text, "Name\n\nApple\n\nValue\n\n12");
+        let mut store = Store::session().unwrap();
+        let id = store
+            .begin_with_origin(
+                &input.text,
+                input.format,
+                Some(&file),
+                "2",
+                "test",
+                input.origin.as_ref(),
+            )
+            .unwrap();
+        let job = store.load(id).unwrap();
+        let mut origin = job.origin.unwrap();
+        assert_eq!(origin.order[&2], [0, 2, 1, 3]);
+        let translated = "First\n\nFruit\n\nPrice\n\n12";
+        let template = Template::prepare(&file, &origin, &job.source, translated).unwrap();
+        let rows = template.pages[0].rows.as_ref().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.text.as_str(), r.x, r.y))
+                .collect::<Vec<_>>(),
+            [
+                ("First", 30., 50.),
+                ("Fruit", 30., 100.),
+                ("Price", 190., 50.)
+            ]
+        );
+        for invalid in [
+            vec![0, 0, 1, 3],
+            vec![0, 2, 1, 9],
+            vec![1, 2],
+            vec![0, 1, 2, 3],
+        ] {
+            origin.order.insert(2, invalid);
+            assert!(
+                Template::prepare(&file, &origin, &job.source, translated)
+                    .unwrap()
+                    .pages[0]
+                    .rows
+                    .is_none()
+            );
+        }
+        let partial = crate::import_with_layout(
+            &file,
+            "2",
+            |_| true,
+            |_| panic!(),
+            |_, _| {
+                Some(TextLayout {
+                    width: 800,
+                    height: 500,
+                    regions: vec![make([40, 60, 340, 220])],
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(partial.text, "Name\n\nValue\n\nApple\n\n12");
+        assert!(partial.origin.unwrap().order.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn selected_table_survives_restore_and_dual_export() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

@@ -58,22 +58,36 @@ pub fn run() -> io::Result<()> {
     if !is_pdf(&req.path) {
         return Err(io::Error::other("expected PDF"));
     }
-    let mut layout = layout::Layout::new(&req.layout_mode, req.tatr);
-    let mut reader = None;
+    let layout = RefCell::new(layout::Layout::new(&req.layout_mode, req.tatr));
+    let reader = RefCell::new(None);
+    let capture = |page, native| -> Result<Capture, String> {
+        let mut reader = reader.borrow_mut();
+        if reader.is_none() {
+            *reader = Some(PdfReader::open_for_capture(&req.path)?);
+        }
+        let pdf = reader.as_ref().unwrap();
+        if native {
+            pdf.layout_capture(page)
+        } else {
+            pdf.page_capture(page)
+        }
+    };
+    let local = matches!(req.layout_mode.as_str(), "" | "Auto" | "OnnxLocal")
+        && easydict_ppocr::layout::directory()
+            .is_some_and(|p| p.join("doclayout_yolo.onnx").is_file());
     let mut windows = None;
     let mut scans = document::pdf::ScanMap::default();
-    let result = document::import(
+    let result = document::import_with_layout(
         &req.path,
         &req.pages,
         |page| emit(&mut *output.borrow_mut(), Event::Page(page)).is_ok(),
         |page| {
-            if reader.is_none() {
-                reader = Some(PdfReader::open_for_capture(&req.path)?);
-                if let Some(language) = &req.windows_language {
-                    windows = Some(easydict_windows::ocr::RecognitionSession::new(language)?);
-                }
+            if windows.is_none()
+                && let Some(language) = &req.windows_language
+            {
+                windows = Some(easydict_windows::ocr::RecognitionSession::new(language)?);
             }
-            let image = reader.as_ref().unwrap().page_capture(page)?;
+            let image = capture(page, false)?;
             let mut recognize = |image: &Capture| -> Result<String, String> {
                 if let Some(engine) = &windows {
                     return engine.recognize(image);
@@ -106,7 +120,7 @@ pub fn run() -> io::Result<()> {
             )? {
                 return Ok(text);
             }
-            if let Some(regions) = layout.regions(&image)
+            if let Some(regions) = layout.borrow_mut().regions(&image)
                 && let Some(text) = scans.recognize_regions(
                     page,
                     image.width,
@@ -127,6 +141,20 @@ pub fn run() -> io::Result<()> {
             let mut text = recognize(&image)?;
             scans.record(page, image.width, image.height, &image.bgra, &mut text);
             Ok(text)
+        },
+        |page, multi| {
+            if !local
+                || (!multi && req.layout_mode != "OnnxLocal")
+                || matches!(*layout.borrow(), layout::Layout::Off)
+            {
+                return None;
+            }
+            let image = capture(page, true).ok()?;
+            Some(document::pdf::TextLayout {
+                width: image.width,
+                height: image.height,
+                regions: layout.borrow_mut().regions(&image)?,
+            })
         },
     );
     let mut out = output.into_inner();

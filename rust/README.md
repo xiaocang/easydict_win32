@@ -146,8 +146,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   If line counts disagree, the importer retries the whole page and discards the cell map. Original rules remain visible.
   Broken or unruled tables, side-by-side tables and text touching rules
   are outside this detector's supported layouts.
-  The document window's 扫描版面 selector persists LayoutDetectionMode.
-  自动 samples for likely columns or graphics, 规则 skips model inference
+  The document window's PDF 版面 selector persists LayoutDetectionMode.
+  For supported selectable text, 自动 checks for text on both sides of the
+  page before rasterization. With a local detector, the worker renders a
+  preview up to 1024 px, maps the existing PDF runs to regions and table
+  cells and tries vertical gutters before horizontal cuts. No OCR is needed.
+  The saved reading order is checked against the original text on export,
+  including after a restart. Ambiguous or incomplete assignments retain
+  baseline order. The worker limits reordered text to 16,000 runs across
+  1,500 pages per job. Older jobs keep their original order.
+  For scans, 自动 samples for likely columns or graphics, 规则 skips model inference
   and 本地模型 tries DocLayout-YOLO even on simple scans. An exact ruled
   table match takes priority. The PDF worker reuses the installed WinUI
   model in %LOCALAPPDATA%/Easydict/Models/doclayout_yolo.onnx and its

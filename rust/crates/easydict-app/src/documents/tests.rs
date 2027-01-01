@@ -764,3 +764,54 @@ fn scanned_borderless_table() {
         Some(73)
     );
 }
+
+#[test]
+#[ignore = "requires DocLayout-YOLO and EASYDICT_TEST_BINARY"]
+fn native_columns_use_original_text_and_restore_order() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-columns.pdf");
+    let cancel = AtomicBool::new(false);
+    let mut options = easydict_core::AppSettings {
+        layout_detection_mode: "Heuristic".into(),
+        ..Default::default()
+    };
+    let plain = worker::import(&path, "", &options, &cancel, |_| {}).unwrap();
+    let baseline: Vec<_> = plain.text.split("\n\n").collect();
+    assert_eq!(baseline.len(), 73);
+    assert!(baseline[2].starts_with("Second group 01"));
+    let expected = std::iter::once(baseline[0])
+        .chain(baseline[1..].iter().step_by(2).copied())
+        .chain(baseline[2..].iter().step_by(2).copied())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    for mode in ["Auto", "OnnxLocal"] {
+        options.layout_detection_mode = mode.into();
+        let result = worker::import(&path, "", &options, &cancel, |_| {}).unwrap();
+        assert_eq!(result.text, expected);
+        let origin = result.origin.unwrap();
+        let data = serde_json::to_value(&origin).unwrap();
+        assert!(data["scans"].is_null());
+        assert_eq!(data["order"]["1"].as_array().unwrap().len(), 73);
+        let out = std::env::temp_dir().join(format!("ed-native-{}-{mode}.pdf", std::process::id()));
+        let translated = (0..73)
+            .map(|i| format!("Line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let (_, fallback) = worker::render::save(
+            &out,
+            &result.text,
+            &translated,
+            Mode::Monolingual,
+            &cancel,
+            Some((&path, &origin)),
+            true,
+        )
+        .unwrap();
+        assert!(fallback.is_empty());
+        let text = document::import(&out, "", |_| true, |_| panic!())
+            .unwrap()
+            .text;
+        assert!(text.contains("Line 72"));
+        std::fs::remove_file(out).unwrap();
+    }
+}

@@ -42,8 +42,20 @@ pub struct Imported {
 pub fn import(
     path: &Path,
     pages: &str,
+    proceed: impl FnMut(u32) -> bool,
+    ocr: impl FnMut(u32) -> Result<String, String>,
+) -> Result<Imported, String> {
+    import_with_layout(path, pages, proceed, ocr, |_, _| None)
+}
+
+/// The second callback argument indicates multiple likely text columns.
+/// Returning None keeps the original baseline order without invoking OCR.
+pub fn import_with_layout(
+    path: &Path,
+    pages: &str,
     mut proceed: impl FnMut(u32) -> bool,
     mut ocr: impl FnMut(u32) -> Result<String, String>,
+    mut detect: impl FnMut(u32, bool) -> Option<pdf::TextLayout>,
 ) -> Result<Imported, String> {
     let mut origin = None;
     let format = match path
@@ -75,7 +87,8 @@ pub fn import(
             }
             // Geometry already decodes supported text runs. Only fall back to
             // lopdf's generic extractor (which walks the page tree) when needed.
-            let layer = pdf::Origin::extract(&pdf, page_ids[&page])
+            let layer = layout
+                .extract(&pdf, page_ids[&page], page, &mut detect)
                 .or_else(|| pdf.extract_text(&[page]).ok());
             let chunk = match layer {
                 Some(s) if !s.trim().is_empty() => s,

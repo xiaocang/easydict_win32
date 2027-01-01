@@ -126,9 +126,10 @@ impl Transform {
         hits.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
         let mut kept: Vec<Detection> = vec![];
         for hit in hits {
-            if !kept
-                .iter()
-                .any(|d| d.kind == hit.kind && iou(d.bounds, hit.bounds) > 0.45)
+            if !spurious_table(&hit, &kept)
+                && !kept
+                    .iter()
+                    .any(|d| d.kind == hit.kind && iou(d.bounds, hit.bounds) > 0.45)
             {
                 kept.push(hit);
                 if kept.len() > 500 {
@@ -138,6 +139,36 @@ impl Transform {
         }
         Ok(kept)
     }
+}
+
+// At some display scales a pair of high-confidence text columns also
+// produces a weak table proposal enclosing both. Resolve it before TATR
+// so an unavailable table model cannot discard a valid column layout.
+fn spurious_table(hit: &Detection, kept: &[Detection]) -> bool {
+    if hit.kind != Kind::Table || hit.confidence >= 0.5 {
+        return false;
+    }
+    let mut area = 0u64;
+    let mut right = 0;
+    let [l, t, r, b] = hit.bounds;
+    let mut columns = kept
+        .iter()
+        .filter(|d| d.kind == Kind::Body && d.confidence >= hit.confidence + 0.25)
+        .collect::<Vec<_>>();
+    columns.sort_by_key(|d| d.bounds[0]);
+    let mut count = 0;
+    for column in columns {
+        let [x, y, u, v] = column.bounds;
+        let h = v.min(b).saturating_sub(y.max(t));
+        let w = u.min(r).saturating_sub(x.max(l));
+        if x < right || h * 4 < (b - t) * 3 || w * 4 < (u - x) * 3 {
+            continue;
+        }
+        right = u;
+        count += 1;
+        area += u64::from(w) * u64::from(h);
+    }
+    count >= 2 && area * 10 >= u64::from(r - l) * u64::from(b - t) * 7
 }
 
 pub(crate) fn iou([l, t, r, b]: [u32; 4], [x, y, u, v]: [u32; 4]) -> f32 {
@@ -192,6 +223,30 @@ impl Detector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn weak_table_enclosing_two_strong_columns() {
+        let columns = [
+            Detection {
+                kind: Kind::Body,
+                confidence: 0.94,
+                bounds: [414, 127, 715, 882],
+            },
+            Detection {
+                kind: Kind::Body,
+                confidence: 0.89,
+                bounds: [54, 128, 337, 884],
+            },
+        ];
+        let mut table = Detection {
+            kind: Kind::Table,
+            confidence: 0.26,
+            bounds: [52, 122, 718, 882],
+        };
+        assert!(spurious_table(&table, &columns));
+        assert!(!spurious_table(&table, &columns[..1]));
+        table.confidence = 0.8;
+        assert!(!spurious_table(&table, &columns));
+    }
     #[test]
     fn letterbox_classwise_suppression_and_raw_anchors() {
         let mut data = vec![];

@@ -2,6 +2,8 @@
 //! platform font fallback. Krilla embeds the subset and maps glyphs to Unicode.
 mod bookmarks;
 mod geometry;
+mod order;
+pub use order::TextLayout;
 mod scans;
 pub use scans::{Region, ScanMap};
 mod template;

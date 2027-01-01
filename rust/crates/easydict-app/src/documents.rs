@@ -74,7 +74,7 @@ slint::slint! {
             padding: 18px; spacing: 12px;
             HorizontalBox {
                 Text { text: "长文档翻译"; font-size: 23px; font-weight: 700; color:#155e75; horizontal-stretch:1; }
-                ComboBox { model:["扫描版面 · 自动","扫描版面 · 规则","扫描版面 · 本地模型"];current-index <=> root.layout-mode;enabled:!root.busy; selected(v)=>{root.choose-layout(self.current-index);} }
+                ComboBox { model:["PDF 版面 · 自动","PDF 版面 · 规则","PDF 版面 · 本地模型"];current-index <=> root.layout-mode;enabled:!root.busy; selected(v)=>{root.choose-layout(self.current-index);} }
                 Button {text:"版面模型"; clicked=>{root.model-panel=!root.model-panel; root.model-confirm=false; if(root.model-panel && !root.model-working){root.manage-model(0);}}}
                 Text { text: root.service; vertical-alignment:center; }
             }
@@ -244,9 +244,9 @@ pub(super) fn install(
                 && !easydict_ppocr::layout::directory()
                     .is_some_and(|p| p.join("doclayout_yolo.onnx").is_file())
             {
-                "本机未安装 DocLayout-YOLO，将按规则识别扫描页"
+                "本机未安装 DocLayout-YOLO，将按规则分析 PDF"
             } else {
-                "版面设置将在下次导入扫描 PDF 时生效"
+                "版面设置将在下次导入 PDF 时生效"
             };
             ui.set_status(notice.into());
         }

@@ -74,16 +74,25 @@ impl PdfReader {
     }
 
     pub fn page_capture(&self, number: u32) -> Result<Capture, String> {
+        self.capture_at(number, 3200)
+    }
+
+    /// Native text pages only need the detector's 1024px input, not OCR resolution.
+    pub fn layout_capture(&self, number: u32) -> Result<Capture, String> {
+        self.capture_at(number, 1024)
+    }
+
+    fn capture_at(&self, number: u32, limit: u32) -> Result<Capture, String> {
         let index = number.checked_sub(1).ok_or("页码从 1 开始")?;
         (|| -> windows::core::Result<_> {
-            let decoder = self.render(index, 3200)?;
+            let decoder = self.render(index, limit)?;
             // Windows can rasterize above the requested dimensions at high DPI.
             let (w, h) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
             let mut width = w;
             let mut height = h;
             let transform = BitmapTransform::new()?;
-            if w.max(h) > 3200 {
-                let scale = 3200.0 / w.max(h) as f64;
+            if w.max(h) > limit {
+                let scale = limit as f64 / w.max(h) as f64;
                 width = ((w as f64 * scale).round() as u32).max(1);
                 height = ((h as f64 * scale).round() as u32).max(1);
                 transform.SetScaledWidth(width)?;

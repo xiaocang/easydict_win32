@@ -17,6 +17,7 @@ mod mdx;
 mod mouse;
 mod mt_settings;
 use diagnostics::{Stage, Trace};
+mod hotkey_notice;
 mod ocr_worker;
 mod panel;
 mod preferences;
@@ -66,6 +67,40 @@ slint::slint! {
     import { SavedPage, Saved, SavedRow, SavedAction, DraftChoice } from "saved.slint";
     import { WindowServices, ServiceOption } from "profiles.slint";
     export { ProviderIcons, Palette, ServiceOption, Saved, SavedRow, SavedAction, DraftChoice }
+
+    component HotkeyNotice inherits Rectangle {
+        in-out property<string> message;
+        background:#0006;
+        init=>{keys.focus();}
+        keys:=FocusScope {
+            key-pressed(e)=>{
+                if e.text==Key.Escape || e.text==Key.Return {root.message="";return accept;}
+                return reject;
+            }
+        }
+        TouchArea {}
+        Rectangle {
+            width:min(390px,parent.width - 28px); height:min(340px,parent.height - 28px,174px + details.preferred-height);
+            x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
+            background:Ink.surface;border-radius:12px;border-width:1px;border-color:Ink.edge;
+            VerticalLayout {
+                padding:18px; spacing:12px;
+                Text {text:"部分快捷键无法使用";font-size:18px;font-weight:600;color:Ink.text;}
+                Text {text:"请在设置中更换以下快捷键，或关闭占用它们的程序后重新保存。";wrap:word-wrap;color:Ink.muted;}
+                Rectangle {
+                    background:Ink.inset;border-radius:8px;vertical-stretch:1;
+                    ScrollView {
+                        x:10px;y:8px;width:parent.width - 20px;height:parent.height - 16px;
+                        VerticalLayout {
+                            alignment:start;
+                            details:=Text {text:root.message;wrap:word-wrap;color:Ink.text;vertical-alignment:top;horizontal-alignment:left;}
+                        }
+                    }
+                }
+                HorizontalLayout { alignment:end; Button {text:"知道了";primary:true;clicked=>{root.message="";}} }
+            }
+        }
+    }
 
     export struct ActionDraft {glyph:string, key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
@@ -189,6 +224,7 @@ slint::slint! {
         remote:bool, temperature:string, format:int, style:int, prompt:string
     }
     export component AppWindow inherits Window {
+        in-out property<string> hotkey-notice;
         in-out property<bool> timing-open;
         in property<bool> timing-live;
         in property<[TimingRow]> timing-rows;
@@ -771,6 +807,7 @@ slint::slint! {
             copy-report=>{root.copy-timing();}
             dismiss=>{root.timing-open=false;}
         }
+        if root.hotkey-notice!="": HotkeyNotice {width:parent.width;height:parent.height;message<=>root.hotkey-notice;}
     }
 
     export global CopilotAccess {
@@ -1007,6 +1044,7 @@ slint::slint! {
         callback test-mt(int);
         in-out property <string> doubao-endpoint;
         in-out property <string> openai-model: "gpt-6-luna";
+        in-out property<string> hotkey-notice;
         in-out property <string> settings-status: "修改后点击保存，立即应用到后续翻译。";
         callback save-settings();
         callback cycle-ollama-prompt();
@@ -1115,6 +1153,7 @@ slint::slint! {
                         CheckBox {text:"固定窗口";checked <=> root.fixed-enabled;}
                         LineEdit {text <=> root.fixed-key; horizontal-stretch:1;}
                     }
+                    Text {text:"迷你或固定窗口快捷键加 Shift 可直接显示或隐藏窗口，不读取选区。已含 Shift 时不另注册。";wrap:word-wrap;font-size:12px;color:Ink.muted;}
                     HorizontalBox {
                         Text { text: "Windows OCR 语言"; vertical-alignment:center; }
                         ComboBox { model:root.ocr-labels;current-index <=> root.ocr-index;horizontal-stretch:1; }
@@ -1785,6 +1824,7 @@ slint::slint! {
             }
             }
         }
+        if root.hotkey-notice!="": HotkeyNotice {width:parent.width;height:parent.height;message<=>root.hotkey-notice;}
     }
 }
 
@@ -1997,6 +2037,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_status_text(hotkey_state.trim_start_matches(" · ").into());
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
+    let notice = hotkey_notice::Notice::new(shortcuts(&settings), &startup_hotkey_failures);
+    if startup_hotkey_failures.is_empty() {
+        notice.apply(&settings_file);
+    } else if !cfg!(debug_assertions) {
+        hotkey_runtime.lock().unwrap().pending_notice = Some(notice);
+    }
     language_menu::install(
         &ui,
         settings_file.clone(),
@@ -2182,6 +2228,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let _event_timer = {
         let panel = panel.clone();
         let restore_keys = hotkey_runtime.clone();
+        let mut check_notice = !startup_hotkey_failures.is_empty();
+        let notice_delay = std::time::Instant::now();
+        let capture_epoch = Arc::new(AtomicUsize::new(0));
         let monitor = monitor.clone();
         let mut mouse = mouse::Mouse::default();
         let mouse_settings = settings_file.clone();
@@ -2240,6 +2289,22 @@ fn main() -> Result<(), slint::PlatformError> {
                     let _ = ui.window().hide();
                     ui.window().set_minimized(false);
                 }
+                if check_notice
+                    && notice_delay.elapsed().as_millis() >= 700
+                    && !ui.get_ocr_active()
+                    && !ui.get_guide_open()
+                    && ui.window().is_visible()
+                    && !ui.window().is_minimized()
+                {
+                    check_notice = false;
+                    let notice = restore_keys
+                        .lock()
+                        .ok()
+                        .and_then(|mut keys| keys.pending_notice.take());
+                    if let Some(notice) = notice {
+                        ui.set_hotkey_notice(notice.apply(&mouse_settings).into());
+                    }
+                }
                 let pressed = hotkey::poll_with_source();
                 let hotkey_id = pressed.map(|(id, _)| id);
                 let tray_clicks = tray::take_clicks();
@@ -2277,6 +2342,22 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 if matches!(hotkey_id, Some(3 | 4)) {
                     ui.invoke_ocr_translate(hotkey_id == Some(4));
+                    return;
+                }
+                let toggle_panel = || {
+                    capture_epoch.fetch_add(1, Ordering::SeqCst);
+                    if ui.window().is_visible() && !ui.window().is_minimized() {
+                        speech.stop();
+                        let _ = ui.window().hide();
+                    } else {
+                        let _ = ui.window().show();
+                        if let Some(hwnd) = main_handle(&ui) {
+                            tray::activate_window(hwnd);
+                        }
+                    }
+                };
+                if matches!(hotkey_id, Some(7 | 8)) {
+                    toggle_panel();
                     return;
                 }
                 if hotkey_id == Some(1) {
@@ -2329,13 +2410,19 @@ fn main() -> Result<(), slint::PlatformError> {
                         // has restored the clipboard and released the monitor.
                         return;
                     }
+                    let capture_epoch = capture_epoch.clone();
+                    let ticket = capture_epoch.load(Ordering::SeqCst);
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(150));
+                        if ticket != capture_epoch.load(Ordering::SeqCst) {
+                            selection_capture_active.store(false, Ordering::SeqCst);
+                            return;
+                        }
                         let selected = source.capture(std::time::Duration::from_millis(800));
                         clipboard_sequence.store(clipboard::sequence_number(), Ordering::Relaxed);
                         selection_capture_active.store(false, Ordering::SeqCst);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
-                            if !source.current() {
+                            if ticket != capture_epoch.load(Ordering::SeqCst) || !source.current() {
                                 return;
                             }
                             ui.invoke_capture_return();
@@ -2390,15 +2477,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_status_text("已从托盘显示 Easydict".into());
                         }
                         tray::TrayCommand::MiniWindow | tray::TrayCommand::FixedWindow => {
-                            if ui.window().is_visible() && !ui.window().is_minimized() {
-                                speech.stop();
-                                let _ = ui.window().hide();
-                            } else {
-                                let _ = ui.window().show();
-                                if let Some(hwnd) = main_handle(&ui) {
-                                    tray::activate_window(hwnd);
-                                }
-                            }
+                            toggle_panel()
                         }
                         tray::TrayCommand::OcrTranslate => ui.invoke_ocr_translate(false),
                         tray::TrayCommand::TranslateClipboard => {
@@ -4447,6 +4526,8 @@ enum HotkeySlot {
     SilentOcr,
     Mini,
     Fixed,
+    ToggleMini,
+    ToggleFixed,
 }
 
 impl HotkeySlot {
@@ -4458,6 +4539,8 @@ impl HotkeySlot {
             Self::SilentOcr => "静默识别",
             Self::Mini => "迷你",
             Self::Fixed => "固定",
+            Self::ToggleMini => "迷你窗口显隐",
+            Self::ToggleFixed => "固定窗口显隐",
         }
     }
 
@@ -4469,6 +4552,8 @@ impl HotkeySlot {
             Self::SilentOcr => "silent-ocr",
             Self::Mini => "mini",
             Self::Fixed => "fixed",
+            Self::ToggleMini => "toggle-mini",
+            Self::ToggleFixed => "toggle-fixed",
         }
     }
 }
@@ -4515,6 +4600,8 @@ fn shortcuts(settings: &easydict_core::AppSettings) -> Shortcuts<'_> {
 #[derive(Default)]
 struct HotkeyRuntime {
     registrations: [Option<hotkey::HotkeyRegistration>; 6],
+    toggles: [Option<hotkey::HotkeyRegistration>; 2],
+    pending_notice: Option<hotkey_notice::Notice>,
     registered_signature: Option<[Option<String>; 6]>,
 }
 
@@ -4526,6 +4613,7 @@ impl HotkeyRuntime {
         }
         // Release all slots first so users can exchange shortcuts in one save.
         self.registrations = Default::default();
+        self.toggles = Default::default();
         let mut failures = Vec::new();
         for (index, key) in keys.into_iter().enumerate() {
             let Some(sequence) = key else {
@@ -4537,6 +4625,22 @@ impl HotkeyRuntime {
                     slot: HOTKEY_SLOTS[index],
                     error,
                 }),
+            }
+        }
+        // Explicit bindings take precedence over generated Shift variants.
+        for (index, slot) in [HotkeySlot::ToggleMini, HotkeySlot::ToggleFixed]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(base) = keys[4 + index] else {
+                continue;
+            };
+            if !hotkey::HotkeySpec::parse(base).is_ok_and(|spec| !spec.has_shift()) {
+                continue;
+            }
+            match hotkey::HotkeyRegistration::register(7 + index as i32, &format!("{base}+Shift")) {
+                Ok(token) => self.toggles[index] = Some(token),
+                Err(error) => failures.push(HotkeyFailure { slot, error }),
             }
         }
         self.registered_signature = failures.is_empty().then_some(signature);
@@ -4575,7 +4679,7 @@ fn hotkey_status_suffix(keys: Shortcuts<'_>, registered: [bool; 6]) -> String {
 fn hotkey_error_label(error: &hotkey::HotkeyError) -> String {
     match error {
         hotkey::HotkeyError::MissingModifier => {
-            "至少需要一个修饰键（Ctrl、Alt、Shift 或 Win）".to_owned()
+            "至少需要一个修饰键（Ctrl、Alt、Shift 或 Win），F1–F24 除外".to_owned()
         }
         hotkey::HotkeyError::InvalidKey => "需要且仅需要一个非修饰键".to_owned(),
         hotkey::HotkeyError::UnsupportedKey(key) => format!("不支持的按键：{key}"),
@@ -5447,6 +5551,26 @@ mod tests {
         ];
         assert!(runtime.reload(all).is_empty());
         assert_eq!(runtime.registered(), [true; 6]);
+        assert!(runtime.toggles.iter().all(Option::is_none));
+        let profiles = [
+            None,
+            None,
+            None,
+            None,
+            Some("Ctrl+Alt+F20"),
+            Some("Ctrl+Alt+F19"),
+        ];
+        assert!(runtime.reload(profiles).is_empty());
+        assert!(runtime.toggles.iter().all(Option::is_some));
+        let mut conflict = profiles;
+        conflict[3] = Some("Ctrl+Alt+Shift+F20");
+        let failures = runtime.reload(conflict);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].slot, HotkeySlot::ToggleMini);
+        assert!(runtime.registered()[3] && runtime.registered()[4]);
+        assert!(runtime.toggles[0].is_none() && runtime.toggles[1].is_some());
+        assert!(runtime.reload(all).is_empty());
+        assert!(runtime.toggles.iter().all(Option::is_none));
         let duplicate = [None, None, all[2], all[2], None, None];
         assert_eq!(runtime.reload(duplicate)[0].slot, HotkeySlot::SilentOcr);
         assert_eq!(runtime.reload(duplicate)[0].slot, HotkeySlot::SilentOcr);

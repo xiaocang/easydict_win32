@@ -482,10 +482,18 @@ fn create(
                 return;
             };
             let hotkey_update = hotkey_runtime.lock().ok().map(|mut runtime| {
+                runtime.pending_notice = None;
                 let failures = runtime.reload(shortcuts(&snapshot));
                 (failures, runtime.registered())
             });
             if let Some((failures, _)) = &hotkey_update {
+                if let Some(main) = main_weak.upgrade() {
+                    main.set_hotkey_notice("".into())
+                }
+                if failures.is_empty() || !cfg!(debug_assertions) {
+                    let notice = hotkey_notice::Notice::new(shortcuts(&snapshot), failures);
+                    window.set_hotkey_notice(notice.apply(&settings_file).into());
+                }
                 for failure in failures {
                     eprintln!(
                         "[rust-hotkey] {} shortcut not registered: {}",

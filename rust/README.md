@@ -554,6 +554,14 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   enabled in migrated settings. WM_HOTKEY hides only a visible foreground
   window; a background or hidden window is shown, restored if minimized, and
   activated.
+  Mini and Fixed also register a Shift variant unless Shift is already
+  present. These bindings toggle visibility without reading the selection,
+  stop speech on hide and invalidate pending shortcut captures. Explicit
+  bindings take priority. Bare F1–F24, numpad and OEM keys, whitespace and
+  full-width plus separators follow WinUI. Other bare keys are rejected.
+  Release builds show changed registration conflicts once using the WinUI
+  AcknowledgedHotkeyRegistrationWarnings signature. A successful reload
+  clears the signature. Background startup waits for a visible panel.
   悬停取词 uses the WinUI HoverWordLookup settings. It is off by default
   and starts a 50 ms timer only when enabled. Hold Ctrl (or Shift / Alt)
   and dwell for 350 ms by default, configurable from 10 to 600 ms. None

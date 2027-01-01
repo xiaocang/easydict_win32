@@ -2046,3 +2046,95 @@ fn selection_shortcut_discards_stale_focus_and_reads_edit_without_copy() {
     drop(app);
     fs::remove_dir_all(profile).unwrap();
 }
+
+#[test]
+#[ignore = "requires an interactive Windows desktop and free Ctrl+Alt+F17/F18 with Shift variants"]
+fn shift_profile_shortcuts_toggle_shared_window_without_capture() {
+    if isolated_desktop("shift_profile_shortcuts_toggle_shared_window_without_capture") {
+        return;
+    }
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = std::env::temp_dir().join(format!("easydict-toggle-{}", uuid::Uuid::new_v4()));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("settings.json"),r#"{"EnableShowMiniWindowHotkey":true,"ShowMiniWindowHotkey":"Ctrl＋Alt＋F17","EnableShowFixedWindowHotkey":true,"ShowFixedWindowHotkey":"Ctrl Alt F18","CloseToBackground":false,"AlwaysOnTop":true,"MouseSelectionTranslate":false}"#).unwrap();
+    let app = App(Command::new(desktop_binary())
+        .env("LOCALAPPDATA", &profile)
+        .spawn()
+        .unwrap());
+    let pid = app.0.id();
+    let main = wait_for("shared panel", || unsafe {
+        let h = window(
+            pid,
+            null_mut(),
+            null(),
+            windows_sys::w!("Easydict · Rust rewrite"),
+        );
+        (!h.is_null() && IsWindowVisible(h) != 0).then_some(h)
+    });
+    let press = |id| unsafe {
+        let mut count = 0;
+        let mut h = null_mut();
+        loop {
+            h = FindWindowExW(
+                HWND_MESSAGE,
+                h,
+                windows_sys::w!("STATIC"),
+                windows_sys::w!("EasydictRustHotkey"),
+            );
+            if h.is_null() {
+                break;
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(h, &mut owner);
+            if owner == pid {
+                assert_ne!(PostMessageW(h, WM_HOTKEY, id, 0), 0);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 4);
+    };
+    thread::sleep(Duration::from_millis(700));
+    // Request Mini on a foreground window we own, then toggle before
+    // its capture delay expires. The pending callback must not reopen it.
+    let host = unsafe {
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            windows_sys::w!("STATIC"),
+            null(),
+            WS_POPUP | WS_VISIBLE,
+            10,
+            10,
+            100,
+            40,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        SetForegroundWindow(h);
+        assert_eq!(GetForegroundWindow(), h);
+        h
+    };
+    press(5);
+    for id in [7, 8] {
+        press(id);
+        wait_for("Shift hides shared panel", || unsafe {
+            (IsWindowVisible(main) == 0).then_some(())
+        });
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(unsafe { IsWindowVisible(main) }, 0);
+        if id == 7 {
+            unsafe {
+                DestroyWindow(host);
+            }
+        }
+        press(id);
+        wait_for("Shift restores shared panel", || unsafe {
+            (IsWindowVisible(main) != 0 && IsIconic(main) == 0).then_some(())
+        });
+    }
+    drop(app);
+    fs::remove_dir_all(profile).unwrap();
+}

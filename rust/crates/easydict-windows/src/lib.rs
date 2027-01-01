@@ -280,7 +280,7 @@ pub mod hotkey {
 
     #[derive(Debug, Error, PartialEq, Eq)]
     pub enum HotkeyError {
-        #[error("hotkey needs at least one modifier (Ctrl, Alt, Shift or Win)")]
+        #[error("use F1–F24 or include a modifier (Ctrl, Alt, Shift or Win)")]
         MissingModifier,
         #[error("hotkey needs exactly one key other than modifiers")]
         InvalidKey,
@@ -290,18 +290,65 @@ pub mod hotkey {
         RegistrationFailed(u32),
     }
 
+    const OEM: &[(&str, u32, char)] = &[
+        ("OemSemicolon", 0xba, ';'),
+        ("OemPlus", 0xbb, '='),
+        ("OemComma", 0xbc, ','),
+        ("OemMinus", 0xbd, '-'),
+        ("OemPeriod", 0xbe, '.'),
+        ("OemQuestion", 0xbf, '/'),
+        ("OemTilde", 0xc0, '\u{60}'),
+        ("OemOpenBrackets", 0xdb, '['),
+        ("OemPipe", 0xdc, '\\'),
+        ("OemCloseBrackets", 0xdd, ']'),
+        ("OemQuotes", 0xde, '\''),
+        ("Oem8", 0xdf, '\0'),
+        ("Oem102", 0xe2, '\0'),
+    ];
+    fn parts(sequence: &str) -> impl Iterator<Item = &str> {
+        sequence
+            .split(|c: char| c == '+' || c == '＋' || c.is_whitespace())
+            .filter(|s| !s.is_empty())
+    }
+    fn oem(token: &str) -> Option<&'static (&'static str, u32, char)> {
+        OEM.iter().find(|(name, _, alias)| {
+            token.eq_ignore_ascii_case(name)
+                || (*alias != '\0' && token.len() == 1 && token.starts_with(*alias))
+        })
+    }
+    pub fn display(sequence: &str) -> String {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyboardLayout, MAPVK_VK_TO_CHAR, MapVirtualKeyExW,
+        };
+        parts(sequence)
+            .map(|s| {
+                let Some(&(name, vk, alias)) = oem(s) else {
+                    return s.to_owned();
+                };
+                let mapped =
+                    unsafe { MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, GetKeyboardLayout(0)) };
+                if mapped != 0 && mapped == alias as u32 {
+                    alias.to_string()
+                } else {
+                    name.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    }
+
     impl HotkeySpec {
+        pub fn has_shift(self) -> bool {
+            self.modifiers & MOD_SHIFT != 0
+        }
+
         /// Parses the WinUI settings format, for example `Ctrl+Alt+T` or
         /// `Ctrl+Shift+F9`. Matching is case-insensitive and modifiers may be
         /// placed in any order.
         pub fn parse(sequence: &str) -> Result<Self, HotkeyError> {
             let mut modifiers = 0u32;
             let mut key: Option<u32> = None;
-            for raw in sequence
-                .split('+')
-                .map(str::trim)
-                .filter(|part| !part.is_empty())
-            {
+            for raw in parts(sequence) {
                 let lower = raw.to_ascii_lowercase();
                 let modifier = match lower.as_str() {
                     "ctrl" | "control" => Some(MOD_CONTROL),
@@ -319,7 +366,7 @@ pub mod hotkey {
                     return Err(HotkeyError::InvalidKey);
                 }
             }
-            if modifiers == 0 {
+            if modifiers == 0 && !matches!(key, Some(0x70..=0x87)) {
                 return Err(HotkeyError::MissingModifier);
             }
             Ok(Self {
@@ -330,7 +377,13 @@ pub mod hotkey {
     }
 
     fn virtual_key(raw: &str) -> Option<u32> {
+        if let Some((_, vk, _)) = oem(raw) {
+            return Some(*vk);
+        }
         let upper = raw.to_ascii_uppercase();
+        if let Some([digit @ b'0'..=b'9']) = upper.strip_prefix("NUMPAD").map(str::as_bytes) {
+            return Some(0x60 + u32::from(*digit - b'0'));
+        }
         let bytes = upper.as_bytes();
         if bytes.len() == 1 && (bytes[0].is_ascii_alphanumeric()) {
             return Some(bytes[0] as u32);
@@ -341,6 +394,16 @@ pub mod hotkey {
             }
         }
         match upper.as_str() {
+            "MULTIPLY" => Some(0x6a),
+            "ADD" => Some(0x6b),
+            "SUBTRACT" => Some(0x6d),
+            "DECIMAL" => Some(0x6e),
+            "DIVIDE" => Some(0x6f),
+            "PRINTSCREEN" | "PRTSC" => Some(0x2c),
+            "SCROLLLOCK" => Some(0x91),
+            "PAUSE" => Some(0x13),
+            "CAPSLOCK" => Some(0x14),
+            "NUMLOCK" => Some(0x90),
             "SPACE" => Some(0x20),
             "TAB" => Some(0x09),
             "ENTER" | "RETURN" => Some(0x0D),
@@ -469,6 +532,30 @@ pub mod hotkey {
 
         #[test]
         fn parses_default_show_and_selection_sequences() {
+            for (name, key, alias) in OEM {
+                let spec = HotkeySpec::parse(&format!("Ctrl＋{name}")).unwrap();
+                assert_eq!(spec.virtual_key, *key);
+                assert_eq!(
+                    HotkeySpec::parse(&display(&format!("Ctrl {name}"))).unwrap(),
+                    spec
+                );
+                if *alias != '\0' {
+                    assert_eq!(HotkeySpec::parse(&format!("Ctrl+{alias}")).unwrap(), spec)
+                }
+            }
+            for (token, vk) in [
+                ("F1", 0x70),
+                ("F24", 0x87),
+                ("Ctrl＋Alt　PrtSc", 0x2c),
+                ("Win NumPad9", 0x69),
+                ("Alt+Add", 0x6b),
+                ("Ctrl+Pause", 0x13),
+            ] {
+                assert_eq!(HotkeySpec::parse(token).unwrap().virtual_key, vk);
+            }
+            for token in ["F25", "Oem8", "1", "Alt+Numpad10", "Ctrl+X Y"] {
+                assert!(HotkeySpec::parse(token).is_err())
+            }
             let show = HotkeySpec::parse("Ctrl+Alt+T").unwrap();
             assert_eq!(show.modifiers, MOD_CONTROL | MOD_ALT);
             assert_eq!(show.virtual_key, b'T' as u32);

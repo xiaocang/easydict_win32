@@ -457,3 +457,66 @@ fn isolated_pdf_selection_cancellation_and_recovery() {
     );
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+#[ignore = "requires the compiled application in EASYDICT_TEST_BINARY"]
+fn isolated_pdf_render_preserves_layout_and_cancellation() {
+    assert!(std::env::var_os("EASYDICT_TEST_BINARY").is_some());
+    let dir = std::env::temp_dir().join(format!("ed-render-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("原文.pdf");
+    let out = dir.join("译文.pdf");
+    std::fs::write(
+        &source,
+        document::pdf::export("", "first\x0csecond", false).unwrap(),
+    )
+    .unwrap();
+    let cancel = AtomicBool::new(false);
+    let input = worker::import(&source, "2", &Default::default(), &cancel, |_| {}).unwrap();
+    let layout = Some((source.as_path(), input.origin.as_ref().unwrap()));
+    let (other, _) = worker::render::save(
+        &out,
+        &input.text,
+        "translated",
+        Mode::Both,
+        &cancel,
+        layout,
+        false,
+    )
+    .unwrap();
+    let other = other.unwrap();
+    for path in [&out, &other] {
+        let item = worker::import(path, "", &Default::default(), &cancel, |_| {}).unwrap();
+        assert!(item.text.contains("translated"), "{}", item.text);
+        assert_eq!(item.text.contains("second"), path == &other);
+        assert!(!item.text.contains("first"));
+    }
+    let before = std::fs::read(&out).unwrap();
+    std::fs::write(&source, b"modified").unwrap();
+    let err = worker::render::save(
+        &out,
+        &input.text,
+        "changed",
+        Mode::Bilingual,
+        &cancel,
+        layout,
+        true,
+    )
+    .unwrap_err();
+    assert!(err.contains("已变更"), "{err}");
+    let long = "many pages of text\n".repeat(50000);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            cancel.store(true, Ordering::Release);
+        });
+        let err = worker::render::save(&out, &long, &long, Mode::Bilingual, &cancel, None, true)
+            .unwrap_err();
+        assert_eq!(err, "已取消导出");
+    });
+    assert_eq!(std::fs::read(&out).unwrap(), before);
+    for file in [source, out, other] {
+        std::fs::remove_file(file).unwrap()
+    }
+    std::fs::remove_dir(dir).unwrap();
+}

@@ -282,7 +282,15 @@ impl Batch {
                 .unwrap_or_else(|| "部分片段翻译失败".into()));
         }
         let layout = origin.as_ref().filter(|_| self.layout).map(|o| (path, o));
-        document::export::save_new_pdf(&out, &text, &report.text, self.mode, &run.cancel, layout)?;
+        worker::render::save(
+            &out,
+            &text,
+            &report.text,
+            self.mode,
+            &run.cancel,
+            layout,
+            false,
+        )?;
         let mut history = run.history.lock().unwrap();
         let store = history.store();
         let saved = if let Some(key) = digest.filter(|_| outcome.guide.failed == 0) {

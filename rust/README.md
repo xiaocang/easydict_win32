@@ -162,8 +162,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   selection), progress, page map and UTF-8 text. The worker parses PDF data,
   analyzes layout, and renders scanned pages. For Paddle it sends raw pixels
   to the shared local OCR service. Cancellation stops the parser, as does
-  a 180-second stall between page updates. Translation and export still run
-  in-process. Complex layout reconstruction remains outstanding.
+  a 180-second stall between page updates. PDF export uses a separate
+  Rust process for template verification, layout and rendering. Each result
+  streams into a parent-owned temporary file. Both outputs must arrive before
+  publication. Cancellation and incomplete transfers discard staged files.
+  A render that stalls for 180 seconds without a file event is interrupted.
+  Translation and text/HTML export still run in-process. Complex layout
+  reconstruction remains outstanding.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted

@@ -634,13 +634,14 @@ pub(super) fn install(
             let history = history.clone();
             std::thread::spawn(move || {
                 let result = std::panic::catch_unwind(|| {
-                    document::export::save_with_layout(
+                    worker::render::save(
                         &file,
                         &source,
                         &translation,
                         mode,
                         &cancel,
                         layout.as_ref().map(|(p, o)| (p.as_path(), o)),
+                        true,
                     )
                 })
                 .unwrap_or_else(|_| Err("无法生成文档".into()));

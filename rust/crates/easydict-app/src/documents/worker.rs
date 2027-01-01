@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod render;
 pub const FLAG: &str = "--rust-pdf-import";
 const CONTROL: usize = 1024 * 1024;
 const PAGE_TEXT: usize = 16 * 1024 * 1024;
@@ -184,11 +185,37 @@ pub(super) fn import(
         pages: pages.to_owned(),
         windows_language: (options.ocr_engine != 3).then(|| options.ocr_language.clone()),
     };
-    let mut worker = Worker::spawn(FLAG).map_err(|e| format!("无法启动 PDF 读取进程：{e}"))?;
+    supervised(FLAG, "读取", cancel, |input, output, tx| {
+        exchange(
+            input,
+            output,
+            &request,
+            |page| {
+                let _ = tx.try_send(());
+                progress(page);
+            },
+            |image| ocr_worker::recognize_page(options, image, cancelled),
+        )
+        .map_err(|e| format!("PDF 读取进程通信失败：{e}"))?
+    })
+}
+
+fn supervised<T>(
+    flag: &str,
+    action: &str,
+    cancel: &AtomicBool,
+    exchange: impl FnOnce(
+        std::process::ChildStdin,
+        std::process::ChildStdout,
+        &mpsc::SyncSender<()>,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
+    let cancelled = || cancel.load(Ordering::Acquire);
+    let mut worker = Worker::spawn(flag).map_err(|e| format!("无法启动 PDF {action}进程：{e}"))?;
     let input = worker.0.stdin.take().ok_or("PDF 进程输入不可用")?;
     let output = worker.0.stdout.take().ok_or("PDF 进程输出不可用")?;
     // Watch both directions, including a stalled parser before the first page.
-    // Reset on each page so large documents have no total wall-clock limit.
+    // Reset on progress so large documents have no total wall-clock limit.
     std::thread::scope(|scope| {
         let (tx, rx) = mpsc::sync_channel(1);
         let monitor = scope.spawn(move || {
@@ -202,30 +229,21 @@ pub(super) fn import(
                     Err(mpsc::RecvTimeoutError::Timeout) => (),
                 }
                 if cancelled() {
-                    return Err("已取消读取");
+                    return Err(format!("已取消{action}"));
                 }
                 if last.elapsed() >= Duration::from_secs(180) {
-                    return Err("PDF 读取超时");
+                    return Err(format!("PDF {action}超时"));
                 }
             }
         });
         // Keep the process handle in the watchdog until the last byte arrives.
-        let result = exchange(
-            input,
-            output,
-            &request,
-            |page| {
-                let _ = tx.try_send(());
-                progress(page);
-            },
-            |image| ocr_worker::recognize_page(options, image, cancelled),
-        );
+        let result = exchange(input, output, &tx);
         drop(tx);
         monitor.join().map_err(|_| "PDF 监控线程异常")??;
         if cancelled() {
-            return Err("已取消读取".into());
+            return Err(format!("已取消{action}"));
         }
-        result.map_err(|e| format!("PDF 读取进程通信失败：{e}"))?
+        result
     })
 }
 

@@ -12,6 +12,10 @@ use std::{
 const KEYS: [&str; 4] = ["Ctrl", "Shift", "Alt", "None"];
 
 pub fn load(window: &SettingsWindow, s: &AppSettings) {
+    window.set_mouse_enabled(s.mouse_selection_translate);
+    window.set_mouse_delay(s.mouse_selection_pop_delay_ms.clamp(0, 600));
+    window.set_mouse_excluded(s.mouse_selection_excluded_apps.join(", ").into());
+    window.set_mouse_copy_apps(s.mouse_selection_copy_allowed_apps.join(", ").into());
     window.set_hover_enabled(s.hover_word_lookup_enabled);
     window.set_hover_delay(s.hover_word_lookup_delay_ms.clamp(10, 600));
     window.set_hover_key(
@@ -34,6 +38,17 @@ pub fn load(window: &SettingsWindow, s: &AppSettings) {
     window.set_hover_service(index);
 }
 pub fn save(window: &SettingsWindow, s: &mut AppSettings) {
+    let apps = |v: &str| {
+        v.split([',', '，', ';', '；'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    s.mouse_selection_translate = window.get_mouse_enabled();
+    s.mouse_selection_pop_delay_ms = window.get_mouse_delay().clamp(0, 600);
+    s.mouse_selection_excluded_apps = apps(&window.get_mouse_excluded());
+    s.mouse_selection_copy_allowed_apps = apps(&window.get_mouse_copy_apps());
     s.hover_word_lookup_enabled = window.get_hover_enabled();
     s.hover_word_lookup_delay_ms = window.get_hover_delay().clamp(10, 600);
     s.hover_word_lookup_modifier = KEYS

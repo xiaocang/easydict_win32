@@ -1,6 +1,7 @@
 //! A topmost, non-activating preview on the UI thread.
 use super::*;
 struct Content {
+    selection: bool,
     word: String,
     body: String,
     readings: String,
@@ -14,6 +15,48 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
     let mut y = px(12);
     unsafe {
         SetBkMode(dc, TRANSPARENT as i32);
+        if content.selection {
+            if !measure {
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: px(36),
+                    bottom: px(36),
+                };
+                let brush = CreateSolidBrush(0xd16b29);
+                FillRect(dc, &rect, brush);
+                DeleteObject(brush);
+                let font = CreateFontW(
+                    -px(19),
+                    0,
+                    0,
+                    0,
+                    600,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    5,
+                    0,
+                    windows_sys::w!("Microsoft YaHei UI"),
+                );
+                let old = SelectObject(dc, font);
+                SetTextColor(dc, 0xffffff);
+                let mut text = ['译' as u16];
+                DrawTextW(
+                    dc,
+                    text.as_mut_ptr(),
+                    1,
+                    &mut rect,
+                    DT_SINGLELINE | DT_CENTER | DT_VCENTER,
+                );
+                SelectObject(dc, old);
+                DeleteObject(font);
+            }
+            return px(36);
+        }
         for (line, size, weight, color, limit) in [
             (&content.word, 20, 600, 0x37271b, 1),
             (&content.readings, 14, 400, 0x755e15, 2),
@@ -110,7 +153,7 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             if let Some(content) = data.as_ref() {
                 let x = (l as i16 as i32) * 96 / content.dpi;
                 let y = ((l >> 16) as i16 as i32) * 96 / content.dpi;
-                if (228..308).contains(&x) && (8..43).contains(&y) {
+                if content.selection || ((228..308).contains(&x) && (8..43).contains(&y)) {
                     content.open.set(true);
                 }
             }
@@ -145,8 +188,25 @@ impl Popup {
         body: &str,
         service: &str,
     ) -> Option<Self> {
+        Self::create(p, word, readings, body, service, false)
+    }
+    pub fn selection(p: Position, word: &str) -> Option<Self> {
+        Self::create(p, word, "", "", "", true)
+    }
+    fn create(
+        p: Position,
+        word: &str,
+        readings: &str,
+        body: &str,
+        service: &str,
+        selection: bool,
+    ) -> Option<Self> {
         unsafe {
-            let class = windows_sys::w!("EasydictRustHover");
+            let class = if selection {
+                windows_sys::w!("EasydictRustSelection")
+            } else {
+                windows_sys::w!("EasydictRustHover")
+            };
             let module = GetModuleHandleW(null());
             let mut monitor: MONITORINFO = zeroed();
             monitor.cbSize = size_of::<MONITORINFO>() as u32;
@@ -162,7 +222,7 @@ impl Popup {
                 style: CS_DROPSHADOW,
                 hInstance: module,
                 lpszClassName: class,
-                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hCursor: LoadCursorW(null_mut(), if selection { IDC_HAND } else { IDC_ARROW }),
                 ..zeroed()
             });
             let hwnd = CreateWindowExW(
@@ -184,6 +244,7 @@ impl Popup {
             }
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
             let content = Box::new(Content {
+                selection,
                 word: word.to_owned(),
                 readings: readings.chars().take(128).collect(),
                 body: body.chars().take(512).collect(),
@@ -196,7 +257,7 @@ impl Popup {
             let dc = GetDC(hwnd);
             let height = draw(dc, &content, true);
             ReleaseDC(hwnd, dc);
-            let width = 320 * dpi / 96;
+            let width = if selection { height } else { 320 * dpi / 96 };
             let gap = 20 * dpi / 96;
             let work = monitor.rcWork;
             let x = (p.0 - gap).min(work.right - width).max(work.left);
@@ -255,6 +316,20 @@ impl Drop for Popup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires an interactive desktop"]
+    fn selection_button_opens_once_without_activating() {
+        unsafe {
+            let before = GetForegroundWindow();
+            let button = Popup::selection(Position(200, 200), "sample").unwrap();
+            UpdateWindow(button.hwnd);
+            assert!(button.take_open().is_none());
+            SendMessageW(button.hwnd, WM_LBUTTONDOWN, 1, 0x00100010);
+            assert_eq!(button.take_open().as_deref(), Some("sample"));
+            assert!(button.take_open().is_none());
+            assert_eq!(before, GetForegroundWindow());
+        }
+    }
     #[test]
     #[ignore = "requires an interactive desktop"]
     fn popup_does_not_activate() {

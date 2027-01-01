@@ -558,6 +558,21 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   .cn and the WinUI service domains on complete label boundaries.
   Run `cargo test -p easydict-http` for offline routing checks.
 
+  鼠标划词翻译 watches for a drag or repeated click in another application.
+  A non-activating 译 button appears near the selection for up to five
+  seconds. Click it to run the Mini profile. The observer itself sends
+  no text to a translation service. MouseSelectionTranslate defaults to
+  true, and changing it in settings takes effect without restarting.
+  MouseSelectionPopDelayMs caps the pre-query wait. MouseSelectionExcludedApps
+  and MouseSelectionGameExcludedApps use process names, with or without .exe.
+  The default game list follows WinUI DefaultGameExclusions.cs.
+  The worker checks foreground ownership and password state, then uses
+  Windows UI Automation or the native EDIT selection range. Only applications
+  explicitly listed in MouseSelectionCopyAllowedApps can fall back to Ctrl+C
+  on an unavailable selection provider. Terminals and VS Code are excluded
+  from automatic copy. Set EASYDICT_DEBUG_DISABLE_MOUSE_SELECTION_TRANSLATE=1
+  to disable the observer for diagnostics.
+
   The main window and tray offer 截图翻译. Drag across the dimmed virtual
   desktop to select a region. Double-click a highlighted window or child control
   to capture it. Scroll down to select its parent and up to return to a child.

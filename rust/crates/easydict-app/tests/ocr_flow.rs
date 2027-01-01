@@ -1474,3 +1474,141 @@ fn startup_expires_ocr_history_without_deleting_favorites() {
     drop(app);
     fs::remove_dir_all(profile).unwrap();
 }
+
+#[test]
+#[ignore = "interactive desktop, stationary pointer, double-clicks a local EDIT fixture"]
+fn mouse_selection_to_mini() {
+    if std::env::var_os("EASYDICT_TEST_MOUSE_SELECTION").is_none() {
+        return;
+    }
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let profile = std::env::temp_dir().join(format!(
+        "easydict-selection-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("settings.json"),
+        serde_json::json!({
+            "MouseSelectionTranslate":true,"MouseSelectionPopDelayMs":220,
+            "MainWindowEnabledServices":[],"MiniWindowEnabledServices":["ollama"],
+            "FirstLanguage":"en","SecondLanguage":"zh","OllamaEndpoint":endpoint,
+            "ClipboardMonitoring":false,"QuickStartHasBeenShown":true
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let app = App(Command::new(desktop_binary())
+        .env("LOCALAPPDATA", &profile)
+        .env("OLLAMA_ENDPOINT", &endpoint)
+        .env("NO_PROXY", "127.0.0.1")
+        .env_remove("EASYDICT_DEBUG_DISABLE_MOUSE_SELECTION_TRANSLATE")
+        .spawn()
+        .unwrap());
+    wait_for("main window", || {
+        let h = window(
+            app.0.id(),
+            null_mut(),
+            null(),
+            windows_sys::w!("Easydict · Rust rewrite"),
+        );
+        (!h.is_null()).then_some(())
+    });
+    thread::sleep(Duration::from_millis(500));
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let mut pt = std::mem::zeroed();
+        assert_ne!(GetCursorPos(&mut pt), 0);
+        let module = GetModuleHandleW(null());
+        let host = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            windows_sys::w!("STATIC"),
+            null(),
+            WS_POPUP | WS_VISIBLE,
+            pt.x - 35,
+            pt.y - 9,
+            300,
+            80,
+            null_mut(),
+            null_mut(),
+            module,
+            null(),
+        );
+        assert!(!host.is_null());
+        let edit = CreateWindowExW(
+            0,
+            windows_sys::w!("EDIT"),
+            windows_sys::w!("translation example"),
+            WS_CHILD | WS_VISIBLE,
+            0,
+            0,
+            300,
+            80,
+            host,
+            null_mut(),
+            module,
+            null(),
+        );
+        assert!(!edit.is_null());
+        SetForegroundWindow(host);
+        SetFocus(edit);
+        UpdateWindow(host);
+        let clicks = [
+            MOUSEEVENTF_LEFTDOWN,
+            MOUSEEVENTF_LEFTUP,
+            MOUSEEVENTF_LEFTDOWN,
+            MOUSEEVENTF_LEFTUP,
+        ]
+        .map(|flags| {
+            let mut input: INPUT = std::mem::zeroed();
+            input.r#type = INPUT_MOUSE;
+            input.Anonymous.mi.dwFlags = flags;
+            input
+        });
+        let mut current = std::mem::zeroed();
+        assert_ne!(GetCursorPos(&mut current), 0);
+        assert_eq!((current.x, current.y), (pt.x, pt.y));
+        assert_eq!(GetForegroundWindow(), host);
+        assert_eq!(WindowFromPoint(current), edit);
+        assert_eq!(
+            SendInput(4, clicks.as_ptr(), std::mem::size_of::<INPUT>() as i32),
+            4
+        );
+        let popup = wait_for("selection pop button", || {
+            let h = window(
+                app.0.id(),
+                null_mut(),
+                windows_sys::w!("EasydictRustSelection"),
+                null(),
+            );
+            (!h.is_null() && IsWindowVisible(h) != 0).then_some(h)
+        });
+        assert_eq!(GetForegroundWindow(), host);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        PostMessageW(popup, WM_LBUTTONDOWN, 1, 0x00100010);
+        let (mut stream, request, _) = receive(&listener);
+        let text = request["messages"][1]["content"].as_str().unwrap();
+        assert!(text.contains("translation") && !text.contains("example"));
+        let response =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"译文\"}}]}\n\ndata: [DONE]\n\n";
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+        DestroyWindow(host);
+    }
+    drop(app);
+    fs::remove_dir_all(profile).unwrap();
+}

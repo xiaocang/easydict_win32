@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::clipboard;
+pub mod mouse;
 
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(30);
 const CLIPBOARD_FALLBACK_TIMEOUT: Duration = Duration::from_millis(450);
@@ -207,27 +208,45 @@ fn capture_selection_with_uia(timeout: Duration) -> Result<UiaSelection, Selecti
 }
 
 fn capture_in_thread() -> Result<UiaSelection, SelectionError> {
+    capture_for_process(None)
+}
+fn capture_for_process(pid: Option<u32>) -> Result<UiaSelection, SelectionError> {
     let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     if initialized.is_err() {
         return Err(SelectionError::Initialization(
             "COM apartment initialization failed".into(),
         ));
     }
-    let result = capture_with_automation();
+    let result = capture_with_automation(pid);
     unsafe {
         CoUninitialize();
     }
     result
 }
 
-fn capture_with_automation() -> Result<UiaSelection, SelectionError> {
+fn capture_with_automation(pid: Option<u32>) -> Result<UiaSelection, SelectionError> {
     let automation: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL) }
             .map_err(|error| SelectionError::Automation(error.to_string()))?;
     let focused = match unsafe { automation.GetFocusedElement() } {
         Ok(element) => element,
+        Err(_) if pid.is_some() => return Ok(UiaSelection::Empty),
         Err(_) => return Ok(UiaSelection::Unavailable),
     };
+    if let Some(pid) = pid {
+        if unsafe { focused.CurrentProcessId() }.ok() != Some(pid as i32)
+            || !matches!(unsafe{focused.CurrentIsPassword()},Ok(value) if !value.as_bool())
+        {
+            return Ok(UiaSelection::Empty);
+        }
+    }
+    if let Some(pid) = pid
+        && let Ok(handle) = unsafe { focused.CurrentNativeWindowHandle() }
+        && !handle.0.is_null()
+        && let Some(selection) = mouse::standard_edit(handle.0, pid)
+    {
+        return Ok(selection);
+    }
     let pattern: Result<IUIAutomationTextPattern, _> =
         unsafe { focused.GetCurrentPatternAs(UIA_TextPatternId) };
     let Ok(pattern) = pattern else {
@@ -427,6 +446,13 @@ fn capture_selection_with_clipboard(
     source_window: HWND,
     timeout: Duration,
 ) -> Result<Option<String>, SelectionError> {
+    guarded_copy(source_window, timeout, || true)
+}
+fn guarded_copy(
+    source_window: HWND,
+    timeout: Duration,
+    valid: impl Fn() -> bool,
+) -> Result<Option<String>, SelectionError> {
     if foreground_window() != source_window {
         return Ok(None);
     }
@@ -460,6 +486,9 @@ fn capture_selection_with_clipboard(
         return Ok(None);
     }
 
+    if !valid() {
+        return Ok(None);
+    }
     send_ctrl_c()?;
     let wait_result = wait_for_copied_text(baseline_sequence, timeout);
     let selected_text = wait_result.text.filter(|text| !text.trim().is_empty());

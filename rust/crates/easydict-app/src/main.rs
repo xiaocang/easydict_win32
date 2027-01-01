@@ -7,6 +7,7 @@ mod guide;
 mod hover;
 mod languages;
 mod magpie;
+mod mouse;
 mod mt_settings;
 mod ocr_worker;
 mod preferences;
@@ -582,6 +583,10 @@ slint::slint! {
         in-out property <string> silent-ocr-hotkey;
         in-out property <bool> native-snip;
         in-out property <string> ocr-language;
+        in-out property <bool> mouse-enabled;
+        in-out property <int> mouse-delay;
+        in-out property <string> mouse-excluded;
+        in-out property <string> mouse-copy-apps;
         in-out property <bool> hover-enabled;
         in-out property <int> hover-key;
         in-out property <int> hover-delay;
@@ -823,6 +828,16 @@ slint::slint! {
             GroupBox {
                 title: "悬停取词";
                 VerticalBox {
+                    CheckBox { text:"鼠标划词翻译"; checked <=> root.mouse-enabled; }
+                    if root.mouse-enabled: VerticalBox {
+                        HorizontalBox {
+                            Text {text:"弹出延迟（毫秒）";vertical-alignment:center;}
+                            SpinBox {minimum:0;maximum:600;value <=> root.mouse-delay;}
+                        }
+                        Text {text:"拖选或双击文字后，点击「译」翻译。以下进程名用逗号分隔。";wrap:word-wrap;font-size:12px;}
+                        HorizontalBox { Text {text:"排除应用";vertical-alignment:center;} LineEdit {text <=> root.mouse-excluded;horizontal-stretch:1;} }
+                        HorizontalBox { Text {text:"允许模拟复制";vertical-alignment:center;} LineEdit {text <=> root.mouse-copy-apps;placeholder-text:"默认不模拟 Ctrl+C";horizontal-stretch:1;} }
+                    }
                     CheckBox { text:"启用悬停取词"; checked <=> root.hover-enabled; }
                     if root.hover-enabled: HorizontalBox {
                         Text {text:"按住";vertical-alignment:center;}
@@ -1566,6 +1581,8 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let _event_timer = {
+        let mut mouse = mouse::Mouse::default();
+        let mouse_settings = settings_file.clone();
         let speech = speech_engine.clone();
         let timer = slint::Timer::default();
         let weak = weak.clone();
@@ -1578,6 +1595,14 @@ fn main() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(60),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
+                if let Some(text) = mouse.poll(
+                    &ui,
+                    &mouse_settings,
+                    &selection_capture_active,
+                    &clipboard_sequence,
+                ) {
+                    ui.invoke_open_profile(1, text.into());
+                }
                 if let Err(e) = tray_icon.poll() {
                     eprintln!("[rust-tray] {e}");
                     if !ui.window().is_visible() && !ui.get_ocr_active() {
@@ -3884,12 +3909,35 @@ mod tests {
         let mut hover_settings = easydict_core::AppSettings::default();
         hover_settings.hover_word_lookup_service_id = "mdx::local".into();
         hover::load(&config, &hover_settings);
+        assert!(config.get_mouse_enabled());
+        assert_eq!(config.get_mouse_delay(), 220);
+        assert_eq!(config.get_mouse_excluded(), "code");
+        config.set_mouse_enabled(false);
+        config.set_mouse_delay(700);
+        config.set_mouse_excluded("app1，app2".into());
+        config.set_mouse_copy_apps("demo; sample".into());
         assert_eq!(config.get_hover_delay(), 350);
         assert!(config.get_hover_ocr());
         config.set_hover_enabled(true);
         config.set_hover_key(1);
         config.set_hover_delay(800);
         hover::save(&config, &mut hover_settings);
+        assert!(!hover_settings.mouse_selection_translate);
+        assert_eq!(hover_settings.mouse_selection_pop_delay_ms, 600);
+        assert_eq!(
+            hover_settings.mouse_selection_excluded_apps,
+            ["app1", "app2"]
+        );
+        assert_eq!(
+            hover_settings.mouse_selection_copy_allowed_apps,
+            ["demo", "sample"]
+        );
+        assert!(
+            hover_settings
+                .mouse_selection_game_excluded_apps
+                .iter()
+                .any(|s| s == "cs2")
+        );
         assert_eq!(hover_settings.hover_word_lookup_modifier, "Shift");
         assert_eq!(hover_settings.hover_word_lookup_delay_ms, 600);
         assert_eq!(hover_settings.hover_word_lookup_service_id, "mdx::local");

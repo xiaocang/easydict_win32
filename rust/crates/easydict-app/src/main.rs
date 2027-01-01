@@ -94,6 +94,8 @@ slint::slint! {
         in-out property <string> theme-label: "System";
         in-out property <bool> history-has-selection;
         in-out property <bool> history-favorite;
+        in-out property <string> query-key;
+        in-out property <bool> query-starred;
         in-out property <bool> clipboard-monitoring;
         in-out property <bool> auto-translate;
         in-out property <string> api-key-input;
@@ -401,6 +403,11 @@ slint::slint! {
                             Text {text:root.grammar-mode?"语法纠错":"翻译结果";font-size:16px;font-weight:600;color:Ink.muted;vertical-alignment:center;}
                             if root.profile-index!=0: Text {text:root.profile-index==1?"  /  Mini":"  /  固定窗口";vertical-alignment:center;color:Ink.muted;}
                             Rectangle {horizontal-stretch:1;}
+                            if root.query-key!="": Button {
+                                text: root.query-starred ? "★ 已收藏本次查询" : "☆ 收藏本次查询";
+                                enabled: Saved.cleaning==0;
+                                clicked => { Saved.dispatch(SavedAction.query-favorite,0); }
+                            }
                             if root.results.length==0 && root.history-has-selection && !root.working: Tool {shape:Shapes.star;label:root.history-favorite?"取消收藏":"收藏";checked:root.history-favorite;clicked=>{root.toggle-history-favorite(-1);}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.copy;label:"复制译文";clicked=>{root.copy-result();}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.play;label:"朗读译文";clicked=>{root.speak-result();}}
@@ -443,7 +450,7 @@ slint::slint! {
                                             }
                                             if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
                                             if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
-                                            Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
+                                            if row.engine>=0: Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
                                         }
                                         if row.answer!="": DictionaryText {scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
                                     }
@@ -2268,6 +2275,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Ok(mut active) = selected.lock() {
                     active.clear();
                 }
+                saved::reset_query(&ui);
                 clear_history_detail(&ui);
                 ui.set_result_text("".into());
                 ui.set_working(false);
@@ -2365,6 +2373,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ticket) = requests.begin(&cache_key, kind) else {
                 return;
             };
+            if row < 0 {
+                saved::reset_query(&ui);
+                if let Ok(mut answers) = history_selected.lock() {
+                    answers.clear();
+                }
+            }
             let weak = weak.clone();
             let cache = cache.clone();
             let history_store_for_request = Arc::clone(&history_store);
@@ -2396,6 +2410,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 match result {
                     Ok(result) => {
                         let entry = HistoryEntry {
+                            query: None,
                             kind,
                             created_at: 0,
                             service: result.service.clone(),
@@ -3991,6 +4006,7 @@ mod tests {
         let mut store = HistoryStore::load(&path, 1000);
         store.add(
             HistoryEntry {
+                query: None,
                 kind: HistoryKind::Translation,
                 explanation: None,
                 created_at: 1,
@@ -4010,6 +4026,7 @@ mod tests {
         );
         store.add(
             HistoryEntry {
+                query: None,
                 kind: HistoryKind::Translation,
                 explanation: None,
                 created_at: 2,

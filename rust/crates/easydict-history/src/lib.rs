@@ -18,9 +18,8 @@ pub enum ImportError {
 
 /// Opens the WinUI `saved_items.db` strictly read-only and imports visible
 /// translation and OCR history plus favorite state, notes, and tags when the legacy
-/// favorites tables are present. Favorites of non-preview
-/// results, and the legacy pinned flag are not imported yet. The caller decides
-/// whether import is needed and persists.
+/// favorites tables are present. A whole-query favorite and a result
+/// favorite may coexist with separate notes, pins and tags.
 pub fn import_legacy_history(
     database: &Path,
     capacity: usize,
@@ -51,22 +50,27 @@ pub fn import_legacy_history(
     let query = if has_favorites {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
                 COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, \
-                COALESCE(fr.id, fq.id), COALESCE(fr.note, fq.note, ''), COALESCE(fr.pinned, fq.pinned, 0), q.history_visible, q.preview_provider_id \
+                fr.id, COALESCE(fr.note, ''), COALESCE(fr.pinned, 0), q.history_visible, q.preview_provider_id, NULL \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
-         LEFT JOIN favorites fq ON fq.query_id = q.id AND fq.result_id IS NULL \
          LEFT JOIN favorites fr ON fr.query_id = q.id AND fr.result_id = r.id \
-         WHERE (fq.id IS NOT NULL OR fr.id IS NOT NULL OR q.id IN ( \
+         WHERE (fr.id IS NOT NULL OR q.id IN ( \
              SELECT id FROM saved_queries WHERE history_visible = 1 AND mode IN ('translation','ocr','grammar') \
              ORDER BY created_utc DESC LIMIT ?1)) \
            AND q.mode IN ('translation','ocr','grammar') \
          UNION ALL \
          SELECT q.created_utc, r.provider_name, q.source_text, r.plain_text, q.source_language, q.target_language, \
-                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fr.id, COALESCE(fr.note, ''), fr.pinned, 0, r.provider_id \
+                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fr.id, COALESCE(fr.note, ''), fr.pinned, 0, r.provider_id, NULL \
          FROM favorites fr JOIN saved_results r ON r.id = fr.result_id \
          JOIN saved_queries q ON q.id = fr.query_id AND q.id = r.query_id \
          WHERE r.provider_id <> q.preview_provider_id AND q.mode IN ('translation','ocr','grammar') \
-         ORDER BY 1 DESC"
+         UNION ALL \
+         SELECT q.created_utc, q.preview_provider_name, q.source_text, COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, \
+                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fq.id, COALESCE(fq.note, ''), fq.pinned, 0, q.preview_provider_id, q.id \
+         FROM favorites fq JOIN saved_queries q ON q.id=fq.query_id \
+         LEFT JOIN saved_results r ON r.query_id=q.id AND r.provider_id=q.preview_provider_id \
+         WHERE fq.result_id IS NULL AND q.mode IN ('translation','ocr','grammar') \
+         ORDER BY 1 DESC, 15 ASC"
     } else {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
                 COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, q.preview_provider_id \
@@ -101,20 +105,43 @@ pub fn import_legacy_history(
             } else {
                 HistoryKind::Translation
             },
-            row.get::<_, Option<String>>(8)?.and_then(|payload| {
-                let data: serde_json::Value = serde_json::from_str(&payload).ok()?;
-                data.get("Explanation")
-                    .or_else(|| data.get("explanation"))?
-                    .as_str()
-                    .map(str::to_owned)
-            }),
+            row.get::<_, Option<String>>(8)?
+                .and_then(grammar_explanation),
             favorite_id,
             favorite_note,
             has_favorites && row.get::<_, bool>(11)?,
             has_favorites && !row.get::<_, bool>(12)?,
             row.get::<_, String>(if has_favorites { 13 } else { 9 })?,
+            if has_favorites {
+                row.get::<_, Option<String>>(14)?
+            } else {
+                None
+            },
         ))
     })?;
+    let mut others_by_query: HashMap<String, Vec<SavedAnswer>> = HashMap::new();
+    if has_favorites {
+        let mut other=connection.prepare("SELECT q.id,r.provider_id,r.provider_name,r.plain_text,q.source_language,q.target_language,CASE WHEN q.mode='grammar' THEN r.payload_json END
+            FROM favorites f JOIN saved_queries q ON q.id=f.query_id JOIN saved_results r ON r.query_id=q.id
+            WHERE f.result_id IS NULL AND r.provider_id<>q.preview_provider_id AND q.mode IN ('translation','ocr','grammar')
+            ORDER BY q.id,r.display_order,r.id")?;
+        let mut results = other.query([])?;
+        while let Some(row) = results.next()? {
+            others_by_query
+                .entry(row.get(0)?)
+                .or_default()
+                .push(SavedAnswer {
+                    service_id: row.get(1)?,
+                    service: row.get(2)?,
+                    translation: row.get(3)?,
+                    from: row.get(4)?,
+                    to: row.get(5)?,
+                    explanation: row
+                        .get::<_, Option<String>>(6)?
+                        .and_then(grammar_explanation),
+                });
+        }
+    }
     let mut entries = Vec::new();
     for row in rows {
         let (
@@ -131,6 +158,7 @@ pub fn import_legacy_history(
             pinned,
             hidden,
             service_id,
+            query_id,
         ) = row?;
         let parsed = chrono::DateTime::parse_from_rfc3339(&created)
             .map_err(|_| ImportError::Timestamp(created.clone()))?;
@@ -143,6 +171,10 @@ pub fn import_legacy_history(
             None => (false, Vec::new(), String::new()),
         };
         entries.push(HistoryEntry {
+            query: query_id.map(|id| QuerySnapshot {
+                others: others_by_query.remove(&id).unwrap_or_default(),
+                id,
+            }),
             explanation,
             kind,
             created_at: parsed.timestamp().max(0) as u64,
@@ -160,6 +192,14 @@ pub fn import_legacy_history(
         });
     }
     Ok(entries)
+}
+
+fn grammar_explanation(payload: String) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(&payload).ok()?;
+    data.get("Explanation")
+        .or_else(|| data.get("explanation"))?
+        .as_str()
+        .map(str::to_owned)
 }
 
 fn table_exists(connection: &rusqlite::Connection, table: &str) -> rusqlite::Result<bool> {
@@ -194,6 +234,8 @@ impl HistoryKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<QuerySnapshot>,
     #[serde(default)]
     pub kind: HistoryKind,
     pub created_at: u64,
@@ -217,6 +259,24 @@ pub struct HistoryEntry {
     pub tags: Vec<String>,
     #[serde(default)]
     pub note: String,
+}
+
+/// A query favorite has its own identity and metadata. The outer entry
+/// contains the first result and the shared source text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuerySnapshot {
+    pub id: String,
+    pub others: Vec<SavedAnswer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedAnswer {
+    pub service_id: String,
+    pub service: String,
+    pub translation: String,
+    pub explanation: Option<String>,
+    pub from: String,
+    pub to: String,
 }
 
 const NOTE_CHAR_LIMIT: usize = 2000;
@@ -274,8 +334,62 @@ fn text_element_count(value: &str) -> usize {
 }
 
 impl HistoryEntry {
+    pub fn snapshot<'a>(id: &str, mut results: impl Iterator<Item = &'a Self>) -> Option<Self> {
+        let mut first = results.next()?.clone();
+        first.hidden = true;
+        first.favorite = true;
+        first.pinned = false;
+        first.tags.clear();
+        first.note.clear();
+        first.query = Some(QuerySnapshot {
+            id: id.to_owned(),
+            others: results
+                .map(|entry| SavedAnswer {
+                    service_id: entry.service_id.clone(),
+                    service: entry.service.clone(),
+                    translation: entry.translation.clone(),
+                    explanation: entry.explanation.clone(),
+                    from: entry.from.clone(),
+                    to: entry.to.clone(),
+                })
+                .collect(),
+        });
+        Some(first)
+    }
+
+    pub fn snapshot_results(&self) -> impl Iterator<Item = Self> + '_ {
+        let result = |other: Option<&SavedAnswer>| Self {
+            kind: self.kind,
+            source: self.source.clone(),
+            created_at: self.created_at,
+            service_id: other.map_or(&self.service_id, |v| &v.service_id).clone(),
+            service: other.map_or(&self.service, |v| &v.service).clone(),
+            translation: other.map_or(&self.translation, |v| &v.translation).clone(),
+            explanation: other.map_or(&self.explanation, |v| &v.explanation).clone(),
+            from: other.map_or(&self.from, |v| &v.from).clone(),
+            to: other.map_or(&self.to, |v| &v.to).clone(),
+            query: None,
+            hidden: false,
+            favorite: false,
+            pinned: false,
+            tags: vec![],
+            note: String::new(),
+        };
+        std::iter::once(result(None)).chain(
+            self.query
+                .iter()
+                .flat_map(|q| &q.others)
+                .map(move |a| result(Some(a))),
+        )
+    }
+
     /// A result keeps its identity when its timestamp, notes or visibility change.
     pub fn same_result(&self, other: &Self) -> bool {
+        match (&self.query, &other.query) {
+            (Some(a), Some(b)) => return a.id == b.id,
+            (None, None) => {}
+            _ => return false,
+        }
         self.kind == other.kind
             && self.same_provider(other)
             && self.source == other.source
@@ -323,6 +437,18 @@ impl HistoryEntry {
         {
             text.push_str(&value.to_lowercase());
             text.push('\0');
+        }
+        if let Some(group) = &self.query {
+            for other in &group.others {
+                for field in [
+                    &other.service,
+                    &other.translation,
+                    other.explanation.as_deref().unwrap_or(""),
+                ] {
+                    text.push_str(&field.to_lowercase());
+                    text.push('\0');
+                }
+            }
         }
         text
     }
@@ -395,6 +521,29 @@ impl HistoryStore {
         self.entries
             .iter()
             .position(|existing| existing.same_result(entry))
+    }
+
+    /// Update a saved query after a successful manual query, retry or late
+    /// response. Keep the user's edits and never resurrect a removed star.
+    pub fn refresh_query(&mut self, mut entry: HistoryEntry) -> std::io::Result<()> {
+        if entry.query.is_none() {
+            return Ok(());
+        }
+        let Some(i) = self.index_of(&entry) else {
+            return Ok(());
+        };
+        let old = &self.entries[i];
+        entry.created_at = old.created_at;
+        entry.tags.clone_from(&old.tags);
+        entry.note.clone_from(&old.note);
+        entry.pinned = old.pinned;
+        self.search.take();
+        let previous = std::mem::replace(&mut self.entries[i], entry);
+        if let Err(error) = self.save() {
+            self.entries[i] = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// An explicit star must work even when automatic recording is disabled.
@@ -710,6 +859,7 @@ mod tests {
 
     fn entry(source: &str) -> HistoryEntry {
         HistoryEntry {
+            query: None,
             kind: HistoryKind::Translation,
             explanation: None,
             created_at: 100,
@@ -725,6 +875,54 @@ mod tests {
             tags: Vec::new(),
             note: String::new(),
         }
+    }
+
+    #[test]
+    fn query_favorites_refresh_in_order_without_touching_individual_stars() {
+        let file = path("query");
+        let mut db = HistoryStore::load(&file, 1);
+        let mut a = entry("same source");
+        a.service_id = "youdao".into();
+        a.kind = HistoryKind::ScreenshotTranslation;
+        let mut b = a.clone();
+        b.service = "B".into();
+        b.service_id = "b".into();
+        b.translation = "second answer".into();
+        let draft = HistoryEntry::snapshot("query-a", [&b].into_iter()).unwrap();
+        db.favorite_only(&b).unwrap();
+        let i = db.favorite_only(&draft).unwrap();
+        db.edit(
+            i,
+            Edit::Metadata {
+                note: "query note",
+                tags: &["group".into()],
+                pinned: true,
+            },
+        )
+        .unwrap();
+        let completed = HistoryEntry::snapshot("query-a", [&a, &b].into_iter()).unwrap();
+        db.refresh_query(completed.clone()).unwrap();
+        let mut db = HistoryStore::load(&file, 1);
+        assert_eq!(db.matching_indices_filtered("second answer", true).len(), 2);
+        let i = db.index_of(&draft).unwrap();
+        assert_eq!(db.index_of(&completed), Some(i));
+        let group = &db.entries()[i];
+        assert_eq!(
+            group
+                .snapshot_results()
+                .map(|e| e.service_id)
+                .collect::<Vec<_>>(),
+            ["youdao", "b"]
+        );
+        assert!(group.pinned && group.hidden);
+        assert_eq!(group.note, "query note");
+        assert_eq!(group.tags, ["group"]);
+        assert!(db.matching_indices("").is_empty());
+        db.edit(i, Edit::ToggleFavorite).unwrap();
+        db.refresh_query(completed).unwrap();
+        assert_eq!(db.len(), 1);
+        assert!(db.entries()[0].same_result(&b));
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]
@@ -1239,46 +1437,55 @@ mod tests {
         drop(connection);
 
         let imported = import_legacy_history(&db, 100).unwrap();
-        assert_eq!(imported.len(), 4);
-        assert_eq!(imported[3].kind, HistoryKind::Grammar);
-        assert_eq!(imported[3].note, "grammar note");
-        assert_eq!(imported[0].source, "selected");
-        assert_eq!(imported[0].service_id, "youdao");
-        assert_eq!(imported[0].translation, "selected translation");
-        assert!(imported[0].favorite);
-        assert_eq!(imported[0].note, "result note");
-        assert_eq!(
-            imported[0].tags,
-            vec!["alpha".to_owned(), "zeta".to_owned()]
-        );
-        assert!(!imported[1].favorite);
-        assert!(imported[1].note.is_empty());
-        assert!(imported[1].tags.is_empty());
-        assert_eq!(imported[1].kind, HistoryKind::ScreenshotTranslation);
-        assert_eq!(imported[2].kind, HistoryKind::Ocr);
-        assert_eq!(imported[2].source, "hidden favorite");
-        assert!(imported[2].favorite && imported[2].hidden && imported[2].pinned);
-        assert_eq!(imported[2].note, "hidden note");
-        // Older favorites survive even when the visible history limit is full.
+        assert_eq!(imported.len(), 6);
+        let singles = imported
+            .iter()
+            .filter(|e| e.query.is_none())
+            .collect::<Vec<_>>();
+        assert_eq!(singles.len(), 3);
+        assert_eq!(singles[0].service_id, "youdao");
+        assert_eq!(singles[0].translation, "selected translation");
+        assert!(singles[0].favorite);
+        assert_eq!(singles[0].note, "result note");
+        assert_eq!(singles[0].tags, ["alpha", "zeta"]);
+        assert!(!singles[1].favorite);
+        assert_eq!(singles[1].kind, HistoryKind::ScreenshotTranslation);
+        let groups = imported
+            .iter()
+            .filter(|e| e.query.is_some())
+            .collect::<Vec<_>>();
+        assert!(groups.iter().all(|e| e.hidden && e.favorite));
+        assert_eq!(groups[0].note, "query note");
+        assert_eq!(groups[0].tags, ["query-tag"]);
+        assert_eq!(groups[1].kind, HistoryKind::Ocr);
+        assert!(groups[1].pinned);
+        assert_eq!(groups[1].note, "hidden note");
+        assert_eq!(groups[1].tags, ["hidden-tag"]);
+        assert_eq!(groups[2].kind, HistoryKind::Grammar);
+        assert_eq!(groups[2].note, "grammar note");
         let limited = import_legacy_history(&db, 1).unwrap();
-        assert_eq!(limited.len(), 3);
-        assert_eq!(limited[2].kind, HistoryKind::Grammar);
-        assert_eq!(limited[0].source, "selected");
-        assert_eq!(limited[1].note, "hidden note");
+        assert_eq!(limited.len(), 4);
+        assert_eq!(limited.iter().filter(|e| !e.hidden).count(), 1);
         rusqlite::Connection::open(&db).unwrap().execute_batch(
             "INSERT INTO saved_results SELECT 'alt', query_id, 'deepl', 'DeepL', 'deepl', 1, content_type, 'alternate', plain_search_text, preview_text, payload_json, search_text, latency_ms, created_utc FROM saved_results WHERE id='r1';
              INSERT INTO favorites SELECT 'fav-alt', query_id, 'alt', 'other note', 1, created_utc, updated_utc FROM favorites WHERE id='fr1';
              INSERT INTO favorite_tags VALUES ('fav-alt','alternate-tag');"
         ).unwrap();
         let all = import_legacy_history(&db, 1).unwrap();
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), 5);
+        let group = all.iter().find(|e| e.note == "query note").unwrap();
+        assert_eq!(
+            group
+                .snapshot_results()
+                .map(|r| r.service_id)
+                .collect::<Vec<_>>(),
+            ["youdao", "deepl"]
+        );
         let alt = all.iter().find(|e| e.service == "DeepL").unwrap();
         assert_eq!(alt.service_id, "deepl");
         assert!(alt.favorite && alt.hidden && alt.pinned);
         assert_eq!(alt.tags, ["alternate-tag"]);
         assert_eq!(alt.translation, "alternate");
-        assert_eq!(limited[1].tags, vec!["hidden-tag".to_owned()]);
-        assert_eq!(imported[2].tags, vec!["hidden-tag".to_owned()]);
         std::fs::remove_file(db).unwrap();
     }
 

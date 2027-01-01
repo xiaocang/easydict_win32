@@ -270,6 +270,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 - `easydict-history`: newest-first JSON history ledger with exact dedupe,
   capacity bound, age retention and atomic persistence. Successful/cached
   results append to `rust-history.json` when `HistoryEnabled` is true.
+  收藏本次查询 saves all successful answers as one favorite in service
+  order. Later successes, including manual queries and retries, update the
+  same favorite without overwriting notes, tags or pins. The group stays
+  out of History and is independent of each answer's star. Searching
+  Favorites includes every saved translation. Restore displays all the
+  saved answers offline, with individual copy, speech and star controls.
+  Use 重新查询 to run a new query with current settings. The snapshot
+  contains plain translations and grammar explanations. Rich dictionary
+  details are not persisted.
   Each successful result has its own star, including manual queries,
   screenshots and grammar corrections. A completed row can be starred while
   another service is still streaming. New entries and WinUI imports retain
@@ -294,8 +303,8 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   hover, tray clipboard, profile shortcuts and exit use the same guard.
   Clearing or expiring History moves an active editor to the matching favorite.
   The one-time read-only import from `saved_items.db` includes hidden favorites,
-  pins, tags, notes and starred results from other providers. A preview result
-  favorite takes precedence over a query favorite for the same entry.
+  pins, tags, notes and starred results from other providers. Query and
+  result favorites retain their separate metadata, even for the same preview.
   Existing Rust ledgers are not backfilled. In Settings → 历史记录, 清空历史记录
   requires confirmation and runs independently of Save. Clearing or expiring
   history hides starred items from History while keeping Favorites, pins,

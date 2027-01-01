@@ -2,8 +2,8 @@ import { Button, LineEdit, TextEdit, CheckBox, ComboBox, ScrollView, ListView } 
 import { Ink, Tool, Shapes, Card, Symbol } from "chrome.slint";
 
 export enum DraftChoice { cancel, discard, save }
-export enum SavedAction { history, favorites, search, filter, reset, page, select, restore, rerun, copy-source, copy-result, favorite, remove, save, refresh, leave }
-export struct SavedRow {source:string, answer:string, info:string, date:string, tags:string, note:string, favorite:bool, pinned:bool}
+export enum SavedAction { query-favorite, history, favorites, search, filter, reset, page, select, restore, rerun, copy-source, copy-result, favorite, remove, save, refresh, leave }
+export struct SavedRow {grouped:bool,source:string, answer:string, info:string, date:string, tags:string, note:string, favorite:bool, pinned:bool}
 export global Saved {
     callback dispatch(SavedAction, int);
     callback resolve-draft(DraftChoice);
@@ -186,8 +186,8 @@ component SavedDetail inherits Card {
                 }
                 if Saved.item.tags != "": Text {text: Saved.item.tags; color: Ink.accent; wrap: word-wrap;}
                 if Saved.item.note != "": Text {text: Saved.item.note; color: Ink.muted; wrap: word-wrap;}
-                if Saved.related.length > 0: Button {text: root.compare ? "收起其他译文" : "对比同一原文的其他译文"; clicked => {root.compare = !root.compare;}}
-                if root.compare: VerticalLayout {
+                if !Saved.item.grouped && Saved.related.length > 0: Button {text: root.compare ? "收起其他译文" : "对比同一原文的其他译文"; clicked => {root.compare = !root.compare;}}
+                if root.compare || Saved.item.grouped: VerticalLayout {
                     spacing: 8px;
                     for other in Saved.related: VerticalLayout {
                         spacing: 4px;

@@ -27,14 +27,20 @@ fn row(e: &HistoryEntry, preview: bool) -> SavedRow {
         HistoryKind::ScreenshotTranslation => "截图翻译",
         HistoryKind::Ocr => "文字识别",
     };
+    let label = if let Some(group) = &e.query {
+        format!("整次查询（{} 项） · {}", group.others.len() + 1, e.service)
+    } else {
+        e.service.clone()
+    };
     SavedRow {
+        grouped: e.query.is_some(),
         source: text(&e.source),
         answer: if !preview && e.kind == HistoryKind::Grammar {
             profiles::correction_body(&e.source, &e.translation, e.explanation.as_deref()).into()
         } else {
             text(&e.translation)
         },
-        info: format!("{}  ·  {kind}  ·  {} → {}", e.service, e.from, e.to).into(),
+        info: format!("{}  ·  {kind}  ·  {} → {}", label, e.from, e.to).into(),
         date: e.local_label().into(),
         favorite: e.favorite,
         pinned: e.pinned,
@@ -151,6 +157,15 @@ fn select(ui: &AppWindow, store: &HistoryStore, index: Option<usize>, slot: i32)
     };
     let e = &store.entries()[index];
     view.set_item(row(e, false));
+    if e.query.is_some() {
+        view.set_related(model(
+            e.snapshot_results()
+                .skip(1)
+                .map(|r| row(&r, false))
+                .collect(),
+        ));
+        return;
+    }
     let mut providers = BTreeSet::new();
     fn provider(e: &HistoryEntry) -> &str {
         if e.service_id.is_empty() {
@@ -164,7 +179,8 @@ fn select(ui: &AppWindow, store: &HistoryStore, index: Option<usize>, slot: i32)
         .entries()
         .iter()
         .filter(|other| {
-            (!other.hidden || view.get_favorites() && other.favorite)
+            other.query.is_none()
+                && (!other.hidden || view.get_favorites() && other.favorite)
                 && other.kind == e.kind
                 && other.from == e.from
                 && other.to == e.to
@@ -274,6 +290,41 @@ fn sync_stars(ui: &AppWindow, active: &mut Answers, updated: &HistoryEntry) {
     }
 }
 
+pub(super) fn reset_query(ui: &AppWindow) {
+    ui.set_query_key(Default::default());
+    ui.set_query_starred(false);
+}
+
+fn toggle_query(ui: &AppWindow, store: &mut HistoryStore, current: &Current) {
+    let id = ui.get_query_key();
+    if id.is_empty() {
+        return;
+    }
+    let Ok(active) = current.lock() else { return };
+    let Some(snapshot) = HistoryEntry::snapshot(&id, active.values()) else {
+        return;
+    };
+    let result = if let Some(index) = store.index_of(&snapshot) {
+        store.edit(index, Edit::ToggleFavorite).map(|_| false)
+    } else {
+        store.favorite_only(&snapshot).map(|_| true)
+    };
+    match result {
+        Ok(starred) => {
+            ui.set_query_starred(starred);
+            ui.set_status_text(
+                if starred {
+                    "已收藏本次查询"
+                } else {
+                    "已取消整次查询收藏"
+                }
+                .into(),
+            );
+        }
+        Err(_) => ui.set_status_text("保存失败，未更改收藏".into()),
+    }
+}
+
 pub fn record(
     ui: &AppWindow,
     ledger: &Mutex<HistoryStore>,
@@ -286,28 +337,46 @@ pub fn record(
         return false;
     };
     let enabled = !v.get_disabled();
-    let mut saved = true;
     if enabled {
         store.add(entry.clone(), v.get_retention_days().max(1) as u32);
-        saved = store.save().is_ok();
     }
+    let mut snapshot = None;
     if visible(ui, row, &entry) {
         if let Some(index) = store.index_of(&entry) {
             entry.favorite = store.entries()[index].favorite;
         }
         if let Ok(mut active) = current.lock() {
             show_star(ui, row, &entry);
+            if ui.get_query_key().is_empty() {
+                active.clear();
+                ui.set_query_key(uuid::Uuid::new_v4().to_string().into());
+            }
             active.insert(row, entry);
+            if ui.get_query_starred() {
+                snapshot = HistoryEntry::snapshot(&ui.get_query_key(), active.values());
+            }
         }
     }
+    let refresh = enabled || snapshot.is_some();
+    let saved = if let Some(group) = snapshot {
+        store.refresh_query(group).is_ok()
+    } else {
+        !enabled || store.save().is_ok()
+    };
     drop(store);
-    if enabled && v.get_opened() {
+    if refresh && v.get_opened() {
         v.invoke_dispatch(SavedAction::Refresh, 0);
     }
     saved
 }
 
-fn restore(ui: &AppWindow, entry: &HistoryEntry, current: &Current, rerun: bool) {
+fn restore(
+    ui: &AppWindow,
+    entry: &HistoryEntry,
+    current: &Current,
+    rerun: bool,
+    restored: Vec<HistoryEntry>,
+) {
     ui.invoke_invalidate_translation();
     ui.set_profile_index(0);
     ui.set_next_profile(0);
@@ -319,6 +388,43 @@ fn restore(ui: &AppWindow, entry: &HistoryEntry, current: &Current, rerun: bool)
     ui.set_answer_service(entry.service.as_str().into());
     ui.set_result_text(entry.translation.as_str().into());
     ui.set_query_language(entry.to.as_str().into());
+    if let Some(group) = &entry.query {
+        ui.set_query_key(group.id.as_str().into());
+        ui.set_query_starred(true);
+        ui.set_grammar_mode(entry.kind == HistoryKind::Grammar);
+        ui.set_screenshot_query(entry.kind == HistoryKind::ScreenshotTranslation);
+        let results = restored
+            .iter()
+            .map(|item| ServiceRow {
+                name: item.service.as_str().into(),
+                answer: item.translation.as_str().into(),
+                engine: -1,
+                success: true,
+                favorite: item.favorite,
+                details: if item.kind == HistoryKind::Grammar {
+                    profiles::correction_body(
+                        &item.source,
+                        &item.translation,
+                        item.explanation.as_deref(),
+                    )
+                    .into()
+                } else {
+                    Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+        ui.set_results(model(results));
+        if let Ok(mut active) = current.lock() {
+            *active = restored
+                .into_iter()
+                .enumerate()
+                .map(|(i, e)| (i as i32, e))
+                .collect();
+        }
+        ui.set_status_text("已恢复整次查询".into());
+        return;
+    }
     if entry.kind == HistoryKind::Grammar {
         ui.set_grammar_mode(true);
         ui.set_details(
@@ -577,6 +683,11 @@ pub fn install(
             return;
         };
         match action {
+            QueryFavorite => {
+                if !v.get_opened() {
+                    toggle_query(&ui, &mut store, &current)
+                }
+            }
             History | Favorites | Reset | Filter | Refresh => {
                 if matches!(action, History | Favorites) {
                     v.set_opened(true);
@@ -624,10 +735,23 @@ pub fn install(
                     return;
                 };
                 let entry = store.entries()[index].clone();
+                let restored = if entry.query.is_some() && action == Restore {
+                    entry
+                        .snapshot_results()
+                        .map(|mut e| {
+                            e.favorite = store
+                                .index_of(&e)
+                                .is_some_and(|idx| store.entries()[idx].favorite);
+                            e
+                        })
+                        .collect()
+                } else {
+                    vec![]
+                };
                 drop(store);
                 close(&ui, &mut state);
                 drop(state);
-                restore(&ui, &entry, &current, action == Rerun);
+                restore(&ui, &entry, &current, action == Rerun, restored);
             }
             CopySource | CopyResult => {
                 let Some(entry) = &state.current else { return };
@@ -704,6 +828,13 @@ pub fn install(
                     Ok(removed) => removed,
                 };
                 updated.favorite = !removed && store.entries()[index].favorite;
+                if updated
+                    .query
+                    .as_ref()
+                    .is_some_and(|q| ui.get_query_key() == q.id.as_str())
+                {
+                    ui.set_query_starred(updated.favorite);
+                }
                 sync_stars(&ui, &mut active, &updated);
                 let msg = match action {
                     Save => "已保存收藏",
@@ -974,6 +1105,7 @@ fn verify_row_stars(
     let view = ui.global::<Saved>();
     assert!(view.get_disabled());
     let initial = ledger.lock().unwrap().len();
+    reset_query(ui);
     entry.kind = HistoryKind::ScreenshotTranslation;
     entry.service = "shared".into();
     entry.source = "screen".into();
@@ -993,6 +1125,14 @@ fn verify_row_stars(
     profiles::display(ui, 1, entry.translation.as_str().into(), false, true);
     assert!(record(ui, ledger, current, 1, entry.clone()));
     assert!(ui.get_working());
+    view.invoke_dispatch(SavedAction::QueryFavorite, 0);
+    assert!(ui.get_query_starred() && !star(1));
+    assert_eq!(
+        ledger.lock().unwrap().entries()[0]
+            .snapshot_results()
+            .count(),
+        1
+    );
     ui.invoke_toggle_history_favorite(1);
     assert!(star(1));
     ui.invoke_toggle_history_favorite(0);
@@ -1003,11 +1143,30 @@ fn verify_row_stars(
     assert!(star(1) && !star(0));
     {
         let db = ledger.lock().unwrap();
-        assert_eq!(db.len(), initial + 1);
+        assert_eq!(db.len(), initial + 2);
+        let group = &db.entries()[1];
+        assert!(group.hidden && group.favorite);
+        assert_eq!(
+            group
+                .snapshot_results()
+                .map(|r| r.service_id)
+                .collect::<Vec<_>>(),
+            ["custom-openai", "ai-profile:second"]
+        );
         let saved = &db.entries()[0];
         assert!(saved.hidden && saved.favorite && saved.same_result(&entry));
         assert_eq!(saved.kind, HistoryKind::ScreenshotTranslation);
     }
+    view.invoke_dispatch(SavedAction::Favorites, 0);
+    view.invoke_dispatch(SavedAction::Select, 1);
+    assert!(view.get_item().grouped);
+    assert_eq!(view.get_related().row_count(), 1);
+    view.invoke_dispatch(SavedAction::Restore, 0);
+    assert!(ui.get_query_starred());
+    assert_eq!(ui.get_results().row_count(), 2);
+    assert!(!star(0) && star(1));
+    view.invoke_dispatch(SavedAction::QueryFavorite, 0);
+    assert!(!ui.get_query_starred() && star(1));
     ui.invoke_toggle_history_favorite(0);
     assert!(star(0) && star(1));
     view.invoke_dispatch(SavedAction::Favorites, 0);

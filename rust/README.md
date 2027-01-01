@@ -191,9 +191,15 @@ target while the migration is incomplete; none of its files are removed here.
   language's BCP-47 tag; the setting persists and updates runtime state
   immediately.
   The settings window also edits the show-window and selection-translation
-  hotkey enable flags and sequences. Hotkey changes are saved immediately and
-  applied on the next application start; the current run keeps its startup
-  registrations.
+  hotkey enable flags and sequences. Saving reloads both registrations
+  immediately on the UI thread: existing registrations are released first,
+  enabled slots are re-registered with IDs 1 and 2, and failures are reported
+  in the settings status with a concrete parse or Windows error (the main
+  status shows registered/failed slot labels). A configuration that already
+  registered successfully is not churned on unrelated saves, while a previous
+  failure is retried on every save. The 60 ms UI event timer now always runs so
+  hotkeys, tray commands, and clipboard monitoring enabled at runtime are
+  observed even when everything was disabled at startup.
 
 ## Migration phases
 

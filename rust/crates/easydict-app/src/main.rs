@@ -240,7 +240,7 @@ slint::slint! {
                 horizontal-alignment: left;
             }
             GroupBox {
-                title: "全局热键（重启生效）";
+                title: "全局热键";
                 VerticalBox {
                     spacing: 10px;
                     HorizontalBox {
@@ -266,6 +266,12 @@ slint::slint! {
                             text <=> root.selection-hotkey;
                             horizontal-stretch: 1;
                         }
+                    }
+                    Text {
+                        text: "保存后立即注册；若组合无效或被占用，下方会显示具体原因。";
+                        font-size: 12px;
+                        color: #64748b;
+                        wrap: word-wrap;
                     }
                 }
             }
@@ -518,45 +524,28 @@ fn main() -> Result<(), slint::PlatformError> {
             None
         }
     };
-    let mut hotkey_warnings = Vec::new();
-    let show_hotkey_registration = if settings.enable_show_window_hotkey {
-        match hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey) {
-            Ok(registration) => Some(registration),
-            Err(error) => {
-                eprintln!("[rust-hotkey] show shortcut not registered: {error}");
-                hotkey_warnings.push("显示热键注册失败".to_owned());
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let selection_hotkey_registration = if settings.enable_translate_selection_hotkey {
-        match hotkey::HotkeyRegistration::register(2, &settings.translate_selection_hotkey) {
-            Ok(registration) => Some(registration),
-            Err(error) => {
-                eprintln!("[rust-hotkey] selection shortcut not registered: {error}");
-                hotkey_warnings.push("选区热键注册失败".to_owned());
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let mut hotkey_labels = Vec::new();
-    if show_hotkey_registration.is_some() {
-        hotkey_labels.push(format!("显示 {}", settings.show_window_hotkey));
+    let mut hotkey_runtime = HotkeyRuntime::default();
+    let startup_hotkey_failures = hotkey_runtime.reload(
+        settings.enable_show_window_hotkey,
+        &settings.show_window_hotkey,
+        settings.enable_translate_selection_hotkey,
+        &settings.translate_selection_hotkey,
+    );
+    for failure in &startup_hotkey_failures {
+        eprintln!(
+            "[rust-hotkey] {} shortcut not registered: {}",
+            failure.slot.log_name(),
+            failure.error
+        );
     }
-    if selection_hotkey_registration.is_some() {
-        hotkey_labels.push(format!("选区 {}", settings.translate_selection_hotkey));
-    }
-    let mut hotkey_state = String::new();
-    if !hotkey_labels.is_empty() {
-        hotkey_state.push_str(&format!(" · 热键 {}", hotkey_labels.join(" / ")));
-    }
-    if !hotkey_warnings.is_empty() {
-        hotkey_state.push_str(&format!(" · {}", hotkey_warnings.join(" / ")));
-    }
+    let hotkey_state = hotkey_status_suffix(
+        settings.enable_show_window_hotkey,
+        &settings.show_window_hotkey,
+        hotkey_runtime.show_registered(),
+        settings.enable_translate_selection_hotkey,
+        &settings.translate_selection_hotkey,
+        hotkey_runtime.selection_registered(),
+    );
     let initial_engine = initial_engine(
         settings_file.raw_string("RustSelectedService"),
         &settings.main_window_enabled_services,
@@ -578,6 +567,7 @@ fn main() -> Result<(), slint::PlatformError> {
         )
         .into(),
     );
+    let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
     settings_ui.on_cycle_ollama_prompt({
         let settings_weak = settings_ui.as_weak();
@@ -603,6 +593,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let auto_play_translation = Arc::clone(&auto_play_translation);
         let deepl_use_free_api = Arc::clone(&deepl_use_free_api);
         let deepl_use_quality_optimized = Arc::clone(&deepl_use_quality_optimized);
+        let hotkey_runtime = Arc::clone(&hotkey_runtime);
+        let main_weak = ui.as_weak();
         move || {
             let Some(window) = settings_weak.upgrade() else {
                 return;
@@ -670,6 +662,26 @@ fn main() -> Result<(), slint::PlatformError> {
                 window.set_settings_status("设置已写入，但无法刷新运行时配置".into());
                 return;
             };
+            let hotkey_update = hotkey_runtime.lock().ok().map(|mut runtime| {
+                let failures = runtime.reload(
+                    snapshot.enable_show_window_hotkey,
+                    &snapshot.show_window_hotkey,
+                    snapshot.enable_translate_selection_hotkey,
+                    &snapshot.translate_selection_hotkey,
+                );
+                let show_registered = runtime.show_registered();
+                let selection_registered = runtime.selection_registered();
+                (failures, show_registered, selection_registered)
+            });
+            if let Some((failures, _, _)) = &hotkey_update {
+                for failure in failures {
+                    eprintln!(
+                        "[rust-hotkey] {} shortcut not registered: {}",
+                        failure.slot.log_name(),
+                        failure.error
+                    );
+                }
+            }
             refresh_runtime_engine_config(
                 &snapshot,
                 &gemini_model,
@@ -696,9 +708,35 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_show_hotkey(snapshot.show_window_hotkey.clone().into());
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.clone().into());
-            window.set_settings_status(
-                "设置已保存；热键修改在下次启动生效；环境变量覆盖仍优先".into(),
-            );
+            let hotkey_suffix =
+                hotkey_update
+                    .as_ref()
+                    .map(|(_, show_registered, selection_registered)| {
+                        hotkey_status_suffix(
+                            snapshot.enable_show_window_hotkey,
+                            &snapshot.show_window_hotkey,
+                            *show_registered,
+                            snapshot.enable_translate_selection_hotkey,
+                            &snapshot.translate_selection_hotkey,
+                            *selection_registered,
+                        )
+                    });
+            let settings_status = match &hotkey_update {
+                None => "设置已保存；热键状态不可用；环境变量覆盖仍优先".to_owned(),
+                Some((failures, _, _)) if !failures.is_empty() => format!(
+                    "设置已保存；{}；环境变量覆盖仍优先",
+                    hotkey_failure_summary(failures)
+                ),
+                Some(_) => "设置已保存；热键已即时更新；环境变量覆盖仍优先".to_owned(),
+            };
+            window.set_settings_status(settings_status.into());
+            if let Some(main) = main_weak.upgrade() {
+                let main_status = match &hotkey_suffix {
+                    Some(suffix) => format!("设置已保存{suffix}"),
+                    None => "设置已保存；热键状态不可用".to_owned(),
+                };
+                main.set_status_text(main_status.into());
+            }
         }
     });
     let cache_path = std::env::var_os("LOCALAPPDATA")
@@ -729,11 +767,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
     let selection_capture_active = Arc::new(AtomicBool::new(false));
-    let _event_timer = if show_hotkey_registration.is_some()
-        || selection_hotkey_registration.is_some()
-        || _tray.is_some()
-        || clipboard_monitoring.load(Ordering::Relaxed)
-    {
+    let _event_timer = {
         let timer = slint::Timer::default();
         let weak = weak.clone();
         let clipboard_sequence = Arc::clone(&clipboard_sequence);
@@ -879,8 +913,6 @@ fn main() -> Result<(), slint::PlatformError> {
             },
         );
         Some(timer)
-    } else {
-        None
     };
     ui.on_switch_service({
         let weak = weak.clone();
@@ -2133,6 +2165,182 @@ fn apply_theme(ui: &AppWindow, code: u8) {
     });
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HotkeySlot {
+    Show,
+    Selection,
+}
+
+impl HotkeySlot {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Show => "显示",
+            Self::Selection => "选区",
+        }
+    }
+
+    fn log_name(self) -> &'static str {
+        match self {
+            Self::Show => "show",
+            Self::Selection => "selection",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct HotkeyFailure {
+    slot: HotkeySlot,
+    error: hotkey::HotkeyError,
+}
+
+#[derive(Default)]
+struct HotkeyRuntime {
+    show: Option<hotkey::HotkeyRegistration>,
+    selection: Option<hotkey::HotkeyRegistration>,
+    registered_signature: Option<String>,
+}
+
+impl HotkeyRuntime {
+    /// Reloads both app hotkeys using the same lifecycle as the legacy
+    /// HotkeyService: release the old registrations, register enabled slots,
+    /// remember only a fully successful signature, and report slot failures.
+    fn reload(
+        &mut self,
+        show_enabled: bool,
+        show_sequence: &str,
+        selection_enabled: bool,
+        selection_sequence: &str,
+    ) -> Vec<HotkeyFailure> {
+        let signature = hotkey_signature(
+            show_enabled,
+            show_sequence,
+            selection_enabled,
+            selection_sequence,
+        );
+        if self.registered_signature.as_deref() == Some(signature.as_str()) {
+            return Vec::new();
+        }
+
+        self.show = None;
+        self.selection = None;
+        let mut failures = Vec::new();
+        if show_enabled {
+            match hotkey::HotkeyRegistration::register(1, show_sequence) {
+                Ok(registration) => self.show = Some(registration),
+                Err(error) => failures.push(HotkeyFailure {
+                    slot: HotkeySlot::Show,
+                    error,
+                }),
+            }
+        }
+        if selection_enabled {
+            match hotkey::HotkeyRegistration::register(2, selection_sequence) {
+                Ok(registration) => self.selection = Some(registration),
+                Err(error) => failures.push(HotkeyFailure {
+                    slot: HotkeySlot::Selection,
+                    error,
+                }),
+            }
+        }
+        self.registered_signature = if failures.is_empty() {
+            Some(signature)
+        } else {
+            None
+        };
+        failures
+    }
+
+    fn show_registered(&self) -> bool {
+        self.show.is_some()
+    }
+
+    fn selection_registered(&self) -> bool {
+        self.selection.is_some()
+    }
+}
+
+fn hotkey_signature(
+    show_enabled: bool,
+    show_sequence: &str,
+    selection_enabled: bool,
+    selection_sequence: &str,
+) -> String {
+    fn slot(enabled: bool, sequence: &str) -> String {
+        if enabled {
+            sequence.to_owned()
+        } else {
+            "\0".to_owned()
+        }
+    }
+    format!(
+        "{}\n{}",
+        slot(show_enabled, show_sequence),
+        slot(selection_enabled, selection_sequence)
+    )
+}
+
+fn hotkey_status_suffix(
+    show_enabled: bool,
+    show_sequence: &str,
+    show_registered: bool,
+    selection_enabled: bool,
+    selection_sequence: &str,
+    selection_registered: bool,
+) -> String {
+    let mut labels = Vec::new();
+    let mut warnings = Vec::new();
+    if show_enabled {
+        if show_registered {
+            labels.push(format!("显示 {show_sequence}"));
+        } else {
+            warnings.push("显示热键注册失败".to_owned());
+        }
+    }
+    if selection_enabled {
+        if selection_registered {
+            labels.push(format!("选区 {selection_sequence}"));
+        } else {
+            warnings.push("选区热键注册失败".to_owned());
+        }
+    }
+
+    let mut status = String::new();
+    if !labels.is_empty() {
+        status.push_str(&format!(" · 热键 {}", labels.join(" / ")));
+    }
+    if !warnings.is_empty() {
+        status.push_str(&format!(" · {}", warnings.join(" / ")));
+    }
+    status
+}
+
+fn hotkey_error_label(error: &hotkey::HotkeyError) -> String {
+    match error {
+        hotkey::HotkeyError::MissingModifier => {
+            "至少需要一个修饰键（Ctrl、Alt、Shift 或 Win）".to_owned()
+        }
+        hotkey::HotkeyError::InvalidKey => "需要且仅需要一个非修饰键".to_owned(),
+        hotkey::HotkeyError::UnsupportedKey(key) => format!("不支持的按键：{key}"),
+        hotkey::HotkeyError::RegistrationFailed(code) => {
+            format!("Windows 注册失败（错误 {code}），可能已被其他程序占用")
+        }
+    }
+}
+
+fn hotkey_failure_summary(failures: &[HotkeyFailure]) -> String {
+    failures
+        .iter()
+        .map(|failure| {
+            format!(
+                "{}热键注册失败：{}",
+                failure.slot.label(),
+                hotkey_error_label(&failure.error)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("；")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2431,5 +2639,136 @@ mod tests {
         );
         assert_eq!(ProviderKeys::load(&reloaded).get(2), "sk-ui-test-secret");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn hotkey_signature_detects_slot_changes_and_ignores_disabled_sequences() {
+        assert_eq!(
+            hotkey_signature(false, "Ctrl+Alt+T", false, "Ctrl+Alt+D"),
+            "\0\n\0"
+        );
+        assert_eq!(
+            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+D"),
+            "Ctrl+Alt+T\nCtrl+Alt+D"
+        );
+        assert_ne!(
+            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+D"),
+            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+Q")
+        );
+        assert_ne!(
+            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+D"),
+            hotkey_signature(false, "Ctrl+Alt+T", true, "Ctrl+Alt+D")
+        );
+        assert_eq!(
+            hotkey_signature(false, "anything", false, "anything else"),
+            hotkey_signature(false, "x", false, "y")
+        );
+    }
+
+    #[test]
+    fn hotkey_status_lists_registered_and_failed_slots() {
+        assert_eq!(
+            hotkey_status_suffix(true, "Ctrl+Alt+T", true, true, "Ctrl+Alt+D", true),
+            " · 热键 显示 Ctrl+Alt+T / 选区 Ctrl+Alt+D"
+        );
+        assert_eq!(
+            hotkey_status_suffix(true, "T", false, false, "Ctrl+Alt+D", false),
+            " · 显示热键注册失败"
+        );
+        assert_eq!(
+            hotkey_status_suffix(false, "T", false, true, "Ctrl+Alt+D", true),
+            " · 热键 选区 Ctrl+Alt+D"
+        );
+        assert_eq!(
+            hotkey_status_suffix(true, "Ctrl+Alt+T", true, true, "Ctrl+Alt+D", false),
+            " · 热键 显示 Ctrl+Alt+T · 选区热键注册失败"
+        );
+        assert_eq!(
+            hotkey_status_suffix(false, "Ctrl+Alt+T", false, false, "Ctrl+Alt+D", false),
+            ""
+        );
+    }
+
+    #[test]
+    fn hotkey_failure_summary_explains_parse_and_registration_errors() {
+        let failures = vec![
+            HotkeyFailure {
+                slot: HotkeySlot::Show,
+                error: hotkey::HotkeyError::MissingModifier,
+            },
+            HotkeyFailure {
+                slot: HotkeySlot::Selection,
+                error: hotkey::HotkeyError::RegistrationFailed(1409),
+            },
+        ];
+        let summary = hotkey_failure_summary(&failures);
+        assert!(summary.contains("显示热键注册失败：至少需要一个修饰键"));
+        assert!(summary.contains("选区热键注册失败：Windows 注册失败（错误 1409）"));
+        assert_eq!(
+            hotkey_error_label(&hotkey::HotkeyError::UnsupportedKey("Nope".into())),
+            "不支持的按键：Nope"
+        );
+        assert_eq!(
+            hotkey_error_label(&hotkey::HotkeyError::InvalidKey),
+            "需要且仅需要一个非修饰键"
+        );
+    }
+
+    #[test]
+    #[ignore = "temporarily registers global hotkeys Ctrl+Alt+Shift+F20..F24"]
+    fn hotkey_runtime_reloads_and_releases_registrations() {
+        let mut runtime = HotkeyRuntime::default();
+        assert!(
+            runtime
+                .reload(true, "Ctrl+Alt+Shift+F24", true, "Ctrl+Alt+Shift+F23")
+                .is_empty()
+        );
+        assert!(runtime.show_registered());
+        assert!(runtime.selection_registered());
+
+        // Re-saving the same successful configuration is a no-op.
+        assert!(
+            runtime
+                .reload(true, "Ctrl+Alt+Shift+F24", true, "Ctrl+Alt+Shift+F23")
+                .is_empty()
+        );
+        assert!(runtime.show_registered());
+        assert!(runtime.selection_registered());
+
+        // Both old registrations are released before the new ones are added.
+        assert!(
+            runtime
+                .reload(true, "Ctrl+Alt+Shift+F22", true, "Ctrl+Alt+Shift+F21")
+                .is_empty()
+        );
+        assert!(runtime.show_registered());
+        assert!(runtime.selection_registered());
+
+        // A duplicate combination leaves the first slot registered and reports
+        // the second slot as failed, matching the legacy partial-success reload.
+        let failures = runtime.reload(true, "Ctrl+Alt+Shift+F20", true, "Ctrl+Alt+Shift+F20");
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].slot, HotkeySlot::Selection);
+        assert!(matches!(
+            &failures[0].error,
+            hotkey::HotkeyError::RegistrationFailed(_)
+        ));
+        assert!(runtime.show_registered());
+        assert!(!runtime.selection_registered());
+
+        // Disabling both slots drops every registration.
+        assert!(runtime.reload(false, "", false, "").is_empty());
+        assert!(!runtime.show_registered());
+        assert!(!runtime.selection_registered());
+
+        // Invalid input fails and is retried instead of being cached as success.
+        let failures = runtime.reload(true, "T", false, "");
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].slot, HotkeySlot::Show);
+        assert!(matches!(
+            &failures[0].error,
+            hotkey::HotkeyError::MissingModifier
+        ));
+        assert_eq!(runtime.reload(true, "T", false, "").len(), 1);
     }
 }

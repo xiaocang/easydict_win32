@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+sha2 = "0.11"
+uuid.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 easydict-http = { path = "../easydict-http" }
 easydict-core = { path = "../easydict-core" }
 reqwest.workspace = true

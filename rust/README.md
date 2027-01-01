@@ -252,7 +252,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   unrelated settings saves. The shared `Language` catalog mirrors all 44 legacy
   states (auto plus 43 languages), their settings/ISO codes, aliases and
   display names, plus the legacy BCP-47 tags used for TTS voice matching.
-- `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
+- `easydict-youdao` supports Youdao OpenAPI v3. In 翻译服务, enable
+  优先使用有道官方 API and enter the App Key and App Secret together.
+  The WinUI YoudaoAppKey and YoudaoAppSecret fields use DPAPI and
+  YoudaoUseOfficialApi selects the mode. Blank inputs keep saved values.
+  测试 calls only the official endpoint using "hello". With both keys and
+  the toggle enabled, the official API takes priority for all profiles and
+  document spans. Network failures fall back to web translation. Service
+  rejections, quota errors and cancellation do not trigger web requests.
+  The official and free modes use separate cache scopes.
+  The default is the no-key Youdao web translation protocol (dynamic signing
   key, MD5 signature, native TLS request, AES-128-CBC response decoding) and
   the legacy Youdao supported-language gate. Short interactive English
   and Chinese lookups try the web dictionary first. It supplies UK/US
@@ -1142,7 +1151,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   in-memory key snapshot immediately. Clearing removes the saved value and
   falls back to an active environment override if present; environment keys
   remain higher priority than saved values on restart. Youdao and both Google services show
-  the field disabled because they need no key. DeepL can still run keyless.
+  the field disabled. The optional Youdao key pair is managed in settings. DeepL can still run keyless.
   Ollama reads `OllamaEndpoint`, `OllamaModel`, `OllamaPromptStyle` and
   `OllamaCustomPrompt`; legacy `OLLAMA_ENDPOINT`/`OLLAMA_BASE_URL`/
   `OLLAMA_HOST` and `OLLAMA_MODEL` environment overrides are honored.

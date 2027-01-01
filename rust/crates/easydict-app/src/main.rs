@@ -104,7 +104,7 @@ slint::slint! {
     }
 
     export struct ActionDraft {glyph:string, key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
-    export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
+    export struct MtKey {youdao:bool,pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct Suggestion {word:string,dictionary:string}
     export enum DictionaryAction {add,rescan,check,detach,remove}
@@ -1048,6 +1048,7 @@ slint::slint! {
         in-out property <string> openai-endpoint: "https://api.openai.com/v1/responses";
         in-out property <[PresetRow]> preset-rows;
         in-out property <[MtKey]> mt-keys;
+        in-out property <bool> youdao-official;
         callback test-mt(int);
         in-out property <string> doubao-endpoint;
         in-out property <string> openai-model: "gpt-6-luna";
@@ -1278,9 +1279,10 @@ slint::slint! {
                     if root.edit-services: VerticalBox {
                         CheckBox {text:"启用国际服务";checked <=> root.international-enabled;}
                         for item[i] in root.mt-keys: VerticalBox {
+                            if item.youdao: CheckBox {text:"优先使用有道官方 API（需同时配置两项，连接失败时改用网页版）";checked <=> root.youdao-official;}
                             if item.pair: HorizontalBox {
                                 Text {text:item.label; width:84px;vertical-alignment:center;}
-                                LineEdit {text:item.access-id;placeholder-text:"Access Key ID";input-type:password;horizontal-stretch:1;
+                                LineEdit {text:item.access-id;placeholder-text:item.youdao?"App Key":"Access Key ID";input-type:password;horizontal-stretch:1;
                                     enabled:!item.clear-key && item.ticket==0;
                                     edited(v)=>{item.access-id=v;item.status="";}
                                 }
@@ -3715,11 +3717,7 @@ impl Translator {
                     static PROVIDER: std::sync::OnceLock<YoudaoProvider> =
                         std::sync::OnceLock::new();
                     let provider = PROVIDER.get_or_init(YoudaoProvider::new);
-                    if interactive {
-                        provider.lookup(&request)
-                    } else {
-                        provider.translate(&request)
-                    }
+                    provider.query(&keys.youdao, &request, interactive, cancelled)
                 }
                 1 => {
                     static PROVIDER: std::sync::OnceLock<GoogleProvider> =
@@ -4078,7 +4076,8 @@ struct ProviderKeys {
     gemini: String,
     caiyun: String,
     niutrans: String,
-    volcano: mt_settings::VolcanoKeys,
+    volcano: mt_settings::AccessPair,
+    youdao: easydict_youdao::Official,
     registry: Arc<accounts::Registry>,
     account_keys: Arc<std::collections::BTreeMap<u8, String>>,
     cli: [agent_cli::Config; 3],
@@ -4099,6 +4098,7 @@ impl Default for ProviderKeys {
             foundry: Default::default(),
             magpie: Default::default(),
             volcano: Default::default(),
+            youdao: Default::default(),
             deepl: String::new(),
             gemini: String::new(),
         }
@@ -4113,7 +4113,8 @@ impl ProviderKeys {
                 .map(|engine| agent_cli::Config::load(settings_file, engine)),
             foundry: foundry::Config::load(settings_file),
             magpie: magpie::load(settings_file),
-            volcano: mt_settings::VolcanoKeys::load(settings_file),
+            volcano: mt_settings::AccessPair::load(settings_file),
+            youdao: mt_settings::youdao(settings_file),
             ..Self::default()
         };
         for engine in 2..accounts::count() {
@@ -4227,6 +4228,12 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
         "请在 Windows 本地 AI 中配置 Foundry Local"
     } else if engine == MAGPIE {
         "请在设置的 Magpie 分组管理网关、模型和密钥"
+    } else if engine == 0 {
+        if provider_keys.lock().is_ok_and(|k| k.youdao.active()) {
+            "使用有道官方 API · 在翻译服务设置中管理"
+        } else {
+            "使用有道网页版 · 可在翻译服务设置中切换官方 API"
+        }
     } else if engine == VOLCANO {
         if provider_keys
             .lock()

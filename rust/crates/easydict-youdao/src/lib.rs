@@ -1,10 +1,11 @@
-//! Youdao free web translation protocol ported from YoudaoService.cs.
+//! Youdao official OpenAPI and free web protocols ported from YoudaoService.cs.
 //!
 //! Two requests are required: fetch a short-lived signing key, sign the
 //! `webtranslate` form, then decrypt the URL-safe base64 AES-128-CBC response.
 //! This is the same no-API-key path used by the WinUI default profile.
 
 mod dictionary;
+mod official;
 use aes::Aes128;
 use base64::Engine as _;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
@@ -13,6 +14,7 @@ use easydict_core::{
 };
 use easydict_http::timing::TimedSend;
 use md5::{Digest as _, Md5};
+pub use official::Official;
 use serde::Deserialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

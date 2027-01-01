@@ -170,6 +170,7 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub deep_l_use_free_api: bool,
     pub deep_l_use_quality_optimized: bool,
+    pub youdao_use_official_api: bool,
     #[serde(default = "default_gemini_model")]
     pub gemini_model: String,
     #[serde(default = "default_ollama_endpoint")]
@@ -327,6 +328,7 @@ tts_speed:1.,
 selected_tts_voice_id:String::new(),
             deep_l_use_free_api: true,
             deep_l_use_quality_optimized: false,
+            youdao_use_official_api:false,
             gemini_model: default_gemini_model(),
             ollama_endpoint: default_ollama_endpoint(),
             ollama_model: default_ollama_model(),

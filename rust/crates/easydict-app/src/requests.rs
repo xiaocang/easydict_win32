@@ -117,6 +117,7 @@ impl Translator {
                     field(&config.model);
                     field(&config.effort);
                 }
+                0 if self.keys.youdao.active() => field("youdao-openapi-v3"),
                 crate::BING => field(if self.keys.international {
                     "www.bing.com"
                 } else {

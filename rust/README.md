@@ -131,8 +131,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   enabled, bilingual export inserts the selected nonempty original pages before
   their translations. For supported axis-aligned text, translations replace the
   original text at its baseline, preserving graphics and unchanged cells.
-  Scans, rotations, complex forms and text that cannot fit use searchable A4
-  translation sheets. Export reports which source pages needed reflow.
+  For simple monochrome scans on white paper, the import worker locates
+  horizontal ink bands in the raster already used for Windows OCR or PP-OCR.
+  When every OCR line has a matching band, the job stores those positions
+  and a digest of the recognized page. Export covers changed rows in white
+  and draws searchable translations inside their original bounds. The original
+  scan remains embedded under the overlay. This is not a redaction tool.
+  Color pages, ambiguous bands, large gutters, unsupported rotations, complex
+  forms and text that cannot fit use searchable A4 translation sheets.
+  The scan map is limited to 500 rows per page, 1,500 pages and 12,000 rows
+  per document. Export reports which source pages needed reflow.
   With layout preservation enabled, local bookmarks retain their titles,
   hierarchy and expansion state. Monolingual output targets the first
   translation sheet, bilingual output the original page. Destinations follow
@@ -179,7 +187,8 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   with English OCR to verify recognition of a generated PDF without text.
   With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted
   executable and run `cargo test -p easydict-app --bin easydict-rust scanned_pages_use_the_local_worker -- --ignored`
-  to exercise both paths across a blank page.
+  to exercise both paths across a blank page, re-read the translated and
+  bilingual sheets with Windows OCR and check per-page overflow fallback.
   The regular app test `document_window_import_translate_export` uses a
   headless Slint window, injected file paths and a loopback streaming provider.
 

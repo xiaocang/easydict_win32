@@ -413,6 +413,53 @@ fn scanned_pages_use_the_local_worker_and_skip_blanks() {
             .map(|s| s.trim().replace(' ', "").to_uppercase())
             .collect::<Vec<_>>();
         assert_eq!(text, ["HELLO", "HELLO"], "engine {engine}");
+        let origin = result.origin.unwrap();
+        let meta = serde_json::to_value(&origin).unwrap();
+        assert!(
+            meta["scans"]["1"].is_object() && meta["scans"]["3"].is_object(),
+            "{meta}"
+        );
+        assert!(meta["scans"]["2"].is_null());
+        let out = path.with_extension(format!("translated-{engine}.pdf"));
+        let (dual, fallback) = worker::render::save(
+            &out,
+            &result.text,
+            "WORLD\n\n\x0c\n\nWORLD",
+            Mode::Both,
+            &cancel,
+            Some((&path, &origin)),
+            true,
+        )
+        .unwrap();
+        assert!(fallback.is_empty(), "{fallback:?}");
+        let dual = dual.unwrap();
+        for (file, expected) in [
+            (&out, vec!["WORLD", "WORLD"]),
+            (&dual, vec!["HELLO", "WORLD", "HELLO", "WORLD"]),
+        ] {
+            let reader = easydict_windows::ocr::PdfReader::open(file, "en-US").unwrap();
+            for (i, want) in expected.into_iter().enumerate() {
+                let actual = reader.page_text(i as u32 + 1).unwrap();
+                assert_eq!(
+                    actual.trim().replace(' ', "").to_uppercase(),
+                    want,
+                    "{file:?} page {i}"
+                );
+            }
+        }
+        std::fs::remove_file(dual).unwrap();
+        let (_, fallback) = worker::render::save(
+            &out,
+            &result.text,
+            &format!("{}\n\n\x0c\n\nWORLD", "overflow ".repeat(30)),
+            Mode::Monolingual,
+            &cancel,
+            Some((&path, &origin)),
+            true,
+        )
+        .unwrap();
+        assert_eq!(fallback, [1]);
+        std::fs::remove_file(out).unwrap();
     }
     std::fs::remove_file(path).unwrap();
 }

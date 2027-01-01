@@ -54,41 +54,48 @@ pub fn run() -> io::Result<()> {
         return Err(io::Error::other("expected PDF"));
     }
     let mut reader = None;
+    let mut windows = None;
+    let mut scans = document::pdf::ScanMap::default();
     let result = document::import(
         &req.path,
         &req.pages,
         |page| emit(&mut *output.borrow_mut(), Event::Page(page)).is_ok(),
         |page| {
             if reader.is_none() {
-                reader = Some(match &req.windows_language {
-                    Some(language) => PdfReader::open(&req.path, language)?,
-                    None => PdfReader::open_for_capture(&req.path)?,
-                });
+                reader = Some(PdfReader::open_for_capture(&req.path)?);
+                if let Some(language) = &req.windows_language {
+                    windows = Some(easydict_windows::ocr::RecognitionSession::new(language)?);
+                }
             }
-            let reader = reader.as_ref().unwrap();
-            if req.windows_language.is_some() {
-                return reader.page_text(page);
-            }
+            let image = reader.as_ref().unwrap().page_capture(page)?;
             let Capture {
                 width,
                 height,
-                bgra,
-            } = reader.page_capture(page)?;
-            let mut out = output.borrow_mut();
-            send(&mut *out, &Event::Capture { width, height }, CONTROL)
-                .and_then(|_| out.write_all(&bgra))
-                .and_then(|_| out.flush())
-                .map_err(|e| e.to_string())?;
-            receive::<Result<String, String>>(&mut input, PAGE_TEXT).map_err(|e| e.to_string())?
+                ref bgra,
+            } = image;
+            let mut text = if let Some(engine) = &windows {
+                engine.recognize(&image)?
+            } else {
+                let mut out = output.borrow_mut();
+                send(&mut *out, &Event::Capture { width, height }, CONTROL)
+                    .and_then(|_| out.write_all(bgra))
+                    .and_then(|_| out.flush())
+                    .map_err(|e| e.to_string())?;
+                receive::<Result<String, String>>(&mut input, PAGE_TEXT)
+                    .map_err(|e| e.to_string())??
+            };
+            scans.record(page, width, height, bgra, &mut text);
+            Ok(text)
         },
     );
     let mut out = output.into_inner();
     match result {
         Ok(Imported {
             text,
-            origin: Some(origin),
+            origin: Some(mut origin),
             ..
         }) => {
+            origin.scans = scans;
             send(
                 &mut out,
                 &Event::Finished {

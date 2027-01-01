@@ -12,6 +12,8 @@ use std::{path::Path, sync::Arc};
 pub struct Origin {
     digest: [u8; 32],
     pub(crate) pages: Vec<u32>,
+    #[serde(default, skip_serializing_if = "ScanMap::empty")]
+    pub scans: ScanMap,
 }
 
 impl Origin {
@@ -19,6 +21,7 @@ impl Origin {
         Self {
             digest: Sha256::digest(bytes).into(),
             pages: vec![],
+            scans: ScanMap::default(),
         }
     }
     pub(crate) fn extract(doc: &lopdf::Document, id: lopdf::ObjectId) -> Option<String> {
@@ -45,6 +48,76 @@ struct Placed {
     color: [u8; 3],
     text: String,
     layout: Layout<()>,
+    mask: Option<krilla::geom::Rect>,
+}
+
+fn scan_rows(
+    scan: &scans::Scan,
+    w: f32,
+    h: f32,
+    src: &str,
+    dst: &str,
+    typesetter: &mut Typesetter,
+) -> Option<Vec<Placed>> {
+    if scan.width == 0 || scan.height == 0 || scan.rows.is_empty() {
+        return None;
+    }
+    let sx = w / f32::from(scan.width);
+    let sy = h / f32::from(scan.height);
+    if (sx / sy - 1.).abs() > 0.025 {
+        return None;
+    }
+    let mut source = src.split("\n\n");
+    let mut translated = dst.split("\n\n");
+    let mut rows = Vec::new();
+    let mut bottom = 0;
+    for &[l, t, r, b] in &scan.rows {
+        if l == 0 || t <= bottom || l >= r || t >= b || r >= scan.width || b >= scan.height {
+            return None;
+        }
+        bottom = b;
+        let before = source.next()?.trim();
+        let text = translated.next()?.trim();
+        if text == before {
+            continue;
+        }
+        if text.is_empty() || text.contains(['\n', '\r']) {
+            return None;
+        }
+        let x = f32::from(l) * sx;
+        let top = f32::from(t) * sy;
+        let width = f32::from(r - l) * sx;
+        let height = f32::from(b - t) * sy;
+        let mut size = height.min(180.);
+        let (layout, y) = loop {
+            if size < 6. || size < height * 0.6 {
+                return None;
+            }
+            let layout = typesetter.fit_layout(text, size, width);
+            if layout.len() == 1 && layout.width() <= width + 0.05 {
+                let line = layout.get(0)?;
+                let metrics = line.metrics();
+                let extent = metrics.content_block_max_coord - metrics.content_block_min_coord;
+                if extent <= height + 0.05 {
+                    let y = top + (height - extent) * 0.5 + metrics.baseline
+                        - metrics.content_block_min_coord;
+                    break (layout, y);
+                }
+            }
+            size *= 0.94;
+        };
+        let mask =
+            krilla::geom::Rect::from_xywh(x - sx, top - sy, width + 2. * sx, height + 2. * sy)?;
+        rows.push(Placed {
+            x,
+            y,
+            color: [0, 0, 0],
+            text: text.to_owned(),
+            layout,
+            mask: Some(mask),
+        });
+    }
+    (source.next().is_none() && translated.next().is_none()).then_some(rows)
 }
 
 fn embedded(bytes: Vec<u8>) -> Result<PdfDocument, String> {
@@ -82,59 +155,64 @@ impl Template {
             let src = sources.next().ok_or("原文页数不匹配")?.trim();
             let dst = translations.next().ok_or("译文页数不匹配")?.trim();
             let id = *page_ids.get(&number).ok_or("原 PDF 页码不匹配")?;
-            let rows = (|| {
-                let geometry = geometry::analyze(&doc, id)?;
-                if geometry.text() != src {
-                    return None;
-                }
-                let parts: Vec<_> = dst.split("\n\n").map(str::trim).collect();
-                if parts.len() != geometry.rows.len() {
-                    return None;
-                }
-                let mut rows = Vec::new();
-                for (row, &text) in geometry.rows.iter().zip(&parts) {
-                    if text == row.text {
-                        continue;
-                    }
-                    if text.is_empty() || text.contains(['\n', '\r']) {
+            let rows = if let Some(scan) = origin.scans.lookup(number, src) {
+                scan_rows(scan, w, h, src, dst, &mut typesetter)
+            } else {
+                (|| {
+                    let geometry = geometry::analyze(&doc, id)?;
+                    if geometry.text() != src {
                         return None;
                     }
-                    let x = row.x - crop.x0 as f32;
-                    let y = crop.y1 as f32 - row.y;
-                    let width = (row.right - crop.x0 as f32).min(w - 2.) - x;
-                    if x < 0. || width <= 0. || y < row.size * 0.65 || y + row.size * 0.18 > h {
+                    let parts: Vec<_> = dst.split("\n\n").map(str::trim).collect();
+                    if parts.len() != geometry.rows.len() {
                         return None;
                     }
-                    let mut size = row.size;
-                    let fitted = loop {
-                        let layout = typesetter.fit_layout(text, size, width);
-                        if layout.len() == 1 && layout.width() <= width + 0.05 {
-                            break layout;
+                    let mut rows = Vec::new();
+                    for (row, &text) in geometry.rows.iter().zip(&parts) {
+                        if text == row.text {
+                            continue;
                         }
-                        size *= 0.94;
-                        if size < row.size * 0.65 || size < 6. {
+                        if text.is_empty() || text.contains(['\n', '\r']) {
                             return None;
                         }
-                    };
-                    rows.push(Placed {
-                        x,
-                        y,
-                        color: row.color,
-                        text: text.to_owned(),
-                        layout: fitted,
-                    });
-                }
-                let data = geometry.background(&parts)?;
-                // Allocate a private stream even when the original Contents
-                // object was shared with another selected page.
-                let stream = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), data));
-                doc.get_object_mut(id)
-                    .ok()?
-                    .as_dict_mut()
-                    .ok()?
-                    .set("Contents", stream);
-                Some(rows)
-            })();
+                        let x = row.x - crop.x0 as f32;
+                        let y = crop.y1 as f32 - row.y;
+                        let width = (row.right - crop.x0 as f32).min(w - 2.) - x;
+                        if x < 0. || width <= 0. || y < row.size * 0.65 || y + row.size * 0.18 > h {
+                            return None;
+                        }
+                        let mut size = row.size;
+                        let fitted = loop {
+                            let layout = typesetter.fit_layout(text, size, width);
+                            if layout.len() == 1 && layout.width() <= width + 0.05 {
+                                break layout;
+                            }
+                            size *= 0.94;
+                            if size < row.size * 0.65 || size < 6. {
+                                return None;
+                            }
+                        };
+                        rows.push(Placed {
+                            x,
+                            y,
+                            color: row.color,
+                            text: text.to_owned(),
+                            layout: fitted,
+                            mask: None,
+                        });
+                    }
+                    let data = geometry.background(&parts)?;
+                    // Allocate a private stream even when the original Contents
+                    // object was shared with another selected page.
+                    let stream = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), data));
+                    doc.get_object_mut(id)
+                        .ok()?
+                        .as_dict_mut()
+                        .ok()?
+                        .set("Contents", stream);
+                    Some(rows)
+                })()
+            };
             pages.push(Sheet {
                 section: dst.to_owned(),
                 index,
@@ -148,7 +226,11 @@ impl Template {
         }
         // Every selected page id was validated while constructing its sheet.
         let bookmarks = bookmarks::read(&doc, origin.pages.iter().map(|n| page_ids[n]));
-        let background = if pages.iter().any(|p| p.rows.is_some()) {
+        let background = if pages.iter().any(|p| {
+            p.rows
+                .as_ref()
+                .is_some_and(|rows| rows.iter().any(|r| r.mask.is_none()))
+        }) {
             let mut bytes = Vec::new();
             doc.save_to(&mut bytes).map_err(|e| e.to_string())?;
             Some(embedded(bytes)?)
@@ -192,7 +274,21 @@ impl Template {
             if let Some(rows) = &sheet.rows {
                 let mut page = doc.start_page_with(settings());
                 let mut surface = page.surface();
-                surface.draw_pdf_page(self.background.as_ref().unwrap(), size, sheet.index);
+                let background = if rows.iter().any(|r| r.mask.is_none()) {
+                    self.background.as_ref().unwrap()
+                } else {
+                    &self.original
+                };
+                surface.draw_pdf_page(background, size, sheet.index);
+                for rect in rows.iter().filter_map(|r| r.mask) {
+                    surface.set_fill(Some(Fill {
+                        paint: rgb::Color::new(255, 255, 255).into(),
+                        ..Default::default()
+                    }));
+                    let mut path = krilla::geom::PathBuilder::new();
+                    path.push_rect(rect);
+                    surface.draw_path(&path.finish().ok_or("扫描行位置无效")?);
+                }
                 for row in rows {
                     let [r, g, b] = row.color;
                     surface.set_fill(Some(Fill {

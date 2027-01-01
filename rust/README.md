@@ -198,7 +198,8 @@ target while the migration is incomplete; none of its files are removed here.
   As in the current WinUI app, Main, Mini and Fixed share a window. Enable
   Ctrl+Alt+M or Ctrl+Alt+F to translate a selection with the Mini or Fixed
   list. With no selection the shortcut focuses input for one routed query.
-  Subsequent ordinary queries and screenshots use Main. The 翻译服务
+  Subsequent ordinary queries use Main. Screenshot translations use Mini in
+  the shared window, including its manual/automatic service flags. The 翻译服务
   section in settings configures each profile independently. Automatic rows
   send text to their respective providers, manual rows wait for 查询, and
   disabled rows receive nothing. Unsupported services remain in the settings
@@ -327,6 +328,12 @@ target while the migration is incomplete; none of its files are removed here.
   with background translation and runtime cycling across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
   Ollama, OrcaRouter, Custom OpenAI and official OpenAI.
+  In 外观, adjust result text (85–140%) and phonetics (100–240% on top of
+  the result scale). Compact mode hides the pin, source speech, screenshot
+  and swap controls without changing their individual preferences. During
+  screenshot recognition, cancellation stays accessible. The swap button
+  selects the reverse of the current direction, switches to manual direction
+  and resubmits nonempty input.
   New profiles use the Chinese/English pair with 自动双向 enabled. The
   script of interactive input selects the opposite preferred language,
   while the provider detects the exact source. For languages sharing a

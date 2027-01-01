@@ -160,13 +160,17 @@ fn exercise(path: &str) {
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
         "OcrTranslateHotkey":"Ctrl+Alt+Shift+F23","OcrLanguage":"en-US",
-        "FirstLanguage":"en","SecondLanguage":(if grammar{"en"}else{"zh"}),"RustAutoDirection":false,"RustSelectedService":"ollama",
+        "FirstLanguage":"en","SecondLanguage":(if grammar{"en"}else{"zh"}),"RustAutoDirection":false,"RustSelectedService":"custom-openai",
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
-        "MainWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
+        "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
     fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
     let app = App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
         .env("LOCALAPPDATA", &profile)
+        .env(
+            "CUSTOM_OPENAI_ENDPOINT",
+            "http://127.0.0.1:1/v1/chat/completions",
+        )
         .env("OLLAMA_ENDPOINT", endpoint)
         .env("NO_PROXY", "127.0.0.1")
         .spawn()

@@ -60,7 +60,7 @@ fn default_hotkey_silent_ocr() -> String {
     "Ctrl+Alt+Shift+S".into()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct AppSettings {
     #[serde(rename = "UILanguage")]
@@ -86,6 +86,13 @@ pub struct AppSettings {
     pub show_mini_window_hotkey: String,
     pub show_fixed_window_hotkey: String,
     pub always_on_top: bool,
+    pub compact_mode: bool,
+    pub show_ocr_button: bool,
+    pub show_pin_button: bool,
+    pub show_source_play_button: bool,
+    pub show_swap_button: bool,
+    pub result_font_scale: f64,
+    pub phonetic_font_scale: f64,
     #[serde(default = "default_true")]
     pub close_to_background: bool,
     pub minimize_to_tray: bool,
@@ -177,6 +184,13 @@ impl Default for AppSettings {
             show_mini_window_hotkey:"Ctrl+Alt+M".into(),
             show_fixed_window_hotkey:"Ctrl+Alt+F".into(),
             always_on_top: false,
+            compact_mode:false,
+            show_ocr_button:true,
+            show_pin_button:true,
+            show_source_play_button:true,
+            show_swap_button:true,
+            result_font_scale:1.0,
+            phonetic_font_scale:1.4,
             close_to_background: true,
             minimize_to_tray:true,
             minimize_to_tray_on_startup:false,

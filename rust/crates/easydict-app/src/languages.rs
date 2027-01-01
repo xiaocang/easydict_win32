@@ -46,10 +46,49 @@ pub(super) fn direction(word: &str, first: Language, second: Language) -> (Langu
     (source, target)
 }
 
+pub(super) fn swapped(
+    input: &str,
+    first: Language,
+    second: Language,
+    auto: bool,
+) -> Option<(Language, Language)> {
+    let (source, target) = if !input.trim().is_empty() && (auto || first.is_auto()) {
+        direction(input, first, second)
+    } else if first.is_auto() {
+        (
+            if second == Language::English {
+                Language::SimplifiedChinese
+            } else {
+                Language::English
+            },
+            second,
+        )
+    } else {
+        (first, second)
+    };
+    (source != target).then_some((target, source))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use Language::*;
+    #[test]
+    fn swap_uses_effective_direction_and_preserves_equal_languages() {
+        assert_eq!(
+            swapped("hello", SimplifiedChinese, English, true),
+            Some((SimplifiedChinese, English))
+        );
+        assert_eq!(
+            swapped("hello", SimplifiedChinese, English, false),
+            Some((English, SimplifiedChinese))
+        );
+        assert_eq!(
+            swapped("你好", Auto, English, false),
+            Some((English, SimplifiedChinese))
+        );
+        assert_eq!(swapped("", English, English, false), None);
+    }
     #[test]
     fn detects_direction_for_scripts_and_repeated_preferences() {
         assert_eq!(

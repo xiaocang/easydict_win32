@@ -35,9 +35,11 @@ slint::slint! {
     component DictionaryText inherits VerticalBox {
         in property <string> readings;
         in property <string> body;
+        in property <float> scale;
+        in property <float> phonetic;
         spacing: 6px;
-        if root.readings!="": Text {text:root.readings; color:#0891b2; font-size:15px;wrap:word-wrap;}
-        Text {text:root.body;wrap:word-wrap;vertical-alignment:top;}
+        if root.readings!="": Text {text:root.readings; color:#0891b2; font-size:10px * root.scale * root.phonetic;wrap:word-wrap;}
+        Text {text:root.body;font-size:14px * root.scale;wrap:word-wrap;vertical-alignment:top;}
     }
     export struct ServiceOption {name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
@@ -55,6 +57,13 @@ slint::slint! {
         in-out property <bool> auto-direction;
         callback change-direction(bool);
         in-out property <bool> pin-window;
+        in property <bool> show-pin:true;
+        in property <bool> show-ocr:true;
+        in property <bool> show-swap:true;
+        in property <bool> show-play:true;
+        in property <float> result-scale:1;
+        in property <float> phonetic-scale:1.4;
+        callback swap-languages();
         in-out property <string> theme-label: "System";
         in-out property <string> history-label: "历史";
         in-out property <string> history-filter;
@@ -142,6 +151,9 @@ slint::slint! {
                     text: (root.auto-direction?"第二语言 · ":"目标语言 · ") + root.target-language;
                     clicked => { root.switch-target(); }
                 }
+                if root.show-swap && !root.grammar-mode: Button {
+                    text:"⇄"; enabled:!root.ocr-active; clicked=>{root.swap-languages();}
+                }
                 Button {
                     text: (root.auto-direction?"第一语言 · ":"源语言 · ") + root.source-language;
                     clicked => { root.cycle-source(); }
@@ -162,7 +174,7 @@ slint::slint! {
                     text: "朗读";
                     clicked => { root.speak-result(); }
                 }
-                Button {
+                if root.show-pin: Button {
                     text: root.pin-window ? "取消置顶" : "窗口置顶";
                     clicked => { root.toggle-pin(); }
                 }
@@ -268,8 +280,8 @@ slint::slint! {
                         enabled:!root.ocr-active;
                         horizontal-stretch: 1;
                     }
-                    Button { text:"朗读原文"; enabled:root.source-text!="" && !root.ocr-active; clicked=>{root.speak-source();}}
-                    Button {
+                    if root.show-play: Button { text:"朗读原文"; enabled:root.source-text!="" && !root.ocr-active; clicked=>{root.speak-source();}}
+                    if root.show-ocr || root.ocr-active: Button {
                         text: root.ocr-active ? "停止等待" : "截图翻译";
                         clicked => { if root.ocr-active {root.stop-ocr();} else {root.ocr-translate(false);} }
                     }
@@ -290,7 +302,7 @@ slint::slint! {
                 title: root.grammar-mode ? "语法纠错" : root.grammar-fallback ? "没有可用的纠错服务，已切换到其他语言翻译" : "翻译结果";
                 if root.results.length == 0: ScrollView {
                     vertical-stretch:1;
-                    DictionaryText { readings:root.readings;body:root.details!=""?root.details:root.result-text; }
+                    DictionaryText { scale:root.result-scale;phonetic:root.phonetic-scale; readings:root.readings;body:root.details!=""?root.details:root.result-text; }
                 }
                 if root.results.length > 0: ScrollView {
                     vertical-stretch:1;
@@ -298,12 +310,12 @@ slint::slint! {
                         for row[i] in root.results: VerticalBox {
                             spacing:4px;
                             HorizontalBox {
-                                Text {text:row.name; font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
+                                Text {text:row.name; font-size:12px * root.result-scale; font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
                                 if row.success: Button {text:"复制"; clicked=>{root.use-answer(i,false);}}
                                 if row.success: Button {text:"朗读"; clicked=>{root.use-answer(i,true);}}
                                 Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active; clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
                             }
-                            if row.answer!="": DictionaryText {readings:row.readings;body:row.details!=""?row.details:row.answer;}
+                            if row.answer!="": DictionaryText { scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
                             Rectangle {height:1px;background:#94a3b844;}
                         }
                     }
@@ -311,7 +323,7 @@ slint::slint! {
             }
             Text {
                 text: root.status-text;
-                font-size: 12px;
+                font-size: 10px * root.result-scale;
                 color: #64748b;
                 wrap: word-wrap;
                 horizontal-alignment: left;
@@ -331,6 +343,13 @@ slint::slint! {
         in-out property <bool> deep-l-use-free-api: true;
         in-out property <bool> deep-l-use-quality-optimized;
         in-out property <bool> grammar-explanations;
+        in-out property <bool> compact-mode;
+        in-out property <bool> show-pin;
+        in-out property <bool> show-ocr;
+        in-out property <bool> show-play;
+        in-out property <bool> show-swap;
+        in-out property <int> result-percent;
+        in-out property <int> phonetic-percent;
         in-out property <bool> auto-play-translation;
         in-out property <bool> mini-enabled;
         in-out property <bool> fixed-enabled;
@@ -648,6 +667,24 @@ slint::slint! {
                 }
             }
             GroupBox {
+                title:"外观";
+                VerticalBox {
+                    HorizontalBox {
+                        Text {text:"译文字号 (%)";vertical-alignment:center;}
+                        SpinBox {minimum:85;maximum:140;value <=> root.result-percent;}
+                        Text {text:"音标字号 (%)";vertical-alignment:center;}
+                        SpinBox {minimum:100;maximum:240;value <=> root.phonetic-percent;}
+                    }
+                    CheckBox {text:"紧凑模式 · 隐藏辅助按钮";checked <=> root.compact-mode;}
+                    HorizontalBox {
+                        CheckBox {text:"截图翻译"; enabled:!root.compact-mode;checked <=> root.show-ocr;}
+                        CheckBox {text:"置顶";enabled:!root.compact-mode;checked <=> root.show-pin;}
+                        CheckBox {text:"朗读原文";enabled:!root.compact-mode;checked <=> root.show-play;}
+                        CheckBox {text:"交换语言";enabled:!root.compact-mode;checked <=> root.show-swap;}
+                    }
+                }
+            }
+            GroupBox {
                 title: "朗读与纠错";
                 HorizontalBox {
                     spacing: 10px;
@@ -782,6 +819,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_theme_label(theme_name(initial_theme).into());
     apply_theme(&ui, initial_theme);
     ui.set_pin_window(settings.always_on_top);
+    preferences::apply_appearance(&ui, &settings);
     let close_to_background = settings.close_to_background;
     ui.window().on_close_requested(move || {
         if close_to_background {
@@ -1365,6 +1403,50 @@ fn main() -> Result<(), slint::PlatformError> {
                 "已使用指定的源语言与目标语言"
             };
             ui.set_status_text(status.into());
+        }
+    });
+    ui.on_swap_languages({
+        let weak = weak.clone();
+        let file = settings_file.clone();
+        let source = source_index.clone();
+        let target = target_index.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let first = source_language(source.load(Ordering::Relaxed));
+            let second = target_language(target.load(Ordering::Relaxed));
+            let input = ui.get_source_text();
+            let Some((from, to)) =
+                languages::swapped(&input, first, second, ui.get_auto_direction())
+            else {
+                return;
+            };
+            let saved = file.lock().is_ok_and(|mut file| {
+                let mut updated = file.clone();
+                let s = updated.settings_mut();
+                s.first_language = from.code().into();
+                s.second_language = to.code().into();
+                s.rust_auto_direction = false;
+                if updated.save().is_err() {
+                    return false;
+                }
+                *file = updated;
+                true
+            });
+            if !saved {
+                ui.set_status_text("无法保存语言设置，未交换语言".into());
+                return;
+            }
+            let profile = ui.get_profile_index();
+            ui.invoke_invalidate_translation();
+            source.store(source_language_index(from.code()), Ordering::Relaxed);
+            target.store(language_index(to.code()), Ordering::Relaxed);
+            ui.set_source_language(from.compact_label().into());
+            ui.set_target_language(to.compact_label().into());
+            ui.set_auto_direction(false);
+            ui.set_status_text("已交换语言，使用手动方向".into());
+            if !input.trim().is_empty() {
+                ui.invoke_submit_profile(profile, false, false);
+            }
         }
     });
     ui.on_switch_target({
@@ -3213,6 +3295,7 @@ mod tests {
         vision::apply(&config, &mut file).unwrap();
         assert_eq!(file.raw_string("OcrApiKey"), Some(""));
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
+        preferences::verify_appearance(&config);
         profiles::tests::routing_and_controls(&config);
         let ui = AppWindow::new().unwrap();
         ui.set_source_text("original".into());

@@ -1,4 +1,32 @@
 use super::*;
+use easydict_core::AppSettings;
+
+pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
+    ui.set_show_ocr(!s.compact_mode && s.show_ocr_button);
+    ui.set_show_pin(!s.compact_mode && s.show_pin_button);
+    ui.set_show_play(!s.compact_mode && s.show_source_play_button);
+    ui.set_show_swap(!s.compact_mode && s.show_swap_button);
+    ui.set_result_scale(s.result_font_scale.clamp(0.85, 1.4) as f32);
+    ui.set_phonetic_scale(s.phonetic_font_scale.clamp(1., 2.4) as f32);
+}
+fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
+    window.set_compact_mode(s.compact_mode);
+    window.set_show_pin(s.show_pin_button);
+    window.set_show_play(s.show_source_play_button);
+    window.set_show_swap(s.show_swap_button);
+    window.set_show_ocr(s.show_ocr_button);
+    window.set_result_percent((100. * s.result_font_scale.clamp(0.85, 1.4)).round() as i32);
+    window.set_phonetic_percent((100. * s.phonetic_font_scale.clamp(1., 2.4)).round() as i32);
+}
+fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
+    s.compact_mode = window.get_compact_mode();
+    s.show_pin_button = window.get_show_pin();
+    s.show_ocr_button = window.get_show_ocr();
+    s.show_source_play_button = window.get_show_play();
+    s.show_swap_button = window.get_show_swap();
+    s.result_font_scale = window.get_result_percent() as f64 / 100.;
+    s.phonetic_font_scale = window.get_phonetic_percent() as f64 / 100.;
+}
 
 pub(super) fn install(
     ui: &AppWindow,
@@ -30,6 +58,7 @@ pub(super) fn install(
             }) else {
                 return;
             };
+            populate_appearance(window, &snapshot);
             vision::populate(window, &snapshot);
             hover::load(&window, &snapshot);
             window.set_gemini_model(snapshot.gemini_model.into());
@@ -171,6 +200,7 @@ fn create(
                         nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
                     settings.auto_play_translation = auto_play;
+                    save_appearance(&window, settings);
                     settings.grammar_include_explanations = window.get_grammar_explanations();
                     settings.enable_ocr_translate_hotkey = window.get_ocr_hotkey_enabled();
                     settings.enable_silent_ocr_hotkey = window.get_silent_ocr_hotkey_enabled();
@@ -261,6 +291,9 @@ fn create(
             };
             window.set_settings_status(settings_status.into());
             if let Some(main) = main_weak.upgrade() {
+                if let Ok(file) = settings_file.lock() {
+                    apply_appearance(&main, file.settings());
+                }
                 main.invoke_refresh_services();
                 main.invoke_reload_hover();
                 main.invoke_invalidate_translation();
@@ -274,4 +307,22 @@ fn create(
     });
 
     Ok(settings_ui)
+}
+
+#[cfg(test)]
+pub(super) fn verify_appearance(config: &SettingsWindow) {
+    let ui = AppWindow::new().unwrap();
+    let mut settings:AppSettings=serde_json::from_str(r#"{"CompactMode":true,"ShowPinButton":false,"ResultFontScale":2.0,"PhoneticFontScale":0.5}"#).unwrap();
+    populate_appearance(config, &settings);
+    apply_appearance(&ui, &settings);
+    assert_eq!(config.get_result_percent(), 140);
+    assert_eq!(config.get_phonetic_percent(), 100);
+    assert!(!ui.get_show_play() && !ui.get_show_pin() && !ui.get_show_ocr() && !ui.get_show_swap());
+    config.set_compact_mode(false);
+    config.set_phonetic_percent(240);
+    save_appearance(config, &mut settings);
+    apply_appearance(&ui, &settings);
+    assert!(!ui.get_show_pin() && ui.get_show_play() && ui.get_show_ocr() && ui.get_show_swap());
+    assert_eq!(ui.get_result_scale(), 1.4);
+    assert_eq!(ui.get_phonetic_scale(), 2.4);
 }

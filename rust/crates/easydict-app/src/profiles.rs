@@ -309,7 +309,7 @@ pub fn install(
         let weak = weak.clone();
         move |screenshot| {
             if let Some(ui) = weak.upgrade() {
-                ui.invoke_submit_profile(0, screenshot, false);
+                ui.invoke_submit_profile(i32::from(screenshot), screenshot, false);
             }
         }
     });
@@ -478,7 +478,10 @@ pub(super) mod tests {
         assert_eq!(ui.get_result_text(), "first");
         assert_eq!(ui.get_results().row_data(2).unwrap().answer, "last");
         ui.invoke_translate(true);
-        assert_eq!(seen.take(), [(10, 1, true)]);
+        assert_eq!(seen.take(), [(0, 0, true)]);
+        assert_eq!(ui.get_profile_index(), 1);
+        ui.invoke_translate(false);
+        assert_eq!(seen.take(), [(10, 1, false)]);
         assert_eq!(ui.get_profile_index(), 0);
         assert_eq!(ui.get_results().row_count(), 2);
         let rich = easydict_core::TranslationResult {

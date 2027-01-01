@@ -7,7 +7,7 @@ use easydict_openai::OpenAiCompatibleProvider;
 use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::slint! {
@@ -29,6 +29,8 @@ slint::slint! {
         in-out property <string> theme-label: "System";
         in-out property <string> history-label: "历史";
         in-out property <string> history-text;
+        in-out property <bool> clipboard-monitoring;
+        in-out property <bool> auto-translate;
         always-on-top: root.pin-window;
         callback translate();
         callback switch-service();
@@ -39,6 +41,8 @@ slint::slint! {
         callback cycle-theme();
         callback show-history();
         callback cycle-source();
+        callback toggle-clipboard();
+        callback toggle-auto-translate();
 
         VerticalBox {
             padding: 24px;
@@ -93,6 +97,14 @@ slint::slint! {
                 Button {
                     text: "源语言 · " + root.source-language;
                     clicked => { root.cycle-source(); }
+                }
+                Button {
+                    text: "剪贴板监听 · " + (root.clipboard-monitoring ? "开" : "关");
+                    clicked => { root.toggle-clipboard(); }
+                }
+                Button {
+                    text: "自动翻译 · " + (root.auto-translate ? "开" : "关");
+                    clicked => { root.toggle-auto-translate(); }
                 }
                 Text {
                     text: root.history-text;
@@ -262,16 +274,20 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     let _tray = hwnd.and_then(|hwnd| tray::TrayIcon::new(hwnd, "Easydict · Rust").ok());
-    let clipboard_monitoring = settings.clipboard_monitoring;
-    let auto_translate = settings.auto_translate;
+    let clipboard_monitoring = Arc::new(AtomicBool::new(settings.clipboard_monitoring));
+    let auto_translate = Arc::new(AtomicBool::new(settings.auto_translate));
+    ui.set_clipboard_monitoring(settings.clipboard_monitoring);
+    ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
     let _event_timer = if show_hotkey_registration.is_some()
         || _tray.is_some()
-        || clipboard_monitoring
+        || clipboard_monitoring.load(Ordering::Relaxed)
     {
         let timer = slint::Timer::default();
         let weak = weak.clone();
         let clipboard_sequence = Arc::clone(&clipboard_sequence);
+        let clipboard_monitoring = Arc::clone(&clipboard_monitoring);
+        let auto_translate = Arc::clone(&auto_translate);
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(60),
@@ -288,7 +304,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     return;
                 }
-                if !clipboard_monitoring {
+                if !clipboard_monitoring.load(Ordering::Relaxed) {
                     return;
                 }
                 let sequence = clipboard::sequence_number();
@@ -301,7 +317,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_status_text(
                                 format!("剪贴板已监听 · {} 个字符", text.chars().count()).into(),
                             );
-                            if auto_translate {
+                            if auto_translate.load(Ordering::Relaxed) {
                                 ui.invoke_translate();
                             }
                         }
@@ -326,6 +342,46 @@ fn main() -> Result<(), slint::PlatformError> {
             let name = engine_name((previous + 1) % 3);
             ui.set_service_name(name.into());
             ui.set_status_text(format!("当前 Rust 翻译引擎：{name}").into());
+        }
+    });
+    ui.on_toggle_clipboard({
+        let weak = weak.clone();
+        let settings_file = Arc::clone(&settings_file);
+        let clipboard_monitoring = Arc::clone(&clipboard_monitoring);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let next = !clipboard_monitoring.load(Ordering::Relaxed);
+            clipboard_monitoring.store(next, Ordering::Relaxed);
+            ui.set_clipboard_monitoring(next);
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.settings_mut().clipboard_monitoring = next;
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            ui.set_status_text(format!("剪贴板监听：{next} · saved={saved}").into());
+        }
+    });
+    ui.on_toggle_auto_translate({
+        let weak = weak.clone();
+        let settings_file = Arc::clone(&settings_file);
+        let auto_translate = Arc::clone(&auto_translate);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let next = !auto_translate.load(Ordering::Relaxed);
+            auto_translate.store(next, Ordering::Relaxed);
+            ui.set_auto_translate(next);
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.settings_mut().auto_translate = next;
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            ui.set_status_text(format!("自动翻译：{next} · saved={saved}").into());
         }
     });
     ui.on_switch_target({

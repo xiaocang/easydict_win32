@@ -51,7 +51,8 @@ target while the migration is incomplete; none of its files are removed here.
   UI timer (only when enabled), reads new Unicode text into the source box and
   can invoke translation automatically when AutoTranslate is enabled. Copying
   a result records the resulting sequence number to suppress self-created
-  clipboard events.
+  clipboard events. Clipboard-monitoring and auto-translate buttons update
+  shared atomic runtime state immediately and persist both settings.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
   DeepSeek. Target language cycles through Chinese, English, Japanese, Korean,

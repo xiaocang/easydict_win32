@@ -64,27 +64,34 @@ pub fn import(
         if pdf.is_encrypted() {
             return Err("请先解锁 PDF".into());
         }
-        let selected = page_numbers(pages, pdf.get_pages().len() as u32)?;
-        let mut chunks = Vec::new();
-        let mut layout = pdf::Origin::new(&bytes);
         let page_ids = pdf.get_pages();
+        let selected = page_numbers(pages, page_ids.len() as u32)?;
+        let mut text = String::new();
+        let mut layout = pdf::Origin::new(&bytes);
+        drop(bytes);
         for page in selected {
             if !proceed(page) {
                 return Err("已取消读取".into());
             }
-            let text = match pdf.extract_text(&[page]) {
-                Ok(text) if !text.trim().is_empty() => {
-                    pdf::Origin::extract(&pdf, page_ids[&page], text)
-                }
+            // Geometry already decodes supported text runs. Only fall back to
+            // lopdf's generic extractor (which walks the page tree) when needed.
+            let layer = pdf::Origin::extract(&pdf, page_ids[&page])
+                .or_else(|| pdf.extract_text(&[page]).ok());
+            let chunk = match layer {
+                Some(s) if !s.trim().is_empty() => s,
                 _ => ocr(page).map_err(|error| format!("第 {page} 页 OCR 失败：{error}"))?,
             };
-            if !text.trim().is_empty() {
-                chunks.push(text.trim().to_owned());
+            let chunk = chunk.trim();
+            if !chunk.is_empty() {
+                if !text.is_empty() {
+                    text.push_str("\n\n\x0c\n\n");
+                }
+                text.push_str(chunk);
                 layout.pages.push(page);
             }
         }
         origin = Some(layout);
-        chunks.join("\n\n\x0c\n\n")
+        text
     } else {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
         decode(&bytes).ok_or("文件编码不支持，请使用 UTF-8 或带 BOM 的 UTF-16")?

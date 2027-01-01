@@ -21,10 +21,8 @@ impl Origin {
             pages: vec![],
         }
     }
-    pub(crate) fn extract(doc: &lopdf::Document, id: lopdf::ObjectId, fallback: String) -> String {
-        geometry::analyze(doc, id)
-            .map(|p| p.text())
-            .unwrap_or(fallback)
+    pub(crate) fn extract(doc: &lopdf::Document, id: lopdf::ObjectId) -> Option<String> {
+        geometry::analyze(doc, id).map(|p| p.text())
     }
 }
 

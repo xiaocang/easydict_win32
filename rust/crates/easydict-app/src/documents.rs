@@ -2,6 +2,7 @@ mod batch;
 mod context;
 mod history;
 mod legacy;
+pub(super) mod worker;
 use super::*;
 use document::export::Mode;
 use easydict_document::{self as document, Format};
@@ -121,35 +122,6 @@ slint::slint! {
                 Button {text:"导出文件"; enabled:!root.busy && !root.batching && root.translation!="";clicked=>{root.save();}}
             }
         }
-    }
-}
-
-fn scan_page(
-    reader: &mut Option<ocr::PdfReader>,
-    file: &std::path::Path,
-    page: u32,
-    settings: &easydict_core::AppSettings,
-    cancel: &AtomicBool,
-) -> Result<String, String> {
-    let cancelled = || cancel.load(Ordering::Acquire);
-    if cancelled() {
-        return Err("已取消读取".into());
-    }
-    // Never pass a document to HTTP vision endpoints, even with screenshot consent.
-    let paddle = settings.ocr_engine == 3;
-    if reader.is_none() {
-        *reader = Some(if paddle {
-            ocr::PdfReader::open_for_capture(file)?
-        } else {
-            ocr::PdfReader::open(file, &settings.ocr_language)?
-        });
-    }
-    let reader = reader.as_ref().unwrap();
-    if paddle {
-        let image = reader.page_capture(page)?;
-        ocr_worker::recognize_page(settings, &image, cancelled)
-    } else {
-        reader.page_text(page)
     }
 }
 
@@ -333,24 +305,14 @@ pub(super) fn install(
 
             std::thread::spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut reader = None;
-                    document::import(
-                        &file,
-                        &pages,
-                        |page| {
-                            if cancel.load(Ordering::Acquire) {
-                                return false;
-                            }
-                            let _ = weak.upgrade_in_event_loop(move |ui| {
-                                ui.set_status(
-                                    format!("正在读取 PDF 第 {page} 页，无文字层时使用本地 OCR…")
-                                        .into(),
-                                )
-                            });
-                            true
-                        },
-                        |page| scan_page(&mut reader, &file, page, &options, &cancel),
-                    )
+                    worker::import(&file, &pages, &options, &cancel, |page| {
+                        let _ = weak.upgrade_in_event_loop(move |ui| {
+                            ui.set_status(
+                                format!("正在读取 PDF 第 {page} 页，无文字层时使用本地 OCR…")
+                                    .into(),
+                            )
+                        });
+                    })
                 }))
                 .unwrap_or_else(|_| Err("无法解析文档".into()));
                 let _ = weak.upgrade_in_event_loop(move |ui| {

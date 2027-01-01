@@ -404,18 +404,8 @@ fn scanned_pages_use_the_local_worker_and_skip_blanks() {
             .into(),
             ..Default::default()
         };
-        let mut reader = None;
         let mut pages = Vec::new();
-        let result = document::import(
-            &path,
-            "",
-            |_| true,
-            |n| {
-                pages.push(n);
-                scan_page(&mut reader, &path, n, &options, &cancel)
-            },
-        )
-        .unwrap();
+        let result = worker::import(&path, "", &options, &cancel, |n| pages.push(n)).unwrap();
         assert_eq!(pages, [1, 2, 3]);
         let text = result
             .text
@@ -424,5 +414,46 @@ fn scanned_pages_use_the_local_worker_and_skip_blanks() {
             .collect::<Vec<_>>();
         assert_eq!(text, ["HELLO", "HELLO"], "engine {engine}");
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+#[ignore = "requires the compiled application in EASYDICT_TEST_BINARY"]
+fn isolated_pdf_selection_cancellation_and_recovery() {
+    assert!(std::env::var_os("EASYDICT_TEST_BINARY").is_some());
+    let path = std::env::temp_dir().join(format!("独立解析-{}.PDF", std::process::id()));
+    let options = easydict_core::AppSettings {
+        ocr_language: "invalid-language".into(),
+        ..Default::default()
+    };
+    let cancel = AtomicBool::new(false);
+    std::fs::write(&path, b"not a pdf").unwrap();
+    let err = worker::import(&path, "", &options, &cancel, |_| {})
+        .err()
+        .unwrap();
+    assert!(err.contains("PDF 读取失败"), "{err}");
+    let bytes = document::pdf::export("", "first\x0csecond", false).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let error = worker::import(&path, "", &options, &cancel, |_| {
+        cancel.store(true, Ordering::Release)
+    })
+    .err()
+    .unwrap();
+    assert_eq!(error, "已取消读取");
+    cancel.store(false, Ordering::Release);
+    let mut pages = vec![];
+    let result = worker::import(&path, "2", &options, &cancel, |n| pages.push(n)).unwrap();
+    assert_eq!(pages, [2]);
+    assert!(
+        result.text.contains("second") && !result.text.contains("first"),
+        "{}",
+        result.text
+    );
+    let direct = document::import(&path, "2", |_| true, |_| panic!()).unwrap();
+    assert_eq!(result.text, direct.text);
+    assert_eq!(
+        serde_json::to_value(result.origin).unwrap(),
+        serde_json::to_value(direct.origin).unwrap()
+    );
     std::fs::remove_file(path).unwrap();
 }

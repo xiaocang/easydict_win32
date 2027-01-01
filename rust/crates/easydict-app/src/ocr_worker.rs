@@ -1,12 +1,13 @@
 //! Private pipes carry one bounded header, raw BGRA and a bounded JSON result.
 //! No screenshots on disk or in argv. Dispatch before desktop instance activation.
+use crate::worker_pipe::{Worker, receive, send};
 use easydict_core::AppSettings;
 use easydict_windows::ocr::{self, Capture};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::process::{Command, Stdio};
 use std::{
-    io::{self, Read, Write},
-    os::windows::process::CommandExt,
-    process::{Child, Command, Stdio},
+    io::{self, Write},
     sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -49,26 +50,6 @@ fn byte_count(w: u32, h: u32) -> io::Result<usize> {
     }
     Ok((w * h * 4) as usize)
 }
-fn send(out: &mut impl Write, value: &impl Serialize, limit: usize) -> io::Result<()> {
-    let bytes = serde_json::to_vec(value)?;
-    if bytes.len() > limit {
-        return Err(io::Error::other("oversized OCR frame"));
-    }
-    out.write_all(&(bytes.len() as u32).to_le_bytes())?;
-    out.write_all(&bytes)
-}
-fn receive<T: serde::de::DeserializeOwned>(input: &mut impl Read, limit: usize) -> io::Result<T> {
-    let mut len = [0; 4];
-    input.read_exact(&mut len)?;
-    let len = u32::from_le_bytes(len) as usize;
-    if len == 0 || len > limit {
-        return Err(io::Error::other("invalid OCR frame"));
-    }
-    let mut bytes = vec![0; len];
-    input.read_exact(&mut bytes)?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
 fn execute(
     engine: &Engine,
     image: &Capture,
@@ -131,30 +112,7 @@ pub fn run() -> io::Result<()> {
     serve(io::stdin().lock(), io::stdout().lock())
 }
 
-struct Worker(Child);
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 impl Worker {
-    fn spawn() -> io::Result<Self> {
-        let exe = std::env::current_exe()?;
-        #[cfg(test)]
-        let exe = std::env::var_os("EASYDICT_TEST_BINARY")
-            .map(std::path::PathBuf::from)
-            .unwrap_or(exe);
-        Command::new(exe)
-            .arg(FLAG)
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(Self)
-    }
-
     // A child may stall even while reading a large request. Supervise both
     // directions, draining the response before waiting for process exit.
     fn query(
@@ -311,7 +269,7 @@ fn isolated(engine: Engine, image: &Capture, cancelled: &impl Fn() -> bool) -> A
     let cached = checkout(&engine);
     let mut worker = match cached {
         Some(w) => w,
-        None => Worker::spawn().map_err(|e| format!("无法启动本地 OCR 进程：{e}"))?,
+        None => Worker::spawn(FLAG).map_err(|e| format!("无法启动本地 OCR 进程：{e}"))?,
     };
     let header = Header {
         width: image.width,

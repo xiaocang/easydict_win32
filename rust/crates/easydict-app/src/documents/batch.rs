@@ -241,18 +241,11 @@ impl Batch {
             }
         }
         let out = self.destination(path)?;
-        let mut reader = None;
         let document::Imported {
             text,
             format,
             origin,
-        } = document::import(
-            path,
-            &self.pages,
-            |_| !self.cancelled(),
-            |page| scan_page(&mut reader, path, page, &self.options, &self.run.cancel),
-        )?;
-        drop(reader);
+        } = worker::import(path, &self.pages, &self.options, &self.run.cancel, |_| {})?;
         if self.cancelled() {
             return Err("已取消".into());
         }

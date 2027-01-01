@@ -157,7 +157,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   With reuse enabled, matching inputs and settings skip completed jobs whose
   outputs still exist in the selected folder. This follows the 50-job history
   limit and cache clearing. Output contents are not revalidated.
-  Complex layout reconstruction is outstanding. The worker runs in-process.
+  Both single and batch PDF import use an isolated Rust process. A private
+  pipe carries the path, page range, Windows OCR language (or local Paddle
+  selection), progress, page map and UTF-8 text. The worker parses PDF data,
+  analyzes layout, and renders scanned pages. For Paddle it sends raw pixels
+  to the shared local OCR service. Cancellation stops the parser, as does
+  a 180-second stall between page updates. Translation and export still run
+  in-process. Complex layout reconstruction remains outstanding.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted

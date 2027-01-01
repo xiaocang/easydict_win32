@@ -24,6 +24,7 @@ mod presets;
 mod profiles;
 mod refinement;
 mod region;
+mod worker_pipe;
 use easydict_mt::Service as MachineTranslation;
 use presets::DOUBAO;
 mod icons;
@@ -1833,6 +1834,12 @@ fn install_input(ui: &AppWindow) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == documents::worker::FLAG)
+    {
+        return documents::worker::run().map_err(|e| slint::PlatformError::Other(e.to_string()));
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == ocr_worker::FLAG)

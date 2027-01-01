@@ -9,6 +9,7 @@ mod guide;
 mod hover;
 mod languages;
 mod magpie;
+mod mdx;
 mod mouse;
 mod mt_settings;
 mod ocr_worker;
@@ -58,9 +59,9 @@ slint::slint! {
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct Suggestion {word:string,dictionary:string}
-    export struct DictionaryChoice {id:string,name:string,main:bool,mini:bool,fixed:bool}
+    export struct DictionaryChoice {path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
-    export struct ServiceRow {provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export struct ServiceRow {dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component SaveTools inherits HorizontalLayout {
         in property<bool> anki;
         in property<bool> prefer-anki;
@@ -196,6 +197,7 @@ slint::slint! {
         in-out property <bool> grammar-fallback;
         in-out property <bool> include-explanations;
         in-out property <string> query-language;
+        callback query-dictionary(int);
         callback query-service(int,int,bool);
         callback use-answer(int,bool);
         in-out property <int> profile-index;
@@ -550,16 +552,16 @@ slint::slint! {
                                             if row.provider!="": ProviderIcon {provider:row.provider;}
                                             Text {text:row.name;overflow:elide;min-width:0px;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
                                             Text {text:row.duration;color:Ink.muted;font-size:12px;vertical-alignment:center;}
-                                            if row.success && row.answer!="": SaveTools {
+                                            if row.success && row.answer!="" && row.dictionary-id=="": SaveTools {
                                                 anki:root.anki-enabled;prefer-anki:root.anki-first;starred:row.favorite;
                                                 favorite=>{root.toggle-history-favorite(i);}
                                                 add-note=>{root.anki(i);}
                                             }
                                             if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
                                             if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
-                                            if row.engine>=0: Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
+                                            if row.engine>=0 || row.dictionary-id!="": Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{if row.dictionary-id!="" {root.query-dictionary(i);}else{root.query-service(row.engine,i,root.screenshot-query);}}}
                                         }
-                                        if row.answer!="": DictionaryText {markdown:root.markdown-enabled && row.success && !row.busy && row.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
+                                        if row.answer!="": DictionaryText {markdown:root.markdown-enabled && row.dictionary-id=="" && row.success && !row.busy && row.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
                                     }
                                 }
                             }
@@ -594,6 +596,9 @@ slint::slint! {
     export component SettingsWindow inherits Window {
         in-out property<bool> suggestions-enabled;
         in-out property<[DictionaryChoice]> dictionaries;
+        in property<string> dictionary-status;
+        in property<bool> importing;
+        callback import-dictionary();
         title: "Easydict · 设置";
         width: 640px;
         height: 640px;
@@ -937,9 +942,13 @@ slint::slint! {
                         }
                         Text {text:"测试会使用输入或已配置的密钥翻译 hello。勾选清除后，保存设置才会删除本机密钥。";wrap:word-wrap;font-size:12px;}
                         Text {text:"自动查询会将原文发送给该服务。手动查询仅在点击查询后发送。";wrap:word-wrap;}
-                        CheckBox {text:"本地词典输入联想";checked <=> root.suggestions-enabled;}
+                        HorizontalLayout {
+                            Button {text:"导入 MDX 词典";enabled:!root.importing;clicked=>{root.import-dictionary();}}
+                            CheckBox {text:"本地词典输入联想";checked <=> root.suggestions-enabled;}
+                        }
+                        if root.dictionary-status!="": Text {text:root.dictionary-status;wrap:word-wrap;}
                         if root.suggestions-enabled: Text {
-                            text:root.dictionaries.length==0?"请先在原版中导入 MDX 词典并建立索引。":"输入前缀可查看候选词，输入含 * 或 ? 的词后按回车可匹配通配符。";
+                            text:"输入前缀查看候选词，或输入含 *、? 的词后按回车匹配。";
                             wrap:word-wrap;font-size:12px;
                         }
                         for item in root.dictionaries: HorizontalLayout {
@@ -1398,7 +1407,7 @@ slint::slint! {
                 spacing: 10px;
                 Button {
                     text: "保存设置";
-                    enabled: !root.model-busy && !root.cleaning-history && !root.integration-busy;
+                    enabled: !root.importing && !root.model-busy && !root.cleaning-history && !root.integration-busy;
                     primary: true;
                     clicked => { root.save-settings(); }
                 }
@@ -1614,6 +1623,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_status_text(hotkey_state.trim_start_matches(" · ").into());
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
+    mdx::install(&ui, settings_file.clone());
     suggestions::install(
         &ui,
         settings_file.clone(),

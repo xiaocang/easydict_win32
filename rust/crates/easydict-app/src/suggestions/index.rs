@@ -145,22 +145,8 @@ impl Index {
     }
     pub(super) fn find(&self, query: &str, wild: bool, stop: &impl Fn() -> bool) -> Vec<String> {
         let q = normalize(query);
-        let (prefix, pattern) = if wild {
-            let mut pattern = String::from(r"\A");
-            for c in q.chars() {
-                match c {
-                    '*' => pattern.push_str(".*"),
-                    '?' => pattern.push('.'),
-                    _ => pattern.push_str(&regex::escape(&c.to_string())),
-                }
-            }
-            pattern.push_str(r"\z");
-            let Ok(pattern) = regex::Regex::new(&pattern) else {
-                return vec![];
-            };
-            (q.split(['*', '?']).next().unwrap_or(""), Some(pattern))
-        } else {
-            (q.as_str(), None)
+        let Some((prefix, pattern)) = matcher(&q, wild) else {
+            return vec![];
         };
         let count = self.offsets.len() - 1;
         let (mut lo, mut hi) = (0, count);
@@ -236,4 +222,26 @@ mod tests {
             assert!(Index::read(Cursor::new(bytes), 17).is_none(), "{i}");
         }
     }
+}
+
+pub(super) fn matcher(q: &str, wild: bool) -> Option<(&str, Option<regex::Regex>)> {
+    let (prefix, pattern) = if wild {
+        let mut pattern = String::from(r"\A");
+        for c in q.chars() {
+            match c {
+                '*' => pattern.push_str(".*"),
+                '?' => pattern.push('.'),
+                _ => pattern.push_str(&regex::escape(&c.to_string())),
+            }
+        }
+        pattern.push_str(r"\z");
+        let Ok(pattern) = regex::Regex::new(&pattern) else {
+            return None;
+        };
+        (q.split(['*', '?']).next().unwrap_or(""), Some(pattern))
+    } else {
+        (q, None)
+    };
+
+    Some((prefix, pattern))
 }

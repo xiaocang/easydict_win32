@@ -45,12 +45,15 @@ fn configured(file: &SettingsFile, profile: i32) -> Vec<Dictionary> {
 }
 pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
     let s = file.settings();
+    window.set_dictionary_status(Default::default());
     window.set_suggestions_enabled(s.enable_local_dictionary_suggestions);
     let items = file
         .dictionary_sources()
-        .map(|(id, name, _)| {
+        .map(|(id, name, path)| {
             let selected = |list: &[String]| list.iter().any(|key| key == id);
             DictionaryChoice {
+                path: path.into(),
+                pending: false,
                 id: id.into(),
                 name: name.into(),
                 main: selected(&s.main_window_enabled_services),
@@ -62,6 +65,9 @@ pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
     window.set_dictionaries(Rc::new(VecModel::from(items)).into());
 }
 pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
+    for row in window.get_dictionaries().iter().filter(|r| r.pending) {
+        file.import_dictionary(&row.id, &row.name, &row.path);
+    }
     let s = file.settings_mut();
     s.enable_local_dictionary_suggestions = window.get_suggestions_enabled();
     for row in window.get_dictionaries().iter() {
@@ -116,6 +122,7 @@ fn token(text: &str, caret: usize, wild: bool) -> Option<Range<usize>> {
 
 #[derive(Default)]
 struct Cache {
+    native: super::mdx::Cache,
     entries: std::collections::HashMap<String, Option<(String, index::Stamp, index::Index)>>,
 }
 impl Cache {
@@ -134,12 +141,33 @@ impl Cache {
                 break;
             }
             let entry = self.entries.entry(d.id.clone()).or_default();
-            if index::open(root, d, entry).is_none() {
+            let words = if index::open(root, d, entry).is_some() {
+                entry.as_ref().unwrap().2.find(query, wild, &stop)
+            } else {
                 self.entries.remove(&d.id);
-                continue;
-            }
-            let Some((_, _, idx)) = entry else { continue };
-            for word in idx.find(query, wild, &stop) {
+                let q = index::normalize(query);
+                let Some((prefix, pattern)) = index::matcher(&q, wild) else {
+                    continue;
+                };
+                let mut words = vec![];
+                let mut local = HashSet::new();
+                let _ = self
+                    .native
+                    .suggest(Path::new(&d.path), prefix, &stop, |word| {
+                        let key = index::normalize(&word);
+                        if key.starts_with(prefix)
+                            && pattern.as_ref().is_none_or(|p| p.is_match(&key))
+                            && word.len() <= 2048
+                            && !word.chars().any(char::is_control)
+                            && local.insert(key)
+                        {
+                            words.push(word);
+                        }
+                        words.len() < if wild { 10 } else { 5 }
+                    });
+                words
+            };
+            for word in words {
                 if seen.insert(index::normalize(&word)) {
                     result.push((word, d.name.clone()))
                 }
@@ -333,6 +361,24 @@ mod tests {
         fs::write(path, b"modified").unwrap();
         assert!(lookup().is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn direct_mdx_without_winui_index() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mdx");
+        let dicts = [Dictionary {
+            id: "mdx::fruit".into(),
+            name: "Fruit".into(),
+            path: root.join("fruit.mdx").to_str().unwrap().into(),
+        }];
+        let mut c = Cache::default();
+        assert_eq!(
+            c.query(&root, &dicts, "ap", false, || false),
+            [("Apple".into(), "Fruit".into())]
+        );
+        assert_eq!(
+            c.query(&root, &dicts, "*文", true, || false),
+            [("中文".into(), "Fruit".into())]
+        );
     }
     #[test]
     fn token_replacement_is_utf8_safe() {

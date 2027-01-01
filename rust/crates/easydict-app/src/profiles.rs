@@ -55,6 +55,60 @@ fn active_plan(file: &SettingsFile, profile: i32, selected: u8) -> Vec<(u8, bool
     }
     plan
 }
+// Merge local dictionaries without assigning them numeric network engine IDs.
+fn merged(
+    file: &SettingsFile,
+    profile: i32,
+    plan: &[(u8, bool)],
+    grammar: bool,
+) -> Vec<(ServiceRow, bool)> {
+    let mut rows = plan
+        .iter()
+        .map(|&(id, auto)| {
+            (
+                ServiceRow {
+                    engine: id.into(),
+                    name: engine_name(id).into(),
+                    provider: icons::provider(id),
+                    ..Default::default()
+                },
+                auto,
+            )
+        })
+        .collect::<Vec<_>>();
+    if grammar {
+        return rows;
+    }
+    let (ids, modes) = services(file.settings(), profile);
+    for id in ids.iter().filter(|s| s.starts_with("mdx::")) {
+        let Some((_, name, _)) = file.dictionary_sources().find(|(key, _, _)| key == id) else {
+            continue;
+        };
+        rows.push((
+            ServiceRow {
+                engine: -2,
+                dictionary_id: id.as_str().into(),
+                name: name.into(),
+                ..Default::default()
+            },
+            modes.get(id).copied().unwrap_or(true),
+        ));
+    }
+    if rows.len() > plan.len() {
+        rows.sort_by_key(|(row, _)| {
+            ids.iter()
+                .position(|id| {
+                    if row.engine < 0 {
+                        id == row.dictionary_id.as_str()
+                    } else {
+                        engine_index_for_service(id) == Some(row.engine as u8)
+                    }
+                })
+                .unwrap_or(usize::MAX)
+        });
+    }
+    rows
+}
 fn options(s: &AppSettings, p: i32, single: Option<u8>) -> slint::ModelRc<ServiceOption> {
     let enabled = match single {
         Some(id) => vec![(id, true)],
@@ -392,10 +446,11 @@ pub fn install(
             for profile in 0..3 {
                 let plan = active_plan(&file, profile, index);
                 let model = Rc::new(VecModel::from(
-                    plan.into_iter()
-                        .map(|(id, auto)| IdleService {
-                            provider: icons::provider(id),
-                            name: engine_name(id).into(),
+                    merged(&file, profile, &plan, false)
+                        .into_iter()
+                        .map(|(row, auto)| IdleService {
+                            provider: row.provider,
+                            name: row.name,
                             automatic: auto,
                         })
                         .collect::<Vec<_>>(),
@@ -517,8 +572,9 @@ pub fn install(
             }
         }
         let fallback = requested && !correct;
+        let services = merged(&file, profile, &plan, correct);
         drop(file);
-        let compact = profile == 0 && matches!(plan.as_slice(), [(_, true)]);
+        let compact = services.len() == 1 && profile == 0 && matches!(plan.as_slice(), [(_, true)]);
         if !compact
             && correct == ui.get_grammar_mode()
             && fallback == ui.get_grammar_fallback()
@@ -565,25 +621,25 @@ pub fn install(
             return;
         }
         ui.set_result_text("".into());
-        if plan.is_empty() {
+        if services.is_empty() {
             ui.set_status_text("当前窗口没有可用的翻译服务，请在设置中选择。".into());
             return;
         }
         last_group.replace(ui.get_source_text());
-        let results = plan
+        let results = services
             .iter()
-            .map(|&(i, _)| ServiceRow {
-                provider: icons::provider(i),
-                name: engine_name(i).into(),
-                engine: i.into(),
-                ..Default::default()
-            })
+            .map(|(row, _)| row.clone())
             .collect::<Vec<_>>();
         ui.set_results(Rc::new(VecModel::from(results)).into());
         ui.set_status_text("点击查询可单独使用一项服务".into());
-        for (idx, (i, auto)) in plan.into_iter().enumerate() {
-            if auto {
-                ui.invoke_query_service(i.into(), idx as i32, screenshot);
+        for (idx, (row, auto)) in services.into_iter().enumerate() {
+            if !auto {
+                continue;
+            }
+            if row.engine < 0 {
+                ui.invoke_query_dictionary(idx as i32)
+            } else {
+                ui.invoke_query_service(row.engine, idx as i32, screenshot)
             }
         }
     });
@@ -931,6 +987,22 @@ pub(super) mod tests {
         assert_eq!(ui.get_results().row_data(0).unwrap().name, "Ollama");
         assert!(correction_body("abc", "abc", None).contains("未发现"));
         assert!(correction_body("abc", "ABC", Some("case")).ends_with("case"));
+    }
+    #[test]
+    fn imported_dictionary_order_and_manual_mode() {
+        let path = std::env::temp_dir().join(format!("mdx-{}.json", std::process::id()));
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        file.import_dictionary("mdx::x", "Local", "local.mdx");
+        let s = file.settings_mut();
+        s.main_window_enabled_services = vec!["mdx::x".into(), "google".into()];
+        s.main_window_service_enabled_query
+            .insert("mdx::x".into(), false);
+        let plan = rows(s, 0);
+        let items = merged(&file, 0, &plan, false);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].0.dictionary_id, "mdx::x");
+        assert!(!items[0].1);
+        assert_eq!(merged(&file, 0, &plan, true).len(), 1);
     }
     #[test]
     fn separate_google_modes_preserve_order_and_unavailable_providers() {

@@ -410,6 +410,17 @@ impl SettingsFile {
         self.save()
     }
 
+    pub fn import_dictionary(&mut self, id: &str, name: &str, path: &str) {
+        let items = self
+            .values
+            .entry("ImportedMdxDictionaries")
+            .or_insert_with(|| Value::Array(vec![]));
+        if let Some(items) = items.as_array_mut()
+            && !items.iter().any(|d| d["ServiceId"] == id)
+        {
+            items.push(serde_json::json!({"ServiceId":id,"DisplayName":name,"FilePath":path,"MddFilePaths":[],"IsEncrypted":false}));
+        }
+    }
     /// Only expose the non-secret fields needed to locate a WinUI index.
     pub fn dictionary_sources(&self) -> impl Iterator<Item = (&str, &str, &str)> {
         self.values

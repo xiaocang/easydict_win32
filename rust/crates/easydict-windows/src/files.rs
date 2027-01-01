@@ -7,9 +7,14 @@ pub fn choose_document(owner: isize, save: bool) -> Result<Option<PathBuf>, Stri
         "纯文本 (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0双语 HTML (*.html)\0*.html\0PDF 文档 (*.pdf)\0*.pdf\0\0"
     } else {
         "文档 (*.txt;*.md;*.markdown;*.pdf)\0*.txt;*.md;*.markdown;*.pdf\0\0"
-    }
-    .encode_utf16()
-    .collect::<Vec<_>>();
+    };
+    choose(owner, save, filter)
+}
+pub fn choose_dictionary(owner: isize) -> Result<Option<PathBuf>, String> {
+    choose(owner, false, "MDict 词典 (*.mdx)\0*.mdx\0\0")
+}
+fn choose(owner: isize, save: bool, filter: &str) -> Result<Option<PathBuf>, String> {
+    let filter = filter.encode_utf16().collect::<Vec<_>>();
     let mut buffer = vec![0u16; 32768];
     let mut options = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
@@ -18,7 +23,11 @@ pub fn choose_document(owner: isize, save: bool) -> Result<Option<PathBuf>, Stri
         nMaxFile: buffer.len() as u32,
         nFilterIndex: 1,
         lpstrFilter: filter.as_ptr(),
-        lpstrDefExt: windows_sys::w!("txt"),
+        lpstrDefExt: if save {
+            windows_sys::w!("txt")
+        } else {
+            std::ptr::null()
+        },
         Flags: OFN_EXPLORER
             | OFN_PATHMUSTEXIST
             | OFN_NOCHANGEDIR

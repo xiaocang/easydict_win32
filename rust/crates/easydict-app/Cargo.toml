@@ -9,6 +9,9 @@ name = "easydict-rust"
 path = "src/main.rs"
 
 [dependencies]
+adler2 = "2"
+flate2 = "1"
+encoding_rs = "0.8"
 unicode-normalization = "0.1"
 chrono.workspace = true
 regex.workspace = true

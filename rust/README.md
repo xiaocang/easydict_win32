@@ -41,15 +41,21 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 
 ## Current bootstrap
 
-- Enable 本地词典输入联想 in service settings to reuse local MDX dictionaries
-  already imported and indexed by WinUI. Choose dictionaries for each window.
-  After 150 ms of idle typing, up to five prefix matches appear for the current
-  word. Press Enter with a pattern such as `a?t*` to request up to ten matches.
-  Use Tab or Down to select, Enter to insert, or Escape to dismiss. Clicking
-  a word also inserts it. Insertion preserves surrounding text.
-  Rust reads the LexIndex v1 word table on a background thread and skips stale
-  or missing sources and tables larger than 64 MiB. It does not yet build
-  indexes, render MDX definitions or load MDD resources.
+- In service settings choose 导入 MDX 词典, select a local file, choose
+  windows and save. Existing WinUI dictionary entries are also recognized.
+  Rust reads unencrypted MDX 1.x/2.x directories and opens only the required
+  raw or zlib blocks. It follows up to five redirects and displays plain
+  text, including when a definition spans multiple record blocks. Blocks
+  over 32 MiB, entries over 2 MiB, LZO, protected dictionaries and MDD
+  resources are unsupported. Local results support copying and speech.
+  They are not yet added to history, favorites or Anki.
+- Enable 本地词典输入联想 for up to five prefix matches after 150 ms of
+  idle typing. Press Enter with a pattern such as `a?t*` for up to ten
+  matches. Use Tab or Down to select, Enter to insert, or Escape to dismiss.
+  Clicking a word also inserts it. The search reuses a current WinUI
+  LexIndex v1 word table up to 64 MiB if present. Otherwise it reads MDX
+  key blocks directly on a worker thread. Leading wildcards can scan all
+  key blocks. No WinUI installation is needed for this workflow.
 
 - `easydict-document`: open 长文档翻译 from the main window. Paste text or
   import UTF-8 / BOM-marked UTF-16 text and Markdown, or select PDF pages

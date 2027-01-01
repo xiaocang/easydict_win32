@@ -1271,6 +1271,7 @@ checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 name = "easydict-app"
 version = "0.1.0"
 dependencies = [
+ "adler2",
  "base64 0.22.1",
  "chrono",
  "easydict-cache",
@@ -1288,6 +1289,8 @@ dependencies = [
  "easydict-ppocr",
  "easydict-windows",
  "easydict-youdao",
+ "encoding_rs",
+ "flate2",
  "futures-util",
  "i-slint-core",
  "png",

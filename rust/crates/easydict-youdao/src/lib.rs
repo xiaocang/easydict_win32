@@ -185,6 +185,7 @@ impl TranslationProvider for YoudaoProvider {
         };
         let translated = parse_translation(&json)?;
         Ok(TranslationResult {
+            explanation: None,
             dictionary: None,
             service: "Youdao".into(),
             text: translated,

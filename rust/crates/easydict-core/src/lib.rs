@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub mod dictionary;
+pub mod grammar;
 mod language;
 mod persisted_settings;
 pub use language::Language;
@@ -19,6 +20,9 @@ pub const DEFAULT_TRANSLATION_SERVICE: &str = "youdao";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranslationRequest {
+    /// Some selects same-language correction and controls explanations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar: Option<bool>,
     pub text: String,
     pub from: String,
     pub to: String,
@@ -27,6 +31,7 @@ pub struct TranslationRequest {
 impl TranslationRequest {
     pub fn new(text: impl Into<String>, from: impl Into<String>, to: impl Into<String>) -> Self {
         Self {
+            grammar: None,
             text: text.into(),
             from: from.into(),
             to: to.into(),
@@ -36,6 +41,8 @@ impl TranslationRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranslationResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dictionary: Option<Box<dictionary::Dictionary>>,
     pub service: String,

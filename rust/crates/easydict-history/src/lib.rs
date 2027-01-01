@@ -18,7 +18,7 @@ pub enum ImportError {
 
 /// Opens the WinUI `saved_items.db` strictly read-only and imports visible
 /// translation and OCR history plus favorite state, notes, and tags when the legacy
-/// favorites tables are present. Grammar rows, favorites of non-preview
+/// favorites tables are present. Favorites of non-preview
 /// results, and the legacy pinned flag are not imported yet. The caller decides
 /// whether import is needed and persists.
 pub fn import_legacy_history(
@@ -50,31 +50,31 @@ pub fn import_legacy_history(
 
     let query = if has_favorites {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
-                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, \
+                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, \
                 COALESCE(fr.id, fq.id), COALESCE(fr.note, fq.note, '') \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
          LEFT JOIN favorites fq ON fq.query_id = q.id AND fq.result_id IS NULL \
          LEFT JOIN favorites fr ON fr.query_id = q.id AND fr.result_id = r.id \
          WHERE (fq.id IS NOT NULL OR fr.id IS NOT NULL OR q.id IN ( \
-             SELECT id FROM saved_queries WHERE history_visible = 1 AND mode IN ('translation','ocr') \
+             SELECT id FROM saved_queries WHERE history_visible = 1 AND mode IN ('translation','ocr','grammar') \
              ORDER BY created_utc DESC LIMIT ?1)) \
-           AND q.mode IN ('translation','ocr') \
+           AND q.mode IN ('translation','ocr','grammar') \
          ORDER BY q.created_utc DESC"
     } else {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
-                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind \
+                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
-         WHERE q.history_visible = 1 AND q.mode IN ('translation','ocr') \
+         WHERE q.history_visible = 1 AND q.mode IN ('translation','ocr','grammar') \
          ORDER BY q.created_utc DESC LIMIT ?1"
     };
     let mut statement = connection.prepare(query)?;
     let rows = statement.query_map([capacity as i64], |row| {
         let (favorite_id, favorite_note) = if has_favorites {
             (
-                row.get::<_, Option<String>>(8)?,
                 row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<String>>(10)?,
             )
         } else {
             (None, None)
@@ -86,21 +86,40 @@ pub fn import_legacy_history(
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
-            if row.get::<_, String>(6)? == "ocr" {
+            if row.get::<_, String>(6)? == "grammar" {
+                HistoryKind::Grammar
+            } else if row.get::<_, String>(6)? == "ocr" {
                 HistoryKind::Ocr
             } else if row.get::<_, String>(7)? == "ocr" {
                 HistoryKind::ScreenshotTranslation
             } else {
                 HistoryKind::Translation
             },
+            row.get::<_, Option<String>>(8)?.and_then(|payload| {
+                let data: serde_json::Value = serde_json::from_str(&payload).ok()?;
+                data.get("Explanation")
+                    .or_else(|| data.get("explanation"))?
+                    .as_str()
+                    .map(str::to_owned)
+            }),
             favorite_id,
             favorite_note,
         ))
     })?;
     let mut entries = Vec::new();
     for row in rows {
-        let (created, service, source, translation, from, to, kind, favorite_id, favorite_note) =
-            row?;
+        let (
+            created,
+            service,
+            source,
+            translation,
+            from,
+            to,
+            kind,
+            explanation,
+            favorite_id,
+            favorite_note,
+        ) = row?;
         let parsed = chrono::DateTime::parse_from_rfc3339(&created)
             .map_err(|_| ImportError::Timestamp(created.clone()))?;
         let (favorite, tags, note) = match favorite_id {
@@ -112,6 +131,7 @@ pub fn import_legacy_history(
             None => (false, Vec::new(), String::new()),
         };
         entries.push(HistoryEntry {
+            explanation,
             kind,
             created_at: parsed.timestamp().max(0) as u64,
             service,
@@ -143,12 +163,14 @@ pub enum HistoryKind {
     #[default]
     Translation,
     ScreenshotTranslation,
+    Grammar,
     Ocr,
 }
 impl HistoryKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Translation => "",
+            Self::Grammar => "语法纠错 · Grammar",
             Self::ScreenshotTranslation => "截图翻译 · OCR",
             Self::Ocr => "文字识别 · OCR",
         }
@@ -163,6 +185,8 @@ pub struct HistoryEntry {
     pub service: String,
     pub source: String,
     pub translation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<String>,
     pub from: String,
     pub to: String,
     #[serde(default)]
@@ -388,6 +412,10 @@ impl HistoryStore {
                 }
                 entry.source.to_lowercase().contains(&query)
                     || entry.translation.to_lowercase().contains(&query)
+                    || entry
+                        .explanation
+                        .as_ref()
+                        .is_some_and(|why| why.to_lowercase().contains(&query))
                     || entry.kind.label().to_lowercase().contains(&query)
                     || entry.service.to_lowercase().contains(&query)
                     || entry.from.to_lowercase().contains(&query)
@@ -437,6 +465,7 @@ mod tests {
     fn entry(source: &str) -> HistoryEntry {
         HistoryEntry {
             kind: HistoryKind::Translation,
+            explanation: None,
             created_at: 100,
             service: "Youdao".into(),
             source: source.into(),
@@ -739,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn imports_only_visible_translation_history_with_joined_result() {
+    fn imports_visible_translation_and_grammar_history_with_joined_results() {
         let db = path("legacy-db");
         let connection = rusqlite::Connection::open(&db).unwrap();
         connection.execute_batch(
@@ -748,17 +777,24 @@ mod tests {
              INSERT INTO saved_queries VALUES ('q1','translation','hello','hello','en','zh-CHS','manual','2026-12-20T01:02:03.0000000Z',1,'youdao','Youdao','preview','1');\
              INSERT INTO saved_results VALUES ('r1','q1','youdao','Youdao','youdao',0,'translation','你好','你好','preview','{}','',12,'2026-12-20T01:02:03.0000000Z');\
              INSERT INTO saved_queries VALUES ('q2','grammar','bad grammar','bad grammar','en','en','manual','2026-12-21T01:02:03.0000000Z',1,'x','X','p','1');\
+             INSERT INTO saved_results VALUES ('r2','q2','x','X','x',0,'grammar','good grammar','good grammar','good','{\"Explanation\":\"changed adjective\"}','',11,'2026-12-21T01:02:03.0000000Z');\
              INSERT INTO saved_queries VALUES ('q3','translation','hidden','hidden','en','zh-CHS','manual','2026-12-22T01:02:03.0000000Z',0,'youdao','Youdao','p','1');",
         )
         .unwrap();
         drop(connection);
         let imported = import_legacy_history(&db, 100).unwrap();
-        assert_eq!(imported.len(), 1);
-        assert_eq!(imported[0].source, "hello");
-        assert_eq!(imported[0].translation, "你好");
-        assert_eq!(imported[0].service, "Youdao");
-        assert_eq!(imported[0].to, "zh-CHS");
-        assert_eq!(imported[0].created_at, 1_797_728_523);
+        assert_eq!(imported.len(), 2);
+        assert_eq!(imported[0].kind, HistoryKind::Grammar);
+        assert_eq!(imported[0].translation, "good grammar");
+        assert_eq!(
+            imported[0].explanation.as_deref(),
+            Some("changed adjective")
+        );
+        assert_eq!(imported[1].source, "hello");
+        assert_eq!(imported[1].translation, "你好");
+        assert_eq!(imported[1].service, "Youdao");
+        assert_eq!(imported[1].to, "zh-CHS");
+        assert_eq!(imported[1].created_at, 1_797_728_523);
         std::fs::remove_file(db).unwrap();
     }
 
@@ -791,7 +827,9 @@ mod tests {
         drop(connection);
 
         let imported = import_legacy_history(&db, 100).unwrap();
-        assert_eq!(imported.len(), 3);
+        assert_eq!(imported.len(), 4);
+        assert_eq!(imported[3].kind, HistoryKind::Grammar);
+        assert_eq!(imported[3].note, "grammar note");
         assert_eq!(imported[0].source, "selected");
         assert_eq!(imported[0].translation, "selected translation");
         assert!(imported[0].favorite);
@@ -810,7 +848,8 @@ mod tests {
         assert_eq!(imported[2].note, "hidden note");
         // Older favorites survive even when the visible history limit is full.
         let limited = import_legacy_history(&db, 1).unwrap();
-        assert_eq!(limited.len(), 2);
+        assert_eq!(limited.len(), 3);
+        assert_eq!(limited[2].kind, HistoryKind::Grammar);
         assert_eq!(limited[0].source, "selected");
         assert_eq!(limited[1].note, "hidden note");
         assert_eq!(limited[1].tags, vec!["hidden-tag".to_owned()]);

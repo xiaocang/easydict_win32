@@ -58,6 +58,7 @@ impl YoudaoProvider {
         let value: Value = serde_json::from_reader(response).ok()?;
         let entry = parse(&value, section)?;
         Some(TranslationResult {
+            explanation: None,
             service: "Youdao".into(),
             from: request.from.clone(),
             to: request.to.clone(),

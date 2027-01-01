@@ -72,6 +72,8 @@ pub struct AppSettings {
     #[serde(default = "default_target")]
     pub second_language: String,
     pub rust_auto_direction: bool,
+    #[serde(default = "default_true")]
+    pub grammar_include_explanations: bool,
     #[serde(default = "default_services")]
     pub main_window_enabled_services: Vec<String>,
     #[serde(default = "default_services")]
@@ -164,6 +166,7 @@ impl Default for AppSettings {
             app_theme: default_theme(),
             first_language: default_source(),
             second_language: default_target(),
+            grammar_include_explanations:true,
             rust_auto_direction:true,
             main_window_enabled_services: default_services(),
             mini_window_enabled_services: default_services(),
@@ -202,7 +205,7 @@ impl Default for AppSettings {
             custom_openai_model: default_custom_openai_model(),
             open_ai_endpoint: default_openai_endpoint(),
             open_ai_model: default_openai_model(),
-            domain_glossary_enabled: false,
+            domain_glossary_enabled: true,
             custom_glossary_terms: String::new(),
             enable_show_window_hotkey: false,
             enable_translate_selection_hotkey: false,

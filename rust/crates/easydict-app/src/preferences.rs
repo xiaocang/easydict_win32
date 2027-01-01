@@ -49,6 +49,7 @@ pub(super) fn install(
             window.set_custom_openai_model(snapshot.custom_openai_model.into());
             window.set_openai_endpoint(snapshot.open_ai_endpoint.into());
             window.set_openai_model(snapshot.open_ai_model.into());
+            window.set_grammar_explanations(snapshot.grammar_include_explanations);
             window.set_auto_play_translation(snapshot.auto_play_translation);
             window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
             window.set_show_hotkey(snapshot.show_window_hotkey.into());
@@ -170,6 +171,7 @@ fn create(
                         nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
                     settings.auto_play_translation = auto_play;
+                    settings.grammar_include_explanations = window.get_grammar_explanations();
                     settings.enable_ocr_translate_hotkey = window.get_ocr_hotkey_enabled();
                     settings.enable_silent_ocr_hotkey = window.get_silent_ocr_hotkey_enabled();
                     settings.ocr_translate_hotkey =

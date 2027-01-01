@@ -66,13 +66,13 @@ pub fn replace_terms(text: &str, terms: &[(String, String)]) -> String {
     let mut cursor = 0;
     for (start, end) in ranges {
         if start > cursor {
-            output.push_str(&replace_unprotected(&text[cursor..start], terms));
+            replace_unprotected(&text[cursor..start], terms, &mut output);
         }
         output.push_str(&text[start..end]);
         cursor = end;
     }
     if cursor < text.len() {
-        output.push_str(&replace_unprotected(&text[cursor..], terms));
+        replace_unprotected(&text[cursor..], terms, &mut output);
     }
     output
 }
@@ -156,15 +156,16 @@ fn is_formula_like(span: &str) -> bool {
             .any(|ch| matches!(ch, '\\' | '_' | '^' | '=' | '+' | '-' | '*' | '/'))
 }
 
-fn replace_unprotected(text: &str, terms: &[(String, String)]) -> String {
-    let mut output = String::with_capacity(text.len());
+fn replace_unprotected(text: &str, terms: &[(String, String)], output: &mut String) {
     let mut index = 0;
     'position: while index < text.len() {
         for (source, target) in terms {
-            if !text.is_char_boundary(index) || index + source.len() > text.len() {
+            if source.is_empty() {
                 continue;
             }
-            let candidate = &text[index..index + source.len()];
+            let Some(candidate) = text[index..].get(..source.len()) else {
+                continue;
+            };
             let matches = if source.is_ascii() {
                 candidate.eq_ignore_ascii_case(source)
             } else {
@@ -181,7 +182,6 @@ fn replace_unprotected(text: &str, terms: &[(String, String)]) -> String {
         output.push(ch);
         index += ch.len_utf8();
     }
-    output
 }
 
 fn word_boundaries(text: &str, start: usize, end: usize) -> bool {
@@ -203,6 +203,16 @@ mod tests {
 
     fn terms(input: &str) -> Vec<(String, String)> {
         parse_terms(input)
+    }
+
+    #[test]
+    fn mixed_width_terms_skip_incomplete_utf8_and_empty_keys() {
+        let mut rules = terms("World => Planet\n你好 => Hello\nabcde => other");
+        rules.push(Default::default());
+        assert_eq!(
+            replace_terms("你好世界🌐WORLD你好 café", &rules),
+            "Hello世界🌐PlanetHello café"
+        );
     }
 
     #[test]

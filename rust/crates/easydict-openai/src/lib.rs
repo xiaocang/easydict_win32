@@ -314,6 +314,9 @@ impl OpenAiCompatibleProvider {
     }
 
     fn system_prompt(&self, request: &TranslationRequest) -> String {
+        if let Some(explain) = request.grammar {
+            return easydict_core::grammar::system(explain);
+        }
         match &self.prompt_style {
             PromptStyle::Standard => TRANSLATION_SYSTEM_PROMPT.to_owned(),
             PromptStyle::Concise => OLLAMA_CONCISE_SYSTEM_PROMPT.to_owned(),
@@ -334,6 +337,9 @@ impl OpenAiCompatibleProvider {
     }
 
     fn user_prompt(&self, request: &TranslationRequest) -> String {
+        if request.grammar.is_some() {
+            return easydict_core::grammar::user(request);
+        }
         let source = if is_auto_language(&request.from) {
             "the detected language".to_owned()
         } else {
@@ -472,12 +478,14 @@ impl OpenAiCompatibleProvider {
             )));
         }
         Ok(TranslationResult {
+            explanation: None,
             dictionary: None,
             service: self.display_name.clone(),
             text,
             from: request.from.clone(),
             to: request.to.clone(),
-        })
+        }
+        .finish_query(request))
     }
 
     pub fn translate_text(
@@ -591,12 +599,14 @@ impl OpenAiCompatibleProvider {
             )));
         }
         Ok(TranslationResult {
+            explanation: None,
             dictionary: None,
             service: self.display_name.clone(),
             text,
             from: request.from.clone(),
             to: request.to.clone(),
-        })
+        }
+        .finish_query(request))
     }
 }
 
@@ -732,12 +742,14 @@ impl TranslationProvider for OpenAiCompatibleProvider {
                 ))
             })?;
         Ok(TranslationResult {
+            explanation: None,
             dictionary: None,
             service: self.display_name.clone(),
             text,
             from: request.from.clone(),
             to: request.to.clone(),
-        })
+        }
+        .finish_query(request))
     }
 }
 
@@ -1006,6 +1018,27 @@ mod tests {
         .with_optional_api_key()
         .with_api_format(ApiFormat::Responses);
         assert_eq!(custom.effective_temperature(), 0.3);
+    }
+
+    #[test]
+    fn correction_overrides_translation_style_in_responses() {
+        let (url, server) = one_shot_server(
+            "200 OK",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"I am.\\n---\\nunwanted\"}\n\ndata: [DONE]\n\n",
+        );
+        let mut request = TranslationRequest::new("I is.", "en", "en");
+        request.grammar = Some(false);
+        let result = OpenAiCompatibleProvider::openai("fake")
+            .with_endpoint(url)
+            .with_prompt_style(PromptStyle::Custom("translate-me".into()))
+            .translate_stream(&request, |_| {})
+            .unwrap();
+        assert_eq!(result.text, "I am.");
+        assert!(result.explanation.is_none());
+        let sent = server.join().unwrap();
+        assert!(sent.contains("Correct the grammar"));
+        assert!(!sent.contains("translate-me"));
+        assert!(sent.contains("Output only the corrected text"));
     }
 
     #[test]

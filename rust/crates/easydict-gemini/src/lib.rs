@@ -116,17 +116,22 @@ impl GeminiProvider {
         } else {
             request.from.as_str()
         };
-        let user_prompt = format!(
-            "Translate the following {source_language} text into {} text: \"\"\"{}\"\"\"",
-            request.to, request.text
-        );
+        let system = request.grammar.map(easydict_core::grammar::system);
+        let user_prompt = if system.is_some() {
+            easydict_core::grammar::user(request)
+        } else {
+            format!(
+                "Translate the following {source_language} text into {} text: \"\"\"{}\"\"\"",
+                request.to, request.text
+            )
+        };
         let body = json!({
             "contents": [{
                 "role": "user",
                 "parts": [{ "text": user_prompt }]
             }],
             "systemInstruction": {
-                "parts": [{ "text": TRANSLATION_SYSTEM_PROMPT }]
+                "parts": [{ "text": system.as_deref().unwrap_or(TRANSLATION_SYSTEM_PROMPT) }]
             },
             "generationConfig": {
                 "temperature": self.temperature
@@ -185,17 +190,23 @@ impl GeminiProvider {
                 on_delta(&delta);
             }
         }
-        let text = cleanup_result(&accumulated);
+        let text = if request.grammar.is_some() {
+            accumulated.trim().to_owned()
+        } else {
+            cleanup_result(&accumulated)
+        };
         if text.is_empty() {
             return Err(ProviderError::Upstream("Gemini returned no content".into()));
         }
         Ok(TranslationResult {
+            explanation: None,
             dictionary: None,
             service: "Gemini".to_owned(),
             text,
             from: request.from.clone(),
             to: request.to.clone(),
-        })
+        }
+        .finish_query(request))
     }
 }
 
@@ -301,6 +312,25 @@ mod tests {
         assert!(!supports_language(Language::Malay));
         assert!(!supports_language(Language::Bulgarian));
         assert!(!supports_language(Language::ClassicalChinese));
+    }
+
+    #[test]
+    fn grammar_stream_preserves_quotes_and_separates_explanation() {
+        let (base, server) = one_shot_server(
+            "200 OK",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"[CORRECTED]\\\"I am.\\\"[/CORRECTED][EXPLANATION]Verb[/EXPLANATION]\"}]}}]}\n\ndata: [DONE]\n\n",
+        );
+        let mut request = TranslationRequest::new("\"I is.\"", "en", "en");
+        request.grammar = Some(true);
+        let result = GeminiProvider::new("test")
+            .with_base_url(base)
+            .translate_stream(&request, |_| {})
+            .unwrap();
+        assert_eq!(result.text, "\"I am.\"");
+        assert_eq!(result.explanation.as_deref(), Some("Verb"));
+        let sent = server.join().unwrap();
+        assert!(sent.contains("Never translate"));
+        assert!(sent.contains("Correct the grammar"));
     }
 
     #[test]

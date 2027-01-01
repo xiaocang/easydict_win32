@@ -154,10 +154,46 @@ pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
     }
 }
 
+pub fn correction_body(original: &str, corrected: &str, explanation: Option<&str>) -> String {
+    let mut body = corrected.to_owned();
+    if original.trim() == corrected.trim() {
+        body.push_str("\n\n未发现需要修改的地方");
+    }
+    if let Some(why) = explanation.filter(|s| !s.trim().is_empty()) {
+        body.push_str("\n\n修改说明\n");
+        body.push_str(why);
+    }
+    body
+}
+
+fn grammar_capable(engine: u8, language: Language, keys: &ProviderKeys, s: &AppSettings) -> bool {
+    engine_supports_language(engine, language)
+        && match engine {
+            10 => true,
+            12 => !configured_custom_openai_config(s)
+                .endpoint
+                .trim()
+                .is_empty(),
+            2..=7 | 9 | 11 | 13 => !keys.get(engine).trim().is_empty(),
+            _ => false,
+        }
+}
+
 pub fn display_translation(ui: &AppWindow, row: i32, result: easydict_core::TranslationResult) {
-    let detail = result
-        .dictionary
-        .map(|entry| (entry.phonetics(4), entry.body(&result.text, false)));
+    let detail = if ui.get_grammar_mode() {
+        Some((
+            String::new(),
+            correction_body(
+                &ui.get_source_text(),
+                &result.text,
+                result.explanation.as_deref(),
+            ),
+        ))
+    } else {
+        result
+            .dictionary
+            .map(|entry| (entry.phonetics(4), entry.body(&result.text, false)))
+    };
     display(ui, row, result.text.into(), false, true);
     if let Some((readings, body)) = detail {
         if row < 0 {
@@ -210,6 +246,7 @@ pub fn install(
 ) {
     let weak = ui.as_weak();
     ui.on_refresh_services({
+        let keys = keys.clone();
         let weak = weak.clone();
         let file = file.clone();
         let engine = engine.clone();
@@ -244,7 +281,7 @@ pub fn install(
                 ui.invoke_focus_input();
                 ui.set_status_text("请输入要翻译的文本".into());
             } else {
-                ui.invoke_submit_profile(profile, false);
+                ui.invoke_submit_profile(profile, false, false);
             }
         }
     });
@@ -272,23 +309,58 @@ pub fn install(
         let weak = weak.clone();
         move |screenshot| {
             if let Some(ui) = weak.upgrade() {
-                ui.invoke_submit_profile(0, screenshot);
+                ui.invoke_submit_profile(0, screenshot, false);
             }
         }
     });
     let last_group = std::cell::RefCell::new(slint::SharedString::default());
-    ui.on_submit_profile(move |profile, screenshot| {
+    ui.on_submit_profile(move |profile, screenshot, explicit| {
         let Some(ui) = weak.upgrade() else { return };
         let Ok(file) = file.lock() else { return };
         let single = profile == 0 && single_override(&file).is_some();
-        let plan = if single {
+        let mut plan = if single {
             vec![(engine.load(Ordering::Relaxed), true)]
         } else {
             rows(file.settings(), profile)
         };
+        let settings = file.settings();
+        let explain = settings.grammar_include_explanations;
+        let first = Language::from_code(&settings.first_language);
+        let second = Language::from_code(&settings.second_language);
+        let infer = ui.get_auto_direction() || first.is_auto();
+        let source = if explicit && infer {
+            languages::direction(&ui.get_source_text(), first, second).0
+        } else {
+            first
+        };
+        let requested =
+            explicit || (!ui.get_auto_direction() && first == second && !first.is_auto());
+        let mut correct = false;
+        if requested {
+            let Ok(credentials) = keys.lock() else { return };
+            let available: Vec<_> = plan
+                .iter()
+                .copied()
+                .filter(|&(idx, _)| grammar_capable(idx, source, &credentials, settings))
+                .collect();
+            if !available.is_empty() {
+                plan = available;
+                correct = true;
+            } else if explicit {
+                drop(credentials);
+                drop(file);
+                ui.invoke_invalidate_translation();
+                ui.set_result_text("".into());
+                ui.set_status_text("请在翻译服务中启用并配置支持纠错的 AI 引擎。".into());
+                return;
+            }
+        }
+        let fallback = requested && !correct;
         drop(file);
         let compact = profile == 0 && matches!(plan.as_slice(), [(_, true)]);
         if !compact
+            && correct == ui.get_grammar_mode()
+            && fallback == ui.get_grammar_fallback()
             && profile == ui.get_profile_index()
             && screenshot == ui.get_screenshot_query()
             && *last_group.borrow() == ui.get_source_text()
@@ -296,11 +368,31 @@ pub fn install(
         {
             return;
         }
-        if !compact || ui.get_profile_index() != profile || ui.get_results().row_count() > 0 {
+        if correct != ui.get_grammar_mode()
+            || fallback != ui.get_grammar_fallback()
+            || !compact
+            || ui.get_profile_index() != profile
+            || ui.get_results().row_count() > 0
+        {
             ui.invoke_invalidate_translation();
         }
         ui.set_profile_index(profile);
         ui.set_screenshot_query(screenshot);
+        ui.set_grammar_mode(correct);
+        ui.set_grammar_fallback(fallback);
+        ui.set_include_explanations(explain);
+        if correct {
+            ui.set_query_language(source.code().into());
+        } else if fallback {
+            let target = if source == Language::English {
+                Language::SimplifiedChinese
+            } else {
+                Language::English
+            };
+            ui.set_query_language(target.code().into());
+        } else {
+            ui.set_query_language(Default::default());
+        }
         if ui.get_source_text().trim().is_empty() {
             ui.invoke_invalidate_translation();
             ui.set_result_text("请先输入要翻译的文本".into());
@@ -360,12 +452,8 @@ pub(super) mod tests {
         assert_eq!(file.raw_string("RustSelectedService"), Some(""));
         assert_eq!(rows(file.settings(), 0), [(1, false), (10, true)]);
         let ui = AppWindow::new().unwrap();
-        install(
-            &ui,
-            Arc::new(Mutex::new(file)),
-            Default::default(),
-            Default::default(),
-        );
+        let file = Arc::new(Mutex::new(file));
+        install(&ui, file.clone(), Default::default(), Default::default());
         ui.set_source_text("original".into());
         ui.on_invalidate_translation({
             let weak = ui.as_weak();
@@ -377,13 +465,13 @@ pub(super) mod tests {
             move |engine, row, ocr| seen.borrow_mut().push((engine, row, ocr))
         });
         ui.set_next_profile(2);
-        ui.invoke_submit_profile(ui.get_next_profile(), false);
+        ui.invoke_submit_profile(ui.get_next_profile(), false, false);
         assert_eq!(ui.get_next_profile(), 0);
         assert_eq!(seen.take(), [(10, 0, false), (12, 2, false)]);
         assert_eq!(ui.get_results().row_count(), 3);
         assert_eq!(ui.get_results().row_data(1).unwrap().engine, 1);
         display(&ui, 0, "".into(), true, false);
-        ui.invoke_submit_profile(2, false);
+        ui.invoke_submit_profile(2, false, false);
         assert!(seen.borrow().is_empty());
         display(&ui, 2, "last".into(), false, true);
         display(&ui, 0, "first".into(), false, true);
@@ -394,6 +482,7 @@ pub(super) mod tests {
         assert_eq!(ui.get_profile_index(), 0);
         assert_eq!(ui.get_results().row_count(), 2);
         let rich = easydict_core::TranslationResult {
+            explanation: None,
             service: "Google Translate".into(),
             text: "世界".into(),
             from: "en".into(),
@@ -430,6 +519,27 @@ pub(super) mod tests {
         assert_eq!(ui.get_result_text(), "世界");
         display(&ui, -1, "other".into(), true, false);
         assert!(ui.get_readings().is_empty() && ui.get_details().is_empty());
+        {
+            let mut config = file.lock().unwrap();
+            let settings = config.settings_mut();
+            settings.first_language = "en".into();
+            settings.second_language = "en".into();
+            settings.grammar_include_explanations = false;
+        }
+        ui.set_auto_direction(false);
+        ui.invoke_submit_profile(0, false, false);
+        assert_eq!(seen.take(), [(10, -1, false)]);
+        assert!(ui.get_grammar_mode() && !ui.get_include_explanations());
+        assert_eq!(ui.get_query_language(), "en");
+        ui.invoke_submit_profile(1, false, false);
+        assert_eq!(seen.take(), [(0, 0, false)]);
+        assert!(!ui.get_grammar_mode() && ui.get_grammar_fallback());
+        assert_eq!(ui.get_query_language(), "zh");
+        ui.invoke_submit_profile(1, false, true);
+        assert!(seen.take().is_empty());
+        assert!(ui.get_status_text().contains("AI"));
+        assert!(correction_body("abc", "abc", None).contains("未发现"));
+        assert!(correction_body("abc", "ABC", Some("case")).ends_with("case"));
     }
     #[test]
     fn alias_order_manual_and_unavailable_providers() {

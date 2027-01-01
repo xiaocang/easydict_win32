@@ -99,6 +99,7 @@ impl TranslationProvider for GoogleProvider {
             .map_err(|e| ProviderError::Upstream(format!("invalid Google JSON: {e}")))?;
         let translated = parse_translation_value(&value)?;
         Ok(TranslationResult {
+            explanation: None,
             dictionary: if easydict_core::dictionary::is_word_query(text) {
                 dictionary(&value)
             } else {
@@ -166,6 +167,7 @@ impl GoogleProvider {
             .and_then(|v| v.as_str())
             .unwrap_or(from);
         Ok(TranslationResult {
+            explanation: None,
             dictionary: None,
             service: "Google Translate".into(),
             text: translated,

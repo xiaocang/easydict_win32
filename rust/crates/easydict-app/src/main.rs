@@ -71,7 +71,11 @@ slint::slint! {
         callback translate(bool);
         public function focus-input(){source-edit.focus();}
         callback open-profile(int,string);
-        callback submit-profile(int,bool);
+        callback submit-profile(int,bool,bool);
+        in-out property <bool> grammar-mode;
+        in-out property <bool> grammar-fallback;
+        in-out property <bool> include-explanations;
+        in-out property <string> query-language;
         callback query-service(int,int,bool);
         callback use-answer(int,bool);
         in-out property <int> profile-index;
@@ -258,7 +262,7 @@ slint::slint! {
                     source-edit := LineEdit {
                         placeholder-text: "输入或粘贴要翻译的文本…";
                         text <=> root.source-text;
-                        accepted => {root.submit-profile(root.next-profile,false);}
+                        accepted => {root.submit-profile(root.next-profile,false,false);}
                         edited => {root.invalidate-translation();root.profile-index=root.next-profile;}
                         enabled:!root.ocr-active;
                         horizontal-stretch: 1;
@@ -269,15 +273,20 @@ slint::slint! {
                         clicked => { if root.ocr-active {root.stop-ocr();} else {root.ocr-translate(false);} }
                     }
                     Button {
+                        text:"纠错";
+                        enabled:!root.ocr-active && root.source-text!="";
+                        clicked=>{root.submit-profile(root.next-profile,false,true);}
+                    }
+                    Button {
                         text: "翻译";
                         enabled:!root.ocr-active;
                         primary: true;
-                        clicked => { root.submit-profile(root.next-profile,false); }
+                        clicked => { root.submit-profile(root.next-profile,false,false); }
                     }
                 }
             }
             GroupBox {
-                title: "翻译结果";
+                title: root.grammar-mode ? "语法纠错" : root.grammar-fallback ? "没有可用的纠错服务，已切换到其他语言翻译" : "翻译结果";
                 if root.results.length == 0: ScrollView {
                     vertical-stretch:1;
                     DictionaryText { readings:root.readings;body:root.details!=""?root.details:root.result-text; }
@@ -320,6 +329,7 @@ slint::slint! {
         in-out property <string> ollama-custom-prompt;
         in-out property <bool> deep-l-use-free-api: true;
         in-out property <bool> deep-l-use-quality-optimized;
+        in-out property <bool> grammar-explanations;
         in-out property <bool> auto-play-translation;
         in-out property <bool> mini-enabled;
         in-out property <bool> fixed-enabled;
@@ -637,13 +647,14 @@ slint::slint! {
                 }
             }
             GroupBox {
-                title: "朗读";
+                title: "朗读与纠错";
                 HorizontalBox {
                     spacing: 10px;
                     Button {
                         text: "自动朗读译文 · " + (root.auto-play-translation ? "开" : "关");
                         clicked => { root.auto-play-translation = !root.auto-play-translation; }
                     }
+                    CheckBox {text:"显示纠错说明";checked <=> root.grammar-explanations;}
                 }
             }
             GroupBox {
@@ -773,8 +784,9 @@ fn main() -> Result<(), slint::PlatformError> {
             slint::CloseRequestResponse::KeepWindowShown
         }
     });
-    let mut glossary_text = settings.custom_glossary_terms.clone();
+    let mut glossary_text = String::new();
     if settings.domain_glossary_enabled {
+        glossary_text.push_str(&settings.custom_glossary_terms);
         if let Ok(file) =
             std::fs::read_to_string(local_app_data.join("Easydict").join("glossary.txt"))
         {
@@ -1472,7 +1484,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let second = target_language(target_index.load(Ordering::Relaxed));
-            let language = if ui.get_auto_direction() {
+            let language = if !ui.get_query_language().is_empty() {
+                Language::from_code(&ui.get_query_language())
+            } else if ui.get_auto_direction() {
                 languages::direction(
                     &ui.get_source_text(),
                     source_language(source_index.load(Ordering::Relaxed)),
@@ -1566,6 +1580,18 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.invoke_invalidate_translation();
             ui.set_source_text(entry.source.clone().into());
             ui.set_result_text(entry.translation.clone().into());
+            ui.set_query_language(entry.to.clone().into());
+            if entry.kind == HistoryKind::Grammar {
+                ui.set_grammar_mode(true);
+                ui.set_details(
+                    profiles::correction_body(
+                        &entry.source,
+                        &entry.translation,
+                        entry.explanation.as_deref(),
+                    )
+                    .into(),
+                );
+            }
             history_selected.store(index, Ordering::Release);
             ui.set_history_has_selection(true);
             ui.set_history_favorite(entry.favorite);
@@ -1880,6 +1906,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 if slint::Model::row_count(&ui.get_results()) > 0 {
                     ui.set_result_text("".into());
                 }
+                ui.set_grammar_mode(false);
+                ui.set_grammar_fallback(false);
+                ui.set_query_language(Default::default());
                 ui.set_readings(Default::default());
                 ui.set_details(Default::default());
                 ui.set_results(Default::default());
@@ -1908,12 +1937,15 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(requests) = requests.get(selected_engine as usize) else {
                 return;
             };
-            let kind = if screenshot {
+            let Some(ui) = weak.upgrade() else { return };
+            let grammar = ui.get_grammar_mode().then(|| ui.get_include_explanations());
+            let kind = if grammar.is_some() {
+                HistoryKind::Grammar
+            } else if screenshot {
                 HistoryKind::ScreenshotTranslation
             } else {
                 HistoryKind::Translation
             };
-            let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
             if input.trim().is_empty() {
                 ui.invoke_invalidate_translation();
@@ -1923,7 +1955,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let engine = engine_name(selected_engine);
             let first = source_language(source_index.load(Ordering::Relaxed));
             let second = target_language(target_index.load(Ordering::Relaxed));
-            let (source_language, target_language) = if ui.get_auto_direction() {
+            let (source_language, target_language) = if grammar.is_some() {
+                let lang = Language::from_code(&ui.get_query_language());
+                (lang, lang)
+            } else if ui.get_grammar_fallback() {
+                (first, Language::from_code(&ui.get_query_language()))
+            } else if ui.get_auto_direction() {
                 // Let the service detect the exact source. Script is only a
                 // hint for selecting the opposite side of the language pair.
                 (
@@ -1945,7 +1982,15 @@ fn main() -> Result<(), slint::PlatformError> {
             let source = source_language.code();
             let target = target_language.code();
             let translator = providers.snapshot(selected_engine);
-            let cache_key = translator.lookup_key(source, target, &input);
+            let cache_key = match grammar {
+                Some(why) => TranslationCache::cache_key(
+                    &format!("{}:grammar-v1:{why}", translator.cache_scope()),
+                    source,
+                    target,
+                    &input,
+                ),
+                None => translator.lookup_key(source, target, &input),
+            };
             let Some(ticket) = requests.begin(&cache_key, kind) else {
                 return;
             };
@@ -1980,6 +2025,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             &result.service,
                             &history_source,
                             &result.text,
+                            result.explanation.as_deref(),
                             &result.from,
                             &history_target,
                         );
@@ -2022,7 +2068,15 @@ fn main() -> Result<(), slint::PlatformError> {
                         profiles::display(
                             &ui,
                             row,
-                            format!("翻译失败：{error}").into(),
+                            format!(
+                                "{}失败：{error}",
+                                if grammar.is_some() {
+                                    "纠错"
+                                } else {
+                                    "翻译"
+                                }
+                            )
+                            .into(),
                             false,
                             false,
                         );
@@ -2037,14 +2091,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             profiles::display(&ui, row, "".into(), true, false);
-            ui.set_status_text(format!("正在通过 {engine} 翻译…").into());
+            let action = if grammar.is_some() {
+                "纠错"
+            } else {
+                "翻译"
+            };
+            ui.set_status_text(format!("正在通过 {engine} {action}…").into());
             let work = move || {
                 if !stream_requests.current(&stream_ticket) {
                     return;
                 }
                 let current = stream_requests.clone();
                 let id = stream_ticket.clone();
-                let request = TranslationRequest::new(input, source, target);
+                let mut request = TranslationRequest::new(input, source, target);
+                request.grammar = grammar;
                 let stream_weak = weak.clone();
                 let mut streamed = String::new();
                 let mut last_paint = std::time::Instant::now()
@@ -2057,7 +2117,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     streamed.push_str(delta);
                     if last_paint.elapsed() >= std::time::Duration::from_millis(80) {
                         last_paint = std::time::Instant::now();
-                        let snapshot = streamed.clone();
+                        let snapshot = if grammar.is_some() {
+                            easydict_core::grammar::preview(&streamed)
+                        } else {
+                            streamed.clone()
+                        };
                         let q = stream_requests.clone();
                         let t = stream_ticket.clone();
                         let _ = stream_weak.clone().upgrade_in_event_loop(move |ui| {
@@ -2073,8 +2137,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let status = match &result {
                     Ok(value) if cache.put(cache_key, value.clone()).is_err() => {
-                        "翻译成功 · 缓存保存失败"
+                        "处理完成 · 缓存保存失败"
                     }
+                    _ if grammar.is_some() => "纠错完成",
                     _ => "翻译成功",
                 };
                 let _ = weak.upgrade_in_event_loop(move |ui| complete(ui, result, status));
@@ -2271,7 +2336,10 @@ impl Translator {
             }
         };
         result.map(|mut result| {
-            if !glossary_terms.is_empty() {
+            if request.grammar.is_none()
+                && !glossary_terms.is_empty()
+                && Language::from_code(&request.to) == Language::SimplifiedChinese
+            {
                 if let Some(dict) = &mut result.dictionary {
                     for meaning in dict.definitions.iter_mut().flat_map(|d| &mut d.meanings) {
                         *meaning = easydict_glossary::replace_terms(meaning, glossary_terms);
@@ -2324,6 +2392,7 @@ fn record_history(
     service: &str,
     source: &str,
     translation: &str,
+    explanation: Option<&str>,
     from: &str,
     to: &str,
 ) -> bool {
@@ -2340,6 +2409,7 @@ fn record_history(
             service: service.to_owned(),
             source: source.to_owned(),
             translation: translation.to_owned(),
+            explanation: explanation.map(str::to_owned),
             from: from.to_owned(),
             to: to.to_owned(),
             favorite: false,
@@ -3343,6 +3413,7 @@ mod tests {
         store.add(
             HistoryEntry {
                 kind: HistoryKind::Translation,
+                explanation: None,
                 created_at: 1,
                 service: "DeepL".into(),
                 source: "hello".into(),
@@ -3358,6 +3429,7 @@ mod tests {
         store.add(
             HistoryEntry {
                 kind: HistoryKind::Translation,
+                explanation: None,
                 created_at: 2,
                 service: "Youdao".into(),
                 source: "bonjour".into(),

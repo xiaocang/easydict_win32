@@ -134,6 +134,15 @@ target while the migration is incomplete; none of its files are removed here.
   emails, inline LaTeX and formula-like dollar spans. The app loads
   `CustomGlossaryTerms` plus optional `glossary.txt` when domain glossary is
   enabled and applies it before caching/display.
+- Grammar correction uses the active profile's configured OpenAI-compatible,
+  Ollama and Gemini services. Choose 纠错 directly or select the same explicit
+  source and target with automatic direction off. With no eligible service,
+  the button prompts for setup and same-language translation falls back to
+  English (Simplified Chinese for English input). Manual services stay manual.
+  Screenshot queries follow the same rules. Corrections skip the translation
+  glossary and cache separately by explanation preference. 显示纠错说明
+  (`GrammarIncludeExplanations`, on by default) controls explanations.
+  Copy and speech use only the corrected text.
 - `easydict-history`: newest-first JSON history ledger with exact dedupe,
   capacity bound, age retention and atomic persistence. Successful/cached
   results append to `rust-history.json` when `HistoryEnabled` is true.
@@ -142,18 +151,18 @@ target while the migration is incomplete; none of its files are removed here.
   and favorites survive age and capacity pruning. The main window has a
   favorite toggle, a "只看收藏" filter, comma-separated tags, a note field, and
   an explicit save action. Search covers source, translation, service,
-  language codes, notes, and tags; the history button shows matched/total
+  language codes, correction explanations, notes, and tags; the history button shows matched/total
   counts, or favorite counts while favorites-only mode is active. Metadata
   limits follow the legacy favorites UI: 2,000 grapheme clusters for notes and
   20 tags of 40 grapheme clusters each. Legacy `saved_items.db` import (strictly
   read-only winsqlite3 with a one-time ledger marker) also imports favorite
-  state, notes, and tags for translation and OCR queries, including hidden-but-
+  state, notes, and tags for translation, grammar and OCR queries, including hidden-but-
   favorited queries. A query with both a query-level and preview-result
   favorite uses the preview-result favorite. Existing Rust history ledgers are
   not backfilled yet. The current UI is a combined history/favorites list:
   removing a favorite deletes its entry, whereas legacy keeps the favorite
   after hiding history; clear-all UI, pinned favorites, non-preview-result
-  favorites, grammar favorites and grammar history remain pending.
+  favorites remain pending.
   Search for OCR to find screenshot translations and imported OCR records.
   Search for 截图翻译 or 文字识别 to distinguish them. Manual and screenshot
   translations remain separate even on cache hits. Silent OCR does not add history.

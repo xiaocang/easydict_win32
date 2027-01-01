@@ -79,7 +79,14 @@ fn local_ppocr_translation_without_windows_fallback() {
     exercise("ppocr");
 }
 
+#[test]
+#[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
+fn screenshot_grammar_and_cached_explanation() {
+    exercise("grammar");
+}
+
 fn exercise(path: &str) {
+    let grammar = path == "grammar";
     let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
     let vision = TcpListener::bind("127.0.0.1:0").unwrap();
     vision.set_nonblocking(true).unwrap();
@@ -119,12 +126,13 @@ fn exercise(path: &str) {
     }
     let settings = serde_json::json!({
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
         "OcrTranslateHotkey":"Ctrl+Alt+Shift+F23","OcrLanguage":"en-US",
-        "FirstLanguage":"en","SecondLanguage":"zh","RustSelectedService":"ollama",
+        "FirstLanguage":"en","SecondLanguage":(if grammar{"en"}else{"zh"}),"RustAutoDirection":false,"RustSelectedService":"ollama",
+        "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
     fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
@@ -233,8 +241,23 @@ fn exercise(path: &str) {
             .replace(' ', "")
             .contains("HELLOWORLD")
     );
-    let response =
-        "data: {\"choices\":[{\"delta\":{\"content\":\"你好，世界\"}}]}\n\ndata: [DONE]\n\n";
+    let response = if grammar {
+        assert!(
+            request["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Never translate")
+        );
+        assert!(
+            request["messages"][1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Correct the grammar")
+        );
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hello, World!\\n--\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"-\\nAdd punctuation.\"}}]}\n\ndata: [DONE]\n\n"
+    } else {
+        "data: {\"choices\":[{\"delta\":{\"content\":\"你好，世界\"}}]}\n\ndata: [DONE]\n\n"
+    };
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
     drop(stream);
     let history = dir.join("rust-history.json");
@@ -243,8 +266,16 @@ fn exercise(path: &str) {
             serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
         rows.into_iter().next()
     });
-    assert_eq!(record["kind"], "screenshot_translation");
-    assert_eq!(record["translation"], "你好，世界");
+    if grammar {
+        assert_eq!(record["kind"], "grammar");
+        assert_eq!(record["translation"], "Hello, World!");
+        assert_eq!(record["explanation"], "Add punctuation.");
+        assert_eq!(record["from"], "en");
+        assert_eq!(record["to"], "en");
+    } else {
+        assert_eq!(record["kind"], "screenshot_translation");
+        assert_eq!(record["translation"], "你好，世界");
+    }
     assert!(
         record["source"]
             .as_str()
@@ -268,7 +299,8 @@ fn exercise(path: &str) {
         Some(rows)
     });
     assert_eq!(cached.len(), 1);
-    assert_eq!(cached[0]["kind"], "screenshot_translation");
+    assert_eq!(cached[0]["kind"], record["kind"]);
+    assert_eq!(cached[0]["explanation"], record["explanation"]);
     assert_eq!(cached[0]["translation"], record["translation"]);
     unsafe {
         DestroyWindow(fixture);

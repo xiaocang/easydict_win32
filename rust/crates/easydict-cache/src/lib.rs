@@ -175,6 +175,7 @@ mod tests {
 
     fn result(text: &str) -> TranslationResult {
         TranslationResult {
+            explanation: None,
             dictionary: None,
             service: "Test".into(),
             text: text.into(),

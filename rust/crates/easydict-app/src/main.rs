@@ -751,6 +751,7 @@ slint::slint! {
         in-out property <bool> hover-ocr;
         in-out property <int> hover-service;
         in-out property <[string]> hover-services;
+        in-out property <[string]> hover-ids;
         in-out property <string> installed-ocr;
         in-out property <int> vision-engine;
         in-out property <string> vision-endpoint;
@@ -1669,8 +1670,10 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_status_text(hotkey_state.trim_start_matches(" · ").into());
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
+    let dictionary_cache = Arc::new(Mutex::new(mdx::Cache::default()));
     mdx::install(
         &ui,
+        dictionary_cache.clone(),
         speech_engine.clone(),
         settings_file.clone(),
         history_store.clone(),
@@ -2621,6 +2624,7 @@ fn main() -> Result<(), slint::PlatformError> {
     guide::install(&ui, settings_file.clone(), providers.clone(), cache.clone());
     hover::install(
         &ui,
+        dictionary_cache,
         providers.clone(),
         settings_file.clone(),
         selection_capture_active.clone(),

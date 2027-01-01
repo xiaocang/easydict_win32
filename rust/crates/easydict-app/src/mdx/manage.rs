@@ -182,6 +182,7 @@ fn import(ui: &SettingsWindow, path: PathBuf) {
                 ..Default::default()
             });
             ui.set_dictionaries(model(items));
+            crate::hover::refresh(ui);
             ui.set_dictionary_open(i as i32);
         },
     );
@@ -302,7 +303,8 @@ fn action(ui: &SettingsWindow, op: DictionaryAction, i: usize, j: usize) {
         }
         DictionaryAction::Remove => {
             row.removed = !row.removed;
-            rows.set_row_data(i, row)
+            rows.set_row_data(i, row);
+            crate::hover::refresh(ui);
         }
     }
 }
@@ -356,6 +358,14 @@ pub(crate) fn verify(pump: impl Fn()) {
     wait();
     assert_eq!(row().resources.row_count(), 1);
     let id = row().id.to_string();
+    let index = ui
+        .get_hover_ids()
+        .iter()
+        .position(|key| key == id.as_str())
+        .unwrap();
+    ui.set_hover_service(index as i32);
+    crate::hover::save(&ui, file.settings_mut());
+    assert_eq!(file.settings().hover_word_lookup_service_id, id);
     add(&ui, 0, extra.clone());
     wait();
     assert_eq!(row().resources.row_count(), 2);

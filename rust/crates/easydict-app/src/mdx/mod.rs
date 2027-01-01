@@ -40,9 +40,9 @@ struct Cached {
 #[derive(Default)]
 pub(super) struct Cache(Vec<Cached>);
 impl Cache {
-    #[cfg(test)]
-    fn query(&mut self, path: &Path, query: &str) -> Result<String, &'static str> {
-        self.lookup(path, query, None).map(|r| r.0)
+    pub(super) fn query(&mut self, path: &Path, query: &str) -> Result<String, &'static str> {
+        let (reader, mut file) = self.get(path, false)?;
+        reader.lookup(&mut file, query).map(|r| r.0)
     }
     fn lookup(
         &mut self,
@@ -145,13 +145,13 @@ fn locations(file: &Mutex<SettingsFile>, id: &str) -> Option<(PathBuf, Option<Ve
 }
 pub(super) fn install(
     ui: &AppWindow,
+    cache: Arc<Mutex<Cache>>,
     speech: super::speech::Speech,
     file: Arc<Mutex<SettingsFile>>,
     ledger: Arc<Mutex<HistoryStore>>,
     current: Arc<saved::Current>,
 ) {
     let weak = ui.as_weak();
-    let cache = Arc::new(Mutex::new(Cache::default()));
     ui.on_stop_recording({
         let weak = weak.clone();
         let speech = speech.clone();

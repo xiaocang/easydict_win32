@@ -451,7 +451,8 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and dwell for 350 ms by default, configurable from 10 to 600 ms. None
   triggers without a key. While active, the app can send the word under
   the pointer to translation providers. Auto tries enabled Youdao and
-  Google Dict first, then other supported enabled providers. A specific choice
+  Google Dict first, then enabled MDX dictionaries and remaining providers.
+  Local previews share the main reader cache and skip MDD media. A specific choice
   restricts requests to that service, including when a legacy service is
   unavailable. The hover cache is memory-only and no history is recorded.
   A worker checks UI Automation TextPattern word bounds, then optionally

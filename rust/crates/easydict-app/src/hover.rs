@@ -1,7 +1,7 @@
 use super::*;
 use easydict_core::AppSettings;
 use ocr::hover::{self as native, Position, popup::Popup};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model, SharedString};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -24,18 +24,46 @@ pub fn load(window: &SettingsWindow, s: &AppSettings) {
             .unwrap_or(0) as i32,
     );
     window.set_hover_ocr(s.hover_word_lookup_use_ocr_fallback);
-    let mut labels = vec![slint::SharedString::from("自动")];
-    labels.extend((0..accounts::count()).map(|n| slint::SharedString::from(engine_name(n))));
-    let index = if s.hover_word_lookup_service_id.is_empty() {
+    services(window, &s.hover_word_lookup_service_id);
+}
+
+fn selected(window: &SettingsWindow) -> Option<SharedString> {
+    window
+        .get_hover_ids()
+        .row_data(window.get_hover_service() as usize)
+}
+pub(super) fn refresh(window: &SettingsWindow) {
+    services(window, &selected(window).unwrap_or_default());
+}
+fn services(window: &SettingsWindow, current: &str) {
+    let mut labels = vec![SharedString::from("自动")];
+    let mut ids = vec![SharedString::default()];
+    for n in 0..accounts::count() {
+        labels.push(engine_name(n).into());
+        ids.push(engine_id(n).into());
+    }
+
+    for row in window.get_dictionaries().iter() {
+        if row.removed {
+            continue;
+        }
+        labels.push(format!("{} (MDX)", row.name).into());
+        ids.push(row.id);
+    }
+    let index = if current.is_empty() {
         0
-    } else if let Some(n) = engine_index_for_service(&s.hover_word_lookup_service_id) {
-        n as i32 + 1
+    } else if let Some(i) = ids.iter().position(|id| id == current) {
+        i
+    } else if let Some(n) = engine_index_for_service(current) {
+        n as usize + 1
     } else {
         labels.push("原服务（暂未支持）".into());
-        labels.len() as i32 - 1
+        ids.push(current.into());
+        ids.len() - 1
     };
+    window.set_hover_ids(Rc::new(slint::VecModel::from(ids)).into());
     window.set_hover_services(Rc::new(slint::VecModel::from(labels)).into());
-    window.set_hover_service(index);
+    window.set_hover_service(index as i32);
 }
 pub fn save(window: &SettingsWindow, s: &mut AppSettings) {
     let apps = |v: &str| {
@@ -56,12 +84,16 @@ pub fn save(window: &SettingsWindow, s: &mut AppSettings) {
         .unwrap_or(&"Ctrl")
         .to_string();
     s.hover_word_lookup_use_ocr_fallback = window.get_hover_ocr();
-    match window.get_hover_service() {
-        0 => s.hover_word_lookup_service_id.clear(),
-        n if (1..=accounts::count() as i32).contains(&n) => {
-            s.hover_word_lookup_service_id = engine_id((n - 1) as u8).into()
+    if let Some(id) = selected(window) {
+        if window
+            .get_dictionaries()
+            .iter()
+            .any(|row| row.removed && row.id == id)
+        {
+            s.hover_word_lookup_service_id.clear();
+        } else {
+            s.hover_word_lookup_service_id = id.to_string();
         }
-        _ => {}
     }
 }
 
@@ -89,6 +121,41 @@ fn engines(s: &AppSettings) -> Vec<u8> {
         GOOGLE_DICT => 1,
         _ => 2,
     });
+    out
+}
+#[derive(Debug, PartialEq)]
+enum Source {
+    Engine(u8),
+    Local(String, std::path::PathBuf),
+}
+fn sources(file: &SettingsFile) -> Vec<Source> {
+    let s = file.settings();
+    let mut list = engines(s);
+    let split = list.partition_point(|&i| i == 0 || i == GOOGLE_DICT);
+    let remaining = list.split_off(split);
+    let mut out: Vec<_> = list.into_iter().map(Source::Engine).collect();
+    let chosen = s.hover_word_lookup_service_id.trim();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |id: &str| {
+        if id.starts_with("mdx::") && seen.insert(id.to_owned()) {
+            if let Some((_, name, path)) = file.dictionary_sources().find(|(key, _, _)| *key == id)
+            {
+                out.push(Source::Local(name.into(), path.into()));
+            }
+        }
+    };
+    if chosen.is_empty() {
+        for id in s
+            .mini_window_enabled_services
+            .iter()
+            .chain(&s.main_window_enabled_services)
+        {
+            add(id);
+        }
+    } else {
+        add(chosen);
+    }
+    out.extend(remaining.into_iter().map(Source::Engine));
     out
 }
 fn target(word: &str, first: Language, second: Language) -> Language {
@@ -168,6 +235,7 @@ impl Session {
 
 pub fn install(
     ui: &AppWindow,
+    dictionary_cache: Arc<Mutex<mdx::Cache>>,
     providers: Providers,
     settings: Arc<Mutex<SettingsFile>>,
     selecting: Arc<AtomicBool>,
@@ -187,7 +255,8 @@ pub fn install(
         let modifier = s.hover_word_lookup_modifier.clone();
         let tag = s.ocr_language.clone();
         let fallback = s.hover_word_lookup_use_ocr_fallback;
-        let ids = engines(s);
+        let ids = Arc::new(sources(&file));
+        let dictionary_cache = dictionary_cache.clone();
 
         let weak = weak.clone();
         let providers = providers.clone();
@@ -247,6 +316,7 @@ pub fn install(
                 let tag = tag.clone();
                 let providers = providers.clone();
                 let ids = ids.clone();
+                let dictionary_cache = dictionary_cache.clone();
                 let registry = accounts::current();
                 let cache = cache.clone();
                 queue.submit(move || {
@@ -265,10 +335,32 @@ pub fn install(
                     }
 
                     let to = target(&word, first, second);
-                    for index in ids {
+                    for source in ids.iter() {
                         if !active() {
                             return;
                         }
+                        let index = match source {
+                            Source::Engine(index) => *index,
+                            Source::Local(name, path) => {
+                                let Some(body) = dictionary_cache
+                                    .lock()
+                                    .ok()
+                                    .and_then(|mut cache| cache.query(path, &word).ok())
+                                    .filter(|text| !text.trim().is_empty())
+                                else {
+                                    continue;
+                                };
+                                if active() {
+                                    let _ = tx.send(Update::Ready(
+                                        word,
+                                        String::new(),
+                                        body,
+                                        name.clone(),
+                                    ));
+                                }
+                                return;
+                            }
+                        };
                         if !engine_supports_language(index, to) {
                             continue;
                         }
@@ -346,6 +438,29 @@ mod tests {
         state.poll(now + Duration::from_secs(7));
         assert!(state.cancelled.load(Ordering::Acquire));
         assert!(send.send(Update::Found("late".into())).is_err());
+    }
+    #[test]
+    fn local_hover_preserves_order_and_never_falls_back_when_explicit() {
+        use std::path::Path;
+        let mut file = SettingsFile::defaults(Path::new("unused.json"));
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mdx/fruit.mdx");
+        let id = "mdx::fruit";
+        file.import_dictionary(id, "Fruit", path.to_str().unwrap(), &[]);
+        let s = file.settings_mut();
+        s.mini_window_enabled_services = vec!["ollama".into(), id.into()];
+        s.main_window_enabled_services = vec![id.into(), "youdao".into()];
+        let local = || Source::Local("Fruit".into(), path.clone());
+        assert_eq!(
+            sources(&file),
+            [Source::Engine(0), local(), Source::Engine(10)]
+        );
+        file.settings_mut().hover_word_lookup_service_id = id.into();
+        assert_eq!(sources(&file), [local()]);
+        let mut cache = mdx::Cache::default();
+        assert_eq!(cache.query(&path, "Apple").unwrap(), "苹果 & pear\nfruit!");
+        assert!(cache.query(&path, "unknown").is_err());
+        file.settings_mut().hover_word_lookup_service_id = "mdx::missing".into();
+        assert!(sources(&file).is_empty());
     }
     #[test]
     fn chooses_dictionary_and_opposite_language() {

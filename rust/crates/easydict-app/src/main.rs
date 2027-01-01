@@ -20,7 +20,7 @@ slint::slint! {
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
         width: 720px;
-        height: 560px;
+        height: 660px;
         in-out property <string> source-text;
         in-out property <string> result-text: "翻译结果";
         in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
@@ -33,6 +33,9 @@ slint::slint! {
         in-out property <string> history-text;
         in-out property <bool> clipboard-monitoring;
         in-out property <bool> auto-translate;
+        in-out property <string> api-key-input;
+        in-out property <string> api-key-placeholder;
+        in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
         callback translate();
         callback switch-service();
@@ -45,6 +48,8 @@ slint::slint! {
         callback cycle-source();
         callback toggle-clipboard();
         callback toggle-auto-translate();
+        callback save-api-key();
+        callback clear-api-key();
 
         VerticalBox {
             padding: 24px;
@@ -58,7 +63,7 @@ slint::slint! {
                 horizontal-alignment: left;
             }
             Text {
-                text: "Rust 原生窗口 — 核心模型与有道翻译已接入";
+                text: "Rust 原生窗口 — 多引擎、密钥与系统集成";
                 font-size: 14px;
                 color: #64748b;
                 horizontal-alignment: left;
@@ -115,6 +120,29 @@ slint::slint! {
                     wrap: word-wrap;
                     horizontal-alignment: left;
                     vertical-alignment: center;
+                }
+            }
+            GroupBox {
+                title: "引擎凭据 · " + root.service-name;
+                HorizontalBox {
+                    spacing: 10px;
+                    LineEdit {
+                        placeholder-text: root.api-key-placeholder;
+                        input-type: password;
+                        text <=> root.api-key-input;
+                        enabled: root.api-key-enabled;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "保存密钥";
+                        enabled: root.api-key-enabled;
+                        clicked => { root.save-api-key(); }
+                    }
+                    Button {
+                        text: "清除密钥";
+                        enabled: root.api-key-enabled;
+                        clicked => { root.clear-api-key(); }
+                    }
                 }
             }
             GroupBox {
@@ -212,26 +240,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let history_count = history_store.lock().map(|store| store.len()).unwrap_or(0);
     ui.set_history_label(format!("历史 · {history_count}").into());
     let history_cursor = Arc::new(AtomicUsize::new(0));
-    let api_keys = Arc::new([
-        configured_api_key(&settings_file, "DeepSeekApiKey", "DEEPSEEK_API_KEY"),
-        configured_api_key(&settings_file, "GroqApiKey", "GROQ_API_KEY"),
-        configured_api_key(&settings_file, "ZhipuApiKey", "ZHIPU_API_KEY"),
-        configured_api_key(&settings_file, "KimiApiKey", "KIMI_API_KEY"),
-        configured_api_key(&settings_file, "OpenRouterApiKey", "OPENROUTER_API_KEY"),
-        configured_api_key(&settings_file, "GitHubModelsToken", "GITHUB_MODELS_TOKEN"),
-    ]);
-    let deepl_api_key = Arc::new(configured_api_key(
-        &settings_file,
-        "DeepLApiKey",
-        "DEEPL_API_KEY",
-    ));
+    let provider_keys = Arc::new(Mutex::new(ProviderKeys::load(&settings_file)));
     let deepl_use_free_api = settings.deep_l_use_free_api;
     let deepl_use_quality_optimized = settings.deep_l_use_quality_optimized;
-    let gemini_api_key = Arc::new(configured_api_key(
-        &settings_file,
-        "GeminiApiKey",
-        "GEMINI_API_KEY",
-    ));
     let gemini_model = Arc::new(configured_gemini_model(&settings));
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
@@ -243,11 +254,10 @@ fn main() -> Result<(), slint::PlatformError> {
     } else {
         String::new()
     };
-    let initial_engine = settings
-        .main_window_enabled_services
-        .iter()
-        .find_map(|service| engine_index(service))
-        .unwrap_or(0);
+    let initial_engine = initial_engine(
+        settings_file.raw_string("RustSelectedService"),
+        &settings.main_window_enabled_services,
+    );
     let engine_index = Arc::new(AtomicU8::new(initial_engine));
     let target_index = Arc::new(AtomicU8::new(language_index(&settings.second_language)));
     ui.set_target_language(language_label(target_index.load(Ordering::Relaxed)).into());
@@ -256,6 +266,7 @@ fn main() -> Result<(), slint::PlatformError> {
     )));
     ui.set_source_language(source_language_label(source_index.load(Ordering::Relaxed)).into());
     ui.set_service_name(engine_name(engine_index.load(Ordering::Relaxed)).into());
+    sync_credential_ui(&ui, initial_engine, &provider_keys);
     ui.set_status_text(
         format!(
             "Rust bootstrap · 默认服务: {}{}",
@@ -344,17 +355,132 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     ui.on_switch_service({
         let weak = weak.clone();
-        let engine_index = Arc::clone(&engine_index);
+        let engine_state = Arc::clone(&engine_index);
+        let settings_file = Arc::clone(&settings_file);
+        let provider_keys = Arc::clone(&provider_keys);
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            let previous = engine_index
+            let previous = engine_state
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
                     Some((index + 1) % ENGINE_COUNT)
                 })
                 .unwrap_or(0);
-            let name = engine_name((previous + 1) % ENGINE_COUNT);
+            let next = (previous + 1) % ENGINE_COUNT;
+            let name = engine_name(next);
             ui.set_service_name(name.into());
-            ui.set_status_text(format!("当前 Rust 翻译引擎：{name}").into());
+            sync_credential_ui(&ui, next, provider_keys.as_ref());
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.set_raw_string("RustSelectedService", engine_id(next));
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            ui.set_status_text(format!("当前 Rust 翻译引擎：{name} · saved={saved}").into());
+        }
+    });
+    ui.on_save_api_key({
+        let weak = weak.clone();
+        let engine_state = Arc::clone(&engine_index);
+        let settings_file = Arc::clone(&settings_file);
+        let provider_keys = Arc::clone(&provider_keys);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let engine = engine_state.load(Ordering::Relaxed);
+            let Some(credential) = engine_credential(engine) else {
+                ui.set_status_text("当前引擎无需 API 密钥".into());
+                return;
+            };
+            let input = ui.get_api_key_input().to_string();
+            let key = input.trim();
+            if key.is_empty() {
+                ui.set_status_text("请输入要保存的 API 密钥".into());
+                return;
+            }
+            let protected = match credentials::protect(key) {
+                Ok(protected) => protected,
+                Err(error) => {
+                    ui.set_status_text(format!("密钥加密失败：{error}").into());
+                    return;
+                }
+            };
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.set_raw_string(credential.setting_key, protected);
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            if !saved {
+                ui.set_status_text("密钥保存失败 · 设置文件未更新".into());
+                return;
+            }
+            let override_key = environment_api_key(credential.environment_key);
+            let runtime_key = override_key.clone().unwrap_or_else(|| key.to_owned());
+            let updated = provider_keys
+                .lock()
+                .map(|mut keys| keys.set(engine, runtime_key))
+                .unwrap_or(false);
+            if !updated {
+                ui.set_status_text("密钥已写入设置，但运行时更新失败，请重启".into());
+                return;
+            }
+            sync_credential_ui(&ui, engine, provider_keys.as_ref());
+            let name = engine_name(engine);
+            if override_key.is_some() {
+                ui.set_status_text(
+                    format!("{name} 密钥已加密保存；当前及重启后仍优先使用环境变量").into(),
+                );
+            } else {
+                ui.set_status_text(format!("{name} 密钥已通过 DPAPI 保存并生效").into());
+            }
+        }
+    });
+    ui.on_clear_api_key({
+        let weak = weak.clone();
+        let engine_state = Arc::clone(&engine_index);
+        let settings_file = Arc::clone(&settings_file);
+        let provider_keys = Arc::clone(&provider_keys);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let engine = engine_state.load(Ordering::Relaxed);
+            let Some(credential) = engine_credential(engine) else {
+                ui.set_status_text("当前引擎无需 API 密钥".into());
+                return;
+            };
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.set_raw_string(credential.setting_key, "");
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            if !saved {
+                ui.set_status_text("清除密钥失败 · 设置文件未更新".into());
+                return;
+            }
+            let runtime_key = environment_api_key(credential.environment_key).unwrap_or_default();
+            let override_active = !runtime_key.is_empty();
+            let updated = provider_keys
+                .lock()
+                .map(|mut keys| keys.set(engine, runtime_key))
+                .unwrap_or(false);
+            if !updated {
+                ui.set_status_text("密钥已清除，但运行时更新失败，请重启".into());
+                return;
+            }
+            sync_credential_ui(&ui, engine, provider_keys.as_ref());
+            let name = engine_name(engine);
+            if override_active {
+                ui.set_status_text(
+                    format!("{name} 已保存的密钥已清除；当前继续使用环境变量").into(),
+                );
+            } else {
+                ui.set_status_text(format!("{name} 已保存的密钥已清除").into());
+            }
         }
     });
     ui.on_toggle_clipboard({
@@ -559,9 +685,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
-        let api_keys = Arc::clone(&api_keys);
-        let deepl_api_key = Arc::clone(&deepl_api_key);
-        let gemini_api_key = Arc::clone(&gemini_api_key);
+        let provider_keys = Arc::clone(&provider_keys);
         let gemini_model = Arc::clone(&gemini_model);
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
@@ -602,9 +726,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
-            let api_keys_for_request = Arc::clone(&api_keys);
-            let deepl_api_key_for_request = Arc::clone(&deepl_api_key);
-            let gemini_api_key_for_request = Arc::clone(&gemini_api_key);
+            let provider_keys_for_request = Arc::clone(&provider_keys);
             let gemini_model_for_request = Arc::clone(&gemini_model);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
             let history_store_for_request = Arc::clone(&history_store);
@@ -615,6 +737,10 @@ fn main() -> Result<(), slint::PlatformError> {
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
                 let request = TranslationRequest::new(input, source, target);
+                let keys = provider_keys_for_request
+                    .lock()
+                    .map(|keys| keys.clone())
+                    .unwrap_or_default();
                 let stream_weak = weak.clone();
                 let mut streamed = String::new();
                 let mut last_paint = std::time::Instant::now()
@@ -633,15 +759,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 let result = match selected_engine {
                     0 => YoudaoProvider::new().translate(&request),
                     1 => GoogleProvider::new().translate(&request),
-                    8 => DeepLProvider::new(deepl_api_key_for_request.as_str())
+                    8 => DeepLProvider::new(keys.deepl.as_str())
                         .with_web_first(deepl_use_free_api)
                         .with_quality_optimized(deepl_use_quality_optimized)
                         .translate(&request),
-                    9 => GeminiProvider::new(gemini_api_key_for_request.as_str())
+                    9 => GeminiProvider::new(keys.gemini.as_str())
                         .with_model(gemini_model_for_request.as_str())
                         .translate_stream(&request, |delta| paint_stream(delta)),
                     engine => {
-                        let provider = openai_provider(engine, &api_keys_for_request);
+                        let provider = openai_provider(engine, &keys.openai);
                         provider.translate_stream(&request, |delta| paint_stream(delta))
                     }
                 };
@@ -735,12 +861,137 @@ fn engine_name(index: u8) -> &'static str {
 }
 
 const ENGINE_COUNT: u8 = 10;
+const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
+    "youdao",
+    "google_web",
+    "deepseek",
+    "groq",
+    "zhipu",
+    "kimi",
+    "openrouter",
+    "github",
+    "deepl",
+    "gemini",
+];
+
+fn engine_id(index: u8) -> &'static str {
+    ENGINE_IDS[index as usize % ENGINE_IDS.len()]
+}
+
+fn initial_engine(preferred: Option<&str>, legacy_services: &[String]) -> u8 {
+    preferred
+        .and_then(engine_index_for_service)
+        .or_else(|| {
+            legacy_services
+                .iter()
+                .find_map(|service| engine_index_for_service(service))
+        })
+        .unwrap_or(0)
+}
 
 const OPENAI_API_KEY_COUNT: usize = 6;
 
+#[derive(Clone, Copy)]
+enum CredentialSlot {
+    OpenAi(usize),
+    DeepL,
+    Gemini,
+}
+
+#[derive(Clone, Copy)]
+struct EngineCredential {
+    setting_key: &'static str,
+    environment_key: &'static str,
+    slot: CredentialSlot,
+}
+
+fn engine_credential(engine: u8) -> Option<EngineCredential> {
+    let (setting_key, environment_key, slot) = match engine {
+        2 => (
+            "DeepSeekApiKey",
+            "DEEPSEEK_API_KEY",
+            CredentialSlot::OpenAi(0),
+        ),
+        3 => ("GroqApiKey", "GROQ_API_KEY", CredentialSlot::OpenAi(1)),
+        4 => ("ZhipuApiKey", "ZHIPU_API_KEY", CredentialSlot::OpenAi(2)),
+        5 => ("KimiApiKey", "KIMI_API_KEY", CredentialSlot::OpenAi(3)),
+        6 => (
+            "OpenRouterApiKey",
+            "OPENROUTER_API_KEY",
+            CredentialSlot::OpenAi(4),
+        ),
+        7 => (
+            "GitHubModelsToken",
+            "GITHUB_MODELS_TOKEN",
+            CredentialSlot::OpenAi(5),
+        ),
+        8 => ("DeepLApiKey", "DEEPL_API_KEY", CredentialSlot::DeepL),
+        9 => ("GeminiApiKey", "GEMINI_API_KEY", CredentialSlot::Gemini),
+        _ => return None,
+    };
+    Some(EngineCredential {
+        setting_key,
+        environment_key,
+        slot,
+    })
+}
+
+#[derive(Clone)]
+struct ProviderKeys {
+    openai: [String; OPENAI_API_KEY_COUNT],
+    deepl: String,
+    gemini: String,
+}
+
+impl Default for ProviderKeys {
+    fn default() -> Self {
+        Self {
+            openai: std::array::from_fn(|_| String::new()),
+            deepl: String::new(),
+            gemini: String::new(),
+        }
+    }
+}
+
+impl ProviderKeys {
+    fn load(settings_file: &SettingsFile) -> Self {
+        let mut keys = Self::default();
+        for engine in 2..ENGINE_COUNT {
+            if let Some(credential) = engine_credential(engine) {
+                let value = configured_api_key(
+                    settings_file,
+                    credential.setting_key,
+                    credential.environment_key,
+                );
+                keys.set(engine, value);
+            }
+        }
+        keys
+    }
+
+    fn get(&self, engine: u8) -> &str {
+        match engine_credential(engine).map(|credential| credential.slot) {
+            Some(CredentialSlot::OpenAi(index)) => &self.openai[index],
+            Some(CredentialSlot::DeepL) => &self.deepl,
+            Some(CredentialSlot::Gemini) => &self.gemini,
+            None => "",
+        }
+    }
+
+    fn set(&mut self, engine: u8, value: String) -> bool {
+        match engine_credential(engine).map(|credential| credential.slot) {
+            Some(CredentialSlot::OpenAi(index)) => self.openai[index] = value,
+            Some(CredentialSlot::DeepL) => self.deepl = value,
+            Some(CredentialSlot::Gemini) => self.gemini = value,
+            None => return false,
+        }
+        true
+    }
+}
+
 fn openai_provider(
     engine: u8,
-    api_keys: &Arc<[String; OPENAI_API_KEY_COUNT]>,
+    api_keys: &[String; OPENAI_API_KEY_COUNT],
 ) -> OpenAiCompatibleProvider {
     match engine {
         3 => OpenAiCompatibleProvider::groq(api_keys[1].clone()),
@@ -752,20 +1003,45 @@ fn openai_provider(
     }
 }
 
+fn environment_api_key(environment_name: &str) -> Option<String> {
+    std::env::var(environment_name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
 fn configured_api_key(
     settings_file: &SettingsFile,
     setting_name: &str,
     environment_name: &str,
 ) -> String {
-    if let Ok(value) = std::env::var(environment_name) {
-        if !value.trim().is_empty() {
-            return value;
-        }
+    if let Some(value) = environment_api_key(environment_name) {
+        return value;
     }
     settings_file
         .raw_string(setting_name)
         .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())
         .unwrap_or_default()
+}
+
+fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<ProviderKeys>) {
+    let uses_key = engine_credential(engine).is_some();
+    let configured = uses_key
+        && provider_keys
+            .lock()
+            .map(|keys| !keys.get(engine).trim().is_empty())
+            .unwrap_or(false);
+    ui.set_api_key_enabled(uses_key);
+    ui.set_api_key_input("".into());
+    let placeholder = if !uses_key {
+        "当前引擎无需 API 密钥"
+    } else if configured {
+        "已配置密钥 · 输入新值可覆盖"
+    } else if engine == 8 {
+        "未配置密钥 · DeepL 仍可使用免密钥模式"
+    } else {
+        "未配置密钥 · 输入后保存"
+    };
+    ui.set_api_key_placeholder(placeholder.into());
 }
 
 fn configured_gemini_model(settings: &easydict_core::AppSettings) -> String {
@@ -790,7 +1066,7 @@ fn resolve_gemini_model(environment: Option<&str>, persisted: &str) -> String {
     }
 }
 
-fn engine_index(service: &str) -> Option<u8> {
+fn engine_index_for_service(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
         "google" | "google_web" => Some(1),
@@ -914,25 +1190,25 @@ mod tests {
 
     #[test]
     fn engine_aliases_select_expected_provider() {
-        assert_eq!(engine_index("youdao"), Some(0));
-        assert_eq!(engine_index("google_web"), Some(1));
-        assert_eq!(engine_index("DeepSeek"), Some(2));
-        assert_eq!(engine_index("groq"), Some(3));
-        assert_eq!(engine_index("zhipu"), Some(4));
-        assert_eq!(engine_index("kimi"), Some(5));
-        assert_eq!(engine_index("openrouter"), Some(6));
-        assert_eq!(engine_index("github_models"), Some(7));
-        assert_eq!(engine_index("github"), Some(7));
-        assert_eq!(engine_index("deepl"), Some(8));
-        assert_eq!(engine_index("gemini"), Some(9));
+        assert_eq!(engine_index_for_service("youdao"), Some(0));
+        assert_eq!(engine_index_for_service("google_web"), Some(1));
+        assert_eq!(engine_index_for_service("DeepSeek"), Some(2));
+        assert_eq!(engine_index_for_service("groq"), Some(3));
+        assert_eq!(engine_index_for_service("zhipu"), Some(4));
+        assert_eq!(engine_index_for_service("kimi"), Some(5));
+        assert_eq!(engine_index_for_service("openrouter"), Some(6));
+        assert_eq!(engine_index_for_service("github_models"), Some(7));
+        assert_eq!(engine_index_for_service("github"), Some(7));
+        assert_eq!(engine_index_for_service("deepl"), Some(8));
+        assert_eq!(engine_index_for_service("gemini"), Some(9));
         for index in 0..ENGINE_COUNT {
             assert!(!engine_name(index).is_empty());
         }
-        assert_eq!(engine_index("openai"), None);
-        assert_eq!(engine_index("custom_openai"), None);
-        assert_eq!(engine_index("orcarouter"), None);
-        assert_eq!(engine_index("doubao"), None);
-        assert_eq!(engine_index("unknown"), None);
+        assert_eq!(engine_index_for_service("openai"), None);
+        assert_eq!(engine_index_for_service("custom_openai"), None);
+        assert_eq!(engine_index_for_service("orcarouter"), None);
+        assert_eq!(engine_index_for_service("doubao"), None);
+        assert_eq!(engine_index_for_service("unknown"), None);
     }
 
     #[test]
@@ -959,5 +1235,66 @@ mod tests {
             resolve_gemini_model(None, "  "),
             easydict_gemini::DEFAULT_MODEL
         );
+    }
+
+    #[test]
+    fn every_engine_id_roundtrips_for_persistent_selection() {
+        for index in 0..ENGINE_COUNT {
+            assert_eq!(engine_index_for_service(engine_id(index)), Some(index));
+        }
+    }
+
+    #[test]
+    fn runtime_credentials_cover_every_keyed_engine() {
+        let mut keys = ProviderKeys::default();
+        assert!(!keys.set(0, "not-used".into()));
+        assert!(!keys.set(1, "not-used".into()));
+        for engine in 2..ENGINE_COUNT {
+            let credential = engine_credential(engine).expect("keyed engine");
+            assert!(!credential.setting_key.is_empty());
+            assert!(!credential.environment_key.is_empty());
+            let value = format!("runtime-key-{engine}");
+            assert!(keys.set(engine, value.clone()));
+            assert_eq!(keys.get(engine), value);
+        }
+    }
+
+    #[test]
+    fn rust_engine_preference_wins_and_falls_back_to_legacy_services() {
+        let legacy = vec!["youdao".to_owned(), "deepl".to_owned()];
+        assert_eq!(initial_engine(Some("gemini"), &legacy), 9);
+        assert_eq!(initial_engine(Some("unknown"), &legacy), 0);
+        assert_eq!(initial_engine(None, &["deepl".to_owned()]), 8);
+        assert_eq!(initial_engine(None, &legacy), 0);
+        assert_eq!(initial_engine(None, &[]), 0);
+    }
+
+    #[test]
+    fn protected_deepseek_key_roundtrips_through_settings_and_provider_keys() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "easydict-credential-{}-{nonce}.json",
+            std::process::id()
+        ));
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        let protected = credentials::protect("sk-ui-test-secret").unwrap();
+        assert!(protected.starts_with("edcred1:user:"));
+        file.set_raw_string("DeepSeekApiKey", &protected);
+        file.save().unwrap();
+
+        let reloaded = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(
+            configured_api_key(
+                &reloaded,
+                "DeepSeekApiKey",
+                "EASYDICT_RUST_UNIT_TEST_ABSENT_KEY_9F2C"
+            ),
+            "sk-ui-test-secret"
+        );
+        assert_eq!(ProviderKeys::load(&reloaded).get(2), "sk-ui-test-secret");
+        std::fs::remove_file(path).unwrap();
     }
 }

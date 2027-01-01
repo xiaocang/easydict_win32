@@ -9,6 +9,8 @@ target while the migration is incomplete; none of its files are removed here.
 - `easydict-core`: platform-independent domain models plus typed settings with
   lossless WinUI `settings.json` compatibility: known PascalCase fields are
   loaded/migrated, unknown fields are retained on save, writes are atomic.
+  A raw-string writer preserves protected credential envelopes across
+  unrelated settings saves.
 - `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
   key, MD5 signature, native TLS request, AES-128-CBC response decoding).
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
@@ -65,8 +67,11 @@ target while the migration is incomplete; none of its files are removed here.
   system default icon and tooltip are present so far; the full WinUI tray menu
   and its actions are still pending.
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
-  CryptUnprotectData with the original scope-specific optional entropy. Legacy
-  `edloc1` AES-GCM machine-key values are reported unsupported, not guessed.
+  CryptUnprotectData with the original scope-specific optional entropy. Rust
+  writes legacy-compatible current-user `edcred1:user:` envelopes via
+  CryptProtectData and the same entropy; plaintext buffers are zeroed after
+  encryption. Legacy `edloc1` AES-GCM machine-key values are reported
+  unsupported, not guessed.
   Clipboard monitoring uses GetClipboardSequenceNumber on the existing 60 ms
   UI timer (only when enabled), reads new Unicode text into the source box and
   can invoke translation automatically when AutoTranslate is enabled. Copying
@@ -80,7 +85,10 @@ target while the migration is incomplete; none of its files are removed here.
   French, German and Spanish and persists into the shared settings file;
   source language independently cycles through Auto plus those seven languages
   and persists as `FirstLanguage`. Cache keys and provider requests use both
-  selected codes. Provider preference is not persisted yet. `AppTheme`
+  selected codes. Engine selection is persisted in the Rust-only
+  `RustSelectedService` compatibility key, leaving the legacy
+  `MainWindowEnabledServices` list untouched; when absent or unknown it falls
+  back to the first recognized legacy service. `AppTheme`
   maps System/Light/Dark to Slint's native ColorScheme and the UI cycles and
   persists it at runtime.
   Clipboard paste/copy uses the native Rust Win32 module. Only the show-window
@@ -88,6 +96,12 @@ target while the migration is incomplete; none of its files are removed here.
   `AlwaysOnTop` maps to Slint's native window level with a runtime button that
   persists changes. Close requests honor `CloseToBackground` (hide window) or
   quit the Slint event loop.
+  The native credential panel accepts a password-masked key for the selected
+  API-key engine, encrypts and saves it with DPAPI, and updates the worker's
+  in-memory key snapshot immediately. Clearing removes the saved value and
+  falls back to an active environment override if present; environment keys
+  remain higher priority than saved values on restart. Youdao and Google show
+  the field disabled because they need no key. DeepL can still run keyless.
 
 ## Migration phases
 

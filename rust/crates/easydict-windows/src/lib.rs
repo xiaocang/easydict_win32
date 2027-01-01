@@ -468,14 +468,17 @@ pub mod tray {
 
 #[cfg(windows)]
 pub mod credentials {
-    //! Reads `LocalCredentialProtector` values produced by the WinUI app.
+    //! Reads and writes `LocalCredentialProtector` values shared with the WinUI app.
     //! Protected values are `edcred1:user:<base64>` or `machine:`. The DPAPI
     //! optional entropy includes the scope name, so decrypting with the wrong
-    //! scope fails. Errors never contain the plaintext or DPAPI input.
+    //! scope fails. Rust writes the default per-user scope. Errors never contain
+    //! the plaintext or DPAPI input.
     use base64::Engine as _;
     use thiserror::Error;
     use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CryptUnprotectData};
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CryptProtectData, CryptUnprotectData,
+    };
 
     const PREFIX: &str = "edcred1:";
     const LEGACY_PREFIX: &str = "edloc1:";
@@ -490,8 +493,55 @@ pub mod credentials {
         UnsupportedLegacyFormat,
         #[error("DPAPI could not decrypt this credential")]
         DecryptFailed,
+        #[error("DPAPI could not encrypt this credential")]
+        EncryptFailed,
         #[error("decrypted credential is not valid UTF-8")]
         InvalidUtf8,
+    }
+
+    /// Encrypts a non-empty UTF-8 credential with current-user DPAPI using the
+    /// same optional entropy and `edcred1:user:<base64>` envelope as WinUI.
+    /// Empty input is stored as an empty string, matching `ProtectSensitiveSetting`.
+    pub fn protect(plaintext: &str) -> Result<String, CredentialError> {
+        if plaintext.is_empty() {
+            return Ok(String::new());
+        }
+        let mut plain = plaintext.as_bytes().to_vec();
+        let mut entropy = format!("{PURPOSE}:user").into_bytes();
+        let mut input = CRYPT_INTEGER_BLOB {
+            cbData: plain.len() as u32,
+            pbData: plain.as_mut_ptr(),
+        };
+        let mut optional_entropy = CRYPT_INTEGER_BLOB {
+            cbData: entropy.len() as u32,
+            pbData: entropy.as_mut_ptr(),
+        };
+        let mut output = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &mut input,
+                std::ptr::null(),
+                &mut optional_entropy,
+                std::ptr::null(),
+                std::ptr::null(),
+                UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        plain.fill(0);
+        entropy.fill(0);
+        if ok == 0 {
+            return Err(CredentialError::EncryptFailed);
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        unsafe {
+            LocalFree(output.pbData as *mut core::ffi::c_void);
+        }
+        Ok(format!("{PREFIX}user:{encoded}"))
     }
 
     /// Plaintext legacy values are returned unchanged. `edcred1` DPAPI values
@@ -555,47 +605,13 @@ pub mod credentials {
     }
 
     #[cfg(test)]
-    fn protect_for_test(plaintext: &str, scope: &str) -> String {
-        use windows_sys::Win32::Security::Cryptography::CryptProtectData;
-        let mut plain = plaintext.as_bytes().to_vec();
-        let mut entropy = format!("{PURPOSE}:{scope}").into_bytes();
-        let mut input = CRYPT_INTEGER_BLOB {
-            cbData: plain.len() as u32,
-            pbData: plain.as_mut_ptr(),
-        };
-        let mut optional_entropy = CRYPT_INTEGER_BLOB {
-            cbData: entropy.len() as u32,
-            pbData: entropy.as_mut_ptr(),
-        };
-        let mut output = CRYPT_INTEGER_BLOB {
-            cbData: 0,
-            pbData: std::ptr::null_mut(),
-        };
-        let ok = unsafe {
-            CryptProtectData(
-                &mut input,
-                std::ptr::null(),
-                &mut optional_entropy,
-                std::ptr::null(),
-                std::ptr::null(),
-                UI_FORBIDDEN,
-                &mut output,
-            )
-        };
-        assert_ne!(ok, 0);
-        let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
-        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-        unsafe { LocalFree(output.pbData as *mut core::ffi::c_void) };
-        format!("{PREFIX}{scope}:{b64}")
-    }
-
-    #[cfg(test)]
     mod tests {
         use super::*;
 
         #[test]
         fn decrypts_current_user_dpapi_value_with_scope_entropy() {
-            let stored = protect_for_test("sk-unit-test-secret", "user");
+            let stored = protect("sk-unit-test-secret").unwrap();
+            assert!(stored.starts_with("edcred1:user:"));
             assert_eq!(
                 unprotect_or_plaintext(&stored).unwrap(),
                 "sk-unit-test-secret"
@@ -603,9 +619,18 @@ pub mod credentials {
         }
 
         #[test]
+        fn roundtrips_unicode_secrets_and_preserves_empty_value() {
+            let stored = protect("密钥-🔑-secret").unwrap();
+            assert!(!stored.contains("密钥"));
+            assert_eq!(unprotect_or_plaintext(&stored).unwrap(), "密钥-🔑-secret");
+            assert_eq!(protect("").unwrap(), "");
+        }
+
+        #[test]
         fn wrong_scope_and_malformed_values_fail_without_leaking_input() {
-            let stored =
-                protect_for_test("sk-unit-test-secret", "user").replace(":user:", ":machine:");
+            let stored = protect("sk-unit-test-secret")
+                .unwrap()
+                .replace(":user:", ":machine:");
             let error = unprotect_or_plaintext(&stored).unwrap_err();
             assert_eq!(error, CredentialError::DecryptFailed);
             assert!(!error.to_string().contains("sk-unit-test-secret"));

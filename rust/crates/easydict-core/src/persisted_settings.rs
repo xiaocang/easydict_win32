@@ -192,6 +192,13 @@ impl SettingsFile {
         self.values.get(key).and_then(Value::as_str)
     }
 
+    /// Writes a raw compatibility value. Sensitive callers must pass an
+    /// already-protected envelope, never a plaintext API key.
+    pub fn set_raw_string(&mut self, key: &str, value: impl Into<String>) {
+        self.values
+            .insert(key.to_owned(), Value::String(value.into()));
+    }
+
     /// Merge only known typed fields into the original JSON, then atomically replace.
     pub fn save(&mut self) -> Result<(), SettingsFileError> {
         let known = serde_json::to_value(&self.settings)?;
@@ -295,6 +302,28 @@ mod tests {
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();
         assert_eq!(reloaded.settings().app_theme, "Dark");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn raw_sensitive_values_survive_unrelated_saves() {
+        let path = temp("raw-secret");
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        let envelope = "edcred1:user:opaque-ciphertext";
+        file.set_raw_string("DeepSeekApiKey", envelope);
+        file.save().unwrap();
+        file.settings_mut().app_theme = "Dark".into();
+        file.save().unwrap();
+
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["DeepSeekApiKey"], envelope);
+        let reloaded = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(reloaded.raw_string("DeepSeekApiKey"), Some(envelope));
+
+        file.set_raw_string("DeepSeekApiKey", "");
+        file.save().unwrap();
+        let reloaded = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(reloaded.raw_string("DeepSeekApiKey"), Some(""));
         std::fs::remove_file(path).unwrap();
     }
 }

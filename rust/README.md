@@ -36,17 +36,21 @@ target while the migration is incomplete; none of its files are removed here.
   network errors so the key cannot leak. `GeminiApiKey` (DPAPI) and
   `GEMINI_API_KEY` are honored.
 - `easydict-openai`: OpenAI-compatible chat-completions adapter with presets
-  for DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models and keyless
-  Ollama, including legacy endpoints, default models and OpenRouter
-  attribution headers. It now uses the legacy translation system prompt and
+  for DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, OrcaRouter and
+  keyless Ollama, plus optional-key custom endpoints, including legacy
+  endpoints, default models and OpenRouter/OrcaRouter attribution headers.
+  Custom OpenAI endpoints use Chat Completions; `/responses` endpoints are not
+  supported yet. It now uses the legacy translation system prompt and
   language-aware user prompt for every preset. Ollama adds `Standard`,
   `Concise` and `Custom` prompt styles with `{from}`/`{to}` substitution and
   clamps `max_tokens` to 2048..16384 based on UTF-16 input length. Both
   non-streaming and SSE `delta.content` streaming are ported; the Rust UI
   paints streamed deltas incrementally. Each keyed engine first reads its
   environment key (`DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `ZHIPU_API_KEY`,
-  `KIMI_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_MODELS_TOKEN`), then decrypts
-  the legacy `*ApiKey` / `GitHubModelsToken` setting from in-memory settings.
+  `KIMI_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_MODELS_TOKEN`,
+  `ORCAROUTER_API_KEY`, `CUSTOM_OPENAI_API_KEY`), then decrypts the legacy
+  `*ApiKey` / `GitHubModelsToken` setting from in-memory settings. Custom
+  endpoints can run anonymously; when a key is present it is sent as Bearer.
   OpenAI-compatible services share the legacy `OpenAILanguages` gate.
   Ollama uses its smaller legacy local-model language set and never sends an
   Authorization header.
@@ -99,7 +103,7 @@ target while the migration is incomplete; none of its files are removed here.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and runtime cycling across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
-  Ollama.
+  Ollama, OrcaRouter and Custom OpenAI.
   Target language cycles through all 43 legacy languages in the shared catalog
   and persists into the
   shared settings file; source language independently cycles through Auto plus
@@ -126,9 +130,15 @@ target while the migration is incomplete; none of its files are removed here.
   Ollama reads `OllamaEndpoint`, `OllamaModel`, `OllamaPromptStyle` and
   `OllamaCustomPrompt`; legacy `OLLAMA_ENDPOINT`/`OLLAMA_BASE_URL`/
   `OLLAMA_HOST` and `OLLAMA_MODEL` environment overrides are honored.
+  Custom OpenAI reads `CustomOpenAIEndpoint`/`CustomOpenAIModel` and the
+  optional `CustomOpenAIApiKey`; `CUSTOM_OPENAI_ENDPOINT`,
+  `CUSTOM_OPENAI_BASE_URL`, `CUSTOM_OPENAI_API_BASE` and
+  `CUSTOM_OPENAI_MODEL` overrides are honored. The legacy
+  `OrcaRouterApiKey`/`ORCAROUTER_API_KEY` slot is wired.
   A second native Slint window ("设置") is reachable from the main toolbar and
   tray menu. It edits the Gemini model, Ollama endpoint/model/prompt style and
-  custom prompt, plus DeepL web-first and quality-optimized modes. Saving
+  custom prompt, Custom OpenAI endpoint/model, plus DeepL web-first and
+  quality-optimized modes. Saving
   writes them atomically to `settings.json`, normalizes blank models/endpoints
   to defaults, disables web-first when quality mode is enabled, and swaps the
   in-memory config used by subsequent translations. Environment overrides
@@ -138,9 +148,10 @@ target while the migration is incomplete; none of its files are removed here.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL, Gemini and seven OpenAI-compatible providers
-   (including local Ollama) are connected, including SSE streaming; remaining
-   provider families and the legacy SQLite cache format are not migrated yet.
+   Youdao, Google, DeepL, Gemini and nine OpenAI-compatible providers
+   (including local Ollama and custom endpoints) are connected, including SSE
+   streaming; remaining provider families, the Responses API and the legacy
+   SQLite cache format are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

@@ -38,6 +38,9 @@ fn default_ollama_model() -> String {
 fn default_ollama_prompt_style() -> String {
     "Standard".into()
 }
+fn default_custom_openai_model() -> String {
+    "gpt-3.5-turbo".into()
+}
 fn default_hotkey_show() -> String {
     "Ctrl+Alt+T".into()
 }
@@ -91,6 +94,11 @@ pub struct AppSettings {
     #[serde(default = "default_ollama_prompt_style")]
     pub ollama_prompt_style: String,
     pub ollama_custom_prompt: String,
+    #[serde(rename = "CustomOpenAIEndpoint")]
+    pub custom_openai_endpoint: String,
+    #[serde(default = "default_custom_openai_model")]
+    #[serde(rename = "CustomOpenAIModel")]
+    pub custom_openai_model: String,
     pub domain_glossary_enabled: bool,
     pub custom_glossary_terms: String,
     // New Rust profiles leave every global shortcut opt-in. Existing files that
@@ -136,6 +144,8 @@ impl Default for AppSettings {
             ollama_model: default_ollama_model(),
             ollama_prompt_style: default_ollama_prompt_style(),
             ollama_custom_prompt: String::new(),
+            custom_openai_endpoint: String::new(),
+            custom_openai_model: default_custom_openai_model(),
             domain_glossary_enabled: false,
             custom_glossary_terms: String::new(),
             enable_show_window_hotkey: false,
@@ -269,6 +279,8 @@ mod tests {
         );
         assert_eq!(file.settings().ollama_model, "llama3.2");
         assert_eq!(file.settings().ollama_prompt_style, "Standard");
+        assert!(file.settings().custom_openai_endpoint.is_empty());
+        assert_eq!(file.settings().custom_openai_model, "gpt-3.5-turbo");
     }
 
     #[test]
@@ -283,7 +295,8 @@ mod tests {
               "AlwaysOnTop":true,"HistoryEnabled":true,"HistoryRetentionDays":90,
               "DeepLUseFreeApi":false,"DeepLUseQualityOptimized":true,
               "GeminiModel":"gemini-2.5-pro","OllamaEndpoint":"http://127.0.0.1:11435/v1/chat/completions",
-              "OllamaModel":"qwen3:8b","OllamaPromptStyle":"Concise","OllamaCustomPrompt":"Custom"
+              "OllamaModel":"qwen3:8b","OllamaPromptStyle":"Concise","OllamaCustomPrompt":"Custom",
+              "CustomOpenAIEndpoint":"http://127.0.0.1:8080/v1/chat/completions","CustomOpenAIModel":"custom-model"
             }"#,
         )
         .unwrap();
@@ -309,6 +322,11 @@ mod tests {
         assert_eq!(file.settings().ollama_model, "qwen3:8b");
         assert_eq!(file.settings().ollama_prompt_style, "Concise");
         assert_eq!(file.settings().ollama_custom_prompt, "Custom");
+        assert_eq!(
+            file.settings().custom_openai_endpoint,
+            "http://127.0.0.1:8080/v1/chat/completions"
+        );
+        assert_eq!(file.settings().custom_openai_model, "custom-model");
         std::fs::remove_file(path).unwrap();
     }
 
@@ -326,6 +344,7 @@ mod tests {
         file.settings_mut().deep_l_use_quality_optimized = true;
         file.settings_mut().gemini_model = "gemini-2.5-pro".into();
         file.settings_mut().ollama_model = "qwen3:8b".into();
+        file.settings_mut().custom_openai_model = "custom-model".into();
         file.save().unwrap();
 
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -334,6 +353,7 @@ mod tests {
         assert_eq!(raw["DeepLUseQualityOptimized"], true);
         assert_eq!(raw["GeminiModel"], "gemini-2.5-pro");
         assert_eq!(raw["OllamaModel"], "qwen3:8b");
+        assert_eq!(raw["CustomOpenAIModel"], "custom-model");
         assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();

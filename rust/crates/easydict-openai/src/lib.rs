@@ -12,6 +12,7 @@ pub const DEEPSEEK_DEFAULT_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/co
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
 pub const OLLAMA_DEFAULT_ENDPOINT: &str = "http://localhost:11434/v1/chat/completions";
 pub const OLLAMA_DEFAULT_MODEL: &str = "llama3.2";
+pub const CUSTOM_OPENAI_DEFAULT_MODEL: &str = "gpt-3.5-turbo";
 pub const OLLAMA_MIN_OUTPUT_TOKENS: u32 = 2048;
 pub const OLLAMA_MAX_OUTPUT_TOKENS: u32 = 16384;
 
@@ -208,6 +209,18 @@ impl OpenAiCompatibleProvider {
         )
     }
 
+    pub fn orcarouter(api_key: impl Into<String>) -> Self {
+        Self::new(
+            "orcarouter",
+            "OrcaRouter",
+            "https://api.orcarouter.ai/v1/chat/completions",
+            api_key,
+            "orcarouter/free",
+        )
+        .with_extra_header("HTTP-Referer", "https://github.com/xiaocang/easydict_win32")
+        .with_extra_header("X-Title", "Easydict for Windows")
+    }
+
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = model.into();
         self
@@ -227,6 +240,11 @@ impl OpenAiCompatibleProvider {
         self
     }
 
+    pub fn with_optional_api_key(mut self) -> Self {
+        self.requires_api_key = false;
+        self
+    }
+
     pub fn with_temperature(mut self, temperature: f64) -> Self {
         self.temperature = temperature.clamp(0.0, 2.0);
         self
@@ -239,7 +257,7 @@ impl OpenAiCompatibleProvider {
 
     fn chat_request(&self) -> reqwest::blocking::RequestBuilder {
         let mut request = self.client.post(&self.endpoint);
-        if self.requires_api_key {
+        if !self.api_key.trim().is_empty() {
             request = request.bearer_auth(&self.api_key);
         }
         for (name, value) in &self.extra_headers {
@@ -643,6 +661,46 @@ mod tests {
     }
 
     #[test]
+    fn optional_key_provider_omits_auth_when_empty_and_sends_it_when_configured() {
+        let (endpoint, server) = one_shot_server(
+            "200 OK",
+            r#"{"choices":[{"message":{"role":"assistant","content":"你好"}}]}"#,
+        );
+        let provider = OpenAiCompatibleProvider::new(
+            "custom-openai",
+            "Custom OpenAI",
+            "http://placeholder.invalid",
+            "",
+            "gpt-3.5-turbo",
+        )
+        .with_endpoint(endpoint)
+        .with_optional_api_key();
+        assert_eq!(
+            provider.translate_text("hello", "en", "zh").unwrap().text,
+            "你好"
+        );
+        let request = server.join().unwrap();
+        assert!(!request.to_ascii_lowercase().contains("authorization:"));
+
+        let (endpoint, server) = one_shot_server(
+            "200 OK",
+            r#"{"choices":[{"message":{"role":"assistant","content":"你好"}}]}"#,
+        );
+        let provider = OpenAiCompatibleProvider::new(
+            "custom-openai",
+            "Custom OpenAI",
+            "http://placeholder.invalid",
+            "custom-secret",
+            "gpt-3.5-turbo",
+        )
+        .with_endpoint(endpoint)
+        .with_optional_api_key();
+        provider.translate_text("hello", "en", "zh").unwrap();
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(request.contains("authorization: bearer custom-secret"));
+    }
+
+    #[test]
     fn language_support_matches_common_legacy_llm_set() {
         assert!(supports_language(Language::Auto));
         assert!(supports_language(Language::Persian));
@@ -758,13 +816,20 @@ mod tests {
                 "https://models.github.ai/inference/chat/completions",
                 "gpt-4.1",
             ),
+            (
+                OpenAiCompatibleProvider::orcarouter(""),
+                "orcarouter",
+                "OrcaRouter",
+                "https://api.orcarouter.ai/v1/chat/completions",
+                "orcarouter/free",
+            ),
         ];
         for (provider, id, name, endpoint, model) in presets {
             assert_eq!(provider.service_id, id);
             assert_eq!(provider.display_name, name);
             assert_eq!(provider.endpoint, endpoint);
             assert_eq!(provider.model, model);
-            if id == "openrouter" {
+            if id == "openrouter" || id == "orcarouter" {
                 assert_eq!(
                     provider.extra_headers,
                     [

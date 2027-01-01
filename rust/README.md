@@ -389,8 +389,17 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   invitation provides a selectable project address after successful practice.
 
   The main window and tray offer 截图翻译. Drag across the dimmed virtual
-  desktop to select a region. Escape or right-click cancels. A dedicated
-  worker captures the region after the overlay closes. By default it runs Windows.Media.Ocr
+  desktop to select a region. Double-click a highlighted window or child control
+  to capture it. Scroll down to select its parent and up to return to a child.
+  Double-click blank desktop space to start a selection without holding the
+  button, then click the opposite corner. Right-click or Escape resets an
+  active selection, or asks for confirmation before leaving detection mode.
+  The selector freezes the virtual desktop once and snapshots window bounds.
+  Its 8× magnifier, coordinates, pixel color, size label and instructions are
+  drawn on a separate buffer. OCR uses only the confirmed crop of the frozen
+  frame. Both desktop surfaces are released before recognition. The virtual
+  desktop is limited to 67,108,864 pixels and the crop to 16,777,216 pixels.
+  By default a dedicated worker runs Windows.Media.Ocr
   locally using the legacy OcrLanguage setting or Windows profile languages.
   Both local screenshot modes send bounded BGRA frames over private pipes to
   the same Rust executable in worker mode. The worker starts before any UI,

@@ -2,6 +2,7 @@
 pub mod hover;
 mod layout;
 mod pdf;
+mod selector;
 pub use pdf::PdfReader;
 use std::{
     cell::Cell,
@@ -45,130 +46,6 @@ fn region(a: Point, b: Point) -> Option<Region> {
         w,
         h,
     })
-}
-
-#[derive(Default, Clone, Copy)]
-struct Drag {
-    start: Option<Point>,
-    end: Point,
-    done: bool,
-    selected: Option<Region>,
-}
-thread_local! {static DRAG:Cell<Drag> = Cell::default();}
-
-unsafe extern "system" fn overlay(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let mut d = DRAG.get();
-    let point = (l as i16 as i32, (l >> 16) as i16 as i32);
-    unsafe {
-        match msg {
-            WM_LBUTTONDOWN => {
-                SetCapture(hwnd);
-                d.start = Some(point);
-                d.end = point;
-            }
-            WM_MOUSEMOVE if d.start.is_some() => {
-                d.end = point;
-                InvalidateRect(hwnd, null(), 0);
-            }
-            WM_LBUTTONUP if d.start.is_some() => {
-                d.selected = d.start.and_then(|a| region(a, point));
-                d.done = true;
-            }
-            WM_KEYDOWN if w == VK_ESCAPE as usize => d.done = true,
-            WM_RBUTTONDOWN | WM_CLOSE | WM_KILLFOCUS | WM_CANCELMODE | WM_CAPTURECHANGED => {
-                d.done = true
-            }
-            WM_PAINT => {
-                let mut ps = zeroed();
-                let dc = BeginPaint(hwnd, &mut ps);
-                FillRect(dc, &ps.rcPaint, GetStockObject(BLACK_BRUSH));
-                if let Some(r) = d.start.and_then(|a| region(a, d.end)) {
-                    let rect = RECT {
-                        left: r.x,
-                        top: r.y,
-                        right: r.x + r.w,
-                        bottom: r.y + r.h,
-                    };
-                    FillRect(dc, &rect, GetStockObject(WHITE_BRUSH));
-                }
-                EndPaint(hwnd, &ps);
-                return 0;
-            }
-            _ => return DefWindowProcW(hwnd, msg, w, l),
-        }
-    }
-    if d.done {
-        // Synchronous focus changes can arrive inside GetMessage.
-        unsafe {
-            PostMessageW(hwnd, WM_NULL, 0, 0);
-        }
-    }
-    DRAG.set(d);
-    0
-}
-
-fn select(on_show: impl FnOnce(HWND)) -> Result<Option<Region>, String> {
-    unsafe {
-        DRAG.set(Drag::default());
-        let class = windows_sys::w!("EasydictRustOcrSelector");
-        let instance = GetModuleHandleW(null());
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(overlay),
-            hInstance: instance,
-            lpszClassName: class,
-            hCursor: LoadCursorW(null_mut(), IDC_CROSS),
-            ..zeroed()
-        };
-        if RegisterClassW(&wc) == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-            class,
-            class,
-            WS_POPUP,
-            x,
-            y,
-            GetSystemMetrics(SM_CXVIRTUALSCREEN),
-            GetSystemMetrics(SM_CYVIRTUALSCREEN),
-            null_mut(),
-            null_mut(),
-            instance,
-            null(),
-        );
-        let result = (|| {
-            if hwnd.is_null() || SetLayeredWindowAttributes(hwnd, 0, 88, LWA_ALPHA) == 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-            ShowWindow(hwnd, SW_SHOW);
-            SetForegroundWindow(hwnd);
-            on_show(hwnd);
-            let mut msg = zeroed();
-            while !DRAG.get().done {
-                let status = GetMessageW(&mut msg, null_mut(), 0, 0);
-                if status < 0 {
-                    return Err(std::io::Error::last_os_error().to_string());
-                }
-                if status == 0 {
-                    return Ok(None);
-                }
-                DispatchMessageW(&msg);
-            }
-            Ok(DRAG.get().selected.map(|r| Region {
-                x: x + r.x,
-                y: y + r.y,
-                ..r
-            }))
-        })();
-        if !hwnd.is_null() {
-            DestroyWindow(hwnd);
-        }
-        UnregisterClassW(class, instance);
-        DwmFlush();
-        result
-    }
 }
 
 // Top-down 32-bit DIB. Copy before releasing the selected bitmap and both DCs.
@@ -492,19 +369,7 @@ fn capture_pixels(
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    let Some(r) = select(on_show)? else {
-        return Ok(None);
-    };
-    if r.w > max || r.h > max {
-        return Err(format!("选区过大，请将宽高限制在 {max} 像素内"));
-    }
-    if i64::from(r.w) * i64::from(r.h) > 16_777_216 {
-        return Err("选区超过 1600 万像素，请缩小选区".into());
-    }
-    let data = pixels(r, |dc, screen| unsafe {
-        BitBlt(dc, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT) != 0
-    })?;
-    Ok(Some((r, data)))
+    selector::select(max, on_show)
 }
 
 #[cfg(test)]
@@ -552,7 +417,7 @@ mod tests {
             UpdateWindow(fixture);
             DwmFlush();
             let cancel = capture_with("en-US", |hwnd| {
-                PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
             });
             let reading = capture_with("en-US", |hwnd| {
                 let point = |x: i32, y: i32| {
@@ -564,9 +429,83 @@ mod tests {
                 PostMessageW(hwnd, WM_MOUSEMOVE, 1, point(62, 62));
                 PostMessageW(hwnd, WM_LBUTTONUP, 0, point(62, 62));
             });
+            // Change the window after the selector appears. OCR must still use
+            // the frozen frame, including when double-clicking a detected window.
+            let frozen = capture_with("en-US", |hwnd| {
+                SetWindowTextW(fixture, windows_sys::w!("CHANGED"));
+                UpdateWindow(fixture);
+                let pt = ((100 - GetSystemMetrics(SM_XVIRTUALSCREEN))
+                    | ((100 - GetSystemMetrics(SM_YVIRTUALSCREEN)) << 16))
+                    as isize;
+                PostMessageW(hwnd, WM_MOUSEMOVE, 0, pt);
+                PostMessageW(hwnd, WM_LBUTTONDOWN, 1, pt);
+                PostMessageW(hwnd, WM_LBUTTONUP, 0, pt);
+                PostMessageW(hwnd, WM_LBUTTONDBLCLK, 1, pt);
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            });
+            let child = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                windows_sys::w!("INNER"),
+                WS_CHILD | WS_VISIBLE,
+                10,
+                10,
+                150,
+                40,
+                fixture,
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!child.is_null());
+            let detect = |up: bool| {
+                capture_pixels(4096, |hwnd| {
+                    let pt = ((100 - GetSystemMetrics(SM_XVIRTUALSCREEN))
+                        | ((100 - GetSystemMetrics(SM_YVIRTUALSCREEN)) << 16))
+                        as isize;
+                    let screen = 100 | (100 << 16);
+                    PostMessageW(hwnd, WM_LBUTTONDOWN, 1, pt);
+                    PostMessageW(hwnd, WM_MOUSEMOVE, 1, pt + 20);
+                    PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                    PostMessageW(hwnd, WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, screen);
+                    if up {
+                        PostMessageW(hwnd, WM_MOUSEWHEEL, 120 << 16, screen);
+                    }
+                    PostMessageW(hwnd, WM_LBUTTONDBLCLK, 1, pt);
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                })
+            };
+            let outer = detect(false);
+            let inner = detect(true);
             DestroyWindow(fixture);
             DeleteObject(font);
             assert_eq!(cancel.unwrap(), None);
+            assert!(
+                frozen
+                    .unwrap()
+                    .unwrap()
+                    .to_uppercase()
+                    .replace(' ', "")
+                    .contains("HELLOWORLD")
+            );
+            assert_eq!(
+                outer.unwrap().unwrap().0,
+                Region {
+                    x: 60,
+                    y: 60,
+                    w: 600,
+                    h: 120
+                }
+            );
+            assert_eq!(
+                inner.unwrap().unwrap().0,
+                Region {
+                    x: 70,
+                    y: 70,
+                    w: 150,
+                    h: 40
+                }
+            );
             let text = reading.unwrap().unwrap();
             assert!(text.to_uppercase().replace(' ', "").contains("HELLOWORLD"));
         }

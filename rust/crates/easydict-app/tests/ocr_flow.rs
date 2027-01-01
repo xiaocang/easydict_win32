@@ -354,9 +354,16 @@ fn exercise(path: &str) {
             ((x - GetSystemMetrics(SM_XVIRTUALSCREEN))
                 | ((y - GetSystemMetrics(SM_YVIRTUALSCREEN)) << 16)) as isize
         };
-        PostMessageW(overlay, WM_LBUTTONDOWN, 1, point(62, 62));
-        PostMessageW(overlay, WM_MOUSEMOVE, 1, point(658, 178));
-        PostMessageW(overlay, WM_LBUTTONUP, 0, point(658, 178));
+        if path.is_empty() && first {
+            PostMessageW(overlay, WM_MOUSEMOVE, 0, point(100, 100));
+            PostMessageW(overlay, WM_LBUTTONDOWN, 1, point(100, 100));
+            PostMessageW(overlay, WM_LBUTTONUP, 0, point(100, 100));
+            PostMessageW(overlay, WM_LBUTTONDBLCLK, 1, point(100, 100));
+        } else {
+            PostMessageW(overlay, WM_LBUTTONDOWN, 1, point(62, 62));
+            PostMessageW(overlay, WM_MOUSEMOVE, 1, point(658, 178));
+            PostMessageW(overlay, WM_LBUTTONUP, 0, point(658, 178));
+        }
         if path.starts_with('/') {
             serve_vision(&vision, path, first, recognized);
             wait_for("OCR completed", || {
@@ -764,6 +771,36 @@ fn startup_tray_show_and_ocr_activation() {
         });
         unsafe {
             PostMessageW(overlay, WM_RBUTTONDOWN, 0, 0);
+            for choice in [IDNO, IDYES] {
+                let dialog = wait_for("OCR exit confirmation", || {
+                    let h = window(
+                        owner,
+                        null_mut(),
+                        windows_sys::w!("#32770"),
+                        windows_sys::w!("Easydict"),
+                    );
+                    (!h.is_null() && GetWindow(h, GW_OWNER) == overlay && IsWindowVisible(h) != 0)
+                        .then_some(h)
+                });
+                assert_ne!(PostMessageW(dialog, WM_COMMAND, choice as usize, 0), 0);
+                wait_for("confirmation dismissed", || {
+                    (IsWindow(dialog) == 0
+                        && (choice == IDYES
+                            || windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
+                                overlay,
+                            ) != 0))
+                        .then_some(())
+                });
+                if choice == IDNO {
+                    assert_ne!(IsWindowVisible(overlay), 0);
+                    PostMessageW(
+                        overlay,
+                        WM_KEYDOWN,
+                        windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE as usize,
+                        0,
+                    );
+                }
+            }
         }
         wait_for("OCR cancel", || unsafe {
             (IsWindow(overlay) == 0).then_some(())

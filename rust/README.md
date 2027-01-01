@@ -274,6 +274,22 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   as TEMP with a compatible onnxruntime.dll in its parent, and run
   screenshot_to_local_translation_and_history with --ignored. Unset it
   afterwards for the standard suite.
+- Claude Code (`claude-code`) and Codex CLI (`codex`) support translation and
+  grammar correction using an installed, signed-in native Windows executable.
+  In 命令行翻译, choose a service, verify the model and executable, acknowledge
+  the account and data-sharing risk, then save. Enable the service in the
+  desired window profile. Each CLI receives the query through stdin, may
+  send it to its provider and can consume subscription quota. A legacy
+  enabled flag alone does not grant permission in Rust. Clearing the
+  executable path selects discovery in user install folders and PATH.
+  Shell wrappers such as .cmd are excluded. Use the full native .exe path
+  for installations behind a wrapper. Only select executables you trust.
+  The Codex adapter checks isolation flags, disables supported agent
+  features and uses a read-only ephemeral session. Claude Code runs in
+  print mode with tools disabled. Each invocation uses a fresh temporary
+  directory, an 8 MiB output limit and a Windows job for process cleanup.
+  A query has 120 seconds after capability probes. To test offline, run
+  `cargo test --locked -p easydict-app --bin easydict-rust offline_cli_streaming_grammar_and_job_lifetime -- --ignored`.
 - Magpie (`magpie`) supports streaming translation and grammar correction.
   In Settings, use 连接 Magpie to verify the gateway and list its models,
   or enter a model ID directly. The default gateway is
@@ -296,7 +312,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and ignore global provider environment overrides. A profile using a legacy
   ID takes precedence over that provider's standalone settings. Account
   identity, configuration and revision participate in Rust cache keys.
-  The current 8-bit service table allows 236 additional profiles. Invalid
+  The current 8-bit service table allows 231 additional profiles. Invalid
   collections disable these AI providers until fixed.
 - In 翻译服务 → 管理 AI 账户, choose a provider and click 添加账户. Select
   an account to edit its name, model, credentials and provider options.
@@ -885,7 +901,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   with background translation and service selection across Youdao, Google Translate, Google Dict,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
   Ollama, OrcaRouter, Custom OpenAI, official OpenAI, Doubao, Caiyun,
-  NiuTrans, Volcano and Magpie.
+  NiuTrans, Volcano, Magpie, Claude Code and Codex CLI.
   In 外观, adjust result text (85–140%) and phonetics (100–240% on top of
   the result scale). Compact mode hides the pin, source speech, screenshot
   and swap controls without changing their individual preferences. During

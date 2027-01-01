@@ -76,6 +76,10 @@ pub struct AppSettings {
     pub grammar_include_explanations: bool,
     #[serde(default = "default_true")]
     pub enable_international_services: bool,
+    pub claude_code_enabled: bool,
+    pub codex_enabled: bool,
+    pub rust_claude_code_consent: bool,
+    pub rust_codex_consent: bool,
     pub has_user_configured_services: bool,
     #[serde(default = "default_true")]
     pub hide_empty_service_results: bool,
@@ -215,6 +219,10 @@ impl Default for AppSettings {
             second_language: default_target(),
             grammar_include_explanations:true,
             enable_international_services:true,
+            claude_code_enabled:false,
+            codex_enabled:false,
+            rust_claude_code_consent:false,
+            rust_codex_consent:false,
             has_user_configured_services:false,
             hide_empty_service_results:true,
             proxy_enabled:false,

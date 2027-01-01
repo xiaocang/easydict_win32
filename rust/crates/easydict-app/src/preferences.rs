@@ -183,6 +183,7 @@ pub(super) fn install(
                 profiles::populate(window, &file);
                 super::mdx::manage::populate(window, &file);
                 mt_settings::populate(window, &file);
+                agent_cli::populate(window, &file);
                 foundry::populate(window, &file);
                 magpie::populate(window, &file);
                 presets::populate(window, &file);
@@ -373,6 +374,7 @@ fn create(
                         return Err(());
                     }
                     if let Err(error) = mt_settings::apply(&window, &mut file)
+                        .and_then(|_| agent_cli::apply(&window, &mut file))
                         .and_then(|_| foundry::apply(&window, &mut file))
                         .and_then(|_| magpie::apply(&window, &mut file))
                     {
@@ -459,6 +461,7 @@ fn create(
                 presets::populate(&window, &file);
                 actions::populate(&window, &file);
                 mt_settings::refresh(&window, &file, &provider_keys);
+                agent_cli::populate(&window, &file);
                 foundry::populate(&window, &file);
                 magpie::populate(&window, &file);
                 file.settings().clone()

@@ -2,6 +2,7 @@
 
 mod accounts;
 mod actions;
+mod agent_cli;
 mod anki;
 mod diagnostics;
 mod documents;
@@ -696,6 +697,15 @@ slint::slint! {
         }
         in-out property <string> account-error;
         callback add-account(int);
+        in-out property<bool> claude-enabled;
+        in-out property<bool> claude-consent;
+        in-out property<string> claude-model;
+        in-out property<string> claude-path;
+        in-out property<bool> codex-enabled;
+        in-out property<bool> codex-consent;
+        in-out property<string> codex-model;
+        in-out property<string> codex-path;
+        in-out property<string> codex-effort;
         in-out property <string> magpie-url;
         in-out property <string> magpie-model;
         in-out property <string> magpie-key;
@@ -1264,6 +1274,32 @@ slint::slint! {
                         placeholder-text: "gemini-2.5-flash";
                         text <=> root.gemini-model;
                         horizontal-stretch: 1;
+                    }
+                }
+            }
+            GroupBox {
+                title: "命令行翻译";
+                VerticalBox {
+                    spacing:8px;
+                    Text {text:"先安装并登录对应的 CLI。启用后，所选窗口、截图或划词查询的原文会通过该程序发送到模型服务，可能消耗账户额度。仅使用可信的程序。";wrap:word-wrap;font-size:12px;}
+                    CheckBox {text:"Claude Code";checked <=> root.claude-enabled;toggled=>{root.claude-consent=false;}}
+                    if root.claude-enabled: VerticalLayout {
+                        spacing:6px;
+                        LineEdit {text <=> root.claude-model;placeholder-text:"模型，例如 haiku";}
+                        LineEdit {text <=> root.claude-path;placeholder-text:"claude.exe 完整路径，留空自动查找";edited(t)=>{root.claude-consent=false;}}
+                        CheckBox {text:"我了解风险，允许 Rust 版调用 Claude Code";checked <=> root.claude-consent;}
+                    }
+                    CheckBox {text:"Codex CLI";checked <=> root.codex-enabled;toggled=>{root.codex-consent=false;}}
+                    if root.codex-enabled: VerticalLayout {
+                        spacing:6px;
+                        HorizontalLayout {
+                            spacing:8px;
+                            LineEdit {text <=> root.codex-model;placeholder-text:"模型名称";horizontal-stretch:1;}
+                            Text {text:"推理强度";vertical-alignment:center;}
+                            ComboBox {model:["none","minimal","low","medium","high","xhigh"];current-value:root.codex-effort;selected(v)=>{root.codex-effort=v;}}
+                        }
+                        LineEdit {text <=> root.codex-path;placeholder-text:"codex.exe 完整路径，留空自动查找";edited(t)=>{root.codex-consent=false;}}
+                        CheckBox {text:"我了解风险，允许 Rust 版调用 Codex CLI";checked <=> root.codex-consent;}
                     }
                 }
             }
@@ -2985,7 +3021,14 @@ fn main() -> Result<(), slint::PlatformError> {
                             false,
                             false,
                         );
-                        ui.set_status_text("请检查 API 密钥或网络连接后重试".into());
+                        ui.set_status_text(
+                            if matches!(selected_engine, CLAUDE | CODEX) {
+                                "请检查命令行翻译设置和登录状态"
+                            } else {
+                                "请检查 API 密钥或网络连接后重试"
+                            }
+                            .into(),
+                        );
                         region::failed(&ui, &region_file, &region_keys, selected_engine, &error);
                     }
                 }
@@ -3266,6 +3309,12 @@ impl Translator {
                         .get_or_init(GoogleProvider::new)
                         .translate(&request)
                 }
+                CLAUDE | CODEX => keys.cli[(*selected_engine - CLAUDE) as usize].translate(
+                    *selected_engine,
+                    &request,
+                    |delta| paint_stream(delta),
+                    cancelled,
+                ),
                 BING => easydict_mt::bing::translate(keys.international, &request, cancelled),
                 GOOGLE_DICT => {
                     static DICT: std::sync::OnceLock<easydict_google::web::GoogleDictionary> =
@@ -3429,6 +3478,8 @@ fn builtin_name(index: u8) -> &'static str {
     match index {
         0 => "Youdao",
         1 => "Google Translate",
+        CLAUDE => "Claude Code",
+        CODEX => "Codex CLI",
         BING => easydict_mt::bing::NAME,
         GOOGLE_DICT => easydict_google::web::NAME,
         2 => "DeepSeek",
@@ -3460,7 +3511,9 @@ const MAGPIE: u8 = 18;
 const GOOGLE_DICT: u8 = 19;
 const LOCAL_AI: u8 = 20;
 const BING: u8 = 21;
-const ENGINE_COUNT: u8 = 22;
+const CLAUDE: u8 = 22;
+const CODEX: u8 = 23;
+const ENGINE_COUNT: u8 = 24;
 fn international_only(engine: u8) -> bool {
     matches!(
         ENGINE_IDS.get(engine as usize).copied(),
@@ -3500,6 +3553,8 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "google_web",
     "windows-local-ai",
     "bing",
+    "claude-code",
+    "codex",
 ];
 
 fn engine_id(index: u8) -> String {
@@ -3601,6 +3656,7 @@ struct ProviderKeys {
     volcano: mt_settings::VolcanoKeys,
     registry: Arc<accounts::Registry>,
     account_keys: Arc<std::collections::BTreeMap<u8, String>>,
+    cli: [agent_cli::Config; 2],
     foundry: foundry::Config,
     magpie: easydict_openai::magpie::Gateway,
 }
@@ -3614,6 +3670,7 @@ impl Default for ProviderKeys {
             registry: accounts::current(),
             account_keys: Default::default(),
             international: true,
+            cli: Default::default(),
             foundry: Default::default(),
             magpie: Default::default(),
             volcano: Default::default(),
@@ -3627,6 +3684,7 @@ impl ProviderKeys {
     fn load(settings_file: &SettingsFile) -> Self {
         let mut keys = Self {
             international: settings_file.settings().enable_international_services,
+            cli: [CLAUDE, CODEX].map(|engine| agent_cli::Config::load(settings_file, engine)),
             foundry: foundry::Config::load(settings_file),
             magpie: magpie::load(settings_file),
             volcano: mt_settings::VolcanoKeys::load(settings_file),
@@ -3737,6 +3795,8 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
     ui.set_api_key_input("".into());
     let placeholder = if accounts::get(engine).is_some() {
         "请在设置中的 AI 账户管理密钥"
+    } else if matches!(engine, CLAUDE | CODEX) {
+        "请在设置中的命令行翻译分组启用并确认风险"
     } else if engine == LOCAL_AI {
         "请在 Windows 本地 AI 中配置 Foundry Local"
     } else if engine == MAGPIE {
@@ -3931,6 +3991,8 @@ fn builtin_index(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
         "google" => Some(1),
+        "claude-code" => Some(CLAUDE),
+        "codex" => Some(CODEX),
         "bing" => Some(BING),
         "google_web" => Some(GOOGLE_DICT),
         "deepseek" => Some(2),
@@ -4006,7 +4068,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
         VOLCANO => MachineTranslation::Volcano.supports(language),
         DOUBAO => easydict_openai::doubao_supports_language(language),
         LOCAL_AI => true,
-        MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
+        CLAUDE | CODEX | MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
         10 => easydict_openai::ollama_supports_language(language),
@@ -4406,6 +4468,7 @@ mod tests {
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
         preferences::verify_ocr_languages(&config);
+        agent_cli::verify(&config);
         presets::verify(&config);
         actions::verify(&config);
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));
@@ -4615,7 +4678,7 @@ mod tests {
             let Some(credential) = engine_credential(engine) else {
                 assert!(matches!(
                     engine,
-                    10 | VOLCANO | MAGPIE | GOOGLE_DICT | LOCAL_AI | BING
+                    10 | VOLCANO | MAGPIE | GOOGLE_DICT | LOCAL_AI | BING | CLAUDE | CODEX
                 ));
                 continue;
             };

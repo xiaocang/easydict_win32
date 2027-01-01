@@ -316,6 +316,7 @@ fn grammar_capable(engine: u8, language: Language, keys: &ProviderKeys, s: &AppS
     }
     engine_supports_language(engine, language)
         && match engine {
+            CLAUDE | CODEX => keys.cli[(engine - CLAUDE) as usize].enabled,
             LOCAL_AI => keys.foundry.configured(),
             MAGPIE => keys.magpie.configured(),
             10 => true,

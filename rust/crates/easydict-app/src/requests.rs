@@ -110,6 +110,13 @@ impl Translator {
                 field(&preset.endpoint);
             }
             match self.selected_engine {
+                crate::CLAUDE | crate::CODEX => {
+                    let config = &self.keys.cli[(self.selected_engine - crate::CLAUDE) as usize];
+                    field(if config.enabled { "cli-v1" } else { "disabled" });
+                    field(&config.path);
+                    field(&config.model);
+                    field(&config.effort);
+                }
                 crate::BING => field(if self.keys.international {
                     "www.bing.com"
                 } else {

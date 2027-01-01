@@ -60,6 +60,7 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub close_to_background: bool,
     pub clipboard_monitoring: bool,
+    pub auto_translate: bool,
     #[serde(default = "default_true")]
     pub mouse_selection_translate: bool,
     pub history_enabled: bool,
@@ -99,6 +100,7 @@ impl Default for AppSettings {
             always_on_top: false,
             close_to_background: true,
             clipboard_monitoring: false,
+            auto_translate: false,
             mouse_selection_translate: true,
             history_enabled: false,
             history_retention_days: default_history_days(),

@@ -7,7 +7,7 @@ use easydict_openai::OpenAiCompatibleProvider;
 use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::slint! {
@@ -262,24 +262,50 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     let _tray = hwnd.and_then(|hwnd| tray::TrayIcon::new(hwnd, "Easydict · Rust").ok());
-    let _event_timer = if show_hotkey_registration.is_some() || _tray.is_some() {
+    let clipboard_monitoring = settings.clipboard_monitoring;
+    let auto_translate = settings.auto_translate;
+    let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
+    let _event_timer = if show_hotkey_registration.is_some()
+        || _tray.is_some()
+        || clipboard_monitoring
+    {
         let timer = slint::Timer::default();
         let weak = weak.clone();
+        let clipboard_sequence = Arc::clone(&clipboard_sequence);
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(60),
             move || {
+                let Some(ui) = weak.upgrade() else { return };
                 let hotkey_pressed = hotkey::poll_pressed() == Some(1);
                 let tray_clicks = tray::take_clicks();
-                if !hotkey_pressed && !tray::left_clicked(tray_clicks) {
+                if hotkey_pressed || tray::left_clicked(tray_clicks) {
+                    let window = ui.window();
+                    if window.is_visible() {
+                        let _ = window.hide();
+                    } else {
+                        let _ = window.show();
+                    }
                     return;
                 }
-                let Some(ui) = weak.upgrade() else { return };
-                let window = ui.window();
-                if window.is_visible() {
-                    let _ = window.hide();
-                } else {
-                    let _ = window.show();
+                if !clipboard_monitoring {
+                    return;
+                }
+                let sequence = clipboard::sequence_number();
+                let previous = clipboard_sequence.swap(sequence, Ordering::Relaxed);
+                if sequence != 0 && sequence != previous {
+                    if let Ok(Some(text)) = clipboard::read_text() {
+                        if !text.trim().is_empty() && text.as_str() != ui.get_source_text().as_str()
+                        {
+                            ui.set_source_text(text.clone().into());
+                            ui.set_status_text(
+                                format!("剪贴板已监听 · {} 个字符", text.chars().count()).into(),
+                            );
+                            if auto_translate {
+                                ui.invoke_translate();
+                            }
+                        }
+                    }
                 }
             },
         );
@@ -370,6 +396,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.on_copy_result({
         let weak = weak.clone();
+        let clipboard_sequence = Arc::clone(&clipboard_sequence);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let text = ui.get_result_text();
@@ -378,7 +405,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             match clipboard::write_text(text.as_str()) {
-                Ok(()) => ui.set_status_text("结果已复制到剪贴板 · Win32 clipboard".into()),
+                Ok(()) => {
+                    clipboard_sequence.store(clipboard::sequence_number(), Ordering::Relaxed);
+                    ui.set_status_text("结果已复制到剪贴板 · Win32 clipboard".into());
+                }
                 Err(error) => ui.set_status_text(format!("复制失败：{error}").into()),
             };
         }

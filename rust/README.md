@@ -47,6 +47,11 @@ target while the migration is incomplete; none of its files are removed here.
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
   CryptUnprotectData with the original scope-specific optional entropy. Legacy
   `edloc1` AES-GCM machine-key values are reported unsupported, not guessed.
+  Clipboard monitoring uses GetClipboardSequenceNumber on the existing 60 ms
+  UI timer (only when enabled), reads new Unicode text into the source box and
+  can invoke translation automatically when AutoTranslate is enabled. Copying
+  a result records the resulting sequence number to suppress self-created
+  clipboard events.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
   DeepSeek. Target language cycles through Chinese, English, Japanese, Korean,

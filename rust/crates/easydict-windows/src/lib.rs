@@ -10,13 +10,20 @@ pub mod clipboard {
     use thiserror::Error;
     use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+        OpenClipboard, SetClipboardData,
     };
     use windows_sys::Win32::System::Memory::{
         GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
     };
 
     const CF_UNICODETEXT: u32 = 13;
+
+    /// Monotonic clipboard change counter maintained by Windows. Reading the
+    /// counter is cheap and does not require opening the clipboard.
+    pub fn sequence_number() -> u32 {
+        unsafe { GetClipboardSequenceNumber() }
+    }
 
     #[derive(Debug, Error)]
     pub enum ClipboardError {

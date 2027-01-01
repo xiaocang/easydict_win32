@@ -53,6 +53,7 @@ pub(super) fn install(
     settings_file: Arc<Mutex<SettingsFile>>,
     providers: Providers,
     auto_play_translation: Arc<AtomicBool>,
+    speech: speech::Speech,
     hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
 ) {
     ui.on_open_settings({
@@ -65,6 +66,7 @@ pub(super) fn install(
                     settings_file.clone(),
                     providers.clone(),
                     auto_play_translation.clone(),
+                    speech.clone(),
                     hotkey_runtime.clone(),
                 )
             };
@@ -88,6 +90,7 @@ pub(super) fn install(
                     .is_some_and(|ui| ui.get_tray_available()),
             );
             populate_appearance(window, &snapshot);
+            speech::populate(window, &snapshot);
             vision::populate(window, &snapshot);
             hover::load(&window, &snapshot);
             window.set_gemini_model(snapshot.gemini_model.into());
@@ -129,6 +132,7 @@ fn create(
     settings_file: Arc<Mutex<SettingsFile>>,
     providers: Providers,
     auto_play_translation: Arc<AtomicBool>,
+    speech: speech::Speech,
     hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
 ) -> Result<SettingsWindow, slint::PlatformError> {
     let Providers {
@@ -144,9 +148,11 @@ fn create(
     } = providers;
     let settings_ui = SettingsWindow::new()?;
     let _ = settings_ui.window().hide();
+    speech.install(&settings_ui);
     let weak = settings_ui.as_weak();
     settings_ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
+            ui.invoke_stop_preview();
             ui.invoke_reset_account_action();
         }
         slint::CloseRequestResponse::HideWindow
@@ -247,6 +253,7 @@ fn create(
                         nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
                     settings.auto_play_translation = auto_play;
+                    speech::save(&window, settings);
                     save_appearance(&window, settings);
                     settings.grammar_include_explanations = window.get_grammar_explanations();
                     settings.enable_ocr_translate_hotkey = window.get_ocr_hotkey_enabled();
@@ -315,6 +322,7 @@ fn create(
                 &deepl_use_free_api,
                 &deepl_use_quality_optimized,
             );
+            speech.configure(&snapshot);
             auto_play_translation.store(snapshot.auto_play_translation, Ordering::Relaxed);
             vision::populate(&window, &snapshot);
             window.set_gemini_model(snapshot.gemini_model.clone().into());

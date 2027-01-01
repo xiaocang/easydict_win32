@@ -122,6 +122,8 @@ pub struct AppSettings {
     pub long_doc_max_concurrency: i32,
     pub document_output_mode: String,
     pub auto_play_translation: bool,
+    pub tts_speed: f64,
+    pub selected_tts_voice_id: String,
     #[serde(default = "default_true")]
     pub deep_l_use_free_api: bool,
     pub deep_l_use_quality_optimized: bool,
@@ -223,6 +225,8 @@ impl Default for AppSettings {
             long_doc_max_concurrency: 4,
             document_output_mode: "Monolingual".into(),
             auto_play_translation: false,
+tts_speed:1.,
+selected_tts_voice_id:String::new(),
             deep_l_use_free_api: true,
             deep_l_use_quality_optimized: false,
             gemini_model: default_gemini_model(),
@@ -556,6 +560,8 @@ mod tests {
         assert!(!file.settings().deep_l_use_quality_optimized);
         assert_eq!(file.settings().gemini_model, "gemini-2.5-flash");
         assert!(!file.settings().auto_play_translation);
+        assert_eq!(file.settings().tts_speed, 1.);
+        assert!(file.settings().selected_tts_voice_id.is_empty());
         assert!(!file.settings().enable_translate_selection_hotkey);
         assert_eq!(file.settings().translate_selection_hotkey, "Ctrl+Alt+D");
         assert_eq!(
@@ -588,7 +594,7 @@ mod tests {
               "OllamaModel":"qwen3:8b","OllamaPromptStyle":"Concise","OllamaCustomPrompt":"Custom",
               "CustomOpenAIEndpoint":"http://127.0.0.1:8080/v1/chat/completions","CustomOpenAIModel":"custom-model",
               "OpenAIEndpoint":"https://gateway.example/v1/responses","OpenAIModel":"gpt-5.1",
-              "AutoPlayTranslation":true,
+              "AutoPlayTranslation":true,"TtsSpeed":2.5,"SelectedTtsVoiceId":"WindowsVoice",
               "EnableTranslateSelectionHotkey":true,"TranslateSelectionHotkey":"Ctrl+Alt+Q"
             }"#,
         )
@@ -626,6 +632,8 @@ mod tests {
         );
         assert_eq!(file.settings().open_ai_model, "gpt-5.1");
         assert!(file.settings().auto_play_translation);
+        assert_eq!(file.settings().tts_speed, 2.5);
+        assert_eq!(file.settings().selected_tts_voice_id, "WindowsVoice");
         assert!(file.settings().enable_translate_selection_hotkey);
         assert_eq!(file.settings().translate_selection_hotkey, "Ctrl+Alt+Q");
         std::fs::remove_file(path).unwrap();
@@ -648,6 +656,8 @@ mod tests {
         file.settings_mut().custom_openai_model = "custom-model".into();
         file.settings_mut().open_ai_model = "gpt-5.1".into();
         file.settings_mut().auto_play_translation = true;
+        file.settings_mut().tts_speed = 1.5;
+        file.settings_mut().selected_tts_voice_id = "Test".into();
         file.settings_mut().enable_ocr_translate_hotkey = true;
         file.settings_mut().enable_silent_ocr_hotkey = true;
         file.settings_mut().ocr_language = "zh-Hans".into();
@@ -664,6 +674,8 @@ mod tests {
         assert_eq!(raw["CustomOpenAIModel"], "custom-model");
         assert_eq!(raw["OpenAIModel"], "gpt-5.1");
         assert_eq!(raw["AutoPlayTranslation"], true);
+        assert_eq!(raw["TtsSpeed"], 1.5);
+        assert_eq!(raw["SelectedTtsVoiceId"], "Test");
         assert_eq!(raw["OcrLanguage"], "zh-Hans");
         assert_eq!(raw["EnableOcrTranslateHotkey"], true);
         assert_eq!(raw["EnableSilentOcrHotkey"], true);

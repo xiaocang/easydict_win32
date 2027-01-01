@@ -506,6 +506,16 @@ slint::slint! {
         in-out property <int> result-percent;
         in-out property <int> phonetic-percent;
         in-out property <bool> auto-play-translation;
+        in-out property <[string]> voice-labels;
+        in-out property <[string]> voice-ids;
+        in-out property <int> voice-index;
+        in-out property <int> speed-index;
+        in-out property <bool> voice-loading;
+        in-out property <bool> previewing;
+        in-out property <string> speech-error;
+        callback refresh-voices();
+        callback preview-voice();
+        callback stop-preview();
         in-out property <bool> mini-enabled;
         in-out property <bool> fixed-enabled;
         in-out property <string> mini-key;
@@ -1002,13 +1012,25 @@ slint::slint! {
             }
             GroupBox {
                 title: "朗读与纠错";
-                HorizontalBox {
-                    spacing: 10px;
-                    Button {
-                        text: "自动朗读译文 · " + (root.auto-play-translation ? "开" : "关");
-                        clicked => { root.auto-play-translation = !root.auto-play-translation; }
+                VerticalBox {
+                    HorizontalBox {
+                        ComboBox {model:root.voice-labels; current-index <=> root.voice-index; horizontal-stretch:1;}
+                        Button {text:root.voice-loading ? "正在刷新" : "刷新"; enabled:!root.voice-loading;clicked=>{root.refresh-voices();}}
                     }
-                    CheckBox {text:"显示纠错说明";checked <=> root.grammar-explanations;}
+                    HorizontalBox {
+                        Text {text:"语速";vertical-alignment:center;}
+                        ComboBox {model:["0.5×","1×","1.5×","2×","2.5×","3×"];current-index <=> root.speed-index;}
+                        Button {text:root.previewing ? "停止试听" : "试听";clicked=>{root.preview-voice();}}
+                    }
+                    if root.speech-error != "": Text {text:root.speech-error;wrap:word-wrap;}
+                    HorizontalBox {
+                        spacing: 10px;
+                        Button {
+                            text: "自动朗读译文 · " + (root.auto-play-translation ? "开" : "关");
+                            clicked => { root.auto-play-translation = !root.auto-play-translation; }
+                        }
+                        CheckBox {text:"显示纠错说明";checked <=> root.grammar-explanations;}
+                    }
                 }
             }
             GroupBox {
@@ -1207,6 +1229,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let openai_config = Arc::new(Mutex::new(configured_openai_config(&settings)));
     let auto_play_translation = Arc::new(AtomicBool::new(settings.auto_play_translation));
     let speech_engine = speech::Speech::default();
+    speech_engine.configure(&settings);
     let mut hotkey_runtime = HotkeyRuntime::default();
     let startup_hotkey_failures = hotkey_runtime.reload(shortcuts(&settings));
     for failure in &startup_hotkey_failures {
@@ -2127,6 +2150,7 @@ fn main() -> Result<(), slint::PlatformError> {
         settings_file.clone(),
         providers.clone(),
         auto_play_translation.clone(),
+        speech_engine.clone(),
         hotkey_runtime,
     );
     ui.on_open_documents({
@@ -3647,6 +3671,7 @@ mod tests {
         preferences::verify_appearance(&config);
         mt_settings::verify(&config);
         magpie::verify(&config);
+        speech::verify(&config);
         accounts::verify(&config);
         profiles::tests::routing_and_controls(&config);
         verify_input_and_layout();

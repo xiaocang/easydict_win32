@@ -474,13 +474,18 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   shared atomic runtime state immediately and persist both settings. Selection
   capture also pauses the monitor until its clipboard restoration completes
   and then resynchronizes the observed sequence.
-  The first speech request initializes SAPI in the background. A dedicated COM apartment worker
-  enumerates installed voices, chooses a matching language attribute
-  (including Simplified/Traditional Chinese distinction), falls back to the
-  default voice, and replaces current speech on each new utterance. The
-  worker supports asynchronous speak, purge/stop, and releases COM objects
-  before `CoUninitialize`. WinRT neural voices, voice/rate selection UI, and
-  the legacy WinRT media pipeline remain pending.
+  Speech and settings share a lazy background worker. It enumerates Windows
+  SpeechSynthesizer and SAPI voices, removes duplicate names and caches the
+  catalog until refresh. A new utterance cancels synthesis or playback.
+  朗读与纠错 supports refresh, preview/stop and speed (0.5–3× in half steps).
+  Preview uses the draft. Saving applies `SelectedTtsVoiceId` and `TtsSpeed`
+  to all speech actions. Missing voices fall back to language matching. The
+  worker releases COM objects before `RoUninitialize`.
+  Run `cargo test -p easydict-windows installed_speech -- --ignored --nocapture`
+  for muted playback. Set `EASYDICT_TEST_SAPI_ONLY=1` to exercise the fallback
+  in this test. If the Cargo test path yields 0x800455A0 or 0x80070005, copy
+  the same test executable to a short local path and run it directly with
+  `installed_speech --ignored --nocapture`. Check the printed voice backend.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and service selection across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
@@ -498,7 +503,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   script, the first matching preference wins. Disable 自动双向 for a fixed
   source and target. Profiles with distinct saved languages and no prior
   RustAutoDirection setting keep their fixed direction. 朗读原文 uses local
-  SAPI with the selected or inferred source language.
+  speech with the selected or inferred source language.
   Both language menus offer all 43 legacy languages. The source also
   supports automatic detection. Picking a language switches to manual
   direction and saves the preference in FirstLanguage or SecondLanguage.
@@ -549,7 +554,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   remain higher priority at runtime.
   The main toolbar has a manual "朗读" action for the current result, and
   `AutoPlayTranslation` is editable in the settings window. Manual, cache-hit
-  and fresh-translation paths send text to the SAPI worker with the target
+  and fresh-translation paths send text to the speech worker with the target
   language's BCP-47 tag; the setting persists and updates runtime state
   immediately.
   The settings window edits shortcut sequences and enable flags for show,

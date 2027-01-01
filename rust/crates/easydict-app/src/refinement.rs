@@ -201,6 +201,7 @@ pub(super) fn install(
                         entry.translation = text;
                         entry.created_at = 0;
                         entry.favorite = false;
+                        ui.invoke_stop_speech(slot as i32);
                         item.answer = entry.translation.as_str().into();
                         item.favorite = false;
                     }

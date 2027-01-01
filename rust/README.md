@@ -951,7 +951,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   script, the first matching preference wins. Disable 自动双向 for a fixed
   source and target. Profiles with distinct saved languages and no prior
   RustAutoDirection setting keep their fixed direction. 朗读原文 uses local
-  speech with the selected or inferred source language.
+  speech with the selected or inferred source language. Automatic mode
+  prefers a provider's detection for the current text. Each answer uses
+  its saved target language. Press the active speaker or play button again
+  to stop manual or automatic playback. Editing the input cancels speech.
   Both language menus offer all 43 legacy languages. The source also
   supports automatic detection. Picking a language switches to manual
   direction and saves the preference in FirstLanguage or SecondLanguage.

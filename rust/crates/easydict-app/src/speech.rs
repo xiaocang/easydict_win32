@@ -4,11 +4,42 @@ use easydict_core::AppSettings;
 use slint::Model;
 use std::sync::OnceLock;
 
+const IDLE: i32 = -3;
+pub(super) const SOURCE: i32 = -2;
+
+pub(super) fn answer(ui: &AppWindow, row: i32) -> Option<slint::SharedString> {
+    if row == -1 {
+        return Some(ui.get_result_text());
+    }
+    ui.get_results()
+        .row_data(usize::try_from(row).ok()?)
+        .filter(|item| item.success)
+        .map(|item| item.answer)
+}
+
+pub(super) fn detected(answers: &saved::Current, source: &str) -> Option<Language> {
+    answers
+        .lock()
+        .ok()?
+        .values()
+        .filter(|entry| entry.source.trim() == source.trim())
+        .map(|entry| Language::from_code(&entry.from))
+        .find(|lang| !lang.is_auto())
+}
+
+pub(super) fn target(ui: &AppWindow, answers: &saved::Current, row: i32) -> Option<Language> {
+    let answers = answers.lock().ok()?;
+    let entry = answers.get(&row)?;
+    let lang = Language::from_code(&entry.to);
+    (!lang.is_auto() && saved::visible(ui, row, entry)).then_some(lang)
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Speech {
     engine: Arc<OnceLock<Result<tts::SpeechEngine, String>>>,
     options: Arc<Mutex<(String, f64)>>,
     latest: Arc<AtomicUsize>,
+    main: Arc<AtomicUsize>,
     preview: Arc<AtomicUsize>,
     recording: Arc<AtomicUsize>,
 }
@@ -42,6 +73,7 @@ impl Speech {
             Ok(v) => v,
             Err(e) => return ui.set_status_text(format!("词典发音失败：{e}").into()),
         };
+        self.stop_main(ui);
         let ticket = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
         self.recording.store(ticket, Ordering::SeqCst);
         ui.set_recording_row(row);
@@ -71,32 +103,70 @@ impl Speech {
         );
     }
 
-    pub fn play(&self, ui: &AppWindow, text: &str, language: Language) {
+    pub fn stop_main(&self, ui: &AppWindow) {
+        let ticket = self.main.swap(0, Ordering::SeqCst);
+        if ticket != 0 && self.latest.load(Ordering::SeqCst) == ticket {
+            self.stop();
+        }
+        ui.set_speaking_row(IDLE);
+    }
+
+    fn begin(&self, ui: &AppWindow, row: i32) -> usize {
+        self.stop_recording(ui);
+        let ticket = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        self.main.store(ticket, Ordering::SeqCst);
+        ui.set_speaking_row(row);
+        ticket
+    }
+
+    fn finish(&self, ui: &AppWindow, ticket: usize, error: Option<String>) {
+        if self
+            .main
+            .compare_exchange(ticket, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        ui.set_speaking_row(IDLE);
+        if let Some(error) = error
+            && self.latest.load(Ordering::SeqCst) == ticket
+        {
+            ui.set_status_text(format!("朗读失败：{error}").into());
+        }
+    }
+
+    pub fn toggle(&self, ui: &AppWindow, row: i32, text: &str, language: Language) {
+        if ui.get_speaking_row() == row
+            && self.latest.load(Ordering::SeqCst) == self.main.load(Ordering::SeqCst)
+        {
+            self.stop_main(ui);
+        } else {
+            self.play(ui, row, text, language);
+        }
+    }
+
+    pub fn play(&self, ui: &AppWindow, row: i32, text: &str, language: Language) {
         if text.trim().is_empty() {
             return;
         }
-        let ticket = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        let engine = match self.engine() {
+            Ok(engine) => engine,
+            Err(e) => return ui.set_status_text(format!("朗读失败：{e}").into()),
+        };
+        let ticket = self.begin(ui, row);
         let (id, speed) = self.options.lock().unwrap().clone();
         let weak = ui.as_weak();
-        let latest = self.latest.clone();
-        match self.engine() {
-            Ok(engine) => engine.speak(
-                text.into(),
-                language.bcp47().into(),
-                id,
-                speed,
-                Box::new(move |result| {
-                    if let Err(e) = result {
-                        let _ = weak.upgrade_in_event_loop(move |ui| {
-                            if latest.load(Ordering::SeqCst) == ticket {
-                                ui.set_status_text(format!("朗读失败：{e}").into());
-                            }
-                        });
-                    }
-                }),
-            ),
-            Err(e) => ui.set_status_text(format!("朗读失败：{e}").into()),
-        }
+        let speech = self.clone();
+        engine.speak(
+            text.into(),
+            language.bcp47().into(),
+            id,
+            speed,
+            Box::new(move |result| {
+                let error = result.err().map(|e| e.to_string());
+                let _ = weak.upgrade_in_event_loop(move |ui| speech.finish(&ui, ticket, error));
+            }),
+        );
     }
     pub fn install(&self, ui: &SettingsWindow) {
         let weak = ui.as_weak();
@@ -244,4 +314,30 @@ pub(super) fn verify(ui: &SettingsWindow) {
     save(ui, &mut s);
     assert_eq!(s.tts_speed, 0.5);
     assert_eq!(s.selected_tts_voice_id, "");
+}
+
+#[cfg(test)]
+pub(super) fn verify_playback() {
+    let ui = AppWindow::new().unwrap();
+    let speech = Speech::default();
+    assert_eq!(ui.get_speaking_row(), IDLE);
+    let old = speech.begin(&ui, SOURCE);
+    let active = speech.begin(&ui, 1);
+    ui.set_status_text("done".into());
+    speech.finish(&ui, old, Some("late".into()));
+    assert_eq!(ui.get_speaking_row(), 1);
+    assert_eq!(ui.get_status_text(), "done");
+    speech.toggle(&ui, 1, "test", Language::Auto);
+    assert_eq!(ui.get_speaking_row(), IDLE);
+    let next = speech.begin(&ui, 1);
+    speech.finish(&ui, active, None);
+    assert_eq!(ui.get_speaking_row(), 1);
+    speech.finish(&ui, next, None);
+    assert_eq!(ui.get_speaking_row(), IDLE);
+    let last = speech.begin(&ui, -1);
+    speech.latest.fetch_add(1, Ordering::SeqCst);
+    speech.finish(&ui, last, Some("cancelled".into()));
+    assert_eq!(ui.get_status_text(), "done");
+    assert_eq!(ui.get_speaking_row(), IDLE);
+    assert!(speech.engine.get().is_none());
 }

@@ -1055,6 +1055,30 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
         assert!(record(&ui, &ledger, &current, i as i32, local.clone()));
     }
     assert!(!visible(&ui, 0, &local));
+    {
+        let mut entries = current.lock().unwrap().clone();
+        let entry = entries.get_mut(&1).unwrap();
+        entry.from = "en".into();
+        entry.to = "fr".into();
+        let answers = Mutex::new(entries);
+        assert_eq!(
+            crate::speech::detected(&answers, " apple "),
+            Some(Language::from_code("en"))
+        );
+        assert_eq!(crate::speech::detected(&answers, "edited"), None);
+        assert_eq!(
+            crate::speech::target(&ui, &answers, 1),
+            Some(Language::from_code("fr"))
+        );
+        answers
+            .lock()
+            .unwrap()
+            .get_mut(&1)
+            .unwrap()
+            .translation
+            .clear();
+        assert_eq!(crate::speech::target(&ui, &answers, 1), None);
+    }
     ui.invoke_toggle_history_favorite(1);
     assert!(ui.get_results().row_data(1).unwrap().favorite);
     assert!(!ui.get_results().row_data(0).unwrap().favorite);

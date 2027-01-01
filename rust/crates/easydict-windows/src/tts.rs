@@ -394,22 +394,19 @@ impl SpeechEngine {
                 let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
                 let mut catalog = None;
                 for command in rx {
-                    if !matches!(command, Command::Recording(..))
-                        && initialized.is_ok()
-                        && (catalog.is_none() || matches!(command, Command::Refresh(_)))
-                    {
-                        catalog = Some(Catalog::load());
+                    // Only enumerate voices for a live speech request or explicit refresh.
+                    // Recording playback needs COM but no voice catalog.
+                    fn available<'a>(
+                        catalog: &'a mut Option<Catalog>,
+                        initialized: &Result<()>,
+                    ) -> std::result::Result<&'a Catalog, String> {
+                        initialized.as_ref().map_err(ToString::to_string)?;
+                        let voices = catalog.get_or_insert_with(Catalog::load);
+                        if voices.voices.is_empty() {
+                            return Err("No installed voices".to_string());
+                        }
+                        Ok(voices)
                     }
-                    let available = catalog
-                        .as_ref()
-                        .filter(|c| !c.voices.is_empty())
-                        .ok_or_else(|| {
-                            initialized
-                                .as_ref()
-                                .err()
-                                .map(ToString::to_string)
-                                .unwrap_or_else(|| "No installed voices".into())
-                        });
                     match command {
                         Command::Recording(ticket, load, done) => {
                             let cancelled = || current.load(Ordering::SeqCst) != ticket;
@@ -431,13 +428,19 @@ impl SpeechEngine {
                             };
                             done(result);
                         }
-                        Command::Refresh(done) => done(available.map(|c| c.voices.clone())),
+                        Command::Refresh(done) => {
+                            catalog = None;
+                            done(available(&mut catalog, &initialized).map(|c| c.voices.clone()))
+                        }
                         Command::Speak(request) => {
                             let cancelled = || current.load(Ordering::SeqCst) != request.ticket;
                             let result = if cancelled() {
                                 Ok(())
                             } else {
-                                available.and_then(|c| {
+                                available(&mut catalog, &initialized).and_then(|c| {
+                                    if cancelled() {
+                                        return Ok(());
+                                    }
                                     c.play(&request, &cancelled).map_err(|e| e.to_string())
                                 })
                             };

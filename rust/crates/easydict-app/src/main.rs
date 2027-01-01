@@ -227,6 +227,9 @@ slint::slint! {
         in-out property <bool> grammar-fallback;
         in-out property <bool> include-explanations;
         in-out property <string> query-language;
+        // -3 idle, -2 source, -1 single answer, otherwise a result slot.
+        in-out property<int> speaking-row:-3;
+        callback stop-speech(int);
         in-out property<int> recording-row:-1;
         in-out property<int> recording-index:-1;
         callback play-recording(int,int);
@@ -264,7 +267,7 @@ slint::slint! {
         callback copy-source();
         out property<int> page-command;
         callback copy-result();
-        callback speak-result();
+        callback speak-result(int);
         callback speak-source();
         callback window-command(bool);
         callback quit-app();
@@ -461,7 +464,7 @@ slint::slint! {
                                 Rectangle {horizontal-stretch:1;}
                                 if root.source-text!="": Tool {label:"复制原文";shape:Shapes.copy;enabled:!root.ocr-active;clicked=>{root.copy-source();}}
                                 Tool {label:"粘贴";shape:root.source-text==""?Shapes.copy:Shapes.paste;captions:true;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
-                                if root.show-play: Tool {label:"朗读原文";shape:Shapes.play;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
+                                if root.show-play: Tool {label:root.speaking-row == -2 ? "停止朗读" : "朗读原文";shape:root.speaking-row == -2 ? Shapes.stop : Shapes.play;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
                                 if root.source-text!="": Tool {label:"清空原文";shape:Shapes.close;enabled:!root.ocr-active;clicked=>{root.source-text="";root.invalidate-translation();root.result-text="";source-edit.focus();}}
                             }
                             source-edit := SourceEditor {
@@ -479,7 +482,7 @@ slint::slint! {
                             }
                             if !root.wide: HorizontalLayout {
                                 height:34px;
-                                if root.show-play: Tool {label:"朗读原文";shape:Shapes.sound;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
+                                if root.show-play: Tool {label:root.speaking-row == -2 ? "停止朗读" : "朗读原文";shape:root.speaking-row == -2 ? Shapes.stop : Shapes.sound;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
                                 if root.source-text!="": Tool {label:"复制原文";shape:Shapes.copy;enabled:!root.ocr-active;clicked=>{root.copy-source();}}
                                 Tool {label:"粘贴";shape:root.source-text==""?Shapes.copy:Shapes.paste;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
                                 Rectangle {horizontal-stretch:1;}
@@ -564,7 +567,7 @@ slint::slint! {
                                 add-note=>{root.anki(-1);}
                             }
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.copy;label:"复制译文";clicked=>{root.copy-result();}}
-                            if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.play;label:"朗读译文";clicked=>{root.speak-result();}}
+                            if root.results.length==0 && root.result-text!="": Tool {shape:root.speaking-row == -1 ? Shapes.stop : Shapes.play;label:root.speaking-row == -1 ? "停止朗读" : "朗读译文";clicked=>{root.speak-result(-1);}}
                         }
                         if root.grammar-fallback: Text {text:"没有可用的纠错服务，已切换到其他语言翻译";wrap:word-wrap;color:Ink.muted;}
                         if root.results.length==0 && root.result-text=="" && !root.working: Text {
@@ -624,7 +627,7 @@ slint::slint! {
                                                 add-note=>{root.anki(result-card.slot);}
                                             }
                                             if result-card.item.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(result-card.slot,false);}}
-                                            if result-card.item.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(result-card.slot,true);}}
+                                            if result-card.item.success: Tool {label:root.speaking-row == result-card.slot ? "停止朗读" : "朗读";shape:root.speaking-row == result-card.slot ? Shapes.stop : Shapes.play;clicked=>{root.use-answer(result-card.slot,true);}}
                                             if !result-card.demoted && (result-card.item.engine>=0 || result-card.item.dictionary-id!=""): Button {text:result-card.item.busy?"翻译中…":result-card.item.success?"重试":"查询";enabled:!result-card.item.busy && !root.ocr-active;clicked=>{if result-card.item.dictionary-id!="" {root.query-dictionary(result-card.slot);}else{root.query-service(result-card.item.engine,result-card.slot,root.screenshot-query);}}}
                                             if !result-card.demoted && result-card.item.answer!="": Tool {
                                                 label:result-card.closed?"展开结果":"折叠结果";
@@ -2679,7 +2682,19 @@ fn main() -> Result<(), slint::PlatformError> {
             };
         }
     });
+    ui.on_stop_speech({
+        let weak = weak.clone();
+        let speech = speech_engine.clone();
+        move |row| {
+            if let Some(ui) = weak.upgrade()
+                && ui.get_speaking_row() == row
+            {
+                speech.stop_main(&ui);
+            }
+        }
+    });
     ui.on_speak_source({
+        let answers = history_selected.clone();
         let weak = weak.clone();
         let speech_engine = speech_engine.clone();
         let source_index = source_index.clone();
@@ -2692,46 +2707,51 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let first = source_language(source_index.load(Ordering::Relaxed));
             let language = if ui.get_auto_direction() || first.is_auto() {
-                languages::direction(
-                    &text,
-                    first,
-                    target_language(target_index.load(Ordering::Relaxed)),
-                )
-                .0
+                speech::detected(&answers, &text).unwrap_or_else(|| {
+                    languages::direction(
+                        &text,
+                        first,
+                        target_language(target_index.load(Ordering::Relaxed)),
+                    )
+                    .0
+                })
             } else {
                 first
             };
-            ui.set_status_text("正在朗读原文".into());
-            speech_engine.play(&ui, &text, language);
+            speech_engine.toggle(&ui, speech::SOURCE, &text, language);
         }
     });
     ui.on_speak_result({
+        let answers = history_selected.clone();
         let source_index = source_index.clone();
         let weak = weak.clone();
         let speech_engine = speech_engine.clone();
         let target_index = Arc::clone(&target_index);
-        move || {
+        move |row| {
             let Some(ui) = weak.upgrade() else { return };
-            let text = ui.get_result_text().to_string();
+            let Some(text) = speech::answer(&ui, row) else {
+                return;
+            };
             if text.trim().is_empty() || text == "翻译结果" {
                 ui.set_status_text("没有可朗读的译文".into());
                 return;
             }
             let second = target_language(target_index.load(Ordering::Relaxed));
-            let language = if !ui.get_query_language().is_empty() {
-                Language::from_code(&ui.get_query_language())
-            } else if ui.get_auto_direction() {
-                languages::direction(
-                    &ui.get_source_text(),
-                    source_language(source_index.load(Ordering::Relaxed)),
-                    second,
-                )
-                .1
-            } else {
-                second
-            };
-            ui.set_status_text(format!("正在朗读译文 · {}", language.compact_label()).into());
-            speech_engine.play(&ui, &text, language);
+            let language = speech::target(&ui, &answers, row).unwrap_or_else(|| {
+                if !ui.get_query_language().is_empty() {
+                    Language::from_code(&ui.get_query_language())
+                } else if ui.get_auto_direction() {
+                    languages::direction(
+                        &ui.get_source_text(),
+                        source_language(source_index.load(Ordering::Relaxed)),
+                        second,
+                    )
+                    .1
+                } else {
+                    second
+                }
+            });
+            speech_engine.toggle(&ui, row, &text, language);
         }
     });
     ui.on_toggle_pin({
@@ -2897,6 +2917,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     active.clear();
                 }
                 timings.clear(&ui);
+                ui.invoke_stop_speech(ui.get_speaking_row());
                 ui.invoke_stop_recording();
                 saved::reset_query(&ui);
                 clear_history_detail(&ui);
@@ -3015,6 +3036,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ticket) = requests.begin(&cache_key, kind) else {
                 return;
             };
+            ui.invoke_stop_speech(row);
             if row < 0 {
                 saved::reset_query(&ui);
                 if let Ok(mut answers) = history_selected.lock() {
@@ -3058,6 +3080,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         if row <= 0 && auto_play_for_request.load(Ordering::Relaxed) {
                             speech_engine_for_request.play(
                                 &ui,
+                                row,
                                 &result.text,
                                 Language::from_code(&result.to),
                             );
@@ -4646,6 +4669,7 @@ mod tests {
         foundry::verify(&config);
         magpie::verify(&config);
         speech::verify(&config);
+        speech::verify_playback();
         accounts::verify(&config);
         profiles::tests::routing_and_controls(&config);
         verify_input_and_layout();

@@ -583,14 +583,14 @@ pub fn install(
             if !row.success {
                 return;
             }
-            let old = ui.get_result_text();
-            ui.set_result_text(row.answer);
             if speak {
-                ui.invoke_speak_result();
+                ui.invoke_speak_result(idx);
             } else {
+                let old = ui.get_result_text();
+                ui.set_result_text(row.answer);
                 ui.invoke_copy_result();
+                ui.set_result_text(old);
             }
-            ui.set_result_text(old);
         }
     });
     ui.on_translate({
@@ -983,7 +983,9 @@ pub(super) mod tests {
         assert!(item.details.contains("n. 全球"));
         assert!(item.details.contains("Hello world"));
         let weak = ui.as_weak();
-        ui.on_speak_result(move || assert_eq!(weak.unwrap().get_result_text(), "世界"));
+        ui.on_speak_result(move |row| {
+            assert_eq!(crate::speech::answer(&weak.unwrap(), row).unwrap(), "世界")
+        });
         let weak = ui.as_weak();
         ui.on_copy_result(move || assert_eq!(weak.unwrap().get_result_text(), "世界"));
         ui.invoke_use_answer(1, true);

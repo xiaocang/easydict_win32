@@ -8,12 +8,17 @@ target while the migration is incomplete; none of its files are removed here.
 
 - `easydict-core`: platform-independent domain models, settings defaults and
   compatibility reader for existing PascalCase `settings.json`.
-- `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView).
+- `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
+  key, MD5 signature, native TLS request, AES-128-CBC response decoding).
+- `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
+  with background translation through `easydict-youdao`.
 
 ## Migration phases
 
-1. Bootstrap native workspace, settings compatibility and translation gateway.
-2. Port translation manager, HTTP providers, streaming and caches.
+1. Done: bootstrap native workspace and settings compatibility.
+2. In progress: port translation manager, HTTP providers, streaming and caches.
+   Youdao's web translation path is connected; remaining providers and cache
+   policy are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

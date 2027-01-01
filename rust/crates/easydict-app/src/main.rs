@@ -1,4 +1,6 @@
 use easydict_core::BootstrapSettings;
+use easydict_core::{TranslationProvider, TranslationRequest};
+use easydict_youdao::YoudaoProvider;
 
 slint::slint! {
     #[edition = "1.19"]
@@ -10,7 +12,7 @@ slint::slint! {
         height: 560px;
         in-out property <string> source-text;
         in-out property <string> result-text: "翻译结果";
-        in-out property <string> status-text: "Rust bootstrap · provider bridge not connected yet";
+        in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
         callback translate();
 
         VerticalBox {
@@ -25,7 +27,7 @@ slint::slint! {
                 horizontal-alignment: left;
             }
             Text {
-                text: "Rust 原生重构启动壳 — 设置与核心模型已迁移";
+                text: "Rust 原生窗口 — 核心模型与有道翻译已接入";
                 font-size: 14px;
                 color: #64748b;
                 horizontal-alignment: left;
@@ -80,14 +82,32 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     ui.on_translate(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let input = ui.get_source_text();
+        let input = ui.get_source_text().to_string();
         if input.trim().is_empty() {
             ui.set_result_text("请先输入要翻译的文本".into());
             return;
         }
-        // Bootstrap boundary: translation providers are migrated behind the
-        // TranslationProvider trait in easydict-core. Do not fake a result here.
-        ui.set_result_text(format!("待接入 Rust provider：\n{input}").into());
+        ui.set_status_text("正在通过 Rust 有道实现翻译…".into());
+        let weak = weak.clone();
+        // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
+        // upgrade_in_event_loop schedules the completion back on the UI queue.
+        std::thread::spawn(move || {
+            let result = YoudaoProvider::new().translate(&TranslationRequest::new(
+                input,
+                "auto",
+                "zh-CHS",
+            ));
+            let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                Ok(result) => {
+                    ui.set_result_text(result.text.into());
+                    ui.set_status_text("有道 Rust provider · 翻译成功".into());
+                }
+                Err(error) => {
+                    ui.set_result_text(format!("翻译失败：{error}").into());
+                    ui.set_status_text("请检查网络连接后重试 · Rust provider".into());
+                }
+            });
+        });
     });
     ui.run()
 }

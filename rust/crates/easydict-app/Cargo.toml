@@ -10,4 +10,5 @@ path = "src/main.rs"
 
 [dependencies]
 easydict-core = { path = "../easydict-core" }
+easydict-youdao = { path = "../easydict-youdao" }
 slint = "1.8"

@@ -1,0 +1,427 @@
+//! Interactive region capture and local Windows OCR. Run on a dedicated worker.
+use std::{
+    cell::Cell,
+    mem::{size_of, zeroed},
+    ptr::{null, null_mut},
+};
+use windows::{
+    Globalization::Language,
+    Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
+    Media::Ocr::OcrEngine,
+    Storage::Streams::DataWriter,
+    Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
+    core::HSTRING,
+};
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::{Dwm::DwmFlush, Gdi::*},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        HiDpi::*,
+        Input::KeyboardAndMouse::{SetCapture, VK_ESCAPE},
+        WindowsAndMessaging::*,
+    },
+};
+
+type Point = (i32, i32);
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Region {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+fn region(a: Point, b: Point) -> Option<Region> {
+    let w = (a.0 - b.0).abs();
+    let h = (a.1 - b.1).abs();
+    (w >= 3 && h >= 3).then_some(Region {
+        x: a.0.min(b.0),
+        y: a.1.min(b.1),
+        w,
+        h,
+    })
+}
+
+#[derive(Default, Clone, Copy)]
+struct Drag {
+    start: Option<Point>,
+    end: Point,
+    done: bool,
+    selected: Option<Region>,
+}
+thread_local! {static DRAG:Cell<Drag> = Cell::default();}
+
+unsafe extern "system" fn overlay(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let mut d = DRAG.get();
+    let point = (l as i16 as i32, (l >> 16) as i16 as i32);
+    unsafe {
+        match msg {
+            WM_LBUTTONDOWN => {
+                SetCapture(hwnd);
+                d.start = Some(point);
+                d.end = point;
+            }
+            WM_MOUSEMOVE if d.start.is_some() => {
+                d.end = point;
+                InvalidateRect(hwnd, null(), 0);
+            }
+            WM_LBUTTONUP if d.start.is_some() => {
+                d.selected = d.start.and_then(|a| region(a, point));
+                d.done = true;
+            }
+            WM_KEYDOWN if w == VK_ESCAPE as usize => d.done = true,
+            WM_RBUTTONDOWN | WM_CLOSE | WM_KILLFOCUS | WM_CANCELMODE | WM_CAPTURECHANGED => {
+                d.done = true
+            }
+            WM_PAINT => {
+                let mut ps = zeroed();
+                let dc = BeginPaint(hwnd, &mut ps);
+                FillRect(dc, &ps.rcPaint, GetStockObject(BLACK_BRUSH));
+                if let Some(r) = d.start.and_then(|a| region(a, d.end)) {
+                    let rect = RECT {
+                        left: r.x,
+                        top: r.y,
+                        right: r.x + r.w,
+                        bottom: r.y + r.h,
+                    };
+                    FillRect(dc, &rect, GetStockObject(WHITE_BRUSH));
+                }
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+            _ => return DefWindowProcW(hwnd, msg, w, l),
+        }
+    }
+    if d.done {
+        // Synchronous focus changes can arrive inside GetMessage.
+        unsafe {
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        }
+    }
+    DRAG.set(d);
+    0
+}
+
+fn select(on_show: impl FnOnce(HWND)) -> Result<Option<Region>, String> {
+    unsafe {
+        DRAG.set(Drag::default());
+        let class = windows_sys::w!("EasydictRustOcrSelector");
+        let instance = GetModuleHandleW(null());
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(overlay),
+            hInstance: instance,
+            lpszClassName: class,
+            hCursor: LoadCursorW(null_mut(), IDC_CROSS),
+            ..zeroed()
+        };
+        if RegisterClassW(&wc) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            class,
+            class,
+            WS_POPUP,
+            x,
+            y,
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
+        let result = (|| {
+            if hwnd.is_null() || SetLayeredWindowAttributes(hwnd, 0, 88, LWA_ALPHA) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+            on_show(hwnd);
+            let mut msg = zeroed();
+            while !DRAG.get().done {
+                let status = GetMessageW(&mut msg, null_mut(), 0, 0);
+                if status < 0 {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+                if status == 0 {
+                    return Ok(None);
+                }
+                DispatchMessageW(&msg);
+            }
+            Ok(DRAG.get().selected.map(|r| Region {
+                x: x + r.x,
+                y: y + r.y,
+                ..r
+            }))
+        })();
+        if !hwnd.is_null() {
+            DestroyWindow(hwnd);
+        }
+        UnregisterClassW(class, instance);
+        DwmFlush();
+        result
+    }
+}
+
+// Top-down 32-bit DIB. Copy before releasing the selected bitmap and both DCs.
+fn pixels(r: Region, paint: impl FnOnce(HDC, HDC) -> bool) -> Result<Vec<u8>, String> {
+    unsafe {
+        let screen = GetDC(null_mut());
+        if screen.is_null() {
+            return Err("无法读取桌面".into());
+        }
+        let dc = CreateCompatibleDC(screen);
+        let mut info: BITMAPINFO = zeroed();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = r.w;
+        info.bmiHeader.biHeight = -r.h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let result = (|| {
+            if dc.is_null() || bitmap.is_null() || bits.is_null() {
+                return Err("无法创建截图缓冲区".into());
+            }
+            let previous = SelectObject(dc, bitmap);
+            if previous.is_null() {
+                return Err("无法选择截图缓冲区".into());
+            }
+            let ok = paint(dc, screen) && GdiFlush() != 0;
+            SelectObject(dc, previous);
+            if !ok {
+                return Err("截图失败".into());
+            }
+            let mut bytes =
+                std::slice::from_raw_parts(bits.cast::<u8>(), r.w as usize * r.h as usize * 4)
+                    .to_vec();
+            for pixel in bytes.chunks_exact_mut(4) {
+                pixel[3] = 255;
+            }
+            Ok(bytes)
+        })();
+        if !dc.is_null() {
+            DeleteDC(dc);
+        }
+        if !bitmap.is_null() {
+            DeleteObject(bitmap);
+        }
+        ReleaseDC(null_mut(), screen);
+        result
+    }
+}
+
+struct Runtime;
+impl Runtime {
+    fn start() -> Result<Self, String> {
+        // Keep the MTA alive between short-lived workers. WinRT activation
+        // factories cached by windows-rs can outlive the first OCR request.
+        static MTA: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+        MTA.get_or_init(|| {
+            unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .clone()?;
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.to_string())?;
+        Ok(Self)
+    }
+}
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        unsafe { RoUninitialize() }
+    }
+}
+
+fn engine(tag: &str) -> Result<OcrEngine, String> {
+    let tag = tag.trim();
+    if !tag.is_empty() && !tag.eq_ignore_ascii_case("auto") {
+        if let Ok(engine) = Language::CreateLanguage(&HSTRING::from(tag))
+            .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang))
+        {
+            return Ok(engine);
+        }
+    }
+    OcrEngine::TryCreateFromUserProfileLanguages()
+        .map_err(|_| "未找到 OCR 引擎，请在 Windows 语言设置中安装文字识别功能".into())
+}
+
+fn recognize(engine: &OcrEngine, r: Region, data: &[u8]) -> windows::core::Result<String> {
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(data)?;
+    let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
+        &writer.DetachBuffer()?,
+        BitmapPixelFormat::Bgra8,
+        r.w,
+        r.h,
+    )?;
+    let result = engine.RecognizeAsync(&bitmap)?.join()?;
+    let mut lines = Vec::new();
+    for line in result.Lines()? {
+        let text = line.Text()?.to_string();
+        if !text.trim().is_empty() {
+            lines.push(text.trim().to_owned());
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+/// None means the user cancelled. Empty recognition never starts translation.
+pub fn capture_and_recognize(tag: &str) -> Result<Option<String>, String> {
+    capture_with(tag, |_| {})
+}
+
+fn capture_with(tag: &str, on_show: impl FnOnce(HWND)) -> Result<Option<String>, String> {
+    let _runtime = Runtime::start()?;
+    let engine = engine(tag)?;
+    let max = OcrEngine::MaxImageDimension().map_err(|e| e.to_string())? as i32;
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let Some(r) = select(on_show)? else {
+        return Ok(None);
+    };
+    if r.w > max || r.h > max {
+        return Err(format!("选区过大，请将宽高限制在 {max} 像素内"));
+    }
+    let data = pixels(r, |dc, screen| unsafe {
+        BitBlt(dc, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT) != 0
+    })?;
+    let text = recognize(&engine, r, &data).map_err(|e| e.to_string())?;
+    if text.is_empty() {
+        return Err("未识别到文字，请重新框选".into());
+    }
+    Ok(Some(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "shows a temporary test window and requires English OCR"]
+    fn desktop_region_and_cancel() {
+        const SS_CENTER: u32 = 1;
+        const SS_CENTERIMAGE: u32 = 0x200;
+        unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let fixture = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                windows_sys::w!("STATIC"),
+                windows_sys::w!("HELLO WORLD"),
+                WS_POPUP | WS_VISIBLE | SS_CENTER | SS_CENTERIMAGE,
+                60,
+                60,
+                600,
+                120,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!fixture.is_null());
+            let font = CreateFontW(
+                54,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                windows_sys::w!("Arial"),
+            );
+            SendMessageW(fixture, WM_SETFONT, font as usize, 1);
+            UpdateWindow(fixture);
+            DwmFlush();
+            let cancel = capture_with("en-US", |hwnd| {
+                PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+            });
+            let reading = capture_with("en-US", |hwnd| {
+                let point = |x: i32, y: i32| {
+                    ((x - GetSystemMetrics(SM_XVIRTUALSCREEN))
+                        | ((y - GetSystemMetrics(SM_YVIRTUALSCREEN)) << 16))
+                        as isize
+                };
+                PostMessageW(hwnd, WM_LBUTTONDOWN, 1, point(658, 178));
+                PostMessageW(hwnd, WM_MOUSEMOVE, 1, point(62, 62));
+                PostMessageW(hwnd, WM_LBUTTONUP, 0, point(62, 62));
+            });
+            DestroyWindow(fixture);
+            DeleteObject(font);
+            assert_eq!(cancel.unwrap(), None);
+            let text = reading.unwrap().unwrap();
+            assert!(text.to_uppercase().replace(' ', "").contains("HELLOWORLD"));
+        }
+    }
+
+    #[test]
+    fn reverse_drag_and_negative_origin() {
+        assert_eq!(
+            region((50, 60), (-30, 10)),
+            Some(Region {
+                x: -30,
+                y: 10,
+                w: 80,
+                h: 50
+            })
+        );
+        assert_eq!(region((0, 0), (2, 60)), None);
+        assert_eq!(region((1, 1), (1, 1)), None);
+    }
+
+    #[test]
+    #[ignore = "requires Windows English OCR language pack and a desktop"]
+    fn recognizes_generated_text() {
+        let _runtime = Runtime::start().unwrap();
+        let engine = engine("en-US").unwrap();
+        let r = Region {
+            x: 0,
+            y: 0,
+            w: 600,
+            h: 120,
+        };
+        let data = pixels(r, |dc, _| unsafe {
+            PatBlt(dc, 0, 0, r.w, r.h, WHITENESS);
+            let font = CreateFontW(
+                54,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                windows_sys::w!("Arial"),
+            );
+            let old = SelectObject(dc, font);
+            let text: Vec<u16> = "HELLO WORLD".encode_utf16().collect();
+            let ok = TextOutW(dc, 20, 20, text.as_ptr(), text.len() as i32);
+            SelectObject(dc, old);
+            DeleteObject(font);
+            ok != 0
+        })
+        .unwrap();
+        let result = recognize(&engine, r, &data).unwrap();
+        assert!(
+            result
+                .to_uppercase()
+                .replace(' ', "")
+                .contains("HELLOWORLD"),
+            "{result}"
+        );
+    }
+}

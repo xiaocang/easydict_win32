@@ -116,14 +116,26 @@ target while the migration is incomplete; none of its files are removed here.
   auto-translation.
   System tray uses Shell_NotifyIconW with a subclassed Slint window procedure;
   left/double-click shows and activates the main window. Right-click builds a
-  native Win32 popup menu with Show, Translate Clipboard, Settings and Exit commands;
+  native Win32 popup menu with Show, Translate Clipboard, OCR Translate, Settings and Exit commands;
   command IDs are queued atomically and executed on the Slint timer thread.
   Show activates the window, Translate Clipboard fills the source box and
   invokes the selected engine, Settings opens the engine settings window, and
-  Exit quits the Slint event loop. Only the system default icon/tooltip and
-  these four commands are present; the remaining WinUI OCR/mini/fixed/
-  quick-start/browser menu actions are
-  still pending.
+  Exit quits the Slint event loop. Mini/fixed windows, quick start and browser
+  menu actions remain pending.
+
+  The main window and tray offer 截图翻译. Drag across the dimmed virtual
+  desktop to select a region. Escape or right-click cancels. A dedicated
+  worker captures the region after the overlay closes and runs Windows.Media.Ocr
+  locally using the legacy OcrLanguage setting or Windows profile languages.
+  Only recognized text enters the normal translation pipeline, which may send
+  it to the selected provider. No screenshot is saved or copied to the clipboard.
+  Install Windows OCR language features for the desired languages. Oversized
+  regions are rejected at the engine limit. OCR hotkeys, silent mode, language
+  settings UI and small-text retry remain pending.
+  Run `cargo test -p easydict-windows ocr::tests -- --include-ignored --test-threads=1`
+  on a Windows desktop with English OCR to exercise generated text, cancellation
+  and region capture over a temporary test window.
+
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
   CryptUnprotectData with the original scope-specific optional entropy. Rust
   writes legacy-compatible current-user `edcred1:user:` envelopes via

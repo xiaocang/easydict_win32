@@ -11,7 +11,7 @@ use easydict_openai::{
     ApiFormat, CUSTOM_OPENAI_DEFAULT_MODEL, OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL,
     OPENAI_DEFAULT_ENDPOINT, OPENAI_DEFAULT_MODEL, OpenAiCompatibleProvider, PromptStyle,
 };
-use easydict_windows::{clipboard, credentials, hotkey, selection, tray, tts};
+use easydict_windows::{clipboard, credentials, hotkey, ocr, selection, tray, tts};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
@@ -48,6 +48,8 @@ slint::slint! {
         in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
         callback translate();
+        callback ocr-translate();
+        in-out property <bool> ocr-active;
         callback switch-service();
         callback switch-target();
         callback paste-source();
@@ -216,6 +218,11 @@ slint::slint! {
                         placeholder-text: "输入或粘贴要翻译的文本…";
                         text <=> root.source-text;
                         horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "截图翻译";
+                        enabled: !root.ocr-active;
+                        clicked => { root.ocr-translate(); }
                     }
                     Button {
                         text: "翻译";
@@ -498,6 +505,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    let ocr_language = settings_file
+        .raw_string("OcrLanguage")
+        .unwrap_or("auto")
+        .to_owned();
     let settings = settings_file.settings().clone();
     let initial_theme = theme_code(&settings.app_theme);
     let theme_index = Arc::new(AtomicU8::new(initial_theme));
@@ -808,6 +819,34 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
     let selection_capture_active = Arc::new(AtomicBool::new(false));
+    ui.on_ocr_translate({
+        let weak = weak.clone();
+        let selection_capture_active = Arc::clone(&selection_capture_active);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_ocr_active() || selection_capture_active.load(Ordering::SeqCst) {
+                return;
+            }
+            ui.set_ocr_active(true);
+            let visible = ui.window().is_visible();
+            let _ = ui.window().hide();
+            let weak = weak.clone();
+            let tag = ocr_language.clone();
+            std::thread::spawn(move || {
+                let result = ocr::capture_and_recognize(&tag);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_ocr_active(false);
+                    if visible || !matches!(result, Ok(None)) {
+                        let _ = ui.window().show();
+                        if let Some(hwnd) = hwnd {
+                            tray::activate_window(hwnd);
+                        }
+                    }
+                    finish_ocr(&ui, result);
+                });
+            });
+        }
+    });
     let _event_timer = {
         let timer = slint::Timer::default();
         let weak = weak.clone();
@@ -822,6 +861,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(ui) = weak.upgrade() else { return };
                 let hotkey_id = hotkey::poll_pressed();
                 let tray_clicks = tray::take_clicks();
+                if ui.get_ocr_active() {
+                    if let Some(tray::TrayCommand::Exit) = tray::take_command() {
+                        let _ = slint::quit_event_loop();
+                    }
+                    return;
+                }
                 if hotkey_id == Some(1) {
                     let window = ui.window();
                     if should_hide_on_hotkey(
@@ -895,6 +940,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                             ui.set_status_text("已从托盘显示 Easydict".into());
                         }
+                        tray::TrayCommand::OcrTranslate => ui.invoke_ocr_translate(),
                         tray::TrayCommand::TranslateClipboard => {
                             let _ = ui.window().show();
                             if let Some(hwnd) = hwnd {
@@ -1828,7 +1874,20 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         }
     });
-    ui.run()
+    ui.show()?;
+    slint::run_event_loop_until_quit()
+}
+
+fn finish_ocr(ui: &AppWindow, result: Result<Option<String>, String>) {
+    match result {
+        Ok(Some(text)) if !text.trim().is_empty() => {
+            ui.set_source_text(text.into());
+            ui.invoke_translate();
+        }
+        Ok(Some(_)) => ui.set_status_text("未识别到文字".into()),
+        Ok(None) => ui.set_status_text("已取消截图".into()),
+        Err(error) => ui.set_status_text(format!("截图识别失败：{error}").into()),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2591,6 +2650,40 @@ fn hotkey_failure_summary(failures: &[HotkeyFailure]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ocr_only_translates_recognized_text() {
+        use slint::platform::{
+            self,
+            software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+        };
+        use std::{cell::Cell, rc::Rc};
+        struct TestPlatform;
+        impl platform::Platform for TestPlatform {
+            fn create_window_adapter(
+                &self,
+            ) -> Result<Rc<dyn platform::WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        platform::set_platform(Box::new(TestPlatform)).unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.set_source_text("original".into());
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        let weak = ui.as_weak();
+        ui.on_translate(move || {
+            assert_eq!(weak.unwrap().get_source_text(), "hello\nworld");
+            count.set(count.get() + 1);
+        });
+        finish_ocr(&ui, Ok(None));
+        finish_ocr(&ui, Err("failed".into()));
+        finish_ocr(&ui, Ok(Some("  ".into())));
+        assert_eq!(calls.get(), 0);
+        assert_eq!(ui.get_source_text(), "original");
+        finish_ocr(&ui, Ok(Some("hello\nworld".into())));
+        assert_eq!(calls.get(), 1);
+    }
 
     #[test]
     fn language_cycle_covers_every_supported_code() {

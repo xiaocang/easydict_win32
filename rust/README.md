@@ -1037,8 +1037,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   script of interactive input selects the opposite preferred language,
   while the provider detects the exact source. For languages sharing a
   script, the first matching preference wins. Disable 自动双向 for a fixed
-  source and target. Profiles with distinct saved languages and no prior
-  RustAutoDirection setting keep their fixed direction. 朗读原文 uses local
+  source and target. RustAutoDirection takes precedence over WinUI's
+  AutoSelectTargetLanguage. Older Rust pairs without either flag keep
+  their fixed direction when distinct. Legacy TargetLanguage becomes the
+  first preference, paired with English or Chinese. 朗读原文 uses local
   speech with the selected or inferred source language. Automatic mode
   prefers a provider's detection for the current text. Each answer uses
   its saved target language. Press the active speaker or play button again
@@ -1054,8 +1056,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Settings offers all 43 languages, with seven enabled by default and a
   minimum of two. Existing manual pairs remain visible, including same-language
   grammar checks. The source also
-  supports automatic detection. Picking a language switches to manual
-  direction and saves the preference in FirstLanguage or SecondLanguage.
+  supports automatic detection. Set FirstLanguage and SecondLanguage in
+  可用语言. Manual selections and swaps use RustManualLanguages so the
+  original pair survives. Choosing a fixed target from automatic mode
+  keeps source detection. Pick 自动选择 to return to the preferred pair.
   Each provider rejects unsupported pairs with a message. Cache keys and provider requests use the
   legacy language codes. Engine selection is persisted in the Rust-only
   `RustSelectedService` compatibility key, leaving the legacy

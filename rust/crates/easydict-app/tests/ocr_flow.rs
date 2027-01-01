@@ -290,6 +290,15 @@ fn exercise(path: &str) {
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
+    if doubao || grammar {
+        // Use different preferences so the outbound request and grammar
+        // routing verify that OCR honors the saved manual selectors.
+        settings["FirstLanguage"] = "zh".into();
+        settings["SecondLanguage"] = "en".into();
+        settings["AutoSelectTargetLanguage"] = true.into();
+        settings["RustManualLanguages"] =
+            serde_json::json!(["en", if grammar { "en" } else { "zh" }]);
+    }
     if bing {
         settings["MiniWindowEnabledServices"] = serde_json::json!(["bing"]);
         settings["EnableInternationalServices"] = false.into();

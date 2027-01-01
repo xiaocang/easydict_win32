@@ -597,7 +597,7 @@ slint::slint! {
                             spacing:6px;
                             LanguagePicker {flat:!root.wide;choices:root.sources;index <=> root.source-choice;display:root.auto-direction || root.source-language=="自动"?"自动检测":"";picked(i)=>{root.cycle-source(i == 0 ? 0 : root.language-ids[i - 1]);}}
                             if root.show-swap && !root.grammar-mode: Tool {shape:Shapes.swap;label:"交换语言";enabled:!root.ocr-active;clicked=>{root.swap-languages();}}
-                            LanguagePicker {flat:!root.wide;choices:root.targets;index <=> root.target-choice;display:root.auto-direction?"自动选择":"";picked(i)=>{root.switch-target(root.language-ids[i] - 1);}}
+                            LanguagePicker {flat:!root.wide;choices:root.targets;index <=> root.target-choice;display:root.auto-direction?"自动选择":"";picked(i)=>{if i == 0 { root.change-direction(true); } else { root.switch-target(root.language-ids[i - 1] - 1); }}}
                             if root.wide: Button {text:root.working?"取消":"翻译";enabled:!root.ocr-active;primary:true;clicked=>{root.submit();}}
                         }
                     }
@@ -862,6 +862,12 @@ slint::slint! {
     export component SettingsWindow inherits Window {
         in-out property <[MenuLanguage]> available-languages;
         in-out property <int> language-count;
+        in-out property <[string]> preferred-labels;
+        in-out property <int> preferred-first;
+        in-out property <int> preferred-second;
+        in-out property <int> first-choice;
+        in-out property <int> second-choice;
+        callback prefer-language(bool,int);
         in-out property <bool> languages-open;
         in-out property <bool> languages-dirty;
         callback toggle-language(int);
@@ -1087,6 +1093,12 @@ slint::slint! {
             if root.languages-open: GroupBox {
                 title:"可用语言";
                 VerticalBox {
+                    HorizontalBox {
+                        Text {text:"第一语言";vertical-alignment:center;}
+                        ComboBox {model:root.preferred-labels; current-index <=> root.first-choice; horizontal-stretch:1; selected(v)=>{root.prefer-language(true,self.current-index);}}
+                        Text {text:"第二语言";vertical-alignment:center;}
+                        ComboBox {model:root.preferred-labels; current-index <=> root.second-choice; horizontal-stretch:1; selected(v)=>{root.prefer-language(false,self.current-index);}}
+                    }
                     HorizontalBox {
                         Text {text:"已选 " + root.language-count + " 种，至少保留两种";vertical-alignment:center;}
                         Button {text:"全选";clicked=>{root.reset-languages(true);}}
@@ -2759,6 +2771,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 file.settings_mut().rust_auto_direction = auto;
                 file.save().is_ok()
             });
+            ui.invoke_reload_languages();
             let status = if !saved {
                 "语言方向已切换，本次设置未保存"
             } else if auto {
@@ -2787,9 +2800,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let saved = file.lock().is_ok_and(|mut file| {
                 let mut updated = file.clone();
                 let s = updated.settings_mut();
-                s.first_language = from.code().into();
-                s.second_language = to.code().into();
-                s.rust_auto_direction = false;
+                s.select_manual(from.code(), to.code());
                 if updated.save().is_err() {
                     return false;
                 }
@@ -2825,20 +2836,24 @@ fn main() -> Result<(), slint::PlatformError> {
                     target_index.load(Ordering::Relaxed),
                 )
             };
-            ui.set_target_index(index.into());
-            ui.set_auto_direction(false);
-            target_index.store(index, Ordering::Relaxed);
             let next = language_label(index);
             ui.set_target_language(next.into());
             let saved = settings_file
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
-                    file.settings_mut().rust_auto_direction = false;
-                    file.settings_mut().second_language = language_code(index).into();
+                    let s = file.settings_mut();
+                    let source = if s.rust_auto_direction {
+                        "auto"
+                    } else {
+                        s.active_languages().0
+                    }
+                    .to_owned();
+                    s.select_manual(&source, language_code(index));
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
+            ui.invoke_reload_languages();
             ui.set_status_text(
                 format!(
                     "目标语言已切换为：{next}{}",
@@ -2864,20 +2879,29 @@ fn main() -> Result<(), slint::PlatformError> {
                     source_index.load(Ordering::Relaxed),
                 )
             };
-            ui.set_source_index(index.into());
-            ui.set_auto_direction(false);
-            source_index.store(index, Ordering::Relaxed);
             let label = source_language_label(index);
             ui.set_source_language(label.into());
             let saved = settings_file
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
-                    file.settings_mut().rust_auto_direction = false;
-                    file.settings_mut().first_language = source_language_code(index).into();
+                    let s = file.settings_mut();
+                    let from = source_language_code(index);
+                    let target = if s.rust_auto_direction {
+                        if Language::from_code(from) == Language::from_code(&s.first_language) {
+                            &s.second_language
+                        } else {
+                            &s.first_language
+                        }
+                    } else {
+                        s.active_languages().1
+                    }
+                    .to_owned();
+                    s.select_manual(from, &target);
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
+            ui.invoke_reload_languages();
             ui.set_status_text(
                 format!(
                     "源语言已切换为：{label}{}",

@@ -72,6 +72,7 @@ pub struct AppSettings {
     #[serde(default = "default_target")]
     pub second_language: String,
     pub rust_auto_direction: bool,
+    pub rust_manual_languages: Option<[String; 2]>,
     #[serde(default = "default_true")]
     pub grammar_include_explanations: bool,
     pub ai_context_lab_enabled: bool,
@@ -216,6 +217,22 @@ pub struct AppSettings {
     pub silent_ocr_hotkey: String,
 }
 
+impl AppSettings {
+    pub fn active_languages(&self) -> (&str, &str) {
+        if !self.rust_auto_direction {
+            if let Some([source, target]) = &self.rust_manual_languages {
+                return (source, target);
+            }
+        }
+        (&self.first_language, &self.second_language)
+    }
+
+    pub fn select_manual(&mut self, source: &str, target: &str) {
+        self.rust_manual_languages = Some([source.into(), target.into()]);
+        self.rust_auto_direction = false;
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -240,6 +257,7 @@ impl Default for AppSettings {
             proxy_bypass_local:true,
             proxy_bypass_china:false,
             rust_auto_direction:true,
+            rust_manual_languages:None,
             main_window_enabled_services: default_services(),
             mini_window_enabled_services: default_services(),
             fixed_window_enabled_services: default_services(),
@@ -383,12 +401,46 @@ impl SettingsFile {
         let parsed = serde_json::from_value::<AppSettings>(Value::Object(values.clone()));
         let valid_profile = parsed.is_ok();
         let mut settings = parsed.unwrap_or_default();
-        // Rust originally treated FirstLanguage and SecondLanguage as
-        // fixed source/target selectors. Preserve explicit distinct pairs.
+        // WinUI stored just TargetLanguage before it introduced preferred pairs.
         if !values.contains_key("RustAutoDirection") {
-            settings.rust_auto_direction = (!values.contains_key("FirstLanguage")
-                && !values.contains_key("SecondLanguage"))
-                || settings.first_language == settings.second_language;
+            let legacy =
+                !values.contains_key("FirstLanguage") && values.contains_key("TargetLanguage");
+            if legacy {
+                if let Some(target) = values
+                    .get("TargetLanguage")
+                    .and_then(Value::as_str)
+                    .filter(|t| !crate::Language::from_code(t).is_auto())
+                {
+                    settings.first_language = target.into();
+                    settings.second_language = if target.eq_ignore_ascii_case("en") {
+                        default_source()
+                    } else {
+                        default_target()
+                    };
+                }
+            }
+            // Older Rust profiles with no WinUI flag used the pair as fixed selectors.
+            let winui_auto = values
+                .get("AutoSelectTargetLanguage")
+                .and_then(Value::as_bool);
+            if winui_auto.is_some() && settings.first_language == settings.second_language {
+                settings.first_language = default_source();
+                settings.second_language = default_target();
+            }
+            settings.rust_auto_direction = winui_auto.unwrap_or_else(|| {
+                legacy
+                    || (!values.contains_key("FirstLanguage")
+                        && !values.contains_key("SecondLanguage"))
+                    || settings.first_language == settings.second_language
+            });
+            if winui_auto == Some(false) && settings.rust_manual_languages.is_none() {
+                let source = values
+                    .get("SourceLanguage")
+                    .and_then(Value::as_str)
+                    .unwrap_or("auto");
+                settings.rust_manual_languages =
+                    Some([source.into(), settings.first_language.clone()]);
+            }
         }
         if !values.contains_key("CloseToBackground") {
             settings.close_to_background = settings.minimize_to_tray;
@@ -796,6 +848,38 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    #[test]
+    fn winui_preferences_survive_manual_selection_and_restart() {
+        let path = temp("winui-pair");
+        std::fs::write(
+            &path,
+            r#"{"FirstLanguage":"ja","SecondLanguage":"ja","AutoSelectTargetLanguage":true}"#,
+        )
+        .unwrap();
+        let file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.settings().active_languages(), ("zh", "en"));
+        std::fs::write(&path, r#"{"TargetLanguage":"en"}"#).unwrap();
+        let file = SettingsFile::load_or_default(&path).unwrap();
+        assert!(file.settings().rust_auto_direction);
+        assert_eq!(file.settings().active_languages(), ("en", "zh"));
+        std::fs::write(&path,r#"{"FirstLanguage":"fr","SecondLanguage":"ja","SourceLanguage":"en","AutoSelectTargetLanguage":false}"#).unwrap();
+        let file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.settings().active_languages(), ("en", "fr"));
+        std::fs::write(
+            &path,
+            r#"{"FirstLanguage":"fr","SecondLanguage":"ja","AutoSelectTargetLanguage":true}"#,
+        )
+        .unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert!(file.settings().rust_auto_direction);
+        file.settings_mut().select_manual("auto", "zh");
+        file.save().unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.settings().active_languages(), ("auto", "zh"));
+        file.settings_mut().rust_auto_direction = true;
+        assert_eq!(file.settings().active_languages(), ("fr", "ja"));
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn direction_keeps_existing_pairs_and_recovers_duplicate_defaults() {
         let path = temp("pair");

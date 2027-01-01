@@ -623,8 +623,9 @@ pub fn install(
         let mut plan = active_plan(&file, profile, engine.load(Ordering::Relaxed));
         let settings = file.settings();
         let explain = settings.grammar_include_explanations;
-        let first = Language::from_code(&settings.first_language);
-        let second = Language::from_code(&settings.second_language);
+        let (from, to) = settings.active_languages();
+        let first = Language::from_code(from);
+        let second = Language::from_code(to);
         let infer = ui.get_auto_direction() || first.is_auto();
         let source = if explicit && infer {
             languages::direction(&ui.get_source_text(), first, second).0

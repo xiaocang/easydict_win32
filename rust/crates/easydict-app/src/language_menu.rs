@@ -38,6 +38,9 @@ fn active(file: &SettingsFile) -> Vec<Language> {
     selected.push(target_language(language_index(
         &file.settings().second_language,
     )));
+    if let Some([from, to]) = &file.settings().rust_manual_languages {
+        selected.extend([Language::from_code(from), Language::from_code(to)]);
+    }
     catalog()
         .into_iter()
         .filter(|l| selected.contains(l))
@@ -50,11 +53,12 @@ fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
 
 fn sync(ui: &AppWindow, file: &SettingsFile, source: &AtomicU8, target: &AtomicU8) {
     let s = file.settings();
-    let from = source_language_index(&s.first_language);
-    let to = language_index(&s.second_language);
+    let (from, to) = s.active_languages();
+    let from = source_language_index(from);
+    let to = language_index(to);
     let choices = active(file);
     let position = |l| choices.iter().position(|x| *x == l).map(|i| i as i32);
-    let labels: Vec<_> = choices
+    let mut labels: Vec<_> = choices
         .iter()
         .map(|l| SharedString::from(l.compact_label()))
         .collect();
@@ -62,9 +66,18 @@ fn sync(ui: &AppWindow, file: &SettingsFile, source: &AtomicU8, target: &AtomicU
     let mut sources = labels.clone();
     sources.insert(0, Auto.compact_label().into());
     ui.set_sources(model(sources));
+    labels.insert(0, "自动选择".into());
     ui.set_targets(model(labels));
-    ui.set_source_choice(position(source_language(from)).unwrap_or(-1) + 1);
-    ui.set_target_choice(position(target_language(to)).unwrap_or(0));
+    ui.set_source_choice(if s.rust_auto_direction {
+        0
+    } else {
+        position(source_language(from)).unwrap_or(-1) + 1
+    });
+    ui.set_target_choice(if s.rust_auto_direction {
+        0
+    } else {
+        position(target_language(to)).unwrap_or(0) + 1
+    });
     source.store(from, Ordering::Relaxed);
     target.store(to, Ordering::Relaxed);
     ui.set_source_index(from.into());
@@ -89,6 +102,38 @@ pub fn install(
     ui.invoke_reload_languages();
 }
 
+fn chosen(ui: &SettingsWindow) -> Vec<Language> {
+    catalog()
+        .into_iter()
+        .zip(ui.get_available_languages().iter())
+        .filter_map(|(l, row)| row.selected.then_some(l))
+        .collect()
+}
+
+fn pair(ui: &SettingsWindow) -> (Language, Language) {
+    let list = chosen(ui);
+    let at = |i: i32| list.get(i as usize).copied().unwrap_or(Auto);
+    (at(ui.get_preferred_first()), at(ui.get_preferred_second()))
+}
+
+fn refresh(ui: &SettingsWindow, (first, second): (Language, Language)) {
+    let list = chosen(ui);
+    let index = |l| list.iter().position(|x| *x == l);
+    let a = index(first).unwrap_or_else(|| usize::from(index(second) == Some(0)));
+    let b = index(second)
+        .filter(|&i| i != a)
+        .unwrap_or_else(|| usize::from(a == 0));
+    ui.set_preferred_labels(model(
+        list.iter().map(|l| l.compact_label().into()).collect(),
+    ));
+    // Slint changes the ComboBox index before selected() runs. Keep the
+    // previous pair separately so selecting the other language can swap them.
+    ui.set_first_choice(a as i32);
+    ui.set_second_choice(b as i32);
+    ui.set_preferred_first(a as i32);
+    ui.set_preferred_second(b as i32);
+}
+
 fn draft(ui: &SettingsWindow, selected: &[Language]) {
     ui.set_language_count(selected.len() as i32);
     ui.set_available_languages(model(
@@ -104,11 +149,36 @@ fn draft(ui: &SettingsWindow, selected: &[Language]) {
 
 pub fn populate(ui: &SettingsWindow, file: &SettingsFile) {
     draft(ui, &active(file));
+    let s = file.settings();
+    refresh(
+        ui,
+        (
+            Language::from_code(&s.first_language),
+            Language::from_code(&s.second_language),
+        ),
+    );
     ui.set_languages_dirty(false);
     ui.set_languages_open(false);
 }
 
 pub fn install_settings(ui: &SettingsWindow) {
+    let weak = ui.as_weak();
+    ui.on_prefer_language(move |first, i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(l) = chosen(&ui).get(i as usize).copied() else {
+            return;
+        };
+        let (a, b) = pair(&ui);
+        let next = if (first && l == b) || (!first && l == a) {
+            (b, a)
+        } else if first {
+            (l, b)
+        } else {
+            (a, l)
+        };
+        refresh(&ui, next);
+        ui.set_languages_dirty(true);
+    });
     let weak = ui.as_weak();
     ui.on_toggle_language(move |i| {
         let Some(ui) = weak.upgrade() else { return };
@@ -119,15 +189,19 @@ pub fn install_settings(ui: &SettingsWindow) {
         if row.selected && ui.get_language_count() <= 2 {
             return;
         }
+        let old = pair(&ui);
         row.selected = !row.selected;
         ui.set_language_count(ui.get_language_count() + if row.selected { 1 } else { -1 });
         rows.set_row_data(i as usize, row);
+        refresh(&ui, old);
         ui.set_languages_dirty(true);
     });
     let weak = ui.as_weak();
     ui.on_reset_languages(move |all| {
         let Some(ui) = weak.upgrade() else { return };
+        let old = pair(&ui);
         draft(&ui, if all { &Language::ALL[1..] } else { &DEFAULTS });
+        refresh(&ui, old);
         ui.set_languages_dirty(true);
     });
 }
@@ -136,11 +210,7 @@ pub fn save(ui: &SettingsWindow, file: &mut SettingsFile) -> bool {
     if !ui.get_languages_dirty() {
         return false;
     }
-    let selected: Vec<_> = catalog()
-        .into_iter()
-        .zip(ui.get_available_languages().iter())
-        .filter_map(|(l, row)| row.selected.then_some(l))
-        .collect();
+    let selected = chosen(ui);
     if selected.len() < 2 {
         return false;
     }
@@ -155,19 +225,26 @@ pub fn save(ui: &SettingsWindow, file: &mut SettingsFile) -> bool {
     );
     file.set_selected_languages(codes);
     let s = file.settings_mut();
-    let mut first = Language::from_code(&s.first_language);
-    let second = Language::from_code(&s.second_language);
-    if !first.is_auto() && !selected.contains(&first) {
-        first = selected[0];
-        s.first_language = first.code().into();
+    let (first, second) = pair(ui);
+    if !s.rust_auto_direction && s.rust_manual_languages.is_none() {
+        s.rust_manual_languages = Some([s.first_language.clone(), s.second_language.clone()]);
     }
-    if !selected.contains(&second) {
-        s.second_language = selected
-            .iter()
-            .find(|l| **l != first)
-            .unwrap()
+    s.first_language = first.code().into();
+    s.second_language = second.code().into();
+    if let Some([from, to]) = &mut s.rust_manual_languages {
+        let source = Language::from_code(from);
+        if !source.is_auto() && !selected.contains(&source) {
+            *from = "auto".into();
+        }
+        if !selected.contains(&Language::from_code(to)) {
+            *to = if Language::from_code(from) == first {
+                second
+            } else {
+                first
+            }
             .code()
             .into();
+        }
     }
     true
 }
@@ -194,8 +271,19 @@ pub fn verify(config: &SettingsWindow) {
     let source = AtomicU8::new(0);
     let target = AtomicU8::new(0);
     sync(&ui, &file, &source, &target);
-    assert_eq!(ui.get_source_choice(), 1);
-    assert_eq!(ui.get_target_choice(), 1);
+    assert_eq!(ui.get_source_choice(), 0);
+    assert_eq!(ui.get_target_choice(), 0);
+    config.set_first_choice(1);
+    config.invoke_prefer_language(true, 1);
+    assert_eq!(pair(config), (French, Japanese));
+    assert_eq!(config.get_second_choice(), 0);
+    config.set_second_choice(1);
+    config.invoke_prefer_language(false, 1);
+    assert_eq!(pair(config), (Japanese, French));
+    file.settings_mut().select_manual("auto", "fr");
+    sync(&ui, &file, &source, &target);
+    assert_eq!(ui.get_target_choice(), 2);
+    assert_eq!(ui.get_source_choice(), 0);
     assert_eq!(
         ui.get_language_ids().row_data(1),
         Some(French.index() as i32)
@@ -215,10 +303,11 @@ pub fn verify(config: &SettingsWindow) {
             .iter()
             .any(|v| v == "future")
     );
-    file.settings_mut().first_language = "fr".into();
+    file.settings_mut().select_manual("fr", "fr");
     config.invoke_reset_languages(false);
     assert!(save(config, &mut file));
-    assert_eq!(
+    assert_eq!(file.settings().active_languages(), ("fr", "fr"));
+    assert_ne!(
         file.settings().first_language,
         file.settings().second_language
     );

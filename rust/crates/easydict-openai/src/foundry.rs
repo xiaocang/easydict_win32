@@ -158,10 +158,15 @@ pub fn translate(
         let status = response.status();
         if !status.is_success() {
             let payload = response.text().await.map_err(network_error)?;
-            return Err(ProviderError::Upstream(format!(
+            let message = format!(
                 "Foundry Local streaming HTTP {status}: {}",
                 api_error_message(&payload)
-            )));
+            );
+            return Err(if matches!(status.as_u16(), 404 | 503) {
+                ProviderError::FoundryUnavailable(message)
+            } else {
+                ProviderError::Upstream(message)
+            });
         }
         let mut accumulated = String::new();
         let mut pending = Vec::new();
@@ -239,6 +244,33 @@ mod tests {
                     std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
                 ) => {}
             other => panic!("cancelled request still connected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn service_recovery_is_distinct_from_request_errors() {
+        for (code, recover) in [(404, true), (503, true), (400, false), (401, false)] {
+            let (url, worker) = server(move |mut socket| {
+                write!(
+                    socket,
+                    "HTTP/1.1 {code} Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                )
+                .unwrap();
+            });
+            let error = translate(
+                &url,
+                "test",
+                &TranslationRequest::new("hello", "en", "zh"),
+                |_| panic!(),
+                &|| false,
+            )
+            .unwrap_err();
+            worker.join().unwrap();
+            assert_eq!(
+                matches!(error, ProviderError::FoundryUnavailable(_)),
+                recover
+            );
+            assert!(error.to_string().contains(&code.to_string()));
         }
     }
 

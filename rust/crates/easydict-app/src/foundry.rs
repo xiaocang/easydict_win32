@@ -1,4 +1,5 @@
 //! Windows Local AI settings, discovery and model preparation.
+pub(super) mod recovery;
 mod runtime;
 use super::*;
 use easydict_openai::foundry::{self, DEFAULT_MODEL};
@@ -110,7 +111,7 @@ impl Config {
         mut paint: impl FnMut(&str),
         cancelled: &dyn Fn() -> bool,
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
-        use easydict_core::ProviderError::Upstream;
+        use easydict_core::ProviderError::{FoundryMissing, FoundryUnavailable, Upstream};
         if !self.configured() {
             return Err(Upstream(
                 "请在 Windows 本地 AI 设置中选择 Foundry Local 并检查本机地址".into(),
@@ -135,8 +136,9 @@ impl Config {
                 if !cached {
                     let address = if self.endpoint.is_empty() {
                         Runtime::find()
-                            .and_then(|r| r.discover(cancelled))
-                            .map_err(|e| Upstream(e.into()))?
+                            .map_err(|e| FoundryMissing(e.into()))?
+                            .discover(cancelled)
+                            .map_err(|e| FoundryUnavailable(e.into()))?
                     } else {
                         self.endpoint.clone()
                     };
@@ -175,6 +177,13 @@ impl Config {
                     }
                 }
                 continue;
+            }
+            if !sent
+                && !cancelled()
+                && self.endpoint.is_empty()
+                && matches!(&result, Err(easydict_core::ProviderError::Network(_)))
+            {
+                return Err(FoundryUnavailable("无法连接本机 Foundry 服务".into()));
             }
             return result;
         }
@@ -268,13 +277,23 @@ fn connect(
             runtime.discover(&|| cancel.load(Ordering::Acquire))?
         }
     };
+    catalog(&address, model, load, cancel, progress)
+}
+
+fn catalog(
+    address: &str,
+    model: &str,
+    load: bool,
+    cancel: &AtomicBool,
+    progress: impl Fn(&'static str),
+) -> Result<Vec<String>, &'static str> {
     progress("正在读取模型列表…");
     let start = Instant::now();
     loop {
         if cancel.load(Ordering::Acquire) {
             return Err("已取消");
         }
-        let result = foundry::models(&address, &|| cancel.load(Ordering::Acquire));
+        let result = foundry::models(address, &|| cancel.load(Ordering::Acquire));
         if !load
             || start.elapsed() >= Duration::from_secs(12)
             || result

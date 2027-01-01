@@ -151,6 +151,10 @@ pub enum ProviderError {
     Network(String),
     #[error("provider returned an error: {0}")]
     Upstream(String),
+    #[error("{0}")]
+    FoundryMissing(String),
+    #[error("{0}")]
+    FoundryUnavailable(String),
     #[error("unsupported language pair")]
     UnsupportedLanguage,
 }

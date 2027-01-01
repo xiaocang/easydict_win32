@@ -219,6 +219,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   whether Phi Silica is ready. When unavailable, or in the portable build,
   Auto tries Foundry Local and then an installed NLLB bundle on failure
   before any output. A Phi Silica generation error is surfaced directly.
+  When a CLI-managed Foundry service is unavailable, use 启动并重试
+  on the failed result. This can download the configured model. Once
+  /models lists the requested model or an appropriate device variant,
+  only that service retries with the original screenshot or grammar mode.
+  Editing the source or cancelling prevents a late retry. Missing CLI
+  installations show 安装指南 and 重新检测. Manual endpoints never
+  trigger CLI startup or downloads from a result card.
 - Windows AI · Phi Silica uses the Windows App Runtime 2 WinRT interfaces
   for streaming translation and grammar correction. Check the device with
   检查设备. Only 准备模型 requests preparation from Windows, which can

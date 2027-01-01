@@ -77,6 +77,22 @@ slint::slint! {
     export struct Alternative {offset:int, original:string, replacement:string}
     export struct RevisionUi {scope:string, busy:bool, context:string, message:string, labels:[string], alternatives:[Alternative], confirmed:[string]}
     export struct ServiceRow {revision:RevisionUi,no-result:bool,collapsed:bool,recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:[SpeechReading], details:string}
+    component FoundryHelp inherits VerticalLayout {
+        in property<bool> missing;
+        in property<bool> busy;
+        in property<string> message;
+        in property<string> model-name;
+        callback recover();
+        callback docs();
+        spacing:6px;
+        Text {text:root.message!="" ? root.message : root.missing ? "安装 Foundry Local 后可重试。" : "启动时会加载 " + root.model-name + "，首次使用可能需要下载模型。";wrap:word-wrap;color:Ink.muted;}
+        HorizontalLayout {
+            spacing:6px;
+            Button {text:root.busy?"取消准备":root.missing?"重新检测":"启动并重试";clicked=>{root.recover();}}
+            if !root.busy: Button {text:"安装指南";clicked=>{root.docs();}}
+            Rectangle {horizontal-stretch:1;}
+        }
+    }
     component InsertTool inherits Tool {
         in property<int> slot;
         in property<int> feedback;
@@ -274,6 +290,14 @@ slint::slint! {
         callback toggle-result(int);
         callback refresh-services();
         callback reload-hover();
+        in-out property<int> recovery-row:-2;
+        in-out property<bool> recovery-missing;
+        in-out property<bool> recovery-busy;
+        in-out property<string> recovery-message;
+        in-out property<string> recovery-model;
+        callback reset-recovery();
+        callback recover-foundry();
+        callback foundry-docs();
         callback invalidate-translation();
         callback ocr-translate(bool);
         callback stop-ocr();
@@ -619,6 +643,7 @@ slint::slint! {
                                         Text {text:root.answer-service!=""?root.answer-service:root.service-name;font-weight:600;font-size:12px * root.result-scale;horizontal-stretch:1;}
                                         if root.working || root.duration!="": TimingButton {label:root.working?"诊断…":root.duration;inspect=>{root.inspect-timing(-1,root.answer-service);}}
                                     }
+                                    if root.recovery-row == -1: FoundryHelp {missing:root.recovery-missing;busy:root.recovery-busy;message:root.recovery-message;model-name:root.recovery-model;recover=>{root.recover-foundry();}docs=>{root.foundry-docs();}}
                                     DictionaryText {markdown:root.markdown-enabled && root.history-has-selection && !root.working && root.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:root.readings;active-reading:root.speaking-row == -1 ? root.speaking-index : -1;pronounce(i)=>{root.speak-reading(-1,i);}body:root.details!=""?root.details:root.result-text;}
                                 }
                             }
@@ -661,7 +686,7 @@ slint::slint! {
                                             if root.can-insert && result-card.item.success && !result-card.item.busy && result-card.item.answer!="": InsertTool {slot:result-card.slot;feedback:root.inserted-row;failed:root.insert-failed;enabled:!root.inserting;clicked=>{root.insert-result(result-card.slot);}}
                                             if result-card.item.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(result-card.slot,false);}}
                                             if result-card.item.success: Tool {label:root.speaking-row == result-card.slot && root.speaking-index == -1 ? "停止朗读" : "朗读";shape:root.speaking-row == result-card.slot && root.speaking-index == -1 ? Shapes.stop : Shapes.play;clicked=>{root.use-answer(result-card.slot,true);}}
-                                            if !result-card.demoted && (result-card.item.engine>=0 || result-card.item.dictionary-id!=""): Button {text:result-card.item.busy?"翻译中…":result-card.item.success?"重试":"查询";enabled:!result-card.item.busy && !root.ocr-active;clicked=>{if result-card.item.dictionary-id!="" {root.query-dictionary(result-card.slot);}else{root.query-service(result-card.item.engine,result-card.slot,root.screenshot-query);}}}
+                                            if !result-card.demoted && (result-card.item.engine>=0 || result-card.item.dictionary-id!=""): Button {text:result-card.item.busy?"翻译中…":result-card.item.success?"重试":"查询";enabled:!result-card.item.busy && !root.ocr-active && !(root.recovery-busy && root.recovery-row==result-card.slot);clicked=>{if result-card.item.dictionary-id!="" {root.query-dictionary(result-card.slot);}else{root.query-service(result-card.item.engine,result-card.slot,root.screenshot-query);}}}
                                             if !result-card.demoted && result-card.item.answer!="": Tool {
                                                 label:result-card.closed?"展开结果":"折叠结果";
                                                 shape:result-card.closed?Shapes.left:Shapes.arrow;
@@ -681,6 +706,7 @@ slint::slint! {
                                                 horizontal-stretch:1;
                                             }
                                         }
+                                        if !result-card.closed && root.recovery-row==result-card.slot: FoundryHelp {missing:root.recovery-missing;busy:root.recovery-busy;message:root.recovery-message;model-name:root.recovery-model;recover=>{root.recover-foundry();}docs=>{root.foundry-docs();}}
                                         if !result-card.closed && result-card.item.answer!="": DictionaryText {markdown:root.markdown-enabled && result-card.item.dictionary-id=="" && result-card.item.success && !result-card.item.busy && result-card.item.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:result-card.item.readings;active-reading:root.speaking-row == result-card.slot ? root.speaking-index : -1;pronounce(i)=>{root.speak-reading(result-card.slot,i);}body:result-card.item.details!=""?result-card.item.details:result-card.item.answer;}
                                         if !result-card.closed && result-card.item.success && result-card.item.revision.scope!="" && (root.ai-context || root.ai-words): VerticalLayout {
                                             spacing:5px;
@@ -3012,6 +3038,7 @@ fn main() -> Result<(), slint::PlatformError> {
         history_store.clone(),
         history_selected.clone(),
     );
+    foundry::recovery::install(&ui, providers.provider_keys.clone());
     ui.on_invalidate_translation({
         let timings = timings.clone();
         let selected = history_selected.clone();
@@ -3028,6 +3055,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Ok(mut active) = selected.lock() {
                     active.clear();
                 }
+                ui.invoke_reset_recovery();
                 ui.set_inserted_row(-2);
                 timings.clear(&ui);
                 ui.invoke_stop_speech(ui.get_speaking_row());
@@ -3078,6 +3106,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 .or_default()
                 .clone();
             let Some(ui) = weak.upgrade() else { return };
+            if row < 0 || row == ui.get_recovery_row() {
+                ui.invoke_reset_recovery();
+            }
             let grammar = ui.get_grammar_mode().then(|| ui.get_include_explanations());
             let kind = if grammar.is_some() {
                 HistoryKind::Grammar
@@ -3168,6 +3199,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let stream_ticket = ticket.clone();
             timings.track(row, &trace);
             let completion = trace.clone();
+            let recovery = (selected_engine == LOCAL_AI).then(|| translator.keys.foundry.clone());
             let completed_engine = engine.clone();
             let region_file = settings_file.clone();
             let region_keys = providers.provider_keys.clone();
@@ -3256,7 +3288,9 @@ fn main() -> Result<(), slint::PlatformError> {
                             false,
                         );
                         ui.set_status_text(
-                            if matches!(
+                            if let Some(config) = &recovery {
+                                foundry::recovery::offer(&ui, row, config, &error)
+                            } else if matches!(
                                 accounts::get(selected_engine).map_or(selected_engine, |a| a.base),
                                 CLAUDE | CODEX | COPILOT
                             ) {
@@ -4780,6 +4814,7 @@ mod tests {
         preferences::verify_appearance(&config);
         mt_settings::verify(&config);
         foundry::verify(&config);
+        foundry::recovery::verify();
         magpie::verify(&config);
         speech::verify(&config);
         speech::verify_playback();

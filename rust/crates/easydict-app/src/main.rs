@@ -25,6 +25,7 @@ mod region;
 use easydict_mt::Service as MachineTranslation;
 use presets::DOUBAO;
 mod icons;
+mod insertion;
 mod markdown;
 mod requests;
 mod saved;
@@ -74,6 +75,14 @@ slint::slint! {
     export struct Alternative {offset:int, original:string, replacement:string}
     export struct RevisionUi {scope:string, busy:bool, context:string, message:string, labels:[string], alternatives:[Alternative], confirmed:[string]}
     export struct ServiceRow {revision:RevisionUi,no-result:bool,collapsed:bool,recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    component InsertTool inherits Tool {
+        in property<int> slot;
+        in property<int> feedback;
+        in property<bool> failed;
+        label:feedback==slot ? (failed?"回填失败":"已发送粘贴") : "回填到来源窗口";
+        shape:feedback==slot ? (failed?Shapes.close:"M4 12 L10 18 L21 6") : "M10 5 L3 12 L10 19 M3 12 H16 Q21 12 21 7 V4";
+        checked:feedback==slot;
+    }
     component SaveTools inherits HorizontalLayout {
         in property<bool> anki;
         in property<bool> prefer-anki;
@@ -267,6 +276,12 @@ slint::slint! {
         callback copy-source();
         out property<int> page-command;
         callback copy-result();
+        in-out property<bool> can-insert;
+        in-out property<bool> inserting;
+        in-out property<int> inserted-row:-2;
+        in-out property<bool> insert-failed;
+        callback capture-return();
+        callback insert-result(int);
         callback speak-result(int);
         callback speak-source();
         callback window-command(bool);
@@ -566,6 +581,7 @@ slint::slint! {
                                 favorite=>{root.toggle-history-favorite(-1);}
                                 add-note=>{root.anki(-1);}
                             }
+                            if root.can-insert && root.results.length==0 && root.history-has-selection && !root.working: InsertTool {slot:-1;feedback:root.inserted-row;failed:root.insert-failed;enabled:!root.inserting;clicked=>{root.insert-result(-1);}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.copy;label:"复制译文";clicked=>{root.copy-result();}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:root.speaking-row == -1 ? Shapes.stop : Shapes.play;label:root.speaking-row == -1 ? "停止朗读" : "朗读译文";clicked=>{root.speak-result(-1);}}
                         }
@@ -626,6 +642,7 @@ slint::slint! {
                                                 favorite=>{root.toggle-history-favorite(result-card.slot);}
                                                 add-note=>{root.anki(result-card.slot);}
                                             }
+                                            if root.can-insert && result-card.item.success && !result-card.item.busy && result-card.item.answer!="": InsertTool {slot:result-card.slot;feedback:root.inserted-row;failed:root.insert-failed;enabled:!root.inserting;clicked=>{root.insert-result(result-card.slot);}}
                                             if result-card.item.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(result-card.slot,false);}}
                                             if result-card.item.success: Tool {label:root.speaking-row == result-card.slot ? "停止朗读" : "朗读";shape:root.speaking-row == result-card.slot ? Shapes.stop : Shapes.play;clicked=>{root.use-answer(result-card.slot,true);}}
                                             if !result-card.demoted && (result-card.item.engine>=0 || result-card.item.dictionary-id!=""): Button {text:result-card.item.busy?"翻译中…":result-card.item.success?"重试":"查询";enabled:!result-card.item.busy && !root.ocr-active;clicked=>{if result-card.item.dictionary-id!="" {root.query-dictionary(result-card.slot);}else{root.query-service(result-card.item.engine,result-card.slot,root.screenshot-query);}}}
@@ -1916,6 +1933,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
     timings.install(&ui, clipboard_sequence.clone());
     let selection_capture_active = Arc::new(AtomicBool::new(false));
+    insertion::install(
+        &ui,
+        history_selected.clone(),
+        clipboard_sequence.clone(),
+        selection_capture_active.clone(),
+    );
     let ocr_job = std::rc::Rc::new(std::cell::RefCell::new(None::<Arc<vision::Job>>));
     let restore_after_ocr = std::cell::Cell::new(false);
     ui.on_stop_ocr({
@@ -1942,6 +1965,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             if !ui.get_ocr_active() {
+                if !silent {
+                    ui.invoke_capture_return();
+                }
                 restore_after_ocr.set(ui.window().is_visible());
             }
             let job = Arc::new(vision::Job::default());
@@ -2051,6 +2077,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(action) = action {
                         actions::execute(&ui, &mouse_settings, action, text, true);
                     } else {
+                        ui.invoke_capture_return();
                         ui.invoke_open_profile(1, text.into());
                     }
                 }
@@ -2099,6 +2126,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             return;
                         }
                         Some(Launch::Show) => {
+                            ui.set_can_insert(false);
                             let _ = ui.window().show();
                             if let Some(hwnd) = main_handle(&ui) {
                                 tray::activate_window(hwnd);
@@ -2120,6 +2148,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     ) {
                         let _ = window.hide();
                     } else {
+                        if pressed.is_some_and(|(_, source)| source.current()) {
+                            ui.invoke_capture_return();
+                        } else {
+                            ui.set_can_insert(false);
+                        }
                         let _ = window.show();
                         if let Some(hwnd) = main_handle(&ui) {
                             tray::activate_window(hwnd);
@@ -2166,6 +2199,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             if !source.current() {
                                 return;
                             }
+                            ui.invoke_capture_return();
                             if profile != 0 {
                                 let text = selected.ok().flatten().unwrap_or_default();
                                 ui.invoke_open_profile(profile, text.into());
@@ -2191,6 +2225,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
                 if tray::left_clicked(tray_clicks) {
+                    ui.set_can_insert(false);
                     let _ = ui.window().show();
                     if let Some(hwnd) = main_handle(&ui) {
                         tray::activate_window(hwnd);
@@ -2198,6 +2233,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
                 if let Some(command) = tray::take_command() {
+                    if matches!(
+                        command,
+                        tray::TrayCommand::ShowWindow
+                            | tray::TrayCommand::TranslateClipboard
+                            | tray::TrayCommand::MiniWindow
+                            | tray::TrayCommand::FixedWindow
+                    ) {
+                        ui.set_can_insert(false);
+                    }
                     match command {
                         tray::TrayCommand::ShowWindow => {
                             let _ = ui.window().show();
@@ -2268,6 +2312,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Ok(Some(text)) = clipboard::read_text() {
                         if !text.trim().is_empty() && text.as_str() != ui.get_source_text().as_str()
                         {
+                            ui.set_can_insert(false);
                             ui.invoke_invalidate_translation();
                             ui.set_source_text(text.clone().into());
                             ui.set_status_text(
@@ -2916,6 +2961,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Ok(mut active) = selected.lock() {
                     active.clear();
                 }
+                ui.set_inserted_row(-2);
                 timings.clear(&ui);
                 ui.invoke_stop_speech(ui.get_speaking_row());
                 ui.invoke_stop_recording();

@@ -227,6 +227,9 @@ pub fn execute(
             ui.set_status_text("当前文本操作的翻译服务不可用".into());
             return;
         };
+        if selection {
+            ui.invoke_capture_return();
+        }
         saved::after_edit(ui, move |ui| {
             saved::dismiss(ui);
             if ui.get_guide_open() {

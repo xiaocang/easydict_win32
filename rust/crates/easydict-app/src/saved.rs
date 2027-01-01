@@ -402,6 +402,7 @@ fn restore(
     rerun: bool,
     restored: Vec<HistoryEntry>,
 ) {
+    ui.set_can_insert(false);
     ui.invoke_invalidate_translation();
     ui.set_profile_index(0);
     ui.set_next_profile(0);
@@ -1009,6 +1010,13 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
     ui.set_answer_service(fresh.service.as_str().into());
     ui.set_result_text(fresh.translation.as_str().into());
     assert!(record(&ui, &ledger, &current, -1, fresh.clone()));
+    assert_eq!(
+        crate::insertion::answer(&ui, &current, -1).as_ref(),
+        Some(&fresh.translation)
+    );
+    ui.set_working(true);
+    assert!(crate::insertion::answer(&ui, &current, -1).is_none());
+    ui.set_working(false);
     assert_eq!(ledger.lock().unwrap().len(), 2);
     ui.invoke_toggle_history_favorite(-1);
     assert!(ui.get_history_favorite());
@@ -1070,6 +1078,10 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
             crate::speech::target(&ui, &answers, 1),
             Some(Language::from_code("fr"))
         );
+        assert_eq!(
+            crate::insertion::answer(&ui, &answers, 1).as_deref(),
+            Some("fruit")
+        );
         answers
             .lock()
             .unwrap()
@@ -1078,6 +1090,7 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
             .translation
             .clear();
         assert_eq!(crate::speech::target(&ui, &answers, 1), None);
+        assert!(crate::insertion::answer(&ui, &answers, 1).is_none());
     }
     ui.invoke_toggle_history_favorite(1);
     assert!(ui.get_results().row_data(1).unwrap().favorite);

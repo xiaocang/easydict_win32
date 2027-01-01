@@ -955,6 +955,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   prefers a provider's detection for the current text. Each answer uses
   its saved target language. Press the active speaker or play button again
   to stop manual or automatic playback. Editing the input cancels speech.
+  For translations opened from an external window via hotkey, mouse
+  selection or hover lookup, use 回填到来源窗口 beside Copy to return the
+  selected answer (only corrected text in grammar mode). This leaves the
+  answer on the clipboard. After activation, the app checks the original
+  process, window, focused control and clipboard sequence before sending
+  Ctrl+V. The check mark confirms dispatch, not acceptance by the editor.
+  Saved history has no insertion target.
   Both language menus offer all 43 legacy languages. The source also
   supports automatic detection. Picking a language switches to manual
   direction and saves the preference in FirstLanguage or SecondLanguage.

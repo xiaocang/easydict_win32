@@ -294,6 +294,7 @@ pub fn install(
                         state.inbox = None;
                         state.popup = None;
                     }
+                    ui.invoke_capture_return();
                     ui.invoke_open_profile(1, word.into());
                     return;
                 }

@@ -25,6 +25,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 
 use crate::clipboard;
 mod automation;
+mod insertion;
+pub use insertion::InsertionTarget;
 pub mod mouse;
 mod suppression;
 use suppression::Outcome;
@@ -714,7 +716,9 @@ fn held_modifiers() -> HeldModifiers {
 }
 
 fn send_ctrl_c() -> Result<(), SelectionError> {
-    let strokes = build_ctrl_c_strokes(held_modifiers());
+    send_strokes(build_ctrl_c_strokes(held_modifiers()))
+}
+fn send_strokes(strokes: Vec<KeyboardStroke>) -> Result<(), SelectionError> {
     let inputs: Vec<INPUT> = strokes.into_iter().map(keyboard_input).collect();
     let sent = unsafe {
         SendInput(

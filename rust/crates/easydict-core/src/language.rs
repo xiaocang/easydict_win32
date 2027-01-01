@@ -212,6 +212,56 @@ impl Language {
         }
     }
 
+    /// BCP-47 locale used by Windows speech voices and legacy TTS selection.
+    pub fn bcp47(self) -> &'static str {
+        match self {
+            Self::Auto => "en-US",
+            Self::SimplifiedChinese => "zh-CN",
+            Self::TraditionalChinese => "zh-TW",
+            Self::Japanese => "ja-JP",
+            Self::Korean => "ko-KR",
+            Self::English => "en-US",
+            Self::German => "de-DE",
+            Self::Dutch => "nl-NL",
+            Self::Swedish => "sv-SE",
+            Self::Norwegian => "nb-NO",
+            Self::Danish => "da-DK",
+            Self::French => "fr-FR",
+            Self::Spanish => "es-ES",
+            Self::Portuguese => "pt-BR",
+            Self::Italian => "it-IT",
+            Self::Romanian => "ro-RO",
+            Self::Russian => "ru-RU",
+            Self::Polish => "pl-PL",
+            Self::Czech => "cs-CZ",
+            Self::Ukrainian => "uk-UA",
+            Self::Bulgarian => "bg-BG",
+            Self::Slovak => "sk-SK",
+            Self::Slovenian => "sl-SI",
+            Self::Estonian => "et-EE",
+            Self::Latvian => "lv-LV",
+            Self::Lithuanian => "lt-LT",
+            Self::Greek => "el-GR",
+            Self::Hungarian => "hu-HU",
+            Self::Finnish => "fi-FI",
+            Self::Turkish => "tr-TR",
+            Self::Arabic => "ar-SA",
+            Self::Persian => "fa-IR",
+            Self::Hebrew => "he-IL",
+            Self::Hindi => "hi-IN",
+            Self::Bengali => "bn-IN",
+            Self::Tamil => "ta-IN",
+            Self::Telugu => "te-IN",
+            Self::Urdu => "ur-PK",
+            Self::Vietnamese => "vi-VN",
+            Self::Thai => "th-TH",
+            Self::Indonesian => "id-ID",
+            Self::Malay => "ms-MY",
+            Self::Filipino => "fil-PH",
+            Self::ClassicalChinese => "zh-CN",
+        }
+    }
+
     /// Parses a legacy settings code, ISO code or WinUI display-name alias.
     /// Unknown values fall back to `Auto`, matching `LanguageExtensions.FromCode`.
     pub fn from_code(code: &str) -> Self {
@@ -304,6 +354,7 @@ mod tests {
             assert_eq!(Language::from_code(language.code()), *language);
             assert!(!language.display_name().is_empty());
             assert!(!language.compact_label().is_empty());
+            assert!(!language.bcp47().is_empty());
             assert_eq!(Language::from_index(index), *language);
         }
     }
@@ -327,6 +378,10 @@ mod tests {
         );
         assert_eq!(Language::from_code("unknown"), Language::Auto);
         assert_eq!(Language::from_code(""), Language::Auto);
+        assert_eq!(Language::SimplifiedChinese.bcp47(), "zh-CN");
+        assert_eq!(Language::TraditionalChinese.bcp47(), "zh-TW");
+        assert_eq!(Language::Norwegian.bcp47(), "nb-NO");
+        assert_eq!(Language::Filipino.bcp47(), "fil-PH");
     }
 
     #[test]

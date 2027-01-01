@@ -12,7 +12,7 @@ target while the migration is incomplete; none of its files are removed here.
   A raw-string writer preserves protected credential envelopes across
   unrelated settings saves. The shared `Language` catalog mirrors all 44 legacy
   states (auto plus 43 languages), their settings/ISO codes, aliases and
-  display names.
+  display names, plus the legacy BCP-47 tags used for TTS voice matching.
 - `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
   key, MD5 signature, native TLS request, AES-128-CBC response decoding) and
   the legacy Youdao supported-language gate.
@@ -109,6 +109,13 @@ target while the migration is incomplete; none of its files are removed here.
   a result records the resulting sequence number to suppress self-created
   clipboard events. Clipboard-monitoring and auto-translate buttons update
   shared atomic runtime state immediately and persist both settings.
+  A native SAPI speech module runs on a dedicated COM apartment worker:
+  enumerates installed voices, chooses a matching language attribute
+  (including Simplified/Traditional Chinese distinction), falls back to the
+  default voice, and replaces current speech on each new utterance. The
+  worker supports asynchronous speak, purge/stop, and releases COM objects
+  before `CoUninitialize`. WinRT neural voices, voice/rate selection UI, and
+  the legacy WinRT media pipeline remain pending.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and runtime cycling across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
@@ -157,6 +164,11 @@ target while the migration is incomplete; none of its files are removed here.
   to defaults, disables web-first when quality mode is enabled, and swaps the
   in-memory config used by subsequent translations. Environment overrides
   remain higher priority at runtime.
+  The main toolbar has a manual "朗读" action for the current result, and
+  `AutoPlayTranslation` is editable in the settings window. Manual, cache-hit
+  and fresh-translation paths send text to the SAPI worker with the target
+  language's BCP-47 tag; the setting persists and updates runtime state
+  immediately.
 
 ## Migration phases
 

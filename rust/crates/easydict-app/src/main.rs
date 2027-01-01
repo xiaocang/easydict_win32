@@ -9,7 +9,7 @@ use easydict_openai::{
     ApiFormat, CUSTOM_OPENAI_DEFAULT_MODEL, OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL,
     OPENAI_DEFAULT_ENDPOINT, OPENAI_DEFAULT_MODEL, OpenAiCompatibleProvider, PromptStyle,
 };
-use easydict_windows::{clipboard, credentials, hotkey, tray};
+use easydict_windows::{clipboard, credentials, hotkey, tray, tts};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
@@ -46,6 +46,7 @@ slint::slint! {
         callback switch-target();
         callback paste-source();
         callback copy-result();
+        callback speak-result();
         callback toggle-pin();
         callback cycle-theme();
         callback show-history();
@@ -99,6 +100,10 @@ slint::slint! {
                 Button {
                     text: "复制结果";
                     clicked => { root.copy-result(); }
+                }
+                Button {
+                    text: "朗读";
+                    clicked => { root.speak-result(); }
                 }
                 Button {
                     text: root.pin-window ? "取消置顶" : "窗口置顶";
@@ -209,6 +214,7 @@ slint::slint! {
         in-out property <string> ollama-custom-prompt;
         in-out property <bool> deep-l-use-free-api: true;
         in-out property <bool> deep-l-use-quality-optimized;
+        in-out property <bool> auto-play-translation;
         in-out property <string> custom-openai-endpoint;
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
         in-out property <string> openai-endpoint: "https://api.openai.com/v1/responses";
@@ -328,6 +334,16 @@ slint::slint! {
                     Button {
                         text: "质量优先 · " + (root.deep-l-use-quality-optimized ? "开" : "关");
                         clicked => { root.deep-l-use-quality-optimized = !root.deep-l-use-quality-optimized; }
+                    }
+                }
+            }
+            GroupBox {
+                title: "朗读";
+                HorizontalBox {
+                    spacing: 10px;
+                    Button {
+                        text: "自动朗读译文 · " + (root.auto-play-translation ? "开" : "关");
+                        clicked => { root.auto-play-translation = !root.auto-play-translation; }
                     }
                 }
             }
@@ -460,6 +476,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let ollama_config = Arc::new(Mutex::new(configured_ollama_config(&settings)));
     let custom_openai_config = Arc::new(Mutex::new(configured_custom_openai_config(&settings)));
     let openai_config = Arc::new(Mutex::new(configured_openai_config(&settings)));
+    let auto_play_translation = Arc::new(AtomicBool::new(settings.auto_play_translation));
+    let speech_engine = match tts::SpeechEngine::new() {
+        Ok(engine) => Some(Arc::new(engine)),
+        Err(error) => {
+            eprintln!("[rust-tts] speech disabled: {error}");
+            None
+        }
+    };
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
     } else {
@@ -513,6 +537,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let ollama_config = Arc::clone(&ollama_config);
         let custom_openai_config = Arc::clone(&custom_openai_config);
         let openai_config = Arc::clone(&openai_config);
+        let auto_play_translation = Arc::clone(&auto_play_translation);
         let deepl_use_free_api = Arc::clone(&deepl_use_free_api);
         let deepl_use_quality_optimized = Arc::clone(&deepl_use_quality_optimized);
         move || {
@@ -526,6 +551,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let custom_openai_model = window.get_custom_openai_model().to_string();
             let openai_endpoint = window.get_openai_endpoint().to_string();
             let openai_model = window.get_openai_model().to_string();
+            let auto_play = window.get_auto_play_translation();
             let custom_prompt = window.get_ollama_custom_prompt().to_string();
             let custom_prompt = custom_prompt.trim().to_owned();
             let prompt_style = match window.get_ollama_prompt_label().as_str() {
@@ -556,6 +582,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     settings.open_ai_endpoint =
                         nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
+                    settings.auto_play_translation = auto_play;
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
@@ -580,6 +607,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 &deepl_use_free_api,
                 &deepl_use_quality_optimized,
             );
+            auto_play_translation.store(snapshot.auto_play_translation, Ordering::Relaxed);
             window.set_gemini_model(snapshot.gemini_model.clone().into());
             window.set_ollama_endpoint(snapshot.ollama_endpoint.clone().into());
             window.set_ollama_model(snapshot.ollama_model.clone().into());
@@ -591,6 +619,7 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_custom_openai_model(snapshot.custom_openai_model.clone().into());
             window.set_openai_endpoint(snapshot.open_ai_endpoint.clone().into());
             window.set_openai_model(snapshot.open_ai_model.clone().into());
+            window.set_auto_play_translation(snapshot.auto_play_translation);
             window.set_settings_status("设置已保存并应用到后续翻译；环境变量覆盖仍优先".into());
         }
     });
@@ -884,6 +913,7 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_custom_openai_model(snapshot.custom_openai_model.into());
             window.set_openai_endpoint(snapshot.open_ai_endpoint.into());
             window.set_openai_model(snapshot.open_ai_model.into());
+            window.set_auto_play_translation(snapshot.auto_play_translation);
             window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
             let _ = window.show();
         }
@@ -1011,6 +1041,31 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 Err(error) => ui.set_status_text(format!("复制失败：{error}").into()),
             };
+        }
+    });
+    ui.on_speak_result({
+        let weak = weak.clone();
+        let speech_engine = speech_engine.clone();
+        let target_index = Arc::clone(&target_index);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = ui.get_result_text().to_string();
+            if text.trim().is_empty() || text == "翻译结果" {
+                ui.set_status_text("没有可朗读的译文".into());
+                return;
+            }
+            let Some(engine) = speech_engine.as_ref() else {
+                ui.set_status_text("Windows 语音引擎不可用".into());
+                return;
+            };
+            let language = target_language(target_index.load(Ordering::Relaxed));
+            match engine.speak(&text, language.bcp47()) {
+                Ok(()) => ui
+                    .set_status_text(format!("正在朗读译文 · {}", language.compact_label()).into()),
+                Err(error) => {
+                    ui.set_status_text(format!("朗读失败：{error}").into());
+                }
+            }
         }
     });
     ui.on_toggle_pin({
@@ -1179,6 +1234,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let ollama_config = Arc::clone(&ollama_config);
         let custom_openai_config = Arc::clone(&custom_openai_config);
         let openai_config = Arc::clone(&openai_config);
+        let auto_play_translation = Arc::clone(&auto_play_translation);
+        let speech_engine = speech_engine.clone();
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
@@ -1227,6 +1284,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 history_cursor.store(0, Ordering::Relaxed);
                 history_selected.store(usize::MAX, Ordering::Release);
                 ui.set_history_has_selection(false);
+                if auto_play_translation.load(Ordering::Relaxed) {
+                    if let Some(engine) = speech_engine.as_ref() {
+                        let language = Language::from_code(&result.to);
+                        let _ = engine.speak(&result.text, language.bcp47());
+                    }
+                }
                 ui.set_result_text(result.text.into());
                 ui.set_status_text(format!("{engine} · Rust cache hit").into());
                 return;
@@ -1246,6 +1309,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
             let history_selected_for_request = Arc::clone(&history_selected);
+            let auto_play_for_request = Arc::clone(&auto_play_translation);
+            let speech_engine_for_request = speech_engine.clone();
             let history_source = input.clone();
             let history_target = target.to_owned();
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
@@ -1373,6 +1438,12 @@ fn main() -> Result<(), slint::PlatformError> {
                         history_cursor_for_request.store(0, Ordering::Relaxed);
                         history_selected_for_request.store(usize::MAX, Ordering::Release);
                         ui.set_history_has_selection(false);
+                        if auto_play_for_request.load(Ordering::Relaxed) {
+                            if let Some(engine) = speech_engine_for_request.as_ref() {
+                                let language = Language::from_code(&result.to);
+                                let _ = engine.speak(&result.text, language.bcp47());
+                            }
+                        }
                         ui.set_result_text(result.text.into());
                         ui.set_status_text(
                             format!("{engine} · Rust provider 翻译成功 · cache={persisted} · history={history_saved}").into(),

@@ -285,6 +285,7 @@ mod tests {
         assert!(file.settings().deep_l_use_free_api);
         assert!(!file.settings().deep_l_use_quality_optimized);
         assert_eq!(file.settings().gemini_model, "gemini-2.5-flash");
+        assert!(!file.settings().auto_play_translation);
         assert_eq!(
             file.settings().ollama_endpoint,
             "http://localhost:11434/v1/chat/completions"
@@ -314,7 +315,8 @@ mod tests {
               "GeminiModel":"gemini-2.5-pro","OllamaEndpoint":"http://127.0.0.1:11435/v1/chat/completions",
               "OllamaModel":"qwen3:8b","OllamaPromptStyle":"Concise","OllamaCustomPrompt":"Custom",
               "CustomOpenAIEndpoint":"http://127.0.0.1:8080/v1/chat/completions","CustomOpenAIModel":"custom-model",
-              "OpenAIEndpoint":"https://gateway.example/v1/responses","OpenAIModel":"gpt-5.1"
+              "OpenAIEndpoint":"https://gateway.example/v1/responses","OpenAIModel":"gpt-5.1",
+              "AutoPlayTranslation":true
             }"#,
         )
         .unwrap();
@@ -350,6 +352,7 @@ mod tests {
             "https://gateway.example/v1/responses"
         );
         assert_eq!(file.settings().open_ai_model, "gpt-5.1");
+        assert!(file.settings().auto_play_translation);
         std::fs::remove_file(path).unwrap();
     }
 
@@ -369,6 +372,7 @@ mod tests {
         file.settings_mut().ollama_model = "qwen3:8b".into();
         file.settings_mut().custom_openai_model = "custom-model".into();
         file.settings_mut().open_ai_model = "gpt-5.1".into();
+        file.settings_mut().auto_play_translation = true;
         file.save().unwrap();
 
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -379,6 +383,7 @@ mod tests {
         assert_eq!(raw["OllamaModel"], "qwen3:8b");
         assert_eq!(raw["CustomOpenAIModel"], "custom-model");
         assert_eq!(raw["OpenAIModel"], "gpt-5.1");
+        assert_eq!(raw["AutoPlayTranslation"], true);
         assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();

@@ -783,3 +783,6 @@ pub mod credentials {
         }
     }
 }
+
+#[cfg(windows)]
+pub mod tts;

@@ -330,6 +330,7 @@ pub(super) fn install(
             let legacy_path = (ui.get_reuse() && ui.get_legacy_reuse() && ui.get_has_legacy())
                 .then(|| legacy_path.clone());
             let translator = providers.snapshot(index);
+            let legacy_service = engine_id(index);
             let scope = ui
                 .get_reuse()
                 .then(|| format!("{}:{}:{}", translator.cache_scope(), from.code(), to.code()));
@@ -383,7 +384,7 @@ pub(super) fn install(
                 let mut save_error = None;
                 let mut initial = true;
                 let hits = std::sync::atomic::AtomicUsize::new(0);
-                let legacy = legacy::Legacy::new(legacy_path.as_deref(), index, from, to);
+                let legacy = legacy::Legacy::new(legacy_path.as_deref(), legacy_service, from, to);
                 let report = document::translate(
                     &source,
                     format,

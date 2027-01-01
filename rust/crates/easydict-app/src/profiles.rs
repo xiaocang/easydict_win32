@@ -320,7 +320,9 @@ pub fn install(
                 }
             }
             drop(file);
-            if engine.swap(index, Ordering::Relaxed) != index {
+            if engine.swap(index, Ordering::Relaxed) != index
+                || ui.get_engine_index() != i32::from(index)
+            {
                 ui.set_engine_index(index.into());
                 ui.set_service_name(engine_name(index).into());
                 sync_credential_ui(&ui, index, keys.as_ref());

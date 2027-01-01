@@ -1,6 +1,6 @@
 //! Interactive translations share two slots. A slow provider can finish in
 //! the background while the newest input starts. Only one input waits.
-use super::{HistoryKind, PromptStyle, Translator, engine_name};
+use super::{HistoryKind, PromptStyle, Translator};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
@@ -101,7 +101,7 @@ impl Translator {
             hash.update((value.len() as u64).to_le_bytes());
             hash.update(value.as_bytes());
         };
-        if let Some(account) = crate::accounts::get(self.selected_engine) {
+        if let Some(account) = self.keys.registry.get(self.selected_engine) {
             field("winui-account-v1");
             field(account.scope());
         } else {
@@ -158,7 +158,10 @@ impl Translator {
         }
         format!(
             "{}:{}",
-            engine_name(self.selected_engine),
+            self.keys.registry.get(self.selected_engine).map_or_else(
+                || crate::builtin_name(self.selected_engine),
+                |a| a.label.as_str()
+            ),
             base64::Engine::encode(
                 &base64::engine::general_purpose::URL_SAFE_NO_PAD,
                 hash.finalize()
@@ -194,7 +197,7 @@ mod tests {
                 translator.run(request(), |_| {}).unwrap_err(),
                 translator.translate_span(request()).unwrap_err(),
             ] {
-                assert!(err.to_string().contains(crate::engine_name(engine)));
+                assert!(err.to_string().contains(&crate::engine_name(engine)));
                 assert!(err.to_string().contains("密钥"));
             }
             assert!(scopes.insert(translator.lookup_key("en", "zh", "hello")));

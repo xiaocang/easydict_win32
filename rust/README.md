@@ -173,9 +173,18 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   ID takes precedence over that provider's standalone settings. Account
   identity, configuration and revision participate in Rust cache keys.
   The current 8-bit service table allows 236 additional profiles. Invalid
-  collections disable these AI providers until fixed. Account definitions
-  remain read-only in Rust. Restart after making changes in WinUI. The
-  account editor, Copilot and CLI providers still need migration.
+  collections disable these AI providers until fixed.
+- In 翻译服务 → 管理 AI 账户, choose a provider and click 添加账户. Select
+  an account to edit its name, model, credentials and provider options.
+  Save applies the full draft to the running app. A blank key keeps the
+  stored DPAPI value. When changing endpoints, replace or explicitly clear
+  the previous key. The first new profile of a legacy provider inherits
+  references to that service. Deletion takes effect on Save and redirects
+  window modes, hover, layout and text actions to the first remaining
+  account of that type, removing references if none remain. Existing requests
+  retain their original configuration and credentials. Changes made outside
+  Rust require restarting. Copilot and CLI profiles remain outside this
+  editor and are preserved when saving.
 - Doubao Seed Translation uses the original `doubao` service ID, the
   `doubao-seed-translation-250915` model and the Ark Responses endpoint.
   It sends source text and translation options for 20 supported languages,

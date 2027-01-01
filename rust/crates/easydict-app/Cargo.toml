@@ -9,6 +9,7 @@ name = "easydict-rust"
 path = "src/main.rs"
 
 [dependencies]
+uuid.workspace = true
 sha2 = "0.11"
 rusqlite.workspace = true
 easydict-ppocr = { path = "../easydict-ppocr" }

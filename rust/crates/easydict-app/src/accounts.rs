@@ -1,9 +1,9 @@
-//! Immutable service identities for this process. No decrypted keys in the registry.
+//! Each translation keeps the registry snapshot paired with its credentials. No decrypted keys in the registry.
 use super::*;
 use easydict_core::{ProviderError, TranslationResult};
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::OnceLock,
+    sync::{LazyLock, RwLock},
 };
 
 #[derive(serde::Deserialize)]
@@ -33,13 +33,20 @@ pub(super) struct Account {
 }
 
 #[derive(Default)]
-struct Registry {
-    by_slot: BTreeMap<u8, Account>,
+pub(super) struct Registry {
+    by_slot: BTreeMap<u8, Arc<Account>>,
     by_id: BTreeMap<String, u8>,
     extra: u8,
     invalid: bool,
 }
-static REGISTRY: OnceLock<Registry> = OnceLock::new();
+static REGISTRY: LazyLock<RwLock<Arc<Registry>>> = LazyLock::new(Default::default);
+pub(super) fn current() -> Arc<Registry> {
+    REGISTRY.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+mod editor;
+#[cfg(test)]
+pub(super) use editor::verify;
+pub(super) use editor::{apply, install, populate};
 
 impl Registry {
     fn parse(values: &[serde_json::Value]) -> Result<Self, &'static str> {
@@ -99,13 +106,13 @@ impl Registry {
             result.by_id.insert(p.service_id.clone(), slot);
             result.by_slot.insert(
                 slot,
-                Account {
+                Arc::new(Account {
                     profile: p,
                     base,
                     label,
                     secret_field,
                     scope,
-                },
+                }),
             );
         }
         Ok(result)
@@ -113,7 +120,7 @@ impl Registry {
 }
 
 fn supported(base: u8) -> bool {
-    matches!(base,2..=6 | 9..=14 | MAGPIE)
+    matches!(base, 2..=6 | 9..=14 | MAGPIE)
 }
 pub(super) fn init(file: &SettingsFile) {
     let registry = file
@@ -126,24 +133,30 @@ pub(super) fn init(file: &SettingsFile) {
                 ..Default::default()
             }
         });
-    let _ = REGISTRY.set(registry);
+    *REGISTRY.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(registry);
+}
+impl Registry {
+    pub fn get(&self, slot: u8) -> Option<&Account> {
+        self.by_slot.get(&slot).map(Arc::as_ref)
+    }
+    pub fn available(&self, slot: u8) -> bool {
+        !(supported(slot) && self.invalid)
+            && (slot < ENGINE_COUNT || self.by_slot.contains_key(&slot))
+            && self.get(slot).is_none_or(Account::enabled)
+    }
 }
 pub(super) fn available(slot: u8) -> bool {
-    if supported(slot) && REGISTRY.get().is_some_and(|r| r.invalid) {
-        return false;
-    }
-    get(slot).is_none_or(Account::enabled)
+    current().available(slot)
 }
 pub(super) fn count() -> u8 {
-    ENGINE_COUNT + REGISTRY.get().map_or(0, |r| r.extra)
+    ENGINE_COUNT + current().extra
 }
-pub(super) fn get(slot: u8) -> Option<&'static Account> {
-    REGISTRY.get()?.by_slot.get(&slot)
+pub(super) fn get(slot: u8) -> Option<Arc<Account>> {
+    current().by_slot.get(&slot).cloned()
 }
 pub(super) fn index(id: &str) -> Option<u8> {
-    REGISTRY.get()?.by_id.get(id).copied()
+    current().by_id.get(id).copied()
 }
-
 impl Account {
     pub fn enabled(&self) -> bool {
         self.profile.is_enabled
@@ -271,6 +284,37 @@ mod tests {
     use serde_json::json;
     fn entry(id: &str, service: &str) -> serde_json::Value {
         json!({"ProfileId":id,"ServiceId":service,"Name":"Twin","ProviderType":"magpie","Configuration":{"model":"test"}})
+    }
+    #[test]
+    #[ignore = "changes the process-wide registry, run in an isolated test process"]
+    fn hot_reload_keeps_inflight_credentials_paired() {
+        let mut f = SettingsFile::defaults(std::path::Path::new("fixture"));
+        f.set_ai_profiles(vec![entry("a", "ai-profile:a")]);
+        f.set_raw_string(
+            "AiProfileSecret:a:apiKey",
+            credentials::protect("first").unwrap(),
+        );
+        init(&f);
+        let before = ProviderKeys::load(&f);
+        let slot = engine_index_for_service("ai-profile:a").unwrap();
+        f.set_ai_profiles(vec![entry("b", "ai-profile:b")]);
+        f.set_raw_string(
+            "AiProfileSecret:b:apiKey",
+            credentials::protect("second").unwrap(),
+        );
+        init(&f);
+        let after = ProviderKeys::load(&f);
+        assert_eq!(engine_index_for_service("ai-profile:a"), None);
+        assert_eq!(engine_index_for_service("ai-profile:b"), Some(slot));
+        assert_eq!(engine_id(slot), "ai-profile:b");
+        assert_eq!(before.registry.get(slot).unwrap().id(), "ai-profile:a");
+        assert_eq!(before.get(slot), "first");
+        assert_eq!(after.registry.get(slot).unwrap().id(), "ai-profile:b");
+        assert_eq!(after.get(slot), "second");
+        f.set_ai_profiles(vec![]);
+        init(&f);
+        assert!(!available(slot));
+        assert_eq!(count(), ENGINE_COUNT);
     }
     #[test]
     fn distinct_profiles_do_not_share_identity_or_revision() {

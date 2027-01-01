@@ -341,6 +341,95 @@ impl SettingsFile {
             .ok_or("AI 账户列表格式无效")
     }
 
+    pub fn set_ai_profiles(&mut self, profiles: Vec<Value>) {
+        self.values
+            .insert("AiServiceProfilesSchemaVersion".into(), 1.into());
+        self.values
+            .insert("AiServiceProfiles".into(), Value::Array(profiles));
+    }
+    pub fn remove_ai_secret(&mut self, profile: &str) {
+        self.values
+            .remove(&format!("AiProfileSecret:{profile}:apiKey"));
+    }
+    /// Preserve window order and the replacement's own automatic/manual mode.
+    pub fn redirect_ai_service(&mut self, old: &str, new: Option<&str>) {
+        fn update(
+            ids: &mut Vec<String>,
+            flags: &mut std::collections::BTreeMap<String, bool>,
+            old: &str,
+            new: Option<&str>,
+        ) {
+            let mut replacement = new.filter(|n| !ids.iter().any(|id| id == n));
+            ids.retain_mut(|id| {
+                if id != old {
+                    return true;
+                }
+                if let Some(n) = replacement.take() {
+                    *id = n.to_owned();
+                    true
+                } else {
+                    false
+                }
+            });
+            if let Some(mode) = flags.remove(old)
+                && let Some(n) = new
+            {
+                flags.entry(n.into()).or_insert(mode);
+            }
+        }
+        let s = &mut self.settings;
+        update(
+            &mut s.main_window_enabled_services,
+            &mut s.main_window_service_enabled_query,
+            old,
+            new,
+        );
+        update(
+            &mut s.mini_window_enabled_services,
+            &mut s.mini_window_service_enabled_query,
+            old,
+            new,
+        );
+        update(
+            &mut s.fixed_window_enabled_services,
+            &mut s.fixed_window_service_enabled_query,
+            old,
+            new,
+        );
+        if s.hover_word_lookup_service_id == old {
+            s.hover_word_lookup_service_id = new.unwrap_or_default().into()
+        }
+        for key in ["RustSelectedService", "VisionLayoutServiceId"] {
+            if self.raw_string(key) == Some(old) {
+                self.set_raw_string(key, new.unwrap_or_default())
+            }
+        }
+        if let Some(status) = self
+            .values
+            .get_mut("ServiceTestStatus")
+            .and_then(Value::as_object_mut)
+        {
+            status.remove(old);
+        }
+        if let Some(actions) = self
+            .values
+            .get_mut("TextActions")
+            .and_then(Value::as_array_mut)
+        {
+            actions.retain_mut(|action| {
+                if action["ServiceId"] != old {
+                    return true;
+                }
+                if let Some(n) = new {
+                    action["ServiceId"] = n.into();
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+    }
+
     /// Read a single raw legacy value without deserializing it into the typed,
     /// printable settings model. Used for DPAPI-protected credential fields.
     pub fn raw_string(&self, key: &str) -> Option<&str> {

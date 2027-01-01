@@ -73,6 +73,7 @@ pub(super) fn install(
                 None => return,
             };
             let Ok(snapshot) = settings_file.lock().map(|file| {
+                accounts::populate(window, &file);
                 profiles::populate(window, &file);
                 mt_settings::populate(window, &file);
                 magpie::populate(window, &file);
@@ -174,6 +175,7 @@ fn create(
         }
     });
     vision::install(&settings_ui);
+    accounts::install(&settings_ui);
     mt_settings::install(&settings_ui, provider_keys.clone());
     magpie::install(&settings_ui, provider_keys.clone());
     settings_ui.on_save_settings({
@@ -205,6 +207,7 @@ fn create(
             let quality_optimized = window.get_deep_l_use_quality_optimized();
             let use_web_first = !quality_optimized && window.get_deep_l_use_free_api();
 
+            let mut accounts_changed = false;
             let saved = settings_file
                 .lock()
                 .map_err(|_| ())
@@ -254,6 +257,9 @@ fn create(
                     settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
                     settings.translate_selection_hotkey =
                         nonempty_or(&selection_hotkey, "Ctrl+Alt+D");
+                    accounts_changed = accounts::apply(&window, &mut file).map_err(|error| {
+                        window.set_settings_status(error.into());
+                    })?;
                     file.save().map_err(|_| {
                         window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
                     })?;
@@ -266,6 +272,14 @@ fn create(
             }
             let Some(snapshot) = settings_file.lock().ok().map(|file| {
                 *presets.lock().unwrap_or_else(|e| e.into_inner()) = presets::load(&file);
+                if accounts_changed {
+                    accounts::init(&file);
+                    *provider_keys.lock().unwrap_or_else(|e| e.into_inner()) =
+                        ProviderKeys::load(&file);
+                    profiles::populate(&window, &file);
+                    hover::load(&window, file.settings());
+                }
+                accounts::populate(&window, &file);
                 presets::populate(&window, &file);
                 mt_settings::refresh(&window, &file, &provider_keys);
                 magpie::populate(&window, &file);
@@ -335,10 +349,21 @@ fn create(
                 if let Ok(file) = settings_file.lock() {
                     apply_appearance(&main, file.settings());
                 }
+                if accounts_changed {
+                    main.set_engines(slint::ModelRc::new(slint::VecModel::from(
+                        (0..accounts::count())
+                            .map(|i| slint::SharedString::from(engine_name(i)))
+                            .collect::<Vec<_>>(),
+                    )));
+                }
                 main.invoke_refresh_services();
                 let engine = main.get_engine_index() as u8;
-                if matches!(engine, CAIYUN | NIUTRANS | VOLCANO)
-                    && main.get_api_key_input().is_empty()
+                if accounts_changed {
+                    main.set_service_name(engine_name(engine).into());
+                }
+                if accounts_changed
+                    || matches!(engine, CAIYUN | NIUTRANS | VOLCANO)
+                        && main.get_api_key_input().is_empty()
                 {
                     sync_credential_ui(&main, engine, &provider_keys);
                 }

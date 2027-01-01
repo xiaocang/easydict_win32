@@ -1,13 +1,13 @@
 //! Optional lookup in the original WinUI long-document cache. A match is
 //! suitable for this job only: WinUI did not record model or glossary settings.
-use super::{Language, engine_id};
+use super::Language;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path, sync::Mutex, time::Duration};
 
 struct Reader {
     db: Connection,
-    service: &'static str,
+    service: String,
     from: String,
     to: String,
 }
@@ -20,7 +20,7 @@ pub(super) struct Legacy {
 }
 
 impl Legacy {
-    pub fn new(path: Option<&Path>, index: u8, from: Language, to: Language) -> Self {
+    pub fn new(path: Option<&Path>, service: String, from: Language, to: Language) -> Self {
         let Some(path) = path else {
             return Self::default();
         };
@@ -33,7 +33,7 @@ impl Legacy {
             failed: db.is_err().into(),
             reader: Mutex::new(db.ok().map(|db| Reader {
                 db,
-                service: engine_id(index),
+                service,
                 // Both enums use identical names, including Auto and SimplifiedChinese.
                 from: format!("{from:?}"),
                 to: format!("{to:?}"),
@@ -112,7 +112,7 @@ fn strict_match_and_read_only() {
             .as_nanos()
     ));
     assert!(
-        Legacy::new(Some(&path), 10, En, Zh)
+        Legacy::new(Some(&path), "ollama".into(), En, Zh)
             .lookup("hello")
             .is_none()
     );
@@ -120,13 +120,22 @@ fn strict_match_and_read_only() {
     fixture(&path);
     let bytes = std::fs::read(&path).unwrap();
     {
-        let cache = Legacy::new(Some(&path), 10, En, Zh);
+        let cache = Legacy::new(Some(&path), "ollama".into(), En, Zh);
         assert_eq!(cache.lookup("hello").as_deref(), Some("你好"));
         assert!(cache.contains("hello"));
         assert_eq!(cache.lookup("Hello"), None);
-        assert_eq!(Legacy::new(Some(&path), 0, En, Zh).lookup("hello"), None);
-        assert_eq!(Legacy::new(Some(&path), 10, Zh, En).lookup("hello"), None);
-        assert_eq!(Legacy::new(None, 10, En, Zh).lookup("hello"), None);
+        assert_eq!(
+            Legacy::new(Some(&path), "youdao".into(), En, Zh).lookup("hello"),
+            None
+        );
+        assert_eq!(
+            Legacy::new(Some(&path), "ollama".into(), Zh, En).lookup("hello"),
+            None
+        );
+        assert_eq!(
+            Legacy::new(None, "ollama".into(), En, Zh).lookup("hello"),
+            None
+        );
     }
     assert_eq!(bytes, std::fs::read(&path).unwrap());
     std::fs::remove_file(path).unwrap();

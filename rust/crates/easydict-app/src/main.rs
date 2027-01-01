@@ -57,6 +57,11 @@ slint::slint! {
         if root.readings!="": Text {text:root.readings; color:#0891b2; font-size:10px * root.scale * root.phonetic;wrap:word-wrap;}
         Text {text:root.body;font-size:14px * root.scale;wrap:word-wrap;vertical-alignment:top;}
     }
+    export struct AccountDraft {
+        id:string, provider:string, label:string, active:bool, deleted:bool, fresh:bool,
+        model:string, endpoint:string, secret:string, clear-key:bool, saved:bool,
+        remote:bool, temperature:string, format:int, style:int, prompt:string
+    }
     export struct ServiceOption {available:bool,name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
@@ -452,6 +457,13 @@ slint::slint! {
         width: 640px;
         height: 640px;
         in-out property <string> gemini-model: "gemini-2.5-flash";
+        in-out property <[AccountDraft]> accounts;
+        in-out property <[string]> account-labels;
+        in-out property <[string]> account-providers;
+        in-out property <int> account-index;
+        in-out property <bool> account-open;
+        in-out property <string> account-error;
+        callback add-account(int);
         in-out property <string> magpie-url;
         in-out property <string> magpie-model;
         in-out property <string> magpie-key;
@@ -629,6 +641,49 @@ slint::slint! {
             GroupBox {
                 title:"翻译服务";
                 VerticalBox {
+                    Button {text:root.account-open?"收起 AI 账户":"管理 AI 账户";clicked=>{root.account-open=!root.account-open;}}
+                    if root.account-open && root.account-error!="": Text {text:root.account-error;wrap:word-wrap;}
+                    if root.account-open && root.account-error=="": VerticalBox {
+                        HorizontalBox {
+                            types:=ComboBox {model:root.account-providers;horizontal-stretch:1;}
+                            Button {text:"添加账户";clicked=>{root.add-account(types.current-index);}}
+                        }
+                        if root.accounts.length>0: ComboBox {
+                            model:root.account-labels;current-index <=> root.account-index;
+                        }
+                        for row[i] in root.accounts: VerticalBox {
+                            visible:i==root.account-index;
+                            if i==root.account-index: VerticalBox {
+                                HorizontalBox {
+                                    Text {text:row.provider;vertical-alignment:center;}
+                                    LineEdit {text:row.label;placeholder-text:"账户名称";horizontal-stretch:1;edited(t)=>{row.label=t;}}
+                                    CheckBox {text:"启用";checked:row.active;toggled=>{row.active=self.checked;}}
+                                    CheckBox {text:"删除";checked:row.deleted;toggled=>{row.deleted=self.checked;}}
+                                }
+                                if row.deleted: Text {text:"保存时删除账户与密钥。关联服务将改用同类账户，若无则移除引用。";wrap:word-wrap;}
+                                if !row.deleted: VerticalBox {
+                                    LineEdit {text:row.model;placeholder-text:"模型 ID";edited(t)=>{row.model=t;}}
+                                    if row.provider=="ollama" || row.provider=="openai" || row.provider=="custom-openai" || row.provider=="magpie" || row.provider=="doubao": LineEdit {
+                                        text:row.endpoint;placeholder-text:"API 端点";edited(t)=>{row.endpoint=t;}
+                                    }
+                                    if row.provider!="ollama": HorizontalBox {
+                                        LineEdit {input-type:password;text:row.secret;horizontal-stretch:1;enabled:!row.clear-key;
+                                            placeholder-text:row.saved?"已保存密钥，留空保留":"API 密钥";edited(t)=>{row.secret=t;}}
+                                        CheckBox {text:"清除密钥";checked:row.clear-key;toggled=>{row.clear-key=self.checked;}}
+                                    }
+                                    if row.provider=="magpie": CheckBox {text:"允许远程 HTTPS 网关";checked:row.remote;toggled=>{row.remote=self.checked;}}
+                                    if row.provider=="openai": HorizontalBox {
+                                        Text {text:"温度";vertical-alignment:center;}
+                                        LineEdit {text:row.temperature;edited(t)=>{row.temperature=t;}}
+                                        ComboBox {model:["自动","Chat Completions","Responses"];current-index:row.format;selected(v)=>{row.format=self.current-index;}}
+                                    }
+                                    if row.provider=="ollama": ComboBox {model:["标准提示","简洁提示","自定义提示"];current-index:row.style;selected(v)=>{row.style=self.current-index;}}
+                                    if row.provider=="ollama" && row.style==2: LineEdit {text:row.prompt;placeholder-text:"自定义提示";edited(t)=>{row.prompt=t;}}
+                                }
+                            }
+                        }
+                        Text {text:"同类首个账户会接替原服务的窗口选择。更换端点时，请重新输入或清除密钥。";wrap:word-wrap;font-size:12px;}
+                    }
                     Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
                     if root.edit-services: VerticalBox {
                         for item[i] in root.mt-keys: VerticalBox {
@@ -1550,7 +1605,7 @@ fn main() -> Result<(), slint::PlatformError> {
             engine_state.store(next, Ordering::Relaxed);
             ui.set_engine_index(choice);
             let name = engine_name(next);
-            ui.set_service_name(name.into());
+            ui.set_service_name(name.as_str().into());
             sync_credential_ui(&ui, next, provider_keys.as_ref());
             let saved = settings_file
                 .lock()
@@ -2087,11 +2142,11 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     ui.invoke_refresh_services();
     ui.invoke_focus_input();
-    let requests = Arc::new(
-        (0..accounts::count())
-            .map(|_| requests::Requests::default())
-            .collect::<Vec<_>>(),
-    );
+    // Only allocate cancellation state for services that have actually run.
+    let requests = std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeMap::<
+        u8,
+        requests::Requests,
+    >::new()));
     let queue = requests::Requests::default();
     ui.on_invalidate_translation({
         let selected = history_selected.clone();
@@ -2101,7 +2156,7 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             queue.invalidate();
             let mut cancelled = false;
-            for request in requests.iter() {
+            for request in requests.borrow().values() {
                 cancelled |= request.invalidate();
             }
             if let Some(ui) = weak.upgrade() {
@@ -2140,9 +2195,14 @@ fn main() -> Result<(), slint::PlatformError> {
             let Ok(selected_engine) = u8::try_from(selected_engine) else {
                 return;
             };
-            let Some(requests) = requests.get(selected_engine as usize) else {
+            if !accounts::available(selected_engine) {
                 return;
-            };
+            }
+            let requests = requests
+                .borrow_mut()
+                .entry(selected_engine)
+                .or_default()
+                .clone();
             let Some(ui) = weak.upgrade() else { return };
             let grammar = ui.get_grammar_mode().then(|| ui.get_include_explanations());
             let kind = if grammar.is_some() {
@@ -2200,7 +2260,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ticket) = requests.begin(&cache_key, kind) else {
                 return;
             };
-            let requests = requests.clone();
             let weak = weak.clone();
             let cache = cache.clone();
             let history_store_for_request = Arc::clone(&history_store);
@@ -2212,6 +2271,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let stream_requests = requests.clone();
             let stream_ticket = ticket.clone();
             let started = std::time::Instant::now();
+            let completed_engine = engine.clone();
             let complete = move |ui: AppWindow,
                                  result: Result<
                 easydict_core::TranslationResult,
@@ -2260,7 +2320,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         );
                         ui.set_status_text(
                             format!(
-                                "{engine} · {status}{}",
+                                "{completed_engine} · {status}{}",
                                 if !saved {
                                     " · 历史记录保存失败"
                                 } else {
@@ -2291,7 +2351,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             };
             if row < 0 {
-                ui.set_answer_service(engine.into());
+                ui.set_answer_service(engine.as_str().into());
             }
             if let Some(result) = cache.get_hot(&cache_key) {
                 complete(ui, Ok(result), "已使用缓存");
@@ -2500,8 +2560,8 @@ impl Translator {
             openai_config,
             glossary_terms,
         } = self;
-        let account = accounts::get(*selected_engine);
-        let result = if !accounts::available(*selected_engine) {
+        let account = keys.registry.get(*selected_engine);
+        let result = if !keys.registry.available(*selected_engine) {
             return Err(easydict_core::ProviderError::Upstream(
                 "AI 账户已停用或配置无效".into(),
             ));
@@ -2663,13 +2723,16 @@ fn history_metadata_error_message(error: MetadataError) -> String {
     }
 }
 
-fn engine_name(index: u8) -> &'static str {
+fn engine_name(index: u8) -> String {
     if !accounts::available(index) && accounts::get(index).is_none() {
-        return "AI 账户配置无效";
+        return "AI 账户配置无效".into();
     }
     if let Some(a) = accounts::get(index) {
-        return &a.label;
+        return a.label.clone();
     }
+    builtin_name(index).into()
+}
+fn builtin_name(index: u8) -> &'static str {
     match index {
         0 => "Youdao",
         1 => "Google Translate",
@@ -2721,8 +2784,11 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "magpie",
 ];
 
-fn engine_id(index: u8) -> &'static str {
-    accounts::get(index).map_or_else(|| ENGINE_IDS[index as usize], |a| a.id())
+fn engine_id(index: u8) -> String {
+    accounts::get(index).map_or_else(
+        || ENGINE_IDS[index as usize].to_string(),
+        |a| a.id().to_owned(),
+    )
 }
 
 fn initial_engine(preferred: Option<&str>, legacy_services: &[String]) -> u8 {
@@ -2814,6 +2880,7 @@ struct ProviderKeys {
     caiyun: String,
     niutrans: String,
     volcano: mt_settings::VolcanoKeys,
+    registry: Arc<accounts::Registry>,
     account_keys: Arc<std::collections::BTreeMap<u8, String>>,
     magpie: easydict_openai::magpie::Gateway,
 }
@@ -2824,6 +2891,7 @@ impl Default for ProviderKeys {
             openai: std::array::from_fn(|_| String::new()),
             caiyun: String::new(),
             niutrans: String::new(),
+            registry: accounts::current(),
             account_keys: Default::default(),
             magpie: Default::default(),
             volcano: Default::default(),
@@ -2944,7 +3012,7 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
     ui.set_api_key_enabled(uses_key);
     ui.set_api_key_input("".into());
     let placeholder = if accounts::get(engine).is_some() {
-        "使用原版 AI 账户配置，修改后重启生效"
+        "请在设置中的 AI 账户管理密钥"
     } else if engine == MAGPIE {
         "请在设置的 Magpie 分组管理网关、模型和密钥"
     } else if engine == VOLCANO {
@@ -3558,6 +3626,7 @@ mod tests {
         preferences::verify_appearance(&config);
         mt_settings::verify(&config);
         magpie::verify(&config);
+        accounts::verify(&config);
         profiles::tests::routing_and_controls(&config);
         verify_input_and_layout();
         let ui = AppWindow::new().unwrap();
@@ -3685,7 +3754,7 @@ mod tests {
     #[test]
     fn every_engine_id_roundtrips_for_persistent_selection() {
         for index in 0..ENGINE_COUNT {
-            assert_eq!(engine_index_for_service(engine_id(index)), Some(index));
+            assert_eq!(engine_index_for_service(&engine_id(index)), Some(index));
         }
     }
 
@@ -3935,7 +4004,7 @@ mod tests {
             let slot = engine_credential(idx).unwrap();
             file.set_raw_string(
                 slot.setting_key,
-                credentials::protect(engine_id(idx)).unwrap(),
+                credentials::protect(&engine_id(idx)).unwrap(),
             );
         }
         file.save().unwrap();

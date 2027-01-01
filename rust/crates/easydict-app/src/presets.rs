@@ -22,6 +22,10 @@ const MODELS: &[(u8, &str, &str, &str)] = &[
     (DOUBAO, "DoubaoModel", "DOUBAO_MODEL", DOUBAO_DEFAULT_MODEL),
 ];
 
+pub(super) fn default_model(base: u8) -> &'static str {
+    MODELS.iter().find(|m| m.0 == base).map_or("", |m| m.3)
+}
+
 #[derive(Default)]
 pub struct Preset {
     pub model: String,

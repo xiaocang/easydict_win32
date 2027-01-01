@@ -77,7 +77,7 @@ fn target(word: &str, first: Language, second: Language) -> Language {
 
 enum Update {
     Found(String),
-    Ready(String, String, String, &'static str),
+    Ready(String, String, String, String),
 }
 struct Session {
     anchor: Position,
@@ -135,7 +135,7 @@ impl Session {
             }
             Ok(Update::Ready(word, readings, body, name)) => {
                 self.inbox = None;
-                self.popup = Popup::show(self.anchor, &word, &readings, &body, name);
+                self.popup = Popup::show(self.anchor, &word, &readings, &body, &name);
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.inbox = None;
@@ -227,6 +227,7 @@ pub fn install(
                 let tag = tag.clone();
                 let providers = providers.clone();
                 let ids = ids.clone();
+                let registry = accounts::current();
                 let cache = cache.clone();
                 queue.submit(move || {
                     let active = || {
@@ -252,6 +253,9 @@ pub fn install(
                             continue;
                         }
                         let translator = providers.snapshot(index);
+                        if !Arc::ptr_eq(&translator.keys.registry, &registry) {
+                            return;
+                        }
                         let key = translator.lookup_key("auto", to.code(), &word);
                         let result = if let Some(hit) = cache.get(&key) {
                             hit
@@ -278,7 +282,7 @@ pub fn install(
                         word,
                         String::new(),
                         "暂无释义，请检查取词服务设置".into(),
-                        "Easydict",
+                        "Easydict".into(),
                     ));
                 });
             },

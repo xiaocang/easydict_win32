@@ -75,6 +75,7 @@ pub(super) fn install(
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 profiles::populate(window, &file);
                 mt_settings::populate(window, &file);
+                magpie::populate(window, &file);
                 presets::populate(window, &file);
                 file.settings().clone()
             }) else {
@@ -174,6 +175,7 @@ fn create(
     });
     vision::install(&settings_ui);
     mt_settings::install(&settings_ui, provider_keys.clone());
+    magpie::install(&settings_ui, provider_keys.clone());
     settings_ui.on_save_settings({
         let settings_weak = settings_ui.as_weak();
 
@@ -212,7 +214,9 @@ fn create(
                         window.set_settings_status(e.into());
                         return Err(());
                     }
-                    if let Err(error) = mt_settings::apply(&window, &mut file) {
+                    if let Err(error) = mt_settings::apply(&window, &mut file)
+                        .and_then(|_| magpie::apply(&window, &mut file))
+                    {
                         window.set_settings_status(error.into());
                         return Err(());
                     }
@@ -264,6 +268,7 @@ fn create(
                 *presets.lock().unwrap_or_else(|e| e.into_inner()) = presets::load(&file);
                 presets::populate(&window, &file);
                 mt_settings::refresh(&window, &file, &provider_keys);
+                magpie::populate(&window, &file);
                 file.settings().clone()
             }) else {
                 window.set_settings_status("设置已写入，但无法刷新运行时配置".into());

@@ -132,6 +132,12 @@ fn local_ppocr_translation_without_windows_fallback() {
 
 #[test]
 #[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
+fn screenshot_magpie_translation_and_cache() {
+    exercise("magpie");
+}
+
+#[test]
+#[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_doubao_translation_and_cache() {
     exercise("doubao");
 }
@@ -213,7 +219,7 @@ fn exercise(path: &str) {
     }
     let mut settings = serde_json::json!({
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"|"doubao"=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"|"doubao"|"magpie"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
@@ -222,6 +228,11 @@ fn exercise(path: &str) {
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
+    if path == "magpie" {
+        settings["MiniWindowEnabledServices"] = serde_json::json!(["magpie"]);
+        settings["RustMagpieEndpoint"] = endpoint.as_str().into();
+        settings["RustMagpieModel"] = "fixture-magpie".into();
+    }
     if doubao {
         settings["MiniWindowEnabledServices"] = serde_json::json!(["doubao"]);
         settings["DoubaoModel"] = "seed-local".into();
@@ -339,6 +350,11 @@ fn exercise(path: &str) {
     };
     capture(pid, true, "HELLO WORLD");
     let (mut stream, request, headers) = receive(&listener);
+    if path == "magpie" {
+        assert!(headers.contains("authorization: bearer magpie-easydict"));
+        assert_eq!(request["model"], "fixture-magpie");
+        assert_eq!(request["temperature"], 0.3);
+    }
     let input = if doubao {
         assert!(headers.contains("/api/v3/responses"));
         assert!(headers.contains("authorization: bearer test-doubao"));
@@ -388,6 +404,9 @@ fn exercise(path: &str) {
             serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
         rows.into_iter().next()
     });
+    if path == "magpie" {
+        assert_eq!(record["service"], "Magpie");
+    }
     if doubao {
         assert_eq!(record["service"], "Doubao");
     }
@@ -436,7 +455,7 @@ fn exercise(path: &str) {
     );
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
-    if path.is_empty() || grammar {
+    if path.is_empty() || grammar || path == "magpie" {
         assert!(dir.join("rust-translation-cache.db").is_file());
         fs::rename(&history, dir.join("second.json")).unwrap();
         let restarted = spawn();

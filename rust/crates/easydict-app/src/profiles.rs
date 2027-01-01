@@ -169,6 +169,7 @@ pub fn correction_body(original: &str, corrected: &str, explanation: Option<&str
 fn grammar_capable(engine: u8, language: Language, keys: &ProviderKeys, s: &AppSettings) -> bool {
     engine_supports_language(engine, language)
         && match engine {
+            MAGPIE => keys.magpie.configured(),
             10 => true,
             12 => !configured_custom_openai_config(s)
                 .endpoint

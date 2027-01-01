@@ -4,6 +4,7 @@ mod documents;
 mod guide;
 mod hover;
 mod languages;
+mod magpie;
 mod mt_settings;
 mod ocr_worker;
 mod preferences;
@@ -450,6 +451,17 @@ slint::slint! {
         width: 640px;
         height: 640px;
         in-out property <string> gemini-model: "gemini-2.5-flash";
+        in-out property <string> magpie-url;
+        in-out property <string> magpie-model;
+        in-out property <string> magpie-key;
+        in-out property <bool> magpie-clear;
+        in-out property <bool> magpie-remote;
+        in-out property <[string]> magpie-models;
+        in-out property <int> magpie-ticket;
+        in-out property <string> magpie-status;
+        callback discover-magpie();
+        callback cancel-magpie();
+        in-out property <bool> magpie-busy;
         in-out property <string> ollama-endpoint: "http://localhost:11434/v1/chat/completions";
         in-out property <string> ollama-model: "llama3.2";
         in-out property <string> ollama-prompt-label: "Standard";
@@ -791,6 +803,28 @@ slint::slint! {
                         text <=> root.gemini-model;
                         horizontal-stretch: 1;
                     }
+                }
+            }
+            GroupBox {
+                title: "Magpie";
+                VerticalBox {
+                    spacing: 10px;
+                    HorizontalBox {
+                        Text {text:"网关";vertical-alignment:center;}
+                        LineEdit {text <=> root.magpie-url;horizontal-stretch:1;edited(t)=>{root.cancel-magpie();root.magpie-models=[];root.magpie-status="";}}
+                        Button {text:root.magpie-busy?"取消连接":"连接 Magpie";clicked=>{if(root.magpie-busy){root.cancel-magpie();}else{root.discover-magpie();}}}
+                    }
+                    HorizontalBox {
+                        Text {text:"模型";vertical-alignment:center;}
+                        LineEdit {text <=> root.magpie-model;placeholder-text:"输入模型 ID 或连接后选择";horizontal-stretch:1;}
+                        if root.magpie-models.length>0: ComboBox {width:220px;model:root.magpie-models;current-value:root.magpie-model;selected(v)=>{root.magpie-model=v;}}
+                    }
+                    HorizontalBox {
+                        LineEdit {text <=> root.magpie-key;edited(t)=>{root.cancel-magpie();}placeholder-text:"本地可留空，变更地址会清除旧密钥";input-type:password;enabled:!root.magpie-clear;horizontal-stretch:1;}
+                        CheckBox {text:"清除密钥";checked <=> root.magpie-clear;toggled=>{root.cancel-magpie();}}
+                        CheckBox {text:"允许远程 HTTPS";checked <=> root.magpie-remote;toggled=>{root.cancel-magpie();}}
+                    }
+                    if root.magpie-status!="": Text {text:root.magpie-status;wrap:word-wrap;}
                 }
             }
             GroupBox {
@@ -2477,6 +2511,7 @@ impl Translator {
                     .translate(&request)
             }
             CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
+            MAGPIE => keys.magpie.translate(&request, |delta| paint_stream(delta)),
             VOLCANO => MachineTranslation::Volcano.translate_with_id(
                 &keys.volcano.id,
                 &keys.volcano.secret,
@@ -2625,6 +2660,7 @@ fn engine_name(index: u8) -> &'static str {
         CAIYUN => MachineTranslation::Caiyun.name(),
         NIUTRANS => MachineTranslation::NiuTrans.name(),
         VOLCANO => MachineTranslation::Volcano.name(),
+        MAGPIE => "Magpie",
         _ => "DeepSeek",
     }
 }
@@ -2632,7 +2668,8 @@ fn engine_name(index: u8) -> &'static str {
 const CAIYUN: u8 = 15;
 const NIUTRANS: u8 = 16;
 const VOLCANO: u8 = 17;
-const ENGINE_COUNT: u8 = 18;
+const MAGPIE: u8 = 18;
+const ENGINE_COUNT: u8 = 19;
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
     "google_web",
@@ -2652,6 +2689,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "caiyun",
     "niutrans",
     "volcano",
+    "magpie",
 ];
 
 fn engine_id(index: u8) -> &'static str {
@@ -2744,6 +2782,7 @@ struct ProviderKeys {
     caiyun: String,
     niutrans: String,
     volcano: mt_settings::VolcanoKeys,
+    magpie: easydict_openai::magpie::Gateway,
 }
 
 impl Default for ProviderKeys {
@@ -2752,6 +2791,7 @@ impl Default for ProviderKeys {
             openai: std::array::from_fn(|_| String::new()),
             caiyun: String::new(),
             niutrans: String::new(),
+            magpie: Default::default(),
             volcano: Default::default(),
             deepl: String::new(),
             gemini: String::new(),
@@ -2762,6 +2802,7 @@ impl Default for ProviderKeys {
 impl ProviderKeys {
     fn load(settings_file: &SettingsFile) -> Self {
         let mut keys = Self {
+            magpie: magpie::load(settings_file),
             volcano: mt_settings::VolcanoKeys::load(settings_file),
             ..Self::default()
         };
@@ -2847,7 +2888,9 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
             .unwrap_or(false);
     ui.set_api_key_enabled(uses_key);
     ui.set_api_key_input("".into());
-    let placeholder = if engine == VOLCANO {
+    let placeholder = if engine == MAGPIE {
+        "请在设置的 Magpie 分组管理网关、模型和密钥"
+    } else if engine == VOLCANO {
         if provider_keys
             .lock()
             .is_ok_and(|keys| !keys.volcano.id.is_empty() && !keys.volcano.secret.is_empty())
@@ -3049,6 +3092,7 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
         "caiyun" => Some(CAIYUN),
         "niutrans" => Some(NIUTRANS),
         "volcano" => Some(VOLCANO),
+        "magpie" => Some(MAGPIE),
         _ => None,
     }
 }
@@ -3101,7 +3145,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
         NIUTRANS => MachineTranslation::NiuTrans.supports(language),
         VOLCANO => MachineTranslation::Volcano.supports(language),
         DOUBAO => easydict_openai::doubao_supports_language(language),
-        2..=7 | 11..=13 => easydict_openai::supports_language(language),
+        MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
         10 => easydict_openai::ollama_supports_language(language),
@@ -3451,6 +3495,7 @@ mod tests {
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
         preferences::verify_appearance(&config);
         mt_settings::verify(&config);
+        magpie::verify(&config);
         profiles::tests::routing_and_controls(&config);
         verify_input_and_layout();
         let ui = AppWindow::new().unwrap();
@@ -3589,7 +3634,7 @@ mod tests {
         assert!(!keys.set(1, "not-used".into()));
         for engine in 2..ENGINE_COUNT {
             let Some(credential) = engine_credential(engine) else {
-                assert!(matches!(engine, 10 | VOLCANO));
+                assert!(matches!(engine, 10 | VOLCANO | MAGPIE));
                 continue;
             };
             assert!(!credential.setting_key.is_empty());

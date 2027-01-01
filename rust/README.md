@@ -150,6 +150,19 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   as the legacy query parameter, but reqwest URLs are stripped from surfaced
   network errors so the key cannot leak. `GeminiApiKey` (DPAPI) and
   `GEMINI_API_KEY` are honored.
+- Magpie (`magpie`) supports streaming translation and grammar correction.
+  In Settings, use 连接 Magpie to verify the gateway and list its models,
+  or enter a model ID directly. The default gateway is
+  `http://127.0.0.1:3425/v1/chat/completions`. Discovery verifies
+  `/api/hello` before requesting `/v1/models`, with a four-second deadline
+  and 512 KiB per response. Cancel discards pending results and skips any
+  subsequent request. Local discovery uses the original attribution key.
+  Remote gateways require explicit opt-in, HTTPS and a separate key. Changing
+  the address drops the saved key. Redirects and system proxies are disabled
+  for this provider. This build stores one independent Rust gateway in
+  `RustMagpieEndpoint`, `RustMagpieModel`, `RustMagpieAllowRemote` and
+  DPAPI-protected `RustMagpieApiKey`. Existing WinUI AI profile collections
+  are preserved and still need multi-account routing.
 - Doubao Seed Translation uses the original `doubao` service ID, the
   `doubao-seed-translation-250915` model and the Ark Responses endpoint.
   It sends source text and translation options for 20 supported languages,
@@ -428,7 +441,8 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and service selection across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
-  Ollama, OrcaRouter, Custom OpenAI, official OpenAI and Doubao.
+  Ollama, OrcaRouter, Custom OpenAI, official OpenAI, Doubao, Caiyun,
+  NiuTrans, Volcano and Magpie.
   In 外观, adjust result text (85–140%) and phonetics (100–240% on top of
   the result scale). Compact mode hides the pin, source speech, screenshot
   and swap controls without changing their individual preferences. During
@@ -520,7 +534,7 @@ with a warm file cache and does not measure first paint or cold disk access.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL, Gemini, Doubao, Caiyun, NiuTrans, Volcano and ten OpenAI-compatible providers
+   Youdao, Google, DeepL, Gemini, Doubao, Caiyun, NiuTrans, Volcano and eleven OpenAI-compatible providers
    (including local Ollama, official OpenAI and custom endpoints) are
    connected, including Chat Completions/Responses SSE streaming; remaining
    provider families still need to be migrated. The WinUI long-document

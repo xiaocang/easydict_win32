@@ -1,6 +1,7 @@
 //! OpenAI-compatible chat-completions provider for DeepSeek, Groq, Zhipu, Kimi,
 //! OpenRouter and GitHub Models. Supports complete responses and SSE streaming.
 
+pub mod magpie;
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
 };
@@ -974,6 +975,95 @@ mod tests {
             request
         });
         (endpoint, handle)
+    }
+
+    #[test]
+    fn magpie_policy_and_discovery() {
+        use magpie::Gateway;
+        for address in ["http://localhost:3425", "http://127.3.2.1", "http://[::1]"] {
+            assert!(
+                Gateway {
+                    endpoint: address.into(),
+                    ..Default::default()
+                }
+                .validate()
+                .is_ok()
+            );
+        }
+        let mut gateway = Gateway {
+            endpoint: "https://example.invalid".into(),
+            key: "private".into(),
+            ..Default::default()
+        };
+        assert!(gateway.validate().is_err());
+        gateway.remote = true;
+        assert!(gateway.validate().is_ok());
+        for address in [
+            "http://example.invalid",
+            "https://name@example.invalid",
+            "ftp://localhost",
+            "https://localhost/?key=x",
+        ] {
+            gateway.endpoint = address.into();
+            assert!(gateway.validate().is_err());
+        }
+        gateway.endpoint = "https://example.invalid".into();
+        for key in ["", "magpie-easydict"] {
+            gateway.key = key.into();
+            assert!(gateway.validate().is_err());
+        }
+        let (endpoint, server) = one_shot_server("200 OK", r#"{"name":"other"}"#);
+        gateway.endpoint = endpoint;
+        gateway.key = "private".into();
+        assert!(
+            gateway
+                .discover(&Default::default())
+                .unwrap_err()
+                .contains("标识")
+        );
+        let hello = server.join().unwrap().to_lowercase();
+        assert!(hello.starts_with("get /api/hello "));
+        assert!(!hello.contains("authorization"));
+    }
+
+    #[test]
+    fn magpie_identifies_before_reading_models() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let gateway = magpie::Gateway {
+            endpoint: format!("http://{}", listener.local_addr().unwrap()),
+            ..Default::default()
+        };
+        let server = std::thread::spawn(move || {
+            for (path, body) in [
+                ("/api/hello", r#"{"name":"Magpie"}"#),
+                (
+                    "/v1/models",
+                    r#"{"data":[{"id":"one"},{"id":" one "},{"id":""},{"id":"two"}]}"#,
+                ),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut lines = std::io::BufReader::new(&stream)
+                    .lines()
+                    .map(|s| s.unwrap().to_ascii_lowercase());
+                assert_eq!(lines.next().unwrap(), format!("get {path} http/1.1"));
+                let headers = lines.take_while(|s| !s.is_empty()).collect::<Vec<_>>();
+                assert_eq!(
+                    headers.contains(&"authorization: bearer magpie-easydict".to_string()),
+                    path == "/v1/models"
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        assert_eq!(
+            gateway.discover(&Default::default()).unwrap(),
+            ["one", "two"]
+        );
+        server.join().unwrap();
     }
 
     #[test]

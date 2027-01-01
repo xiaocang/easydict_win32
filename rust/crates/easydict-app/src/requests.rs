@@ -106,6 +106,15 @@ impl Translator {
             field(&preset.endpoint);
         }
         match self.selected_engine {
+            crate::MAGPIE => {
+                field(&self.keys.magpie.endpoint);
+                field(&self.keys.magpie.model);
+                field(if self.keys.magpie.configured() {
+                    "enabled"
+                } else {
+                    "disabled"
+                });
+            }
             8 => {
                 field(if self.deepl_use_free_api {
                     "free"
@@ -185,6 +194,18 @@ mod tests {
             }
             assert!(scopes.insert(translator.lookup_key("en", "zh", "hello")));
         }
+        translator.selected_engine = crate::MAGPIE;
+        assert!(
+            translator
+                .translate_span(easydict_core::TranslationRequest::new("hello", "en", "zh"))
+                .unwrap_err()
+                .to_string()
+                .contains("Magpie")
+        );
+        translator.keys.magpie.model = "one".into();
+        let first = translator.cache_scope();
+        translator.keys.magpie.model = "two".into();
+        assert_ne!(first, translator.cache_scope());
         translator.selected_engine = crate::DOUBAO;
         translator.preset = Some(Arc::new(crate::presets::Preset {
             model: "seed".into(),

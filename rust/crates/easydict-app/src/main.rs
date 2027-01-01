@@ -2,6 +2,7 @@ use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_glossary;
 use easydict_google::GoogleProvider;
+use easydict_history::{HistoryEntry, HistoryStore};
 use easydict_openai::OpenAiCompatibleProvider;
 use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
@@ -148,6 +149,12 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let glossary_terms = Arc::new(easydict_glossary::parse_terms(&glossary_text));
+    let history_store = Arc::new(Mutex::new(HistoryStore::load(
+        &local_app_data.join("Easydict").join("rust-history.json"),
+        1000,
+    )));
+    let history_enabled = settings.history_enabled;
+    let history_retention_days = settings.history_retention_days.max(1);
     let legacy_deepseek_key = settings_file
         .raw_string("DeepSeekApiKey")
         .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())
@@ -362,6 +369,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let cache = Arc::clone(&cache);
         let deepseek_api_key = Arc::clone(&deepseek_api_key);
         let glossary_terms = Arc::clone(&glossary_terms);
+        let history_store = Arc::clone(&history_store);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
@@ -378,6 +386,16 @@ fn main() -> Result<(), slint::PlatformError> {
             let engine = engine_name(selected_engine);
             let cache_key = TranslationCache::cache_key(engine, "auto", target, &input);
             if let Some(result) = cache.get(&cache_key) {
+                record_history(
+                    &history_store,
+                    history_enabled,
+                    history_retention_days,
+                    &result.service,
+                    &input,
+                    &result.text,
+                    &result.from,
+                    target,
+                );
                 ui.set_result_text(result.text.into());
                 ui.set_status_text(format!("{engine} · Rust cache hit").into());
                 return;
@@ -387,6 +405,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let cache = Arc::clone(&cache);
             let deepseek_api_key_for_request = Arc::clone(&deepseek_api_key);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
+            let history_store_for_request = Arc::clone(&history_store);
+            let history_source = input.clone();
+            let history_target = target.to_owned();
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
@@ -423,9 +444,19 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = weak.upgrade_in_event_loop(move |ui| match result {
                     Ok(result) => {
                         let persisted = cache.put(cache_key, result.clone()).is_ok();
+                        let history_saved = record_history(
+                            &history_store_for_request,
+                            history_enabled,
+                            history_retention_days,
+                            &result.service,
+                            &history_source,
+                            &result.text,
+                            &result.from,
+                            &history_target,
+                        );
                         ui.set_result_text(result.text.into());
                         ui.set_status_text(
-                            format!("{engine} · Rust provider 翻译成功 · cache={persisted}").into(),
+                            format!("{engine} · Rust provider 翻译成功 · cache={persisted} · history={history_saved}").into(),
                         );
                     }
                     Err(error) => {
@@ -437,6 +468,37 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.run()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_history(
+    store: &Mutex<HistoryStore>,
+    enabled: bool,
+    retention_days: u32,
+    service: &str,
+    source: &str,
+    translation: &str,
+    from: &str,
+    to: &str,
+) -> bool {
+    if !enabled {
+        return false;
+    }
+    let Ok(mut store) = store.lock() else {
+        return false;
+    };
+    store.add(
+        HistoryEntry {
+            created_at: 0,
+            service: service.to_owned(),
+            source: source.to_owned(),
+            translation: translation.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+        },
+        retention_days,
+    );
+    store.save().is_ok()
 }
 
 fn engine_name(index: u8) -> &'static str {

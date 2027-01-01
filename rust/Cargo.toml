@@ -6,6 +6,7 @@ members = [
     "crates/easydict-google",
     "crates/easydict-openai",
     "crates/easydict-glossary",
+    "crates/easydict-history",
     "crates/easydict-cache",
     "crates/easydict-windows",
     "crates/easydict-app",

@@ -1119,6 +1119,7 @@ dependencies = [
  "easydict-core",
  "easydict-glossary",
  "easydict-google",
+ "easydict-history",
  "easydict-openai",
  "easydict-windows",
  "easydict-youdao",
@@ -1159,6 +1160,14 @@ version = "0.1.0"
 dependencies = [
  "easydict-core",
  "reqwest",
+ "serde_json",
+]
+
+[[package]]
+name = "easydict-history"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 

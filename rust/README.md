@@ -21,6 +21,10 @@ target while the migration is incomplete; none of its files are removed here.
   Global hotkey parsing plus RegisterHotKey/UnregisterHotKey and thread-queue
   polling are implemented; the app optionally registers ShowWindowHotkey when
   enabled in migrated settings and toggles the Slint window on WM_HOTKEY.
+  System tray uses Shell_NotifyIconW with a subclassed Slint window procedure;
+  left-click events are polled by the app to toggle window visibility. Only the
+  system default icon and tooltip are present so far; the full WinUI tray menu
+  and its actions are still pending.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
   Chinese/English target selection. Target-language changes persist into the

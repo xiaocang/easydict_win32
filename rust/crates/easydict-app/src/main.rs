@@ -1,8 +1,9 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_google::GoogleProvider;
-use easydict_windows::{clipboard, hotkey};
+use easydict_windows::{clipboard, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -161,14 +162,27 @@ fn main() -> Result<(), slint::PlatformError> {
         DEFAULT_TTL_SECONDS,
     ));
     let weak = ui.as_weak();
-    let _hotkey_timer = if show_hotkey_registration.is_some() {
+    let hwnd = {
+        let handle = ui.window().window_handle();
+        match HasWindowHandle::window_handle(&handle) {
+            Ok(raw) => match raw.as_raw() {
+                RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as isize),
+                _ => None,
+            },
+            Err(_) => None,
+        }
+    };
+    let _tray = hwnd.and_then(|hwnd| tray::TrayIcon::new(hwnd, "Easydict · Rust").ok());
+    let _event_timer = if show_hotkey_registration.is_some() || _tray.is_some() {
         let timer = slint::Timer::default();
         let weak = weak.clone();
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(60),
             move || {
-                if hotkey::poll_pressed() != Some(1) {
+                let hotkey_pressed = hotkey::poll_pressed() == Some(1);
+                let tray_clicks = tray::take_clicks();
+                if !hotkey_pressed && !tray::left_clicked(tray_clicks) {
                     return;
                 }
                 let Some(ui) = weak.upgrade() else { return };

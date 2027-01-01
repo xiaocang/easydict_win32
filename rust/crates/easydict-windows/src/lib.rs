@@ -341,3 +341,120 @@ pub mod hotkey {
         }
     }
 }
+
+#[cfg(windows)]
+pub mod tray {
+    use std::mem::zeroed;
+    use std::ptr::null_mut;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use thiserror::Error;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{
+        DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+        RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, WM_LBUTTONUP, WM_RBUTTONUP};
+
+    const CALLBACK_MESSAGE: u32 = 0x8000 + 0x311; // WM_APP + stable TrayIcon id
+    const SUBCLASS_ID: usize = 0x4544;
+    const ICON_ID: u32 = 1;
+    const LEFT_CLICKED: u8 = 1;
+    const RIGHT_CLICKED: u8 = 2;
+    static PENDING_CLICKS: AtomicU8 = AtomicU8::new(0);
+
+    #[derive(Debug, Error)]
+    pub enum TrayError {
+        #[error("Windows could not add the notification-area icon (error {0})")]
+        ShellNotify(u32),
+        #[error("Windows could not subclass the window for tray callbacks (error {0})")]
+        Subclass(u32),
+    }
+
+    pub struct TrayIcon {
+        data: NOTIFYICONDATAW,
+    }
+
+    impl TrayIcon {
+        /// Adds a notification-area icon for an existing top-level HWND. The
+        /// tracker window must remain alive until this value is dropped.
+        pub fn new(hwnd: isize, tooltip: &str) -> Result<Self, TrayError> {
+            let hwnd = hwnd as HWND;
+            let subclassed =
+                unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0) };
+            if subclassed == 0 {
+                return Err(TrayError::Subclass(last_error()));
+            }
+            let mut data: NOTIFYICONDATAW = unsafe { zeroed() };
+            data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+            data.hWnd = hwnd;
+            data.uID = ICON_ID;
+            data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+            data.uCallbackMessage = CALLBACK_MESSAGE;
+            // IDI_APPLICATION is a shared system icon; do not DestroyIcon it.
+            data.hIcon = unsafe { LoadIconW(null_mut(), 32512 as *const u16) };
+            copy_wide(&mut data.szTip, tooltip);
+            let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
+            if added == 0 {
+                unsafe {
+                    RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
+                }
+                return Err(TrayError::ShellNotify(last_error()));
+            }
+            Ok(Self { data })
+        }
+    }
+
+    impl Drop for TrayIcon {
+        fn drop(&mut self) {
+            unsafe {
+                Shell_NotifyIconW(NIM_DELETE, &self.data);
+                RemoveWindowSubclass(self.data.hWnd, Some(subclass_proc), SUBCLASS_ID);
+            }
+        }
+    }
+
+    fn copy_wide<const N: usize>(target: &mut [u16; N], text: &str) {
+        for (slot, unit) in target.iter_mut().take(N - 1).zip(text.encode_utf16()) {
+            *slot = unit;
+        }
+    }
+
+    fn last_error() -> u32 {
+        std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32
+    }
+
+    /// Returns and clears pending clicks since the previous poll. Bit 0 is a
+    /// left click, bit 1 a right click. The bitset avoids calling user code
+    /// from inside the Win32 window procedure.
+    pub fn take_clicks() -> u8 {
+        PENDING_CLICKS.swap(0, Ordering::AcqRel)
+    }
+
+    pub fn left_clicked(events: u8) -> bool {
+        events & LEFT_CLICKED != 0
+    }
+
+    pub fn right_clicked(events: u8) -> bool {
+        events & RIGHT_CLICKED != 0
+    }
+
+    unsafe extern "system" fn subclass_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if message == CALLBACK_MESSAGE {
+            let raw = lparam as u32;
+            if raw == WM_LBUTTONUP {
+                PENDING_CLICKS.fetch_or(LEFT_CLICKED, Ordering::AcqRel);
+            } else if raw == WM_RBUTTONUP {
+                PENDING_CLICKS.fetch_or(RIGHT_CLICKED, Ordering::AcqRel);
+            }
+            return 0;
+        }
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+}

@@ -12,7 +12,7 @@ pub struct Mouse {
     observer: Option<Observer>,
     pending: Option<Gesture>,
     reading: Option<(Gesture, mpsc::Receiver<Option<String>>)>,
-    visible: Option<(Gesture, Popup, Instant)>,
+    visible: Option<(Gesture, Popup, Instant, Vec<ActionDraft>)>,
     failed: bool,
     worker: Arc<AtomicBool>,
 }
@@ -23,7 +23,7 @@ impl Mouse {
         file: &Mutex<SettingsFile>,
         busy: &Arc<AtomicBool>,
         sequence: &Arc<AtomicU32>,
-    ) -> Option<String> {
+    ) -> Option<(String, Option<ActionDraft>)> {
         let Ok(file) = file.try_lock() else {
             return None;
         };
@@ -61,12 +61,16 @@ impl Mouse {
             }
         }
         let observer = self.observer.as_ref()?;
-        if let Some((gesture, popup, when)) = &self.visible {
+        if let Some((gesture, popup, when, actions)) = &self.visible {
             if let Some(text) = popup.take_open() {
                 let valid = gesture.current() && when.elapsed() < Duration::from_secs(5);
+                let action = popup
+                    .clicked()
+                    .checked_sub(1)
+                    .and_then(|index| actions.get(index).cloned());
                 self.visible = None;
                 observer.cancel();
-                return valid.then_some(text);
+                return valid.then_some((text, action));
             }
             if !gesture.current() || when.elapsed() >= Duration::from_secs(5) {
                 self.visible = None;
@@ -80,8 +84,10 @@ impl Mouse {
             if gesture.current() && !gesture.expired() {
                 match rx.try_recv() {
                     Ok(Some(text)) => {
-                        if let Some(popup) = Popup::selection(gesture.point, &text) {
-                            self.visible = Some((gesture, popup, Instant::now()));
+                        let actions = actions::enabled(&file, true);
+                        let labels = actions.iter().map(|a| a.label.to_string()).collect();
+                        if let Some(popup) = Popup::selection(gesture.point, &text, labels) {
+                            self.visible = Some((gesture, popup, Instant::now(), actions));
                         }
                     }
                     Err(mpsc::TryRecvError::Empty) => self.reading = Some((gesture, rx)),

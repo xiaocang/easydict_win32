@@ -173,6 +173,7 @@ pub(super) fn install(
                 foundry::populate(window, &file);
                 magpie::populate(window, &file);
                 presets::populate(window, &file);
+                actions::populate(window, &file);
                 file.settings().clone()
             }) else {
                 return;
@@ -248,6 +249,7 @@ fn create(
     let _ = settings_ui.window().hide();
     settings_ui.on_browser_support(easydict_windows::activation::browser_support);
     speech.install(&settings_ui);
+    actions::editor(&settings_ui);
     saved::bind_cleanup(&settings_ui, main_weak.clone(), history);
     let weak = settings_ui.as_weak();
     settings_ui.window().on_close_requested(move || {
@@ -384,6 +386,8 @@ fn create(
                     settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
                     settings.translate_selection_hotkey =
                         nonempty_or(&selection_hotkey, "Ctrl+Alt+D");
+                    actions::save(&window, &mut file)
+                        .map_err(|e| window.set_settings_status(e.into()))?;
                     accounts_changed = accounts::apply(&window, &mut file).map_err(|error| {
                         window.set_settings_status(error.into());
                     })?;
@@ -408,6 +412,7 @@ fn create(
                 }
                 accounts::populate(&window, &file);
                 presets::populate(&window, &file);
+                actions::populate(&window, &file);
                 mt_settings::refresh(&window, &file, &provider_keys);
                 foundry::populate(&window, &file);
                 magpie::populate(&window, &file);
@@ -510,6 +515,7 @@ fn create(
                     sync_credential_ui(&main, engine, &provider_keys);
                 }
                 main.invoke_reload_hover();
+                main.invoke_refresh_actions();
                 main.invoke_invalidate_translation();
                 let main_status = match &hotkey_suffix {
                     Some(suffix) => format!("设置已保存{suffix}"),

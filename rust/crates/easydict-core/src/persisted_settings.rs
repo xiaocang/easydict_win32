@@ -461,6 +461,17 @@ impl SettingsFile {
         }
     }
 
+    pub fn text_actions(&self) -> Option<&[Value]> {
+        self.values
+            .get("TextActions")?
+            .as_array()
+            .map(Vec::as_slice)
+    }
+    pub fn set_text_actions(&mut self, actions: Vec<Value>) {
+        self.values
+            .insert("TextActions".into(), Value::Array(actions));
+    }
+
     /// Read a single raw legacy value without deserializing it into the typed,
     /// printable settings model. Used for DPAPI-protected credential fields.
     pub fn raw_string(&self, key: &str) -> Option<&str> {

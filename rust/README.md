@@ -558,6 +558,17 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   .cn and the WinUI service domains on complete label boundaries.
   Run `cargo test -p easydict-http` for offline routing checks.
 
+  Text actions appear under 更多操作. Open 文本操作与划词按钮 in settings
+  to add, rename, remove, enable, reorder or reset actions. The first four
+  enabled actions marked 划词 appear beside 译. New profiles offer Google,
+  Bing, GitHub, Wikipedia and Baidu searches in the menu only. A saved
+  empty TextActions list stays empty. RunService performs just the specified
+  service query, including manual services. OpenUrl opens the default
+  browser after an explicit click. Use HTTP(S) templates with {encodedText}
+  or {encodedTranslation} and optionally {from} and {to}. All substitutions
+  are percent-encoded. Without a translation the source text is substituted.
+  Placeholder hosts, credentials and unknown placeholders are rejected.
+
   鼠标划词翻译 watches for a drag or repeated click in another application.
   A non-activating 译 button appears near the selection for up to five
   seconds. Click it to run the Mini profile. The observer itself sends

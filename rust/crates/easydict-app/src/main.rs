@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod accounts;
+mod actions;
 mod documents;
 mod foundry;
 mod guide;
@@ -47,6 +48,7 @@ slint::slint! {
     import { WindowServices, ServiceOption } from "profiles.slint";
     export { Palette, ServiceOption, Saved, SavedRow, SavedAction, DraftChoice }
 
+    export struct ActionDraft {key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct IdleService {initial:string,name:string, automatic:bool}
@@ -127,6 +129,9 @@ slint::slint! {
         in-out property <bool> ocr-active;
         callback switch-service(int);
         callback switch-target(int);
+        in property <[string]> action-names;
+        callback execute-action(int);
+        callback refresh-actions();
         callback paste-source();
         callback copy-result();
         callback speak-result();
@@ -257,7 +262,7 @@ slint::slint! {
                 }
             }
             if root.pane==2: Card {
-                height:root.wide?146px:186px;
+                height:(root.wide?146px:186px) + (root.action-names.length>0?40px:0px);
                 VerticalLayout {
                     spacing:8px;padding:10px;
                     if !root.wide: HorizontalLayout {
@@ -281,6 +286,12 @@ slint::slint! {
                         Text {text:"翻译引擎";vertical-alignment:center;}
                         ComboBox {model:root.engines;current-index <=> root.engine-index;horizontal-stretch:1;selected(v)=>{root.switch-service(self.current-index);}}
                         Button {text:"翻译服务设置";clicked=>{root.open-settings();}}
+                    }
+                    if root.action-names.length>0: HorizontalLayout {
+                        spacing:8px;
+                        Text {text:"文本操作";vertical-alignment:center;}
+                        action := ComboBox {model:root.action-names;horizontal-stretch:1;}
+                        Button {text:"执行";enabled:root.source-text!="" && !root.ocr-active && action.current-index>=0;clicked=>{root.pane=0;root.execute-action(action.current-index);}}
                     }
                     HorizontalLayout {
                         spacing:8px;
@@ -583,6 +594,11 @@ slint::slint! {
         in-out property <string> silent-ocr-hotkey;
         in-out property <bool> native-snip;
         in-out property <string> ocr-language;
+        in-out property <[ActionDraft]> action-rows;
+        in-out property <bool> actions-open;
+        in-out property <bool> actions-dirty;
+        in property <[string]> action-services;
+        callback edit-action(int,int);
         in-out property <bool> mouse-enabled;
         in-out property <int> mouse-delay;
         in-out property <string> mouse-excluded;
@@ -828,6 +844,29 @@ slint::slint! {
             GroupBox {
                 title: "悬停取词";
                 VerticalBox {
+                    Button {text:root.actions-open?"收起文本操作":"文本操作与划词按钮";clicked=>{root.actions-open=!root.actions-open;}}
+                    if root.actions-open: VerticalBox {
+                        Text {text:"勾选「划词」后，前四个启用的操作会显示在「译」旁。网页操作将在浏览器打开并发送对应文本。";wrap:word-wrap;font-size:12px;}
+                        Text {text:"网页占位符   {encodedText} 原文   {encodedTranslation} 译文   {from} 源语言   {to} 目标语言";wrap:word-wrap;font-size:12px;}
+                        for item[i] in root.action-rows: VerticalBox {
+                            HorizontalBox {
+                                CheckBox {text:"启用";checked:item.active;toggled=>{item.active=self.checked;root.actions-dirty=true;}}
+                                CheckBox {text:"划词";checked:item.strip;toggled=>{item.strip=self.checked;root.actions-dirty=true;}}
+                                LineEdit {text:item.label;placeholder-text:"名称";horizontal-stretch:1;edited(v)=>{item.label=v;root.actions-dirty=true;}}
+                                Button {text:"↑";enabled:i>0;clicked=>{root.edit-action(i,-1);}}
+                                Button {text:"↓";enabled:i+1<root.action-rows.length;clicked=>{root.edit-action(i,1);}}
+                                Button {text:"删除";clicked=>{root.edit-action(i,0);}}
+                            }
+                            if !item.service: LineEdit {text:item.target;placeholder-text:"https://example.com/?q={encodedText}";edited(v)=>{item.target=v;root.actions-dirty=true;}}
+                            if item.service: ComboBox {model:root.action-services;current-index:item.choice;selected(v)=>{item.choice=self.current-index;root.actions-dirty=true;}}
+                            if item.service && item.choice<0: Text {text:"暂不支持的服务 · "+item.target;}
+                        }
+                        HorizontalBox {
+                            Button {text:"添加网页";clicked=>{root.edit-action(-1,0);}}
+                            Button {text:"添加服务";clicked=>{root.edit-action(-1,1);}}
+                            Button {text:"恢复默认";clicked=>{root.edit-action(-1,2);}}
+                        }
+                    }
                     CheckBox { text:"鼠标划词翻译"; checked <=> root.mouse-enabled; }
                     if root.mouse-enabled: VerticalBox {
                         HorizontalBox {
@@ -1595,13 +1634,17 @@ fn main() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(60),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
-                if let Some(text) = mouse.poll(
+                if let Some((text, action)) = mouse.poll(
                     &ui,
                     &mouse_settings,
                     &selection_capture_active,
                     &clipboard_sequence,
                 ) {
-                    ui.invoke_open_profile(1, text.into());
+                    if let Some(action) = action {
+                        actions::execute(&ui, &mouse_settings, action, text, true);
+                    } else {
+                        ui.invoke_open_profile(1, text.into());
+                    }
                 }
                 if let Err(e) = tray_icon.poll() {
                     eprintln!("[rust-tray] {e}");
@@ -2384,6 +2427,7 @@ fn main() -> Result<(), slint::PlatformError> {
         engine_index.clone(),
         providers.provider_keys.clone(),
     );
+    actions::install(&ui, settings_file.clone());
     ui.invoke_refresh_services();
     ui.invoke_focus_input();
     // Only allocate cancellation state for services that have actually run.
@@ -3905,6 +3949,7 @@ mod tests {
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
         presets::verify(&config);
+        actions::verify(&config);
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));
         let mut hover_settings = easydict_core::AppSettings::default();
         hover_settings.hover_word_lookup_service_id = "mdx::local".into();

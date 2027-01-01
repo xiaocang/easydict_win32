@@ -1499,11 +1499,14 @@ fn mouse_selection_to_mini() {
     ));
     let dir = profile.join("Easydict");
     fs::create_dir_all(&dir).unwrap();
+    let service_action = std::env::var_os("EASYDICT_TEST_MOUSE_ACTION").is_some();
     fs::write(
         dir.join("settings.json"),
         serde_json::json!({
+            "TextActions":[{"Id":"service:ollama","Title":"Ollama","Type":"RunService","ServiceId":"ollama","ShowOnPopButton":true}],
+            "MiniWindowServiceEnabledQuery":{"ollama":!service_action,"custom-openai":service_action},
             "MouseSelectionTranslate":true,"MouseSelectionPopDelayMs":220,
-            "MainWindowEnabledServices":[],"MiniWindowEnabledServices":["ollama"],
+            "MainWindowEnabledServices":[],"MiniWindowEnabledServices":["ollama","custom-openai"],"HistoryEnabled":true,
             "FirstLanguage":"en","SecondLanguage":"zh","OllamaEndpoint":endpoint,
             "ClipboardMonitoring":false,"QuickStartHasBeenShown":true
         })
@@ -1513,6 +1516,8 @@ fn mouse_selection_to_mini() {
     let app = App(Command::new(desktop_binary())
         .env("LOCALAPPDATA", &profile)
         .env("OLLAMA_ENDPOINT", &endpoint)
+        .env("CUSTOM_OPENAI_ENDPOINT", &endpoint)
+        .env("CUSTOM_OPENAI_API_KEY", "test-only")
         .env("NO_PROXY", "127.0.0.1")
         .env_remove("EASYDICT_DEBUG_DISABLE_MOUSE_SELECTION_TRANSLATE")
         .spawn()
@@ -1600,13 +1605,39 @@ fn mouse_selection_to_mini() {
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
         );
-        PostMessageW(popup, WM_LBUTTONDOWN, 1, 0x00100010);
+        let x = if service_action { 64 } else { 16 };
+        let dpi = GetDpiForWindow(popup) as isize;
+        PostMessageW(
+            popup,
+            WM_LBUTTONDOWN,
+            1,
+            ((16 * dpi / 96) << 16) | (x * dpi / 96),
+        );
         let (mut stream, request, _) = receive(&listener);
         let text = request["messages"][1]["content"].as_str().unwrap();
         assert!(text.contains("translation") && !text.contains("example"));
         let response =
             "data: {\"choices\":[{\"delta\":{\"content\":\"译文\"}}]}\n\ndata: [DONE]\n\n";
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+        drop(stream);
+        wait_for("selected service result", || {
+            assert!(
+                listener.accept().is_err(),
+                "another service received the selection"
+            );
+            let rows: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(dir.join("rust-history.json")).ok()?).ok()?;
+            let row = rows.first()?;
+            assert!(
+                row["service"]
+                    .as_str()
+                    .unwrap()
+                    .to_ascii_lowercase()
+                    .contains("ollama")
+            );
+            assert_eq!(row["translation"], "译文");
+            Some(())
+        });
         DestroyWindow(host);
     }
     drop(app);

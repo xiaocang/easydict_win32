@@ -2,6 +2,8 @@
 use super::*;
 struct Content {
     selection: bool,
+    actions: Vec<String>,
+    clicked: Cell<usize>,
     word: String,
     body: String,
     readings: String,
@@ -52,6 +54,24 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
                     &mut rect,
                     DT_SINGLELINE | DT_CENTER | DT_VCENTER,
                 );
+                SetTextColor(dc, 0x473729);
+                for (index, title) in content.actions.iter().enumerate() {
+                    let start = 36 + index as i32 * 80;
+                    let mut bounds = RECT {
+                        left: px(start + 4),
+                        top: 0,
+                        right: px(start + 76),
+                        bottom: px(36),
+                    };
+                    let mut label: Vec<_> = title.encode_utf16().collect();
+                    DrawTextW(
+                        dc,
+                        label.as_mut_ptr(),
+                        label.len() as i32,
+                        &mut bounds,
+                        DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+                }
                 SelectObject(dc, old);
                 DeleteObject(font);
             }
@@ -154,6 +174,15 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
                 let x = (l as i16 as i32) * 96 / content.dpi;
                 let y = ((l >> 16) as i16 as i32) * 96 / content.dpi;
                 if content.selection || ((228..308).contains(&x) && (8..43).contains(&y)) {
+                    if content.selection && x >= 36 {
+                        let index = (x - 36) as usize / 80;
+                        if index >= content.actions.len() {
+                            return 0;
+                        }
+                        content.clicked.set(index + 1);
+                    } else {
+                        content.clicked.set(0);
+                    }
                     content.open.set(true);
                 }
             }
@@ -188,10 +217,10 @@ impl Popup {
         body: &str,
         service: &str,
     ) -> Option<Self> {
-        Self::create(p, word, readings, body, service, false)
+        Self::create(p, word, readings, body, service, false, vec![])
     }
-    pub fn selection(p: Position, word: &str) -> Option<Self> {
-        Self::create(p, word, "", "", "", true)
+    pub fn selection(p: Position, word: &str, actions: Vec<String>) -> Option<Self> {
+        Self::create(p, word, "", "", "", true, actions)
     }
     fn create(
         p: Position,
@@ -200,6 +229,7 @@ impl Popup {
         body: &str,
         service: &str,
         selection: bool,
+        actions: Vec<String>,
     ) -> Option<Self> {
         unsafe {
             let class = if selection {
@@ -245,6 +275,8 @@ impl Popup {
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
             let content = Box::new(Content {
                 selection,
+                actions,
+                clicked: Cell::new(0),
                 word: word.to_owned(),
                 readings: readings.chars().take(128).collect(),
                 body: body.chars().take(512).collect(),
@@ -257,7 +289,11 @@ impl Popup {
             let dc = GetDC(hwnd);
             let height = draw(dc, &content, true);
             ReleaseDC(hwnd, dc);
-            let width = if selection { height } else { 320 * dpi / 96 };
+            let width = if selection {
+                (36 + 80 * content.actions.len() as i32) * dpi / 96
+            } else {
+                320 * dpi / 96
+            };
             let gap = 20 * dpi / 96;
             let work = monitor.rcWork;
             let x = (p.0 - gap).min(work.right - width).max(work.left);
@@ -285,6 +321,9 @@ impl Popup {
             }
             Some(popup)
         }
+    }
+    pub fn clicked(&self) -> usize {
+        self.content.clicked.get()
     }
     pub fn take_open(&self) -> Option<String> {
         self.content
@@ -321,11 +360,22 @@ mod tests {
     fn selection_button_opens_once_without_activating() {
         unsafe {
             let before = GetForegroundWindow();
-            let button = Popup::selection(Position(200, 200), "sample").unwrap();
+            let button =
+                Popup::selection(Position(200, 200), "sample", vec!["A".into(), "B".into()])
+                    .unwrap();
             UpdateWindow(button.hwnd);
             assert!(button.take_open().is_none());
             SendMessageW(button.hwnd, WM_LBUTTONDOWN, 1, 0x00100010);
             assert_eq!(button.take_open().as_deref(), Some("sample"));
+            assert_eq!(button.clicked(), 0);
+            SendMessageW(
+                button.hwnd,
+                WM_LBUTTONDOWN,
+                1,
+                0x00100000 | (130 * button.content.dpi / 96) as isize,
+            );
+            assert_eq!(button.take_open().as_deref(), Some("sample"));
+            assert_eq!(button.clicked(), 2);
             assert!(button.take_open().is_none());
             assert_eq!(before, GetForegroundWindow());
         }

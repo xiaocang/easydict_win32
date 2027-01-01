@@ -1054,6 +1054,9 @@ slint::slint! {
         in-out property <bool> edit-formula;
         callback test-mt(int);
         in-out property <string> doubao-endpoint;
+        pure callback detected-openai(string)->string;
+        in-out property <int> openai-format;
+        in-out property <string> openai-temperature:"0.3";
         in-out property <string> openai-model: "gpt-6-luna";
         in-out property<string> hotkey-notice;
         in-out property<bool> win-space-enabled;
@@ -1522,6 +1525,14 @@ slint::slint! {
                             horizontal-stretch: 1;
                         }
                     }
+                    HorizontalBox {
+                        spacing:10px;
+                        Text { text:"接口格式";vertical-alignment:center; }
+                        ComboBox { model:["自动检测","Responses API","Chat Completions API"];current-index <=> root.openai-format;horizontal-stretch:1; }
+                        Text { text:"温度"; vertical-alignment:center; }
+                        LineEdit {text <=> root.openai-temperature;placeholder-text:"0–2";width:78px;}
+                    }
+                    Text {text:(root.openai-format==0?"自动检测到 "+root.detected-openai(root.openai-endpoint)+"。":"手动选择不会改写端点。")+"温度范围为 0 到 2。环境变量优先。";wrap:word-wrap;font-size:12px;}
                     HorizontalBox {
                         spacing: 10px;
                         Text {
@@ -3800,14 +3811,12 @@ impl Translator {
                         provider.translate_stream(&request, |delta| paint_stream(delta))
                     }
                 }
-                13 => {
-                    let format = ApiFormat::detect_from_endpoint(openai_config.endpoint.as_str());
-                    OpenAiCompatibleProvider::openai(keys.get(13).to_owned())
-                        .with_endpoint(openai_config.endpoint.as_str())
-                        .with_model(openai_config.model.as_str())
-                        .with_api_format(format)
-                        .translate_stream(&request, |delta| paint_stream(delta))
-                }
+                13 => OpenAiCompatibleProvider::openai(keys.get(13).to_owned())
+                    .with_endpoint(openai_config.endpoint.as_str())
+                    .with_model(openai_config.model.as_str())
+                    .with_api_format(openai_config.format)
+                    .with_temperature(openai_config.temperature)
+                    .translate_stream(&request, |delta| paint_stream(delta)),
                 engine => {
                     let mut provider = openai_provider(engine, &keys.openai);
                     if let Some(config) = preset {
@@ -4310,6 +4319,8 @@ struct CustomOpenAiConfig {
 struct OpenAiConfig {
     endpoint: String,
     model: String,
+    format: ApiFormat,
+    temperature: f64,
 }
 
 fn configured_ollama_config(settings: &easydict_core::AppSettings) -> OllamaConfig {
@@ -4342,17 +4353,31 @@ fn configured_custom_openai_config(settings: &easydict_core::AppSettings) -> Cus
     CustomOpenAiConfig { endpoint, model }
 }
 
-fn configured_openai_config(settings: &easydict_core::AppSettings) -> OpenAiConfig {
-    let endpoint = environment_value(&["OPENAI_ENDPOINT"])
+fn openai_endpoint(saved: &str) -> String {
+    environment_value(&["OPENAI_ENDPOINT"])
         .or_else(|| {
             environment_value(&["OPENAI_BASE_URL"])
                 .map(|value| normalize_responses_endpoint(&value))
         })
-        .unwrap_or_else(|| nonempty_or(&settings.open_ai_endpoint, OPENAI_DEFAULT_ENDPOINT));
+        .unwrap_or_else(|| nonempty_or(saved, OPENAI_DEFAULT_ENDPOINT))
+}
+fn configured_openai_config(settings: &easydict_core::AppSettings) -> OpenAiConfig {
+    let endpoint = openai_endpoint(&settings.open_ai_endpoint);
     let model = environment_value(&["OPENAI_MODEL"])
         .map(|value| value.trim().to_owned())
         .unwrap_or_else(|| nonempty_or(&settings.open_ai_model, OPENAI_DEFAULT_MODEL));
-    OpenAiConfig { endpoint, model }
+    let format = ApiFormat::resolve(&settings.open_ai_api_format_override, &endpoint);
+    let temperature = environment_value(&["OPENAI_TEMPERATURE"])
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(settings.open_ai_temperature)
+        .clamp(0.0, 2.0);
+    OpenAiConfig {
+        endpoint,
+        model,
+        format,
+        temperature,
+    }
 }
 
 fn environment_value(names: &[&str]) -> Option<String> {
@@ -5021,6 +5046,7 @@ mod tests {
         assert_eq!(file.raw_string("OcrApiKey"), Some(""));
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
         preferences::verify_appearance(&config);
+        preferences::verify_openai_options(&config);
         mt_settings::verify(&config);
         language_menu::verify(&config);
         foundry::verify(&config);
@@ -5375,6 +5401,8 @@ mod tests {
         let openai = Mutex::new(OpenAiConfig {
             endpoint: OPENAI_DEFAULT_ENDPOINT.into(),
             model: OPENAI_DEFAULT_MODEL.into(),
+            format: ApiFormat::Responses,
+            temperature: 0.3,
         });
         refresh_runtime_engine_config(
             &settings, &gemini, &ollama, &custom, &openai, &free, &quality,

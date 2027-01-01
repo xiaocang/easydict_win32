@@ -298,11 +298,7 @@ impl Account {
             }
             13 => {
                 let endpoint = self.value("endpoint", OPENAI_DEFAULT_ENDPOINT);
-                let format = match value("apiFormat").to_ascii_lowercase().as_str() {
-                    "chatcompletions" | "1" => ApiFormat::ChatCompletions,
-                    "responses" | "2" => ApiFormat::Responses,
-                    _ => ApiFormat::detect_from_endpoint(endpoint),
-                };
+                let format = ApiFormat::resolve(value("apiFormat"), endpoint);
                 OpenAiCompatibleProvider::openai(key)
                     .with_endpoint(endpoint)
                     .with_api_format(format)

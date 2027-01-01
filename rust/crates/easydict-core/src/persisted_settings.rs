@@ -191,6 +191,10 @@ pub struct AppSettings {
     pub open_ai_endpoint: String,
     #[serde(default = "default_openai_model", rename = "OpenAIModel")]
     pub open_ai_model: String,
+    #[serde(rename = "OpenAITemperature")]
+    pub open_ai_temperature: f64,
+    #[serde(rename = "OpenAIApiFormatOverride")]
+    pub open_ai_api_format_override: String,
     pub domain_glossary_enabled: bool,
     pub custom_glossary_terms: String,
     // New Rust profiles leave every global shortcut opt-in. Existing files that
@@ -340,6 +344,8 @@ selected_tts_voice_id:String::new(),
             custom_openai_model: default_custom_openai_model(),
             open_ai_endpoint: default_openai_endpoint(),
             open_ai_model: default_openai_model(),
+            open_ai_temperature: 0.3,
+            open_ai_api_format_override: "Auto".into(),
             domain_glossary_enabled: true,
             custom_glossary_terms: String::new(),
             enable_show_window_hotkey: false,
@@ -944,6 +950,8 @@ mod tests {
             "https://api.openai.com/v1/responses"
         );
         assert_eq!(file.settings().open_ai_model, "gpt-6-luna");
+        assert_eq!(file.settings().open_ai_temperature, 0.3);
+        assert_eq!(file.settings().open_ai_api_format_override, "Auto");
     }
 
     #[test]
@@ -981,7 +989,7 @@ mod tests {
               "GeminiModel":"gemini-2.5-pro","OllamaEndpoint":"http://127.0.0.1:11435/v1/chat/completions",
               "OllamaModel":"qwen3:8b","OllamaPromptStyle":"Concise","OllamaCustomPrompt":"Custom",
               "CustomOpenAIEndpoint":"http://127.0.0.1:8080/v1/chat/completions","CustomOpenAIModel":"custom-model",
-              "OpenAIEndpoint":"https://gateway.example/v1/responses","OpenAIModel":"gpt-5.1",
+              "OpenAIEndpoint":"https://gateway.example/v1/responses","OpenAIModel":"gpt-5.1","OpenAITemperature":0.85,"OpenAIApiFormatOverride":"ChatCompletions",
               "AutoPlayTranslation":true,"TtsSpeed":2.5,"SelectedTtsVoiceId":"WindowsVoice",
               "EnableTranslateSelectionHotkey":true,"TranslateSelectionHotkey":"Ctrl+Alt+Q"
             }"#,
@@ -1019,6 +1027,11 @@ mod tests {
             "https://gateway.example/v1/responses"
         );
         assert_eq!(file.settings().open_ai_model, "gpt-5.1");
+        assert_eq!(file.settings().open_ai_temperature, 0.85);
+        assert_eq!(
+            file.settings().open_ai_api_format_override,
+            "ChatCompletions"
+        );
         assert!(file.settings().auto_play_translation);
         assert_eq!(file.settings().tts_speed, 2.5);
         assert_eq!(file.settings().selected_tts_voice_id, "WindowsVoice");
@@ -1043,6 +1056,8 @@ mod tests {
         file.settings_mut().ollama_model = "qwen3:8b".into();
         file.settings_mut().custom_openai_model = "custom-model".into();
         file.settings_mut().open_ai_model = "gpt-5.1".into();
+        file.settings_mut().open_ai_temperature = 0.0;
+        file.settings_mut().open_ai_api_format_override = "Responses".into();
         file.settings_mut().auto_play_translation = true;
         file.settings_mut().tts_speed = 1.5;
         file.settings_mut().selected_tts_voice_id = "Test".into();
@@ -1063,6 +1078,8 @@ mod tests {
         assert_eq!(raw["OllamaModel"], "qwen3:8b");
         assert_eq!(raw["CustomOpenAIModel"], "custom-model");
         assert_eq!(raw["OpenAIModel"], "gpt-5.1");
+        assert_eq!(raw["OpenAITemperature"], 0.0);
+        assert_eq!(raw["OpenAIApiFormatOverride"], "Responses");
         assert_eq!(raw["AutoPlayTranslation"], true);
         assert_eq!(raw["TtsSpeed"], 1.5);
         assert_eq!(raw["SelectedTtsVoiceId"], "Test");

@@ -173,6 +173,8 @@ impl Translator {
                 13 => {
                     field(&self.openai_config.endpoint);
                     field(&self.openai_config.model);
+                    field(self.openai_config.format.name());
+                    field(&self.openai_config.temperature.to_string());
                 }
                 _ => {}
             }
@@ -214,6 +216,82 @@ mod tests {
             glossary_terms: Default::default(),
         }
     }
+    #[test]
+    fn openai_pinned_format_and_temperature_reach_both_translation_paths() {
+        use easydict_openai::ApiFormat;
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+        let mut t = test_translator();
+        t.keys.registry = Default::default();
+        t.selected_engine = 13;
+        assert!(t.keys.set(13, "fixture-key".into()));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/gateway", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for responses in [true, false] {
+                let (socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(socket);
+                let mut headers = reader.by_ref().lines().map(Result::unwrap);
+                assert_eq!(headers.next().unwrap(), "POST /gateway HTTP/1.1");
+                let mut size = None;
+                for header in headers.take_while(|h| !h.is_empty()) {
+                    if let Some(n) = header.to_lowercase().strip_prefix("content-length: ") {
+                        size = Some(n.parse::<usize>().unwrap());
+                    }
+                }
+                let mut body = vec![0; size.unwrap()];
+                reader.read_exact(&mut body).unwrap();
+                let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(json["model"], "fixture");
+                assert_eq!(json["temperature"], 0.75);
+                assert_eq!(json["stream"], true);
+                assert_eq!(json["input"].is_string(), responses);
+                assert_eq!(json["messages"].is_array(), !responses);
+                let reply = if responses {
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n"
+                } else {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"
+                };
+                write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{reply}",reply.len()).unwrap();
+            }
+        });
+        let settings = easydict_core::AppSettings {
+            open_ai_api_format_override: "Responses".into(),
+            open_ai_temperature: 0.75,
+            ..Default::default()
+        };
+        let mut c = crate::configured_openai_config(&settings);
+        assert_eq!(c.format, ApiFormat::Responses);
+        // Never contact endpoints from the environment.
+        c.endpoint = url;
+        c.model = "fixture".into();
+        c.temperature = 0.75;
+        t.openai_config = c;
+        let request = || easydict_core::TranslationRequest::new("hello there", "en", "zh");
+        let key = t.lookup_key("en", "zh", "hello there");
+        let mut streamed = String::new();
+        assert_eq!(
+            t.run(request(), |s| streamed.push_str(s), &|| false)
+                .unwrap()
+                .text,
+            "ok"
+        );
+        assert_eq!(streamed, "ok");
+        t.openai_config.format = ApiFormat::ChatCompletions;
+        assert_ne!(key, t.lookup_key("en", "zh", "hello there"));
+        assert_eq!(t.translate_span(request(), &|| false).unwrap().text, "ok");
+        server.join().unwrap();
+        let scope = t.cache_scope();
+        t.openai_config.temperature = 0.1;
+        assert_ne!(scope, t.cache_scope());
+    }
+
     #[test]
     fn superseded_screenshot_skips_provider() {
         let mut translator = test_translator();

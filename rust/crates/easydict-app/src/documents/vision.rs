@@ -17,6 +17,14 @@ enum Format {
     Responses,
     Gemini,
 }
+impl From<ApiFormat> for Format {
+    fn from(value: ApiFormat) -> Self {
+        match value {
+            ApiFormat::Responses => Self::Responses,
+            ApiFormat::ChatCompletions => Self::Chat,
+        }
+    }
+}
 pub(super) struct Client {
     endpoint: reqwest::Url,
     model: String,
@@ -77,11 +85,7 @@ fn resolve(file: &SettingsFile, slot: u8, secret: bool) -> Option<Client> {
             return None;
         }
         if base == 13 {
-            format = match a.value("apiFormat", "").to_ascii_lowercase().as_str() {
-                "chatcompletions" | "1" => Some(Format::Chat),
-                "responses" | "2" => Some(Format::Responses),
-                _ => None,
-            };
+            format = ApiFormat::pinned(a.value("apiFormat", "")).map(Format::from);
         }
         let (default_url, default_model) = match base {
             9 => ("", easydict_gemini::DEFAULT_MODEL),
@@ -108,6 +112,7 @@ fn resolve(file: &SettingsFile, slot: u8, secret: bool) -> Option<Client> {
             }
             13 => {
                 let c = configured_openai_config(s);
+                format = Some(c.format.into());
                 (c.endpoint, c.model)
             }
             _ => return None,
@@ -126,13 +131,7 @@ fn resolve(file: &SettingsFile, slot: u8, secret: bool) -> Option<Client> {
         format = Some(Format::Gemini);
     }
     let endpoint = endpoint(&url)?;
-    let format = format.unwrap_or_else(|| {
-        if ApiFormat::detect_from_endpoint(endpoint.path()) == ApiFormat::Responses {
-            Format::Responses
-        } else {
-            Format::Chat
-        }
-    });
+    let format = format.unwrap_or_else(|| ApiFormat::detect_from_endpoint(endpoint.path()).into());
     let key = if !secret || base == 10 {
         String::new()
     } else if let Some(a) = account {
@@ -225,9 +224,14 @@ pub(super) fn take(ui: &DocumentWindow, file: &SettingsFile) -> Result<Option<Cl
 impl Client {
     pub fn target(&self) -> String {
         format!(
-            "{} · {}",
+            "{} · {} · {}",
             self.endpoint.origin().ascii_serialization(),
-            self.model
+            self.model,
+            match self.format {
+                Format::Gemini => "Gemini",
+                Format::Responses => "Responses",
+                Format::Chat => "Chat",
+            }
         )
     }
     fn payload(&self, data: String) -> Value {

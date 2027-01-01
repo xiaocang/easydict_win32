@@ -41,6 +41,26 @@ pub enum ApiFormat {
 }
 
 impl ApiFormat {
+    /// Accept WinUI enum names and their numeric representation in account options.
+    pub fn pinned(setting: &str) -> Option<Self> {
+        match setting.trim().to_ascii_lowercase().as_str() {
+            "chatcompletions" | "1" => Some(Self::ChatCompletions),
+            "responses" | "2" => Some(Self::Responses),
+            _ => None,
+        }
+    }
+
+    pub fn resolve(setting: &str, endpoint: &str) -> Self {
+        Self::pinned(setting).unwrap_or_else(|| Self::detect_from_endpoint(endpoint))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ChatCompletions => "ChatCompletions",
+            Self::Responses => "Responses",
+        }
+    }
+
     pub fn detect_from_endpoint(endpoint: &str) -> Self {
         let path = endpoint
             .trim()
@@ -1314,6 +1334,22 @@ mod tests {
 
     #[test]
     fn detects_responses_format_from_endpoint_suffix() {
+        let endpoint = "https://test.invalid/v1/responses";
+        for setting in ["Auto", "", "unknown", "0"] {
+            assert_eq!(ApiFormat::resolve(setting, endpoint), ApiFormat::Responses);
+        }
+        for setting in [" ChatCompletions ", "chatcompletions", "1"] {
+            assert_eq!(
+                ApiFormat::resolve(setting, endpoint),
+                ApiFormat::ChatCompletions
+            );
+        }
+        for setting in ["RESPONSES", "2"] {
+            assert_eq!(
+                ApiFormat::resolve(setting, "https://test.invalid/proxy"),
+                ApiFormat::Responses
+            );
+        }
         assert_eq!(
             ApiFormat::detect_from_endpoint("https://api.openai.com/v1/responses"),
             ApiFormat::Responses

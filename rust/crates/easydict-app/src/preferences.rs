@@ -153,6 +153,51 @@ fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
     s.phonetic_font_scale = window.get_phonetic_percent() as f64 / 100.;
 }
 
+fn populate_openai_options(window: &SettingsWindow, setting: &str, temperature: f64) {
+    window.set_openai_format(match ApiFormat::pinned(setting) {
+        Some(ApiFormat::Responses) => 1,
+        Some(ApiFormat::ChatCompletions) => 2,
+        None => 0,
+    });
+    window.set_openai_temperature(temperature.clamp(0.0, 2.0).to_string().into());
+}
+fn openai_options(window: &SettingsWindow) -> Option<(&'static str, f64)> {
+    let Some(temperature) = window
+        .get_openai_temperature()
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| (0.0..=2.0).contains(v))
+    else {
+        window.set_settings_status("OpenAI 温度请输入 0 到 2 之间的数字。".into());
+        return None;
+    };
+    let format = match window.get_openai_format() {
+        1 => ApiFormat::Responses.name(),
+        2 => ApiFormat::ChatCompletions.name(),
+        _ => "Auto",
+    };
+
+    Some((format, temperature))
+}
+#[cfg(test)]
+pub(super) fn verify_openai_options(config: &SettingsWindow) {
+    for (setting, index) in [("Auto", 0), ("Responses", 1), ("ChatCompletions", 2)] {
+        populate_openai_options(config, setting, 0.75);
+        assert_eq!(config.get_openai_format(), index);
+        assert_eq!(openai_options(config), Some((setting, 0.75)));
+    }
+    config.set_openai_temperature("NaN".into());
+    assert!(openai_options(config).is_none());
+    config.set_openai_temperature("2.1".into());
+    assert!(openai_options(config).is_none());
+    config.set_openai_temperature("0".into());
+    config.set_openai_format(1);
+    assert_eq!(openai_options(config), Some(("Responses", 0.0)));
+    config.set_settings_status("".into());
+    populate_openai_options(config, "Auto", 0.3);
+}
+
 pub(super) fn install(
     ui: &AppWindow,
     settings_file: Arc<Mutex<SettingsFile>>,
@@ -230,6 +275,11 @@ pub(super) fn install(
             window.set_custom_openai_model(snapshot.custom_openai_model.into());
             window.set_openai_endpoint(snapshot.open_ai_endpoint.into());
             window.set_openai_model(snapshot.open_ai_model.into());
+            populate_openai_options(
+                &window,
+                &snapshot.open_ai_api_format_override,
+                snapshot.open_ai_temperature,
+            );
             window.set_grammar_explanations(snapshot.grammar_include_explanations);
             window.set_auto_play_translation(snapshot.auto_play_translation);
             window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
@@ -275,6 +325,12 @@ fn create(
         ..
     } = providers;
     let settings_ui = SettingsWindow::new()?;
+    settings_ui.on_detected_openai(|url| {
+        match ApiFormat::detect_from_endpoint(&openai_endpoint(&url)) {
+            ApiFormat::Responses => "Responses API".into(),
+            ApiFormat::ChatCompletions => "Chat Completions API".into(),
+        }
+    });
     bind_win_space(&settings_ui);
     super::mdx::manage::install(&settings_ui);
     settings_ui.global::<ProviderIcons>().on_load(icons::load);
@@ -364,6 +420,9 @@ fn create(
             let custom_openai_model = window.get_custom_openai_model().to_string();
             let openai_endpoint = window.get_openai_endpoint().to_string();
             let openai_model = window.get_openai_model().to_string();
+            let Some((format, temperature)) = openai_options(&window) else {
+                return;
+            };
             let auto_play = window.get_auto_play_translation();
             let show_hotkey_enabled = window.get_show_hotkey_enabled();
             let show_hotkey = window.get_show_hotkey().to_string();
@@ -434,6 +493,8 @@ fn create(
                     settings.open_ai_endpoint =
                         nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
+                    settings.open_ai_temperature = temperature;
+                    settings.open_ai_api_format_override = format.into();
                     settings.auto_play_translation = auto_play;
                     speech::save(&window, settings);
                     save_appearance(&window, settings);

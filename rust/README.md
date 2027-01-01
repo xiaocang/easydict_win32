@@ -1170,9 +1170,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   `OrcaRouterApiKey`/`ORCAROUTER_API_KEY` slot is wired.
   Official OpenAI reads `OpenAIEndpoint`/`OpenAIModel` and
   `OpenAIApiKey`; `OPENAI_ENDPOINT`, `OPENAI_BASE_URL`, `OPENAI_MODEL` and
-  `OPENAI_API_KEY` overrides are honored. Its endpoint is auto-detected as
-  Responses or Chat Completions, and GPT-5-family compatibility rules select
-  reasoning effort and temperature.
+  `OPENAI_API_KEY` overrides are honored. `OpenAIApiFormatOverride` defaults
+  to Auto (Responses for a /responses suffix, Chat Completions otherwise).
+  Pin Responses or ChatCompletions for a gateway without changing its URL.
+  The selection also applies to opt-in PDF layout analysis. Translation uses
+  `OpenAITemperature` (0–2, default 0.3) or `OPENAI_TEMPERATURE` at runtime.
+  Older GPT-5 reasoning models retain the compatible temperature of 1.0.
+  Image recognition has independent settings.
   Under 翻译模型, edit the model for DeepSeek, Groq, Zhipu, Kimi,
   OpenRouter, GitHub Models, OrcaRouter and Doubao. The app also reads
   `DEEPSEEK_MODEL`, `GROQ_MODEL`, `ZHIPU_MODEL`, `KIMI_MODEL`, `OPENROUTER_MODEL`,

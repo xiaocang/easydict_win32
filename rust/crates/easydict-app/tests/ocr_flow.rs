@@ -151,6 +151,12 @@ fn local_ppocr_translation_without_windows_fallback() {
 
 #[test]
 #[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
+fn screenshot_requests_word_choices_without_replacing_the_translation() {
+    exercise("revision");
+}
+
+#[test]
+#[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_routes_winui_accounts_and_isolates_cache() {
     exercise("accounts");
 }
@@ -270,10 +276,11 @@ fn exercise(path: &str) {
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
         "RustUseWindowsSnipping":path=="native",
         "EnableSilentOcrHotkey":path=="native","SilentOcrHotkey":"Ctrl+Alt+Shift+F24",
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"mdx"|"nllb"|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"mdx"|"nllb"|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"|"revision"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "MarkdownResultRenderingEnabled":doubao,
+        "AiWordRefinementLabEnabled":path=="revision",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
         "OcrTranslateHotkey":"Ctrl+Alt+Shift+F23","OcrLanguage":"en-US",
         "FirstLanguage":"en","SecondLanguage":(if grammar{"en"}else{"zh"}),"RustAutoDirection":false,"RustSelectedService":"custom-openai",
@@ -750,6 +757,37 @@ fn exercise(path: &str) {
             .replace(' ', "")
             .contains("HELLOWORLD")
     );
+    if path == "revision" {
+        let (mut stream, req, _) = receive(&listener);
+        assert!(
+            req["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Split TranslatedText")
+        );
+        let data: serde_json::Value =
+            serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(data["SourceText"], record["source"]);
+        assert_eq!(data["TranslatedText"], "你好，世界");
+        assert_eq!(data["Context"], "");
+        let words = serde_json::json!([{"Text":"你好","Alternatives":["您好"]},{"Text":"，世界","Alternatives":[]}]);
+        let event = serde_json::json!({"choices":[{"delta":{"content":words.to_string()}}]});
+        let body = format!("data: {event}\n\ndata: [DONE]\n\n");
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        drop(stream);
+        thread::sleep(Duration::from_millis(450));
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&fs::read(&history).unwrap()).unwrap();
+        assert_eq!(rows, [record]);
+        assert!(listener.accept().is_err());
+        drop(app);
+        unsafe {
+            DestroyWindow(fixture);
+            DeleteObject(font);
+        }
+        fs::remove_dir_all(profile).unwrap();
+        return;
+    }
     if let Some(mut old) = stale {
         let late = response.replace("你好，世界", "旧译文");
         write!(old,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",late.len(),late).unwrap();

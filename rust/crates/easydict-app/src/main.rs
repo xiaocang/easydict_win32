@@ -20,6 +20,7 @@ mod panel;
 mod preferences;
 mod presets;
 mod profiles;
+mod refinement;
 mod region;
 use easydict_mt::Service as MachineTranslation;
 use presets::DOUBAO;
@@ -69,7 +70,10 @@ slint::slint! {
     export struct DictionaryChoice {removed:bool,automatic-resources:bool,resources-changed:bool,status:string,resources:[string],path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
     export struct Pronunciation {key:string,label:string}
-    export struct ServiceRow {no-result:bool,collapsed:bool,recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export enum RevisionAction { context, words, replace, cancel }
+    export struct Alternative {offset:int, original:string, replacement:string}
+    export struct RevisionUi {scope:string, busy:bool, context:string, message:string, labels:[string], alternatives:[Alternative], confirmed:[string]}
+    export struct ServiceRow {revision:RevisionUi,no-result:bool,collapsed:bool,recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component SaveTools inherits HorizontalLayout {
         in property<bool> anki;
         in property<bool> prefer-anki;
@@ -229,6 +233,9 @@ slint::slint! {
         callback stop-recording();
         callback query-dictionary(int);
         callback query-service(int,int,bool);
+        in property<bool> ai-context;
+        in property<bool> ai-words;
+        callback refine(int,RevisionAction,string,int);
         callback use-answer(int,bool);
         in-out property <int> profile-index;
         in-out property <int> next-profile;
@@ -639,6 +646,25 @@ slint::slint! {
                                             }
                                         }
                                         if !result-card.closed && result-card.item.answer!="": DictionaryText {markdown:root.markdown-enabled && result-card.item.dictionary-id=="" && result-card.item.success && !result-card.item.busy && result-card.item.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:result-card.item.readings;body:result-card.item.details!=""?result-card.item.details:result-card.item.answer;}
+                                        if !result-card.closed && result-card.item.success && result-card.item.revision.scope!="" && (root.ai-context || root.ai-words): VerticalLayout {
+                                            spacing:5px;
+                                            if root.ai-context: HorizontalLayout {
+                                                spacing:6px;
+                                                context-input := LineEdit {horizontal-stretch:1;placeholder-text:"添加语境，例如金融或河流";text:result-card.item.revision.context;enabled:!result-card.item.revision.busy;}
+                                                Button {text:"应用语境";enabled:!result-card.item.revision.busy;clicked=>{root.refine(result-card.slot,RevisionAction.context,context-input.text,-1);}}
+                                            }
+                                            if root.ai-words && !result-card.item.revision.busy && result-card.item.revision.labels.length>0: HorizontalLayout {
+                                                spacing:6px;
+                                                candidate := ComboBox {horizontal-stretch:1;model:result-card.item.revision.labels;current-index:0;}
+                                                Button {text:"替换措辞";clicked=>{root.refine(result-card.slot,RevisionAction.replace,"",candidate.current-index);}}
+                                            }
+                                            if result-card.item.revision.busy || result-card.item.revision.message!="" || (root.ai-words && result-card.item.revision.labels.length==0): HorizontalLayout {
+                                                spacing:6px;
+                                                Text {text:result-card.item.revision.message;color:Ink.muted;wrap:word-wrap;vertical-alignment:center;horizontal-stretch:1;}
+                                                if result-card.item.revision.busy: Button {text:"取消";clicked=>{root.refine(result-card.slot,RevisionAction.cancel,"",-1);}}
+                                                if !result-card.item.revision.busy && root.ai-words: Button {text:"获取候选词";clicked=>{root.refine(result-card.slot,RevisionAction.words,"",-1);}}
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -750,6 +776,8 @@ slint::slint! {
         in-out property <string> ollama-custom-prompt;
         in-out property <bool> deep-l-use-free-api: true;
         in-out property <bool> deep-l-use-quality-optimized;
+        in-out property<bool> ai-context;
+        in-out property<bool> ai-words;
         in-out property <bool> grammar-explanations;
         in-out property <bool> compact-mode;
         in-out property <bool> hide-empty:true;
@@ -1547,6 +1575,14 @@ slint::slint! {
                         }
                         CheckBox {text:"显示纠错说明";checked <=> root.grammar-explanations;}
                     }
+                }
+            }
+            GroupBox {
+                title:"AI 译文调整";
+                VerticalBox {
+                    CheckBox {text:"添加语境后重新翻译";checked <=> root.ai-context;}
+                    CheckBox {text:"自动获取候选词，支持替换措辞";checked <=> root.ai-words;}
+                    Text {text:"适用于 OpenAI 兼容服务。获取候选词会把原文和译文再次发送到同一服务，可能额外计费。";wrap:word-wrap;color:Ink.muted;}
                 }
             }
             GroupBox {
@@ -2830,6 +2866,14 @@ fn main() -> Result<(), slint::PlatformError> {
         requests::Requests,
     >::new()));
     let queue = requests::Requests::default();
+    refinement::install(
+        &ui,
+        providers.clone(),
+        requests.clone(),
+        queue.clone(),
+        history_store.clone(),
+        history_selected.clone(),
+    );
     ui.on_invalidate_translation({
         let timings = timings.clone();
         let selected = history_selected.clone();
@@ -2948,6 +2992,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let target = target_language.code();
             trace.mark(Stage::Preparation);
             let translator = providers.snapshot(selected_engine);
+            let scope = (row >= 0
+                && grammar.is_none()
+                && refinement::supported(selected_engine)
+                && (ui.get_ai_context() || ui.get_ai_words()))
+            .then(|| translator.cache_scope());
             let cache_key = match grammar {
                 Some(why) => TranslationCache::cache_key(
                     &format!("{}:grammar-v1:{why}", translator.cache_scope()),
@@ -3033,6 +3082,9 @@ fn main() -> Result<(), slint::PlatformError> {
                             row,
                             entry,
                         );
+                        if let Some(scope) = scope {
+                            refinement::attach(&ui, row, scope);
+                        }
                         ui.set_status_text(
                             format!(
                                 "{completed_engine} · {status}{}",
@@ -3436,6 +3488,7 @@ impl Translator {
                 result.service = account.label.clone();
             }
             if request.grammar.is_none()
+                && request.revision.is_none()
                 && !glossary_terms.is_empty()
                 && Language::from_code(&request.to) == Language::SimplifiedChinese
             {

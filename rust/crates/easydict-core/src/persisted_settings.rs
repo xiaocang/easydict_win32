@@ -74,6 +74,8 @@ pub struct AppSettings {
     pub rust_auto_direction: bool,
     #[serde(default = "default_true")]
     pub grammar_include_explanations: bool,
+    pub ai_context_lab_enabled: bool,
+    pub ai_word_refinement_lab_enabled: bool,
     #[serde(default = "default_true")]
     pub enable_international_services: bool,
     pub claude_code_enabled: bool,
@@ -220,6 +222,8 @@ impl Default for AppSettings {
             first_language: default_source(),
             second_language: default_target(),
             grammar_include_explanations:true,
+            ai_context_lab_enabled:false,
+            ai_word_refinement_lab_enabled:false,
             enable_international_services:true,
             claude_code_enabled:false,
             copilot_enabled:false,

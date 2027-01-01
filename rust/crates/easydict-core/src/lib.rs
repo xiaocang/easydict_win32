@@ -11,6 +11,7 @@ pub mod dictionary;
 pub mod grammar;
 mod language;
 mod persisted_settings;
+pub mod refinement;
 pub use language::Language;
 pub use persisted_settings::{AppSettings, SettingsFile};
 
@@ -23,6 +24,8 @@ pub struct TranslationRequest {
     /// Some selects same-language correction and controls explanations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grammar: Option<bool>,
+    #[serde(skip)]
+    pub revision: Option<std::sync::Arc<refinement::Revision>>,
     pub text: String,
     pub from: String,
     pub to: String,
@@ -32,6 +35,7 @@ impl TranslationRequest {
     pub fn new(text: impl Into<String>, from: impl Into<String>, to: impl Into<String>) -> Self {
         Self {
             grammar: None,
+            revision: None,
             text: text.into(),
             from: from.into(),
             to: to.into(),

@@ -387,6 +387,9 @@ impl OpenAiCompatibleProvider {
     }
 
     fn system_prompt(&self, request: &TranslationRequest) -> String {
+        if let Some(revision) = &request.revision {
+            return revision.system(&language_display_name(&request.to));
+        }
         if let Some(explain) = request.grammar {
             return easydict_core::grammar::system(explain);
         }
@@ -410,6 +413,9 @@ impl OpenAiCompatibleProvider {
     }
 
     fn user_prompt(&self, request: &TranslationRequest) -> String {
+        if let Some(revision) = &request.revision {
+            return revision.user(request);
+        }
         if request.grammar.is_some() {
             return easydict_core::grammar::user(request);
         }
@@ -429,7 +435,11 @@ impl OpenAiCompatibleProvider {
         if !self.ollama_output_limit {
             return None;
         }
-        let input_length = request.text.encode_utf16().count();
+        let input_length = request.text.encode_utf16().count()
+            + request
+                .revision
+                .as_ref()
+                .map_or(0, |r| r.translation.encode_utf16().count());
         Some(input_length.saturating_mul(4).clamp(
             OLLAMA_MIN_OUTPUT_TOKENS as usize,
             OLLAMA_MAX_OUTPUT_TOKENS as usize,
@@ -1359,6 +1369,50 @@ mod tests {
         assert!(sent.contains("Output only the corrected text"));
     }
 
+    #[test]
+    fn context_revision_uses_the_configured_stream_and_separates_user_data() {
+        for responses in [false, true] {
+            let msg = if responses {
+                r#"{"type":"response.output_text.delta","delta":"河岸"}"#
+            } else {
+                r#"{"choices":[{"delta":{"content":"河岸"}}]}"#
+            };
+            let (endpoint, server) =
+                one_shot_server("200 OK", &format!("data: {msg}\n\ndata: [DONE]\n\n"));
+            let provider = OpenAiCompatibleProvider::openai("test")
+                .with_endpoint(endpoint)
+                .with_api_format(if responses {
+                    ApiFormat::Responses
+                } else {
+                    ApiFormat::ChatCompletions
+                });
+            let mut req = TranslationRequest::new("bank", "auto", "zh");
+            req.revision = Some(std::sync::Arc::new(easydict_core::refinement::Revision {
+                translation: "银行".into(),
+                context: "river".into(),
+                edit: easydict_core::refinement::Edit::Context,
+            }));
+            let answer = provider.translate_stream(&req, |_| {}).unwrap();
+            assert_eq!(answer.text, "河岸");
+            let sent = server.join().unwrap();
+            let payload: serde_json::Value =
+                serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let (system, user) = if responses {
+                (&payload["instructions"], &payload["input"])
+            } else {
+                (
+                    &payload["messages"][0]["content"],
+                    &payload["messages"][1]["content"],
+                )
+            };
+            assert!(system.as_str().unwrap().contains("Revise the translation"));
+            assert!(!system.as_str().unwrap().contains("river"));
+            let data: serde_json::Value = serde_json::from_str(user.as_str().unwrap()).unwrap();
+            assert_eq!(data["SourceText"], "bank");
+            assert_eq!(data["TranslatedText"], "银行");
+            assert_eq!(data["Context"], "river");
+        }
+    }
     #[test]
     fn official_openai_streams_responses_sse_and_sends_responses_body() {
         let (endpoint, server) = one_shot_server(

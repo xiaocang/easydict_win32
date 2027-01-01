@@ -455,6 +455,7 @@ fn update(
         model.set_row_data(row as usize, item);
         return;
     }
+    item.revision = Default::default();
     item.readings = Default::default();
     item.details = Default::default();
     let moved = item.no_result != empty;
@@ -647,7 +648,15 @@ pub fn install(
         let fallback = requested && !correct;
         let services = merged(&file, profile, &plan, correct);
         drop(file);
-        let compact = services.len() == 1 && profile == 0 && matches!(plan.as_slice(), [(_, true)]);
+        let refine = !correct
+            && (ui.get_ai_context() || ui.get_ai_words())
+            && plan
+                .first()
+                .is_some_and(|&(engine, _)| refinement::supported(engine));
+        let compact = !refine
+            && services.len() == 1
+            && profile == 0
+            && matches!(plan.as_slice(), [(_, true)]);
         if !compact
             && correct == ui.get_grammar_mode()
             && fallback == ui.get_grammar_fallback()

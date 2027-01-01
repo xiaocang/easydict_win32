@@ -288,6 +288,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   features and uses a read-only ephemeral session. Claude Code runs in
   print mode with tools disabled. Each invocation uses a fresh temporary
   directory, bounded output and a Windows job for process cleanup.
+- AI 译文调整 follows WinUI's AiContextLabEnabled and AiWordRefinementLabEnabled
+  settings. Both are off by default. On OpenAI-compatible translation cards
+  (including screenshots), add context to revise the translation, or choose
+  wording from the candidate list. Word refinement automatically requests
+  suggestions after translation, cache hits and successful edits. This sends
+  the original and translated text to the same provider again and may incur
+  extra charges. Cancel stops waiting, but a submitted request may continue.
+  Replies must preserve the exact text segmentation and chosen prefix.
+  Confirmed revisions update history, copy, speech and favorites without
+  overwriting the base translation cache. Context drafts are transient.
 - For GitHub Copilot, install and sign in through the native Copilot CLI
   before use. The Rust client speaks SDK protocol 4 (tested handshake with
   copilot.exe 1.0.119). It requests a new session with no tools, disables

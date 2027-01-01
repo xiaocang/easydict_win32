@@ -103,6 +103,8 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     ui.set_minimize_to_tray(s.minimize_to_tray);
     ui.set_hide_empty(s.hide_empty_service_results);
     profiles::reorder(ui);
+    ui.set_ai_context(s.ai_context_lab_enabled);
+    ui.set_ai_words(s.ai_word_refinement_lab_enabled);
     ui.set_compact(s.compact_mode);
     ui.set_show_ocr(!s.compact_mode && s.show_ocr_button);
     ui.set_show_pin(!s.compact_mode && s.show_pin_button);
@@ -120,6 +122,8 @@ fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
     window.set_minimize_to_tray(s.minimize_to_tray);
     window.set_tray_on_startup(s.minimize_to_tray_on_startup);
     window.set_hide_empty(s.hide_empty_service_results);
+    window.set_ai_context(s.ai_context_lab_enabled);
+    window.set_ai_words(s.ai_word_refinement_lab_enabled);
     window.set_compact_mode(s.compact_mode);
     window.set_show_pin(s.show_pin_button);
     window.set_show_play(s.show_source_play_button);
@@ -131,6 +135,8 @@ fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
 }
 fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
     s.tray_icon_id = tray::ICON_IDS[window.get_tray_style().clamp(0, 3) as usize].to_owned();
+    s.ai_context_lab_enabled = window.get_ai_context();
+    s.ai_word_refinement_lab_enabled = window.get_ai_words();
     s.history_enabled = window.get_history_enabled();
     s.history_retention_days = window.get_history_days().clamp(1, 3650) as u32;
     s.close_to_background = window.get_close_to_background();

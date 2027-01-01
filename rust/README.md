@@ -431,7 +431,18 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Shift+Enter and Ctrl+Enter insert a line break at the selection. Cancel
   drops queued work and ignores late replies. A request already sent to a
   provider can still finish.
-  As in the current WinUI app, Main, Mini and Fixed share a window. Enable
+  As in the current WinUI app, Main, Mini and Fixed share a window.
+  Its outer frame uses WindowWidthDips and WindowHeightDips, falling back
+  to WindowWidth and WindowHeight, then 600 × 700. The 400 × 500 DIP
+  minimum is capped at the monitor work area. On close, ordinary windows
+  save their dimensions. Hidden, maximized and minimized frames are ignored.
+  EnableDpiAwareness=false reads physical sizes without writing them back.
+  The shared pin uses AlwaysOnTop. Legacy Mini/Fixed positions and pins
+  remain untouched. After translation starts, switching to another app
+  hides the unpinned window and stops speech. Without a tray icon or a
+  working show shortcut it minimizes instead, preserving taskbar access.
+  Settings, document windows and saved-item navigation cancel auto-hide.
+  Enable
   Ctrl+Alt+M or Ctrl+Alt+F to translate a selection with the Mini or Fixed
   list. With no selection the shortcut focuses input for one routed query.
   Subsequent ordinary queries use Main. Screenshot translations use Mini in

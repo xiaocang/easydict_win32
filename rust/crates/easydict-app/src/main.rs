@@ -12,6 +12,7 @@ mod magpie;
 mod mouse;
 mod mt_settings;
 mod ocr_worker;
+mod panel;
 mod preferences;
 mod presets;
 mod profiles;
@@ -131,8 +132,12 @@ slint::slint! {
         preferred-width: 720px;
         in property<bool> start-with-guide;
         preferred-height:start-with-guide?760px:600px;
-        min-width:480px;
-        min-height:520px;
+        // WinUI's 400 x 500 minimum includes the native window frame.
+        in property<float> minimum-client-width:380;
+        in property<float> minimum-client-height:450;
+        min-width:root.minimum-client-width * 1px;
+        min-height:root.minimum-client-height * 1px;
+        in-out property<bool> hide-on-blur;
         in-out property <string> source-text;
         in-out property <string> readings;
         in-out property <string> details;
@@ -259,6 +264,7 @@ slint::slint! {
         }
         function open-saved(favorites:bool) {
             root.pane=0;
+            root.hide-on-blur=false;
             Saved.dispatch(favorites?SavedAction.favorites:SavedAction.history,0);
         }
         function submit() {
@@ -477,10 +483,11 @@ slint::slint! {
                         HorizontalLayout {
                             height:34px;
                             Text {text:root.grammar-mode?"语法纠错":"翻译结果";font-size:16px;font-weight:600;color:Ink.muted;vertical-alignment:center;}
-                            if root.profile-index!=0: Text {text:root.profile-index==1?"  /  Mini":"  /  固定窗口";vertical-alignment:center;color:Ink.muted;}
+                            if root.width>=480px && root.profile-index!=0: Text {text:root.profile-index==1?"  /  Mini":"  /  固定窗口";vertical-alignment:center;color:Ink.muted;}
                             Rectangle {horizontal-stretch:1;}
                             if root.query-key!="": Button {
-                                text: root.query-starred ? "★ 已收藏本次查询" : "☆ 收藏本次查询";
+                                text: root.width<480px ? (root.query-starred?"★":"☆") : root.query-starred ? "★ 已收藏本次查询" : "☆ 收藏本次查询";
+                                accessible-label:"收藏本次查询";
                                 enabled: Saved.cleaning==0;
                                 clicked => { Saved.dispatch(SavedAction.query-favorite,0); }
                             }
@@ -1440,8 +1447,10 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let settings_path = local_app_data.join("Easydict").join("settings.json");
-    let mut settings_file = SettingsFile::load_or_default(&settings_path)
-        .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    let loaded = SettingsFile::load_or_default(&settings_path);
+    let can_save_size = loaded.is_ok();
+    let mut settings_file = loaded.unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    let initial_size = settings_file.window_size();
     easydict_http::init(settings_file.settings());
     foundry::migrate(&mut settings_file);
     accounts::init(&settings_file);
@@ -1568,7 +1577,14 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_tray_available(tray_icon.available());
     let close_window = ui.as_weak();
     let close_hotkeys = hotkey_runtime.clone();
+    let close_file = settings_file.clone();
     ui.window().on_close_requested(move || {
+        if let Some(ui) = close_window.upgrade() {
+            ui.set_hide_on_blur(false);
+            if can_save_size {
+                panel::save(&ui, &close_file);
+            }
+        }
         if let Some(ui) = close_window
             .upgrade()
             .filter(|ui| ui.get_close_to_background())
@@ -1692,7 +1708,10 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         }
     });
+    let panel = std::rc::Rc::new(std::cell::RefCell::new(panel::Panel::new(initial_size)));
     let _event_timer = {
+        let panel = panel.clone();
+        let restore_keys = hotkey_runtime.clone();
         let mut mouse = mouse::Mouse::default();
         let mouse_settings = settings_file.clone();
         let speech = speech_engine.clone();
@@ -1707,6 +1726,16 @@ fn main() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(60),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
+                if panel.borrow_mut().poll(&ui) {
+                    speech.stop();
+                    if ui.get_tray_available()
+                        || restore_keys.lock().is_ok_and(|h| h.registered()[0])
+                    {
+                        let _ = ui.window().hide();
+                    } else {
+                        ui.window().set_minimized(true);
+                    }
+                }
                 if let Some((text, action)) = mouse.poll(
                     &ui,
                     &mouse_settings,
@@ -2477,6 +2506,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let providers = providers.clone();
         let settings_file = settings_file.clone();
         move || {
+            if let Some(ui) = main.upgrade() {
+                ui.set_hide_on_blur(false);
+            }
             let create = || {
                 documents::install(
                     providers.clone(),
@@ -2581,6 +2613,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_result_text("请先输入要翻译的文本".into());
                 return;
             }
+            ui.set_hide_on_blur(true);
             let engine = engine_name(selected_engine);
             let first = source_language(source_index.load(Ordering::Relaxed));
             let second = target_language(target_index.load(Ordering::Relaxed));
@@ -2807,6 +2840,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_start_with_guide(show_guide);
     if !hidden {
         ui.show()?;
+        if !show_guide {
+            panel.borrow_mut().poll(&ui);
+        }
     }
     if show_guide {
         ui.invoke_open_guide();
@@ -2819,7 +2855,11 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    slint::run_event_loop_until_quit()
+    let result = slint::run_event_loop_until_quit();
+    if can_save_size {
+        panel::save(&ui, &settings_file);
+    }
+    result
 }
 
 #[derive(Clone)]

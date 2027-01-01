@@ -158,7 +158,24 @@ fn screenshot_magpie_translation_and_cache() {
 #[test]
 #[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_doubao_translation_and_cache() {
-    exercise("doubao");
+    // Isolate foreground ownership from earlier tests that destroy their
+    // active windows and leave Windows with no foreground test thread.
+    if std::env::var_os("EASYDICT_FOCUS_FIXTURE").is_some() {
+        exercise("doubao");
+        return;
+    }
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "screenshot_doubao_translation_and_cache",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("EASYDICT_FOCUS_FIXTURE", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]
@@ -704,6 +721,36 @@ fn exercise(path: &str) {
         assert!(listener.accept().is_err(), "silent OCR reached translation");
         assert_eq!(workers(pid), warm);
     }
+    if doubao {
+        let main = wait_window(
+            pid,
+            null_mut(),
+            null(),
+            windows_sys::w!("Easydict · Rust rewrite"),
+        );
+        let activate = |target| unsafe {
+            // Only the two test windows share input for the focus transfer.
+            use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+            let app_thread = GetWindowThreadProcessId(main, null_mut());
+            let test_thread = GetCurrentThreadId();
+            assert_ne!(AttachThreadInput(test_thread, app_thread, 1), 0);
+            SetForegroundWindow(target);
+            AttachThreadInput(test_thread, app_thread, 0);
+        };
+        activate(main);
+        wait_for("translation panel active", || unsafe {
+            (GetForegroundWindow() == main).then_some(())
+        });
+        thread::sleep(Duration::from_millis(200));
+        activate(fixture);
+        wait_for("test fixture active", || unsafe {
+            (GetForegroundWindow() == fixture).then_some(())
+        });
+        wait_for(
+            "translated panel hides or minimizes on focus loss",
+            || unsafe { (IsWindowVisible(main) == 0 || IsIconic(main) != 0).then_some(()) },
+        );
+    }
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
     if path.is_empty() || grammar || matches!(path, "magpie" | "accounts" | "foundry" | "nllb") {
@@ -885,6 +932,67 @@ fn serve_vision(listener: &TcpListener, path: &str, first: bool, recognized: &st
     assert!(pixels.chunks_exact(channels).any(|px| px[0] > 190));
     let response = reply.to_string();
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+}
+
+#[test]
+#[ignore = "requires an interactive desktop"]
+fn shared_panel_restores_outer_dips_and_preserves_legacy_profiles() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    // GetWindowRect otherwise returns virtualized coordinates for the test runner.
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let profile = std::env::temp_dir().join(format!("easydict-frame-{}", uuid::Uuid::new_v4()));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    fs::write(&path,r#"{"WindowWidth":430,"WindowHeight":503,"CloseToBackground":false,"AlwaysOnTop":true,"MiniWindowXDips":-960,"FixedWindowIsPinned":false}"#).unwrap();
+    let start = |w: f64, h: f64| {
+        let app = App(Command::new(desktop_binary())
+            .env("LOCALAPPDATA", &profile)
+            .spawn()
+            .unwrap());
+        let hwnd = wait_for("shared window DIP dimensions and pin", || unsafe {
+            let hwnd = window(
+                app.0.id(),
+                null_mut(),
+                null(),
+                windows_sys::w!("Easydict · Rust rewrite"),
+            );
+            if hwnd.is_null() || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0 {
+                return None;
+            }
+            let (actual_w, actual_h) = easydict_windows::window::dimensions(hwnd as isize)?;
+            ((actual_w - w).abs() < 1. && (actual_h - h).abs() < 1.).then_some(hwnd)
+        });
+        (app, hwnd)
+    };
+    let (mut app, hwnd) = start(430., 503.);
+    unsafe {
+        let scale = GetDpiForWindow(hwnd) as f64 / 96.;
+        assert_ne!(
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                0,
+                0,
+                (499. * scale).round() as i32,
+                (551. * scale).round() as i32,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER
+            ),
+            0
+        );
+        assert_ne!(PostMessageW(hwnd, WM_CLOSE, 0, 0), 0);
+    }
+    assert!(wait_for("shared window close", || app.0.try_wait().unwrap()).success());
+    let data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data["MiniWindowXDips"], -960);
+    assert_eq!(data["FixedWindowIsPinned"], false);
+    assert!((data["WindowWidthDips"].as_f64().unwrap() - 499.).abs() < 1.);
+    assert!((data["WindowHeightDips"].as_f64().unwrap() - 551.).abs() < 1.);
+    let (app, _) = start(499., 551.);
+    drop(app);
+    fs::remove_dir_all(profile).unwrap();
 }
 
 #[test]

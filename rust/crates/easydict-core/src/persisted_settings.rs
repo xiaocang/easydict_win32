@@ -370,6 +370,44 @@ impl SettingsFile {
         })
     }
 
+    /// Current WinUI uses one frame for Main, Mini and Fixed queries.
+    /// Read each dimension independently so bad geometry cannot reset credentials
+    /// or preferences. Legacy keys may coexist with the newer DIP values.
+    pub fn window_size(&self) -> ((f64, f64), bool) {
+        let number = |key: &str, old: &str, default: f64| {
+            [key, old]
+                .into_iter()
+                .find_map(|name| self.values.get(name)?.as_f64().filter(|v| *v > 0.0))
+                .unwrap_or(default)
+        };
+        (
+            (
+                number("WindowWidthDips", "WindowWidth", 600.),
+                number("WindowHeightDips", "WindowHeight", 700.),
+            ),
+            self.values
+                .get("EnableDpiAwareness")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        )
+    }
+
+    pub fn save_window_size(&mut self, width: f64, height: f64) -> Result<(), SettingsFileError> {
+        let (previous, aware) = self.window_size();
+        if !aware
+            || !width.is_finite()
+            || !height.is_finite()
+            || width < 400.
+            || height < 500.
+            || previous == (width, height)
+        {
+            return Ok(());
+        }
+        self.values.insert("WindowWidthDips".into(), width.into());
+        self.values.insert("WindowHeightDips".into(), height.into());
+        self.save()
+    }
+
     pub fn settings(&self) -> &AppSettings {
         &self.settings
     }
@@ -659,6 +697,27 @@ mod tests {
             "https://api.openai.com/v1/responses"
         );
         assert_eq!(file.settings().open_ai_model, "gpt-6-luna");
+    }
+
+    #[test]
+    fn shared_dimensions_upgrade_without_overwriting_legacy_profiles() {
+        let path = std::env::temp_dir().join(format!("window-size-{}.json", std::process::id()));
+        std::fs::write(&path,r#"{"AlwaysOnTop":true,"WindowWidth":485,"WindowWidthDips":425.5,"WindowHeight":530,"WindowHeightDips":"bad","MiniWindowXDips":-1280,"FixedWindowIsPinned":false}"#).unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.window_size(), ((425.5, 530.), true));
+        assert!(file.settings().always_on_top);
+        file.save_window_size(100., 10.).unwrap();
+        assert_eq!(file.window_size(), ((425.5, 530.), true));
+        file.save_window_size(515.5, 690.).unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.window_size(), ((515.5, 690.), true));
+        assert_eq!(file.values["MiniWindowXDips"], -1280);
+        assert_eq!(file.values["FixedWindowIsPinned"], false);
+        file.values
+            .insert("EnableDpiAwareness".into(), false.into());
+        file.save_window_size(720., 750.).unwrap();
+        assert_eq!(file.window_size(), ((515.5, 690.), false));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

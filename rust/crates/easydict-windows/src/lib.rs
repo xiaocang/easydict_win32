@@ -16,6 +16,8 @@ pub mod phi;
 #[cfg(windows)]
 pub mod shell_menu;
 #[cfg(windows)]
+pub mod window;
+#[cfg(windows)]
 pub mod clipboard {
     use std::ptr::{self, null_mut};
     use std::time::Duration;

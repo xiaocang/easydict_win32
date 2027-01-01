@@ -154,6 +154,9 @@ pub(super) fn install(
         let main_weak = ui.as_weak();
         let slot = std::cell::OnceCell::new();
         move || {
+            if let Some(ui) = main_weak.upgrade() {
+                ui.set_hide_on_blur(false);
+            }
             let make = || {
                 create(
                     main_weak.clone(),

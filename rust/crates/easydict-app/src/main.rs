@@ -1,3 +1,4 @@
+use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::BootstrapSettings;
 use easydict_core::{TranslationProvider, TranslationRequest};
 use easydict_google::GoogleProvider;
@@ -98,6 +99,16 @@ fn main() -> Result<(), slint::PlatformError> {
         .into(),
     );
     let use_youdao = Arc::new(AtomicBool::new(true));
+    let cache_path = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Easydict")
+        .join("rust-translation-cache.json");
+    let cache = Arc::new(TranslationCache::load_or_create(
+        &cache_path,
+        DEFAULT_CAPACITY,
+        DEFAULT_TTL_SECONDS,
+    ));
     let weak = ui.as_weak();
     ui.on_switch_service({
         let weak = weak.clone();
@@ -129,6 +140,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.on_translate({
         let use_youdao = Arc::clone(&use_youdao);
+        let cache = Arc::clone(&cache);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
@@ -147,8 +159,15 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 "Google Translate"
             };
+            let cache_key = TranslationCache::cache_key(engine, "auto", target, &input);
+            if let Some(result) = cache.get(&cache_key) {
+                ui.set_result_text(result.text.into());
+                ui.set_status_text(format!("{engine} · Rust cache hit").into());
+                return;
+            }
             ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
             let weak = weak.clone();
+            let cache = Arc::clone(&cache);
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
@@ -160,8 +179,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
                 let _ = weak.upgrade_in_event_loop(move |ui| match result {
                     Ok(result) => {
+                        let persisted = cache.put(cache_key, result.clone()).is_ok();
                         ui.set_result_text(result.text.into());
-                        ui.set_status_text(format!("{engine} · Rust provider 翻译成功").into());
+                        ui.set_status_text(
+                            format!("{engine} · Rust provider 翻译成功 · cache={persisted}").into(),
+                        );
                     }
                     Err(error) => {
                         ui.set_result_text(format!("翻译失败：{error}").into());

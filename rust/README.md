@@ -12,6 +12,8 @@ target while the migration is incomplete; none of its files are removed here.
   key, MD5 signature, native TLS request, AES-128-CBC response decoding).
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429.
+- `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
+  JSON; the app checks it on the UI thread before scheduling network work.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
   Chinese/English target selection.
@@ -21,7 +23,7 @@ target while the migration is incomplete; none of its files are removed here.
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
    Youdao and Google web paths are connected; remaining providers, streaming
-   and cache policy are not migrated yet.
+   and the legacy SQLite cache format are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

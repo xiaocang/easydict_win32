@@ -4,6 +4,7 @@ members = [
     "crates/easydict-core",
     "crates/easydict-youdao",
     "crates/easydict-google",
+    "crates/easydict-cache",
     "crates/easydict-app",
 ]
 

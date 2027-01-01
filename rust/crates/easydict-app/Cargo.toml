@@ -12,4 +12,5 @@ path = "src/main.rs"
 easydict-core = { path = "../easydict-core" }
 easydict-youdao = { path = "../easydict-youdao" }
 easydict-google = { path = "../easydict-google" }
+easydict-cache = { path = "../easydict-cache" }
 slint = "1.8"

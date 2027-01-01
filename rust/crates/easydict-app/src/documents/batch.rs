@@ -86,7 +86,7 @@ pub(super) fn start(
         vision,
         mode,
         folder,
-        pages: ui.get_pages().to_string(),
+        pages: ui.get_pages().trim().to_owned(),
         layout: ui.get_batch_layout(),
     };
     batch.run.cancel.store(false, Ordering::Release);
@@ -184,6 +184,18 @@ impl Batch {
         )
     }
 
+    // A PDF selection never affects TXT or Markdown, including their cache keys.
+    fn pages_for(&self, path: &Path) -> &str {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            &self.pages
+        } else {
+            ""
+        }
+    }
+
     fn digest(&self, path: &Path) -> Result<Vec<u8>, String> {
         let mut hash = Sha256::new();
         let options = &self.options;
@@ -199,7 +211,7 @@ impl Batch {
                 ),
                 path,
                 &self.folder,
-                &self.pages,
+                self.pages_for(path),
                 self.layout,
                 self.mode.setting(),
                 &self.run.base,
@@ -265,13 +277,14 @@ impl Batch {
             }
         }
         let out = self.destination(path)?;
+        let pages = self.pages_for(path).to_owned();
         let document::Imported {
             text,
             format,
             origin,
         } = worker::import_with_vision(
             path,
-            &self.pages,
+            &pages,
             &self.options,
             self.vision.as_ref(),
             &self.run.cancel,
@@ -297,7 +310,7 @@ impl Batch {
                 &text,
                 format,
                 Some(path),
-                &self.pages,
+                &pages,
                 &self.service,
                 origin.as_ref(),
             )

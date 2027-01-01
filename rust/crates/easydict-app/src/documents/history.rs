@@ -108,7 +108,10 @@ fn restore(
 ) {
     let (draft, remaining) = job.completed.preview(&job.source, job.format);
     ui.set_markdown(job.format == Format::Markdown);
-    ui.set_pages(job.pages.into());
+    ui.set_imported_pages(job.pages.as_str().into());
+    if job.origin.is_some() {
+        ui.set_pages(job.pages.into());
+    }
     ui.set_filename(
         job.path
             .as_ref()

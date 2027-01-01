@@ -101,7 +101,16 @@ fn document_window_import_translate_export() {
         )
         .unwrap()
     };
+    let settings_path = dir.join("settings.json");
+    std::fs::write(
+        &settings_path,
+        r#"{"LongDocPageRange":" 2-6 ","UnknownKey":"kept"}"#,
+    )
+    .unwrap();
     let window = create();
+    assert_eq!(window.get_pages(), "2-6");
+    window.set_pages(" 3,5 ".into());
+    window.invoke_pages_edited(window.get_pages());
     let drain = |window: &DocumentWindow| {
         while window.get_busy() {
             rx.recv_timeout(Duration::from_secs(10)).unwrap()();
@@ -118,6 +127,7 @@ fn document_window_import_translate_export() {
     window.set_concurrency(2);
     window.invoke_load();
     drain(&window);
+    assert_eq!(window.get_pages(), " 3,5 ");
     assert_eq!(window.get_source(), source);
     assert!(window.get_markdown());
     engine.store(0, Ordering::Relaxed);
@@ -198,10 +208,12 @@ fn document_window_import_translate_export() {
     let window = create();
     window.invoke_present();
     assert_eq!(window.get_concurrency(), 2);
+    assert_eq!(window.get_pages(), "3,5");
     assert!(!window.get_has_jobs());
     window.invoke_switch_store(true);
     assert!(window.get_has_jobs());
     window.invoke_job_action(false);
+    assert_eq!(window.get_pages(), "3,5");
     assert_eq!(window.get_source(), source);
     assert_eq!(
         window.get_translation().as_str(),
@@ -305,6 +317,8 @@ fn document_window_import_translate_export() {
     window.invoke_start(false);
     drain(&window);
     assert!(window.get_status().contains("跳过 2"));
+    window.set_pages(" 2 ".into());
+    window.invoke_pages_edited(window.get_pages());
     std::fs::remove_file(dir.join("测试_translated-2-bilingual.pdf")).unwrap();
     window.invoke_start(false);
     drain(&window);
@@ -325,6 +339,41 @@ fn document_window_import_translate_export() {
     }
     window.invoke_remove_file(-1);
     assert_eq!(window.get_source(), "hello");
+    if std::env::var_os("EASYDICT_TEST_BINARY").is_some() {
+        let path = dir.join("pages.pdf");
+        std::fs::write(
+            &path,
+            document::pdf::export("", "first\x0chello\x0cthird", false).unwrap(),
+        )
+        .unwrap();
+        *selection.borrow_mut() = vec![path.clone()];
+        window.invoke_load();
+        drain(&window);
+        let text = window.get_source();
+        assert!(
+            text.contains("hello") && !text.contains("first") && !text.contains("third"),
+            "{text}"
+        );
+        assert_eq!(window.get_imported_pages(), "2");
+        window.set_pages("all".into());
+        window.invoke_pages_edited(window.get_pages());
+        window.set_legacy_reuse(true);
+        window.invoke_start(false);
+        drain(&window);
+        window.invoke_job_action(false);
+        if window.get_pending_action() == 1 {
+            window.invoke_job_action(false);
+        }
+        assert_eq!(window.get_pages(), "2", "{}", window.get_status());
+        assert_eq!(create().get_pages(), "all");
+        std::fs::remove_file(path).unwrap();
+    }
+    window.set_pages("".into());
+    window.invoke_pages_edited(window.get_pages());
+    window.invoke_flush_pages();
+    let saved = SettingsFile::load_or_default(&settings_path).unwrap();
+    assert_eq!(saved.raw_string("LongDocPageRange"), Some(""));
+    assert_eq!(saved.raw_string("UnknownKey"), Some("kept"));
     for path in [a, b, existing] {
         std::fs::remove_file(path).unwrap()
     }

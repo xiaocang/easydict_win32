@@ -7,7 +7,7 @@ pub mod pdf;
 mod plan;
 pub use formula::{FormulaRules, Protected};
 pub use plan::{Completed, Progress, Report, translate};
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{fs, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -182,26 +182,37 @@ fn page_numbers(input: &str, total: u32) -> Result<Vec<u32>, String> {
     if total == 0 {
         return Err("PDF 没有页面".into());
     }
-    if input.trim().is_empty() {
+    let input = input.trim();
+    if input.is_empty() || input.eq_ignore_ascii_case("all") {
         return Ok((1..=total).collect());
     }
-    let mut pages = BTreeSet::new();
-    let parse = |s: &str| {
-        s.trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|p| (1..=total).contains(p))
-            .ok_or_else(|| format!("无效页码，范围应为 1–{total}"))
-    };
-    for item in input.split([',', '，']) {
-        let (a, b) = item.split_once('-').unwrap_or((item, item));
-        let (a, b) = (parse(a)?, parse(b)?);
-        if a > b {
-            return Err("起始页不能大于结束页".into());
-        }
-        pages.extend(a..=b);
+    // WinUI accepts mixed lists and clips intervals to the document. Sort
+    // before expanding so repeated/overlapping intervals visit each page once.
+    let mut ranges: Vec<_> = input
+        .split([',', '，'])
+        .filter_map(|item| {
+            let (a, b) = item.split_once('-').unwrap_or((item, item));
+            let start = a.trim().parse::<u32>().ok()?.max(1);
+            let end = b.trim().parse::<u32>().ok()?.min(total);
+            (start <= end).then_some((start, end))
+        })
+        .collect();
+    if ranges.is_empty() {
+        // Never silently send the entire document for a mistyped selection.
+        return Err(format!(
+            "无有效页码，请输入 1–{total} 范围内的页码，或填 all 读取全部页面"
+        ));
     }
-    Ok(pages.into_iter().collect())
+    ranges.sort_unstable();
+    let mut pages = Vec::new();
+    let mut last = 0;
+    for (start, end) in ranges {
+        if end > last {
+            pages.extend(start.max(last + 1)..=end);
+            last = end;
+        }
+    }
+    Ok(pages)
 }
 
 /// Bilingual HTML always escapes both sides, including provider-generated text.
@@ -227,7 +238,14 @@ mod tests {
     fn pages_validate_and_deduplicate() {
         assert_eq!(page_numbers("3, 1-2，2", 5).unwrap(), [1, 2, 3]);
         assert_eq!(page_numbers("", 2).unwrap(), [1, 2]);
-        for invalid in ["0", "9", "2-1", "1,", "-1", "1-2-3"] {
+        assert_eq!(page_numbers(" AlL ", 2).unwrap(), [1, 2]);
+        assert_eq!(page_numbers("0,1,abc,3,9,", 5).unwrap(), [1, 3]);
+        assert_eq!(page_numbers("0-2, 4 - 99,4,5-5", 5).unwrap(), [1, 2, 4, 5]);
+        assert_eq!(
+            page_numbers("2-9,1-4,2-5,3-8", 8).unwrap(),
+            (1..=8).collect::<Vec<_>>()
+        );
+        for invalid in ["0", "9", "2-1", ",", "-1", "1-2-3", "abc"] {
             assert!(page_numbers(invalid, 4).is_err());
         }
     }

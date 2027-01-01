@@ -22,6 +22,9 @@ slint::slint! {
         in-out property <string> translation;
         in-out property <string> filename: "粘贴文本或打开 TXT、Markdown、PDF";
         in-out property <string> pages;
+        in-out property <string> imported-pages;
+        callback pages-edited(string);
+        callback flush-pages();
         in-out property <string> service;
         in-out property <string> status: "选择文件后可先检查原文，点击翻译才会发送文字。";
         in-out property <bool> busy;
@@ -101,7 +104,7 @@ slint::slint! {
             }
             HorizontalBox {
                 Button {text:"打开文档（可多选）"; enabled:!root.busy && !root.model-working; clicked=>{root.load();}}
-                LineEdit { placeholder-text:"PDF 页码，如 1-3,5（打开前填写）"; text<=>root.pages; enabled:!root.busy; horizontal-stretch:1; }
+                LineEdit { placeholder-text:"PDF 页码，如 1-3,5 或 all（打开前填写）"; text<=>root.pages; edited=>{root.pages-edited(self.text);} enabled:!root.busy; horizontal-stretch:1; }
                 if root.batching: CheckBox {text:"保留 PDF 版面";checked <=> root.batch-layout;enabled:!root.busy;}
                 if !root.batching && root.has-layout: CheckBox {text:"保留 PDF 版面";checked <=> root.keep-layout;enabled:!root.busy;}
                 if !root.batching: Button {text:root.markdown?"格式 · Markdown":"格式 · 纯文本"; enabled:!root.busy; clicked=>{root.markdown=!root.markdown;root.changed();}}
@@ -202,6 +205,12 @@ pub(super) fn install(
         vision::refresh(&window, &file);
         window.set_reuse(file.settings().enable_translation_cache);
         window.set_context_enabled(file.settings().long_doc_enable_document_context_pass);
+        window.set_pages(
+            file.raw_string("LongDocPageRange")
+                .unwrap_or("")
+                .trim()
+                .into(),
+        );
         window.set_custom_prompt(file.settings().long_doc_custom_prompt.clone().into());
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
         window.set_tatr_enabled(file.settings().enable_tatr_table_structure);
@@ -218,6 +227,51 @@ pub(super) fn install(
         });
     }
 
+    // Only user edits update the default. Restoring a job can also change
+    // the displayed range and must not overwrite a pending preference.
+    let pending = Rc::new(std::cell::RefCell::new(None::<String>));
+    window.on_pages_edited({
+        let timer = slint::Timer::default();
+        let pending = pending.clone();
+        let weak = window.as_weak();
+        move |pages| {
+            pending.replace(Some(pages.trim().to_owned()));
+            let weak = weak.clone();
+            timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(400),
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_flush_pages();
+                    }
+                },
+            );
+        }
+    });
+    window.on_flush_pages({
+        let settings = settings.clone();
+        let weak = window.as_weak();
+        move || {
+            let Some(pages) = pending.take() else { return };
+            let Ok(mut file) = settings.lock() else {
+                return;
+            };
+            if file.raw_string("LongDocPageRange").unwrap_or("") == pages {
+                return;
+            }
+            let mut updated = file.clone();
+            updated.set_raw_string("LongDocPageRange", pages.clone());
+            match updated.save() {
+                Ok(()) => *file = updated,
+                Err(e) => {
+                    pending.replace(Some(pages));
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_status(format!("无法保存 PDF 页码设置：{e}").into());
+                    }
+                }
+            }
+        }
+    });
     vision::bind(&window, settings.clone());
     models::bind(&window);
     window.on_toggle_tatr({
@@ -371,6 +425,7 @@ pub(super) fn install(
             if ui.get_busy() {
                 return;
             }
+            ui.invoke_flush_pages();
             let mut files = choose(&ui, false);
             if files.is_empty() {
                 return;
@@ -390,7 +445,7 @@ pub(super) fn install(
             }
             ui.invoke_remove_file(-1);
             let file = files.pop().unwrap();
-            let pages = ui.get_pages().to_string();
+            let pages = ui.get_pages().trim().to_owned();
             let (options, vision) = {
                 let Ok(f) = settings.lock() else { return };
                 let selected = if file
@@ -453,6 +508,11 @@ pub(super) fn install(
                             ui.set_markdown(format == Format::Markdown);
                             ui.set_source(source.into());
                             ui.invoke_changed();
+                            ui.set_imported_pages(if format == Format::Pdf {
+                                pages.into()
+                            } else {
+                                Default::default()
+                            });
                             ui.set_has_layout(metadata.is_some());
                             ui.set_keep_layout(metadata.is_some());
                             *origin.lock().unwrap() = metadata;
@@ -484,6 +544,7 @@ pub(super) fn install(
         let cancel = cancel.clone();
         move |retry| {
             let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_flush_pages();
             let files = queue.borrow().clone();
             let source = if files.is_empty() {
                 ui.get_source().to_string()
@@ -639,7 +700,7 @@ pub(super) fn install(
                         &source,
                         format,
                         file.as_deref(),
-                        &ui.get_pages(),
+                        &ui.get_imported_pages(),
                         &service,
                         metadata.as_ref(),
                     ) {
@@ -734,6 +795,7 @@ pub(super) fn install(
         let weak = window.as_weak();
         move || {
             if let Some(ui) = weak.upgrade() {
+                ui.invoke_flush_pages();
                 ui.set_model_confirm(false);
                 ui.set_vision_consent(false);
                 ui.invoke_stop_download();

@@ -1308,6 +1308,15 @@ to the input stem. Both mode also creates a `-bilingual` sibling. Choose a
 fresh path for each run. Explicit primary output paths can replace existing
 files. The input file is protected.
 
+The desktop page field remembers the WinUI `LongDocPageRange` preference.
+For PDF input the CLI checks `--page-range`, then `EASYDICT_LONGDOC_PAGE_RANGE`,
+then the saved preference. Use `all` to override a saved selection. Ranges are
+one-based, clipped to the file and deduplicated in document order. Invalid
+entries are skipped in mixed lists. If a nonempty list selects no pages, the
+import stops before translation. For a single document the range is applied
+when opening the file. Changing it later does not change already imported text
+or the range stored with its job. Batch mode applies it when translation starts.
+
 Select a service explicitly with `-s` to control where document text goes.
 Otherwise the first configured service by name is used. Configuration status
 does not check network availability or whether a local model is running.

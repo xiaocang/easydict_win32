@@ -14,8 +14,7 @@ fn long_doc_cli() {
     let dir = std::env::temp_dir().join(format!("长文档-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(dir.join("Easydict")).unwrap();
     let config = dir.join("Easydict/settings.json");
-    let original =
-        r#"{"LongDocEnableDocumentContextPass":true,"DocumentOutputMode":"Monolingual"}"#;
+    let original = r#"{"LongDocEnableDocumentContextPass":true,"DocumentOutputMode":"Monolingual","LongDocPageRange":"2"}"#;
     fs::write(&config, original).unwrap();
     let call = |args: &[&str], code: i32| {
         let mut child = Command::new(
@@ -26,6 +25,7 @@ fn long_doc_cli() {
         .env("LOCALAPPDATA", &dir)
         .env("NO_PROXY", "127.0.0.1")
         .env_remove("EASYDICT_LAYOUT_DETECTION_MODE")
+        .env_remove("EASYDICT_LONGDOC_PAGE_RANGE")
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -93,6 +93,7 @@ fn long_doc_cli() {
             let body = String::from_utf8(buf).unwrap();
             assert!(body.contains("fixture-model"));
             assert!(!body.contains("protected.code"));
+            assert!(!body.contains("ExcludedPage"));
             count += 1;
             if body.contains("BADBLOCK") {
                 write!(
@@ -208,6 +209,63 @@ fn long_doc_cli() {
     ] {
         assert!(fs::read(dir.join(path)).unwrap().starts_with(b"%PDF"));
     }
+    let pages = dir.join("pages.pdf");
+    fs::write(
+        &pages,
+        easydict_document::pdf::export(
+            "",
+            "ExcludedPage1\x0cIncludedPage2\x0cExcludedPage3\x0cIncludedPage4",
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let translate = |extra: &[&str], output: &str, code| {
+        let mut args = vec![
+            cmd,
+            "pages.pdf",
+            "-t",
+            "zh",
+            "-e",
+            "test.env",
+            "--layout",
+            "heuristic",
+            "-o",
+            output,
+        ];
+        args.extend(extra);
+        call(&args, code)
+    };
+    let check_pages = |name: &str, count| {
+        let reader = easydict_windows::ocr::PdfReader::open_for_capture(&dir.join(name)).unwrap();
+        for page in 1..=count {
+            let image = reader.layout_capture(page).unwrap();
+            assert!(
+                image.bgra.chunks_exact(4).any(|px| px[0] < 160),
+                "blank {name} page {page}"
+            );
+        }
+        assert!(
+            reader.layout_capture(count + 1).is_err(),
+            "{name} has extra pages"
+        );
+    };
+    translate(&[], "saved.pdf", 0);
+    check_pages("saved.pdf", 1);
+    check_pages("saved-bilingual.pdf", 2);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("test.env"))
+        .unwrap()
+        .write_all(b"EASYDICT_LONGDOC_PAGE_RANGE=4-999,2,4\n")
+        .unwrap();
+    translate(&[], "env.pdf", 0);
+    check_pages("env.pdf", 2);
+    check_pages("env-bilingual.pdf", 4);
+    translate(&["--pages", "2,abc,2"], "explicit.pdf", 0);
+    check_pages("explicit.pdf", 1);
+    translate(&["--pages", "99"], "invalid.pdf", 1);
+    assert!(!dir.join("invalid.pdf").exists());
     drop(std::net::TcpStream::connect(addr).unwrap());
     assert!(server.join().unwrap() >= 7);
     assert_eq!(fs::read_to_string(config).unwrap(), original);

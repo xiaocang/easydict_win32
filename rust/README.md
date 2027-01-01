@@ -40,9 +40,12 @@ target while the migration is incomplete; none of its files are removed here.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
   Chinese/English target selection. Target-language changes persist into the
-   shared settings file; provider preference and theme UI are not wired yet.
-   Clipboard paste/copy uses the native Rust Win32 module. Only the show-window
-   shortcut is wired so far; the remaining hotkey actions are still pending.
+  shared settings file; provider preference and theme UI are not wired yet.
+  Clipboard paste/copy uses the native Rust Win32 module. Only the show-window
+  shortcut is wired so far; the remaining hotkey actions are still pending.
+  `AlwaysOnTop` maps to Slint's native window level with a runtime button that
+  persists changes. Close requests honor `CloseToBackground` (hide window) or
+  quit the Slint event loop.
 
 ## Migration phases
 

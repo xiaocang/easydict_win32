@@ -22,11 +22,14 @@ slint::slint! {
         in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
         in-out property <string> service-name: "Youdao";
         in-out property <string> target-language: "中文";
+        in-out property <bool> pin-window;
+        always-on-top: root.pin-window;
         callback translate();
         callback switch-service();
         callback switch-target();
         callback paste-source();
         callback copy-result();
+        callback toggle-pin();
 
         VerticalBox {
             padding: 24px;
@@ -62,6 +65,10 @@ slint::slint! {
                 Button {
                     text: "复制结果";
                     clicked => { root.copy-result(); }
+                }
+                Button {
+                    text: root.pin-window ? "取消置顶" : "窗口置顶";
+                    clicked => { root.toggle-pin(); }
                 }
             }
             GroupBox {
@@ -110,6 +117,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
     let settings = settings_file.settings().clone();
+    ui.set_pin_window(settings.always_on_top);
+    let close_to_background = settings.close_to_background;
+    ui.window().on_close_requested(move || {
+        if close_to_background {
+            slint::CloseRequestResponse::HideWindow
+        } else {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::KeepWindowShown
+        }
+    });
     let mut glossary_text = settings.custom_glossary_terms.clone();
     if settings.domain_glossary_enabled {
         if let Ok(file) =
@@ -283,6 +300,24 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(()) => ui.set_status_text("结果已复制到剪贴板 · Win32 clipboard".into()),
                 Err(error) => ui.set_status_text(format!("复制失败：{error}").into()),
             };
+        }
+    });
+    ui.on_toggle_pin({
+        let weak = weak.clone();
+        let settings_file = Arc::clone(&settings_file);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let next = !ui.get_pin_window();
+            ui.set_pin_window(next);
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.settings_mut().always_on_top = next;
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            ui.set_status_text(format!("窗口置顶：{next} · saved={saved}").into());
         }
     });
     ui.on_translate({

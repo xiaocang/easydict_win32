@@ -1,6 +1,5 @@
-//! Google gtx provider, the secondary non-key translation engine in the WinUI
-//! build. The simple `dj=1` response is parsed locally; the more elaborate
-//! retry/cooldown web endpoint from the .NET client is not ported yet.
+//! Independent Google Translate and Google Dict services.
+pub mod web;
 
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,

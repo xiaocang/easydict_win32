@@ -68,7 +68,11 @@ fn engines(s: &AppSettings) -> Vec<u8> {
             }
         }
     }
-    out.sort_by_key(|&i| i.min(2));
+    out.sort_by_key(|&i| match i {
+        0 => 0,
+        GOOGLE_DICT => 1,
+        _ => 2,
+    });
     out
 }
 fn target(word: &str, first: Language, second: Language) -> Language {
@@ -330,7 +334,9 @@ mod tests {
         let mut s = AppSettings::default();
         assert!(!s.hover_word_lookup_enabled);
         s.mini_window_enabled_services = vec!["ollama".into(), "google".into()];
-        assert_eq!(engines(&s), [0, 1, 10]);
+        assert_eq!(engines(&s), [0, 10, 1]);
+        s.mini_window_enabled_services.push("google_web".into());
+        assert_eq!(engines(&s), [0, GOOGLE_DICT, 10, 1]);
         s.hover_word_lookup_service_id = "ollama".into();
         assert_eq!(engines(&s), [10]);
         s.hover_word_lookup_service_id = "mdx::only-local".into();

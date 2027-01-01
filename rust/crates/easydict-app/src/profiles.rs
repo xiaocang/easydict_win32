@@ -664,11 +664,24 @@ pub(super) mod tests {
         assert_eq!(seen.take(), [(CAIYUN as i32, 0, false)]);
         ui.invoke_submit_profile(2, false, true);
         assert!(seen.take().is_empty());
+        {
+            let mut file = file.lock().unwrap();
+            let settings = file.settings_mut();
+            settings.mini_window_enabled_services = vec!["google".into(), "google_web".into()];
+            settings.mini_window_service_enabled_query.clear();
+            settings
+                .mini_window_service_enabled_query
+                .insert("google".into(), false);
+        }
+        ui.invoke_refresh_services();
+        ui.invoke_translate(true);
+        assert_eq!(seen.take(), [(GOOGLE_DICT as i32, 1, true)]);
+        assert_eq!(ui.get_results().row_data(0).unwrap().engine, 1);
         assert!(correction_body("abc", "abc", None).contains("未发现"));
         assert!(correction_body("abc", "ABC", Some("case")).ends_with("case"));
     }
     #[test]
-    fn alias_order_manual_and_unavailable_providers() {
+    fn separate_google_modes_preserve_order_and_unavailable_providers() {
         let mut s = AppSettings::default();
         s.mini_window_enabled_services = vec![
             "ollama".into(),
@@ -678,7 +691,7 @@ pub(super) mod tests {
         ];
         s.mini_window_service_enabled_query
             .insert("GOOGLE_WEB".into(), false);
-        assert_eq!(rows(&s, 1), [(10, true), (1, false)]);
+        assert_eq!(rows(&s, 1), [(10, true), (1, true), (GOOGLE_DICT, false)]);
         assert_eq!(rows(&s, 2), [(0, true)]);
         set_mode(
             &mut s.mini_window_enabled_services,
@@ -686,13 +699,16 @@ pub(super) mod tests {
             1,
             0,
         );
-        assert_eq!(s.mini_window_enabled_services, ["ollama", "mdx::local"]);
+        assert_eq!(
+            s.mini_window_enabled_services,
+            ["ollama", "google_web", "mdx::local"]
+        );
         set_mode(
             &mut s.mini_window_enabled_services,
             &mut s.mini_window_service_enabled_query,
             10,
             1,
         );
-        assert_eq!(rows(&s, 1), [(10, false)]);
+        assert_eq!(rows(&s, 1), [(10, false), (GOOGLE_DICT, false)]);
     }
 }

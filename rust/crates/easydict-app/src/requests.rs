@@ -190,6 +190,11 @@ mod tests {
             glossary_terms: Default::default(),
         };
         let mut scopes = std::collections::HashSet::new();
+        for engine in [1, crate::GOOGLE_DICT] {
+            translator.selected_engine = engine;
+            assert!(scopes.insert(translator.lookup_key("en", "zh", "world")));
+            assert!(scopes.insert(translator.lookup_key("en", "zh", "hello world")));
+        }
         for engine in [crate::CAIYUN, crate::NIUTRANS, crate::VOLCANO] {
             translator.selected_engine = engine;
             let request = || easydict_core::TranslationRequest::new("hello", "en", "zh");

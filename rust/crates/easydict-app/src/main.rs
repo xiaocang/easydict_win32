@@ -2611,7 +2611,8 @@ impl Providers {
 impl Translator {
     fn lookup_key(&self, source: &str, target: &str, input: &str) -> String {
         let mut scope = self.cache_scope();
-        if matches!(self.selected_engine, 0 | 1) && easydict_core::dictionary::is_word_query(input)
+        if matches!(self.selected_engine, 0 | 1 | GOOGLE_DICT)
+            && easydict_core::dictionary::is_word_query(input)
         {
             scope.push_str(":dictionary-v1");
         }
@@ -2677,6 +2678,11 @@ impl Translator {
                     PROVIDER
                         .get_or_init(GoogleProvider::new)
                         .translate(&request)
+                }
+                GOOGLE_DICT => {
+                    static DICT: std::sync::OnceLock<easydict_google::web::GoogleDictionary> =
+                        std::sync::OnceLock::new();
+                    DICT.get_or_init(Default::default).translate(&request)
                 }
                 CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
                 MAGPIE => keys.magpie.translate(&request, |delta| paint_stream(delta)),
@@ -2831,6 +2837,7 @@ fn builtin_name(index: u8) -> &'static str {
     match index {
         0 => "Youdao",
         1 => "Google Translate",
+        GOOGLE_DICT => easydict_google::web::NAME,
         2 => "DeepSeek",
         3 => "Groq",
         4 => "Zhipu (智谱)",
@@ -2856,10 +2863,11 @@ const CAIYUN: u8 = 15;
 const NIUTRANS: u8 = 16;
 const VOLCANO: u8 = 17;
 const MAGPIE: u8 = 18;
-const ENGINE_COUNT: u8 = 19;
+const GOOGLE_DICT: u8 = 19;
+const ENGINE_COUNT: u8 = 20;
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
-    "google_web",
+    "google",
     "deepseek",
     "groq",
     "zhipu",
@@ -2877,6 +2885,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "niutrans",
     "volcano",
     "magpie",
+    "google_web",
 ];
 
 fn engine_id(index: u8) -> String {
@@ -3299,7 +3308,8 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
 fn builtin_index(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
-        "google" | "google_web" => Some(1),
+        "google" => Some(1),
+        "google_web" => Some(GOOGLE_DICT),
         "deepseek" => Some(2),
         "groq" => Some(3),
         "zhipu" => Some(4),
@@ -3365,7 +3375,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
     let engine = accounts::get(engine).map_or(engine, |a| a.base);
     match engine {
         0 => easydict_youdao::supports_language(language),
-        1 => easydict_google::supports_language(language),
+        1 | GOOGLE_DICT => easydict_google::supports_language(language),
         CAIYUN => MachineTranslation::Caiyun.supports(language),
         NIUTRANS => MachineTranslation::NiuTrans.supports(language),
         VOLCANO => MachineTranslation::Volcano.supports(language),
@@ -3789,7 +3799,7 @@ mod tests {
     #[test]
     fn engine_aliases_select_expected_provider() {
         assert_eq!(engine_index_for_service("youdao"), Some(0));
-        assert_eq!(engine_index_for_service("google_web"), Some(1));
+        assert_eq!(engine_index_for_service("google_web"), Some(GOOGLE_DICT));
         assert_eq!(engine_index_for_service("DeepSeek"), Some(2));
         assert_eq!(engine_index_for_service("groq"), Some(3));
         assert_eq!(engine_index_for_service("zhipu"), Some(4));
@@ -3860,7 +3870,7 @@ mod tests {
         assert!(!keys.set(1, "not-used".into()));
         for engine in 2..ENGINE_COUNT {
             let Some(credential) = engine_credential(engine) else {
-                assert!(matches!(engine, 10 | VOLCANO | MAGPIE));
+                assert!(matches!(engine, 10 | VOLCANO | MAGPIE | GOOGLE_DICT));
                 continue;
             };
             assert!(!credential.setting_key.is_empty());

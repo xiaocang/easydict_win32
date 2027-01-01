@@ -127,8 +127,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   The environment overrides local settings only when both
   `VOLCANO_ACCESS_KEY_ID` and `VOLCANO_SECRET_ACCESS_KEY` are set. Rust signs
   the exact request bytes with HMAC-SHA256 before sending them to Volcengine.
-- `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
+- `easydict-google`: Google Translate (`google`) uses the gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429, with the legacy Google web language gate.
+  Google Dict (`google_web`) uses the nested web response. As in WinUI,
+  both services have separate automatic query switches and cache entries.
+  Older Rust profiles saved as `google_web` now select Google Dict. Select
+  `google` for Google Translate. Both public endpoints may be rate limited.
   Word queries read romanizations, meanings, alternatives and examples
   from the same gtx response. The app reuses one client per provider for
   Google and Youdao. Dictionary details survive a cache reload. Copy, TTS
@@ -308,7 +312,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and dwell for 350 ms by default, configurable from 10 to 600 ms. None
   triggers without a key. While active, the app can send the word under
   the pointer to translation providers. Auto tries enabled Youdao and
-  Google first, then other supported enabled providers. A specific choice
+  Google Dict first, then other supported enabled providers. A specific choice
   restricts requests to that service, including when a legacy service is
   unavailable. The hover cache is memory-only and no history is recorded.
   A worker checks UI Automation TextPattern word bounds, then optionally
@@ -511,7 +515,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   the same test executable to a short local path and run it directly with
   `installed_speech --ignored --nocapture`. Check the printed voice backend.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
-  with background translation and service selection across Youdao, Google,
+  with background translation and service selection across Youdao, Google Translate, Google Dict,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
   Ollama, OrcaRouter, Custom OpenAI, official OpenAI, Doubao, Caiyun,
   NiuTrans, Volcano and Magpie.
@@ -546,7 +550,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   API-key engine, encrypts and saves it with DPAPI, and updates the worker's
   in-memory key snapshot immediately. Clearing removes the saved value and
   falls back to an active environment override if present; environment keys
-  remain higher priority than saved values on restart. Youdao and Google show
+  remain higher priority than saved values on restart. Youdao and both Google services show
   the field disabled because they need no key. DeepL can still run keyless.
   Ollama reads `OllamaEndpoint`, `OllamaModel`, `OllamaPromptStyle` and
   `OllamaCustomPrompt`; legacy `OLLAMA_ENDPOINT`/`OLLAMA_BASE_URL`/
@@ -606,7 +610,7 @@ with a warm file cache and does not measure first paint or cold disk access.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL, Gemini, Doubao, Caiyun, NiuTrans, Volcano and eleven OpenAI-compatible providers
+   Youdao, Google Translate, Google Dict, DeepL, Gemini, Doubao, Caiyun, NiuTrans, Volcano and eleven OpenAI-compatible providers
    (including local Ollama, official OpenAI and custom endpoints) are
    connected, including Chat Completions/Responses SSE streaming; remaining
    provider families still need to be migrated. The WinUI long-document

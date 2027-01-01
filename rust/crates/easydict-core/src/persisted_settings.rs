@@ -1,0 +1,265 @@
+//! Typed settings and a lossless compatibility writer for WinUI's settings.json.
+//!
+//! Only fields already owned by the Rust rewrite are deserialized. Unknown
+//! WinUI keys are kept in a JSON map when saving, so an early Rust build cannot
+//! erase settings for features that have not been migrated yet.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+
+fn default_theme() -> String {
+    "System".into()
+}
+fn default_source() -> String {
+    "zh".into()
+}
+fn default_target() -> String {
+    "zh".into()
+}
+fn default_services() -> Vec<String> {
+    vec!["youdao".into()]
+}
+fn default_true() -> bool {
+    true
+}
+fn default_history_days() -> u32 {
+    30
+}
+fn default_hotkey_show() -> String {
+    "Ctrl+Alt+T".into()
+}
+fn default_hotkey_selection() -> String {
+    "Ctrl+Alt+D".into()
+}
+fn default_hotkey_ocr() -> String {
+    "Ctrl+Alt+S".into()
+}
+fn default_hotkey_silent_ocr() -> String {
+    "Ctrl+Alt+Shift+S".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct AppSettings {
+    #[serde(rename = "UILanguage")]
+    pub ui_language: String,
+    #[serde(default = "default_theme")]
+    pub app_theme: String,
+    #[serde(default = "default_source")]
+    pub first_language: String,
+    #[serde(default = "default_target")]
+    pub second_language: String,
+    #[serde(default = "default_services")]
+    pub main_window_enabled_services: Vec<String>,
+    #[serde(default = "default_services")]
+    pub mini_window_enabled_services: Vec<String>,
+    #[serde(default = "default_services")]
+    pub fixed_window_enabled_services: Vec<String>,
+    pub always_on_top: bool,
+    #[serde(default = "default_true")]
+    pub close_to_background: bool,
+    pub clipboard_monitoring: bool,
+    #[serde(default = "default_true")]
+    pub mouse_selection_translate: bool,
+    pub history_enabled: bool,
+    #[serde(default = "default_history_days")]
+    pub history_retention_days: u32,
+    pub auto_play_translation: bool,
+    // New Rust profiles leave every global shortcut opt-in. Existing files that
+    // explicitly saved true/false keep their value verbatim.
+    pub enable_show_window_hotkey: bool,
+    pub enable_translate_selection_hotkey: bool,
+    pub enable_show_mini_window_hotkey: bool,
+    pub enable_show_fixed_window_hotkey: bool,
+    pub enable_ocr_translate_hotkey: bool,
+    pub enable_silent_ocr_hotkey: bool,
+    #[serde(default = "default_hotkey_show")]
+    pub show_window_hotkey: String,
+    #[serde(default = "default_hotkey_selection")]
+    pub translate_selection_hotkey: String,
+    #[serde(default = "default_hotkey_ocr")]
+    pub ocr_translate_hotkey: String,
+    #[serde(default = "default_hotkey_silent_ocr")]
+    pub silent_ocr_hotkey: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            ui_language: String::new(),
+            app_theme: default_theme(),
+            first_language: default_source(),
+            second_language: default_target(),
+            main_window_enabled_services: default_services(),
+            mini_window_enabled_services: default_services(),
+            fixed_window_enabled_services: default_services(),
+            always_on_top: false,
+            close_to_background: true,
+            clipboard_monitoring: false,
+            mouse_selection_translate: true,
+            history_enabled: false,
+            history_retention_days: default_history_days(),
+            auto_play_translation: false,
+            enable_show_window_hotkey: false,
+            enable_translate_selection_hotkey: false,
+            enable_show_mini_window_hotkey: false,
+            enable_show_fixed_window_hotkey: false,
+            enable_ocr_translate_hotkey: false,
+            enable_silent_ocr_hotkey: false,
+            show_window_hotkey: default_hotkey_show(),
+            translate_selection_hotkey: default_hotkey_selection(),
+            ocr_translate_hotkey: default_hotkey_ocr(),
+            silent_ocr_hotkey: default_hotkey_silent_ocr(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsFileError {
+    #[error("settings I/O failed: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("settings JSON failed: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("settings root must be a JSON object")]
+    NotObject,
+}
+
+#[derive(Debug, Clone)]
+pub struct SettingsFile {
+    path: PathBuf,
+    values: Map<String, Value>,
+    settings: AppSettings,
+}
+
+impl SettingsFile {
+    /// New defaults for a path without reading or overwriting an existing file.
+    /// Used when a legacy file is malformed and the UI should still open.
+    pub fn defaults(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            values: Map::new(),
+            settings: AppSettings::default(),
+        }
+    }
+
+    pub fn load_or_default(path: &Path) -> Result<Self, SettingsFileError> {
+        let values = match std::fs::read_to_string(path) {
+            Ok(text) => match serde_json::from_str::<Value>(&text)? {
+                Value::Object(map) => map,
+                _ => return Err(SettingsFileError::NotObject),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
+            Err(error) => return Err(error.into()),
+        };
+        let settings: AppSettings =
+            serde_json::from_value(Value::Object(values.clone())).unwrap_or_default();
+        Ok(Self {
+            path: path.to_owned(),
+            values,
+            settings,
+        })
+    }
+
+    pub fn settings(&self) -> &AppSettings {
+        &self.settings
+    }
+
+    pub fn settings_mut(&mut self) -> &mut AppSettings {
+        &mut self.settings
+    }
+
+    /// Merge only known typed fields into the original JSON, then atomically replace.
+    pub fn save(&mut self) -> Result<(), SettingsFileError> {
+        let known = serde_json::to_value(&self.settings)?;
+        if let Value::Object(known) = known {
+            for (key, value) in known {
+                self.values.insert(key, value);
+            }
+        }
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let bytes = serde_json::to_vec_pretty(&Value::Object(self.values.clone()))?;
+        let temp = self
+            .path
+            .with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::write(&temp, bytes)?;
+        std::fs::rename(&temp, &self.path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp(name: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("easydict-settings-{name}-{nonce}.json"))
+    }
+
+    #[test]
+    fn missing_file_gives_rust_fresh_defaults() {
+        let path = temp("missing");
+        let file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.settings().main_window_enabled_services, ["youdao"]);
+        assert!(!file.settings().enable_show_window_hotkey);
+        assert_eq!(file.settings().app_theme, "System");
+    }
+
+    #[test]
+    fn loads_legacy_fields_including_enabled_hotkey() {
+        let path = temp("legacy");
+        std::fs::write(
+            &path,
+            r#"{
+              "UILanguage":"zh-CN","AppTheme":"Dark","FirstLanguage":"en","SecondLanguage":"zh",
+              "MainWindowEnabledServices":["youdao","deepl"],
+              "EnableShowWindowHotkey":true,"ShowWindowHotkey":"Ctrl+Alt+Q",
+              "AlwaysOnTop":true,"HistoryEnabled":true,"HistoryRetentionDays":90
+            }"#,
+        )
+        .unwrap();
+        let file = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(file.settings().ui_language, "zh-CN");
+        assert_eq!(file.settings().app_theme, "Dark");
+        assert_eq!(file.settings().second_language, "zh");
+        assert_eq!(
+            file.settings().main_window_enabled_services,
+            ["youdao", "deepl"]
+        );
+        assert!(file.settings().enable_show_window_hotkey);
+        assert_eq!(file.settings().show_window_hotkey, "Ctrl+Alt+Q");
+        assert!(file.settings().always_on_top);
+        assert_eq!(file.settings().history_retention_days, 90);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn save_is_lossless_for_unmigrated_winui_keys() {
+        let path = temp("preserve");
+        std::fs::write(
+            &path,
+            r#"{"AppTheme":"Light","CustomFutureKey":{"nested":[1,2,3]},"ImportedMdxDictionaries":[{"ServiceId":"mdx::x"}]}"#,
+        )
+        .unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        file.settings_mut().app_theme = "Dark".into();
+        file.settings_mut().second_language = "en".into();
+        file.save().unwrap();
+
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["AppTheme"], "Dark");
+        assert_eq!(raw["SecondLanguage"], "en");
+        assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);
+        assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
+        let reloaded = SettingsFile::load_or_default(&path).unwrap();
+        assert_eq!(reloaded.settings().app_theme, "Dark");
+        std::fs::remove_file(path).unwrap();
+    }
+}

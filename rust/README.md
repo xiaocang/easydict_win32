@@ -6,8 +6,9 @@ target while the migration is incomplete; none of its files are removed here.
 
 ## Current bootstrap
 
-- `easydict-core`: platform-independent domain models, settings defaults and
-  compatibility reader for existing PascalCase `settings.json`.
+- `easydict-core`: platform-independent domain models plus typed settings with
+  lossless WinUI `settings.json` compatibility: known PascalCase fields are
+  loaded/migrated, unknown fields are retained on save, writes are atomic.
 - `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
   key, MD5 signature, native TLS request, AES-128-CBC response decoding).
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
@@ -16,7 +17,8 @@ target while the migration is incomplete; none of its files are removed here.
   JSON; the app checks it on the UI thread before scheduling network work.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
-  Chinese/English target selection.
+  Chinese/English target selection. Target-language changes persist into the
+  shared settings file; provider preference and theme UI are not wired yet.
 
 ## Migration phases
 

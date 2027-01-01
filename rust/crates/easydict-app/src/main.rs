@@ -1,10 +1,9 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
-use easydict_core::BootstrapSettings;
-use easydict_core::{TranslationProvider, TranslationRequest};
+use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_google::GoogleProvider;
 use easydict_youdao::YoudaoProvider;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -90,15 +89,45 @@ slint::slint! {
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    let settings = BootstrapSettings::default();
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let settings_path = local_app_data.join("Easydict").join("settings.json");
+    let settings_file = SettingsFile::load_or_default(&settings_path)
+        .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    let settings = settings_file.settings().clone();
+    let use_youdao = Arc::new(AtomicBool::new(
+        settings
+            .main_window_enabled_services
+            .first()
+            .is_none_or(|service| service.eq_ignore_ascii_case("youdao")),
+    ));
+    let initial_target = if settings
+        .second_language
+        .to_ascii_lowercase()
+        .starts_with("zh")
+    {
+        "中文"
+    } else {
+        "English"
+    };
+    ui.set_target_language(initial_target.into());
+    ui.set_service_name(
+        if use_youdao.load(Ordering::Relaxed) {
+            "Youdao"
+        } else {
+            "Google Translate"
+        }
+        .into(),
+    );
     ui.set_status_text(
         format!(
             "Rust bootstrap · 默认服务: {} · 全局热键默认关闭",
-            settings.enabled_services.join(", ")
+            settings.main_window_enabled_services.join(", ")
         )
         .into(),
     );
-    let use_youdao = Arc::new(AtomicBool::new(true));
+    let settings_file = Arc::new(Mutex::new(settings_file));
     let cache_path = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -127,6 +156,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.on_switch_target({
         let weak = weak.clone();
+        let settings_file = Arc::clone(&settings_file);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let next = if ui.get_target_language().as_str() == "English" {
@@ -135,7 +165,19 @@ fn main() -> Result<(), slint::PlatformError> {
                 "English"
             };
             ui.set_target_language(next.into());
-            ui.set_status_text(format!("目标语言已切换为：{next}").into());
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.settings_mut().second_language = if next == "English" {
+                        "en".into()
+                    } else {
+                        "zh".into()
+                    };
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            ui.set_status_text(format!("目标语言已切换为：{next} · saved={saved}").into());
         }
     });
     ui.on_translate({

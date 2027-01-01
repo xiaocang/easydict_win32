@@ -7,6 +7,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+mod persisted_settings;
+pub use persisted_settings::{AppSettings, SettingsFile};
+
 pub const DEFAULT_SOURCE_LANGUAGE: &str = "auto";
 pub const DEFAULT_TARGET_LANGUAGE: &str = "zh";
 pub const DEFAULT_TRANSLATION_SERVICE: &str = "youdao";

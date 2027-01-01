@@ -1,4 +1,5 @@
 //! Interactive region capture and local Windows OCR. Run on a dedicated worker.
+pub mod hover;
 mod layout;
 mod pdf;
 pub use pdf::PdfReader;
@@ -347,11 +348,11 @@ fn recognize(
     Ok(first)
 }
 
-fn recognize_pass(
+fn recognize_words(
     engine: &OcrEngine,
     r: Region,
     data: &[u8],
-) -> windows::core::Result<(String, Vec<f64>)> {
+) -> windows::core::Result<windows::Media::Ocr::OcrResult> {
     let writer = DataWriter::new()?;
     writer.WriteBytes(data)?;
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
@@ -360,7 +361,15 @@ fn recognize_pass(
         r.w,
         r.h,
     )?;
-    let result = engine.RecognizeAsync(&bitmap)?.join()?;
+    engine.RecognizeAsync(&bitmap)?.join()
+}
+
+fn recognize_pass(
+    engine: &OcrEngine,
+    r: Region,
+    data: &[u8],
+) -> windows::core::Result<(String, Vec<f64>)> {
+    let result = recognize_words(engine, r, data)?;
     let rotated = result
         .TextAngle()
         .and_then(|angle| angle.Value())

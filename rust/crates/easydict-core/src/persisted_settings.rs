@@ -86,6 +86,11 @@ pub struct AppSettings {
     pub auto_translate: bool,
     #[serde(default = "default_true")]
     pub mouse_selection_translate: bool,
+    pub hover_word_lookup_enabled: bool,
+    pub hover_word_lookup_modifier: String,
+    pub hover_word_lookup_delay_ms: i32,
+    pub hover_word_lookup_use_ocr_fallback: bool,
+    pub hover_word_lookup_service_id: String,
     pub history_enabled: bool,
     #[serde(default = "default_history_days")]
     pub history_retention_days: u32,
@@ -163,6 +168,11 @@ impl Default for AppSettings {
             clipboard_monitoring: false,
             auto_translate: false,
             mouse_selection_translate: true,
+            hover_word_lookup_enabled:false,
+            hover_word_lookup_modifier:"Ctrl".into(),
+            hover_word_lookup_delay_ms:350,
+            hover_word_lookup_use_ocr_fallback:true,
+            hover_word_lookup_service_id:String::new(),
             history_enabled: false,
             history_retention_days: default_history_days(),
             enable_translation_cache:true,

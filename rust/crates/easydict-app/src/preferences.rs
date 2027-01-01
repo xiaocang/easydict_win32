@@ -28,6 +28,7 @@ pub(super) fn install(
                 return;
             };
             vision::populate(window, &snapshot);
+            hover::load(&window, &snapshot);
             window.set_gemini_model(snapshot.gemini_model.into());
             window.set_ollama_endpoint(snapshot.ollama_endpoint.into());
             window.set_ollama_model(snapshot.ollama_model.into());
@@ -171,6 +172,7 @@ fn create(
                         nonempty_or(&window.get_ocr_hotkey(), "Ctrl+Alt+S");
                     settings.silent_ocr_hotkey =
                         nonempty_or(&window.get_silent_ocr_hotkey(), "Ctrl+Alt+Shift+S");
+                    hover::save(&window, settings);
                     settings.ocr_language = nonempty_or(&window.get_ocr_language(), "auto");
                     settings.enable_show_window_hotkey = show_hotkey_enabled;
                     settings.show_window_hotkey = nonempty_or(&show_hotkey, "Ctrl+Alt+T");
@@ -253,6 +255,7 @@ fn create(
             };
             window.set_settings_status(settings_status.into());
             if let Some(main) = main_weak.upgrade() {
+                main.invoke_reload_hover();
                 main.invoke_invalidate_translation();
                 let main_status = match &hotkey_suffix {
                     Some(suffix) => format!("设置已保存{suffix}"),

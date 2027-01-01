@@ -157,6 +157,22 @@ target while the migration is incomplete; none of its files are removed here.
   enabled in migrated settings. WM_HOTKEY hides only a visible foreground
   window; a background or hidden window is shown, restored if minimized, and
   activated.
+  悬停取词 uses the WinUI HoverWordLookup settings. It is off by default
+  and starts a 50 ms timer only when enabled. Hold Ctrl (or Shift / Alt)
+  and dwell for 350 ms by default, configurable from 10 to 600 ms. None
+  triggers without a key. While active, the app can send the word under
+  the pointer to translation providers. Auto tries enabled Youdao and
+  Google first, then other supported enabled providers. A specific choice
+  restricts requests to that service, including when a legacy service is
+  unavailable. The hover cache is memory-only and no history is recorded.
+  A worker checks UI Automation TextPattern word bounds, then optionally
+  runs local Windows OCR on a small area around the pointer. No image
+  goes to a translation service. Identified password fields are skipped,
+  but applications with inaccessible custom controls may not flag them.
+  Disable OCR fallback to require accessible text. A nonactivating preview
+  shows the word, translation and provider. Releasing the trigger or moving
+  away dismisses it. In-flight calls can finish after dismissal. Phonetics
+  and opening the mini window from the preview are still pending.
   A second hotkey can trigger selection translation using the legacy
   `TranslateSelectionHotkey`/`EnableTranslateSelectionHotkey` settings. A
   dedicated UI Automation worker reads the focused element's TextPattern

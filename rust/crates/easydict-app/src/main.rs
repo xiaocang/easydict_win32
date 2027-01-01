@@ -1,4 +1,5 @@
 mod documents;
+mod hover;
 mod preferences;
 mod requests;
 mod speech;
@@ -53,6 +54,7 @@ slint::slint! {
         in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
         callback translate(bool);
+        callback reload-hover();
         callback invalidate-translation();
         callback ocr-translate(bool);
         callback stop-ocr();
@@ -285,6 +287,12 @@ slint::slint! {
         in-out property <string> ocr-hotkey;
         in-out property <string> silent-ocr-hotkey;
         in-out property <string> ocr-language;
+        in-out property <bool> hover-enabled;
+        in-out property <int> hover-key;
+        in-out property <int> hover-delay;
+        in-out property <bool> hover-ocr;
+        in-out property <int> hover-service;
+        in-out property <[string]> hover-services;
         in-out property <string> installed-ocr;
         in-out property <int> vision-engine;
         in-out property <string> vision-endpoint;
@@ -387,6 +395,24 @@ slint::slint! {
                         color: #64748b;
                         wrap: word-wrap;
                     }
+                }
+            }
+            GroupBox {
+                title: "悬停取词";
+                VerticalBox {
+                    CheckBox { text:"启用悬停取词"; checked <=> root.hover-enabled; }
+                    if root.hover-enabled: HorizontalBox {
+                        Text {text:"按住";vertical-alignment:center;}
+                        ComboBox {model:["Ctrl","Shift","Alt","无需按键"];current-index <=> root.hover-key;}
+                        Text {text:"停留时间（毫秒）";vertical-alignment:center;}
+                        SpinBox {minimum:10;maximum:600;value <=> root.hover-delay;}
+                    }
+                    if root.hover-enabled: HorizontalBox {
+                        Text {text:"翻译服务";vertical-alignment:center;}
+                        ComboBox {model:root.hover-services;current-index <=> root.hover-service;horizontal-stretch:1;}
+                        CheckBox { text:"取词失败时用本地 OCR"; checked <=> root.hover-ocr; }
+                    }
+                    if root.hover-enabled: Text {text:"指针下的单词会发送到翻译服务。选择无需按键时，鼠标停留即可触发。";wrap:word-wrap;font-size:12px;color:#64748b;}
                 }
             }
             GroupBox {
@@ -1638,6 +1664,12 @@ fn main() -> Result<(), slint::PlatformError> {
         openai_config,
         glossary_terms,
     };
+    hover::install(
+        &ui,
+        providers.clone(),
+        settings_file.clone(),
+        selection_capture_active.clone(),
+    );
     preferences::install(
         &ui,
         settings_file.clone(),
@@ -2812,6 +2844,21 @@ mod tests {
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));
+        let mut hover_settings = easydict_core::AppSettings::default();
+        hover_settings.hover_word_lookup_service_id = "mdx::local".into();
+        hover::load(&config, &hover_settings);
+        assert_eq!(config.get_hover_delay(), 350);
+        assert!(config.get_hover_ocr());
+        config.set_hover_enabled(true);
+        config.set_hover_key(1);
+        config.set_hover_delay(800);
+        hover::save(&config, &mut hover_settings);
+        assert_eq!(hover_settings.hover_word_lookup_modifier, "Shift");
+        assert_eq!(hover_settings.hover_word_lookup_delay_ms, 600);
+        assert_eq!(hover_settings.hover_word_lookup_service_id, "mdx::local");
+        config.set_hover_service(11);
+        hover::save(&config, &mut hover_settings);
+        assert_eq!(hover_settings.hover_word_lookup_service_id, "ollama");
         vision::populate(&config, file.settings());
         config.set_vision_engine(2);
         config.set_vision_endpoint("https://example.org/v1/responses".into());

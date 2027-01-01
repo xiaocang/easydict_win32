@@ -483,3 +483,130 @@ fn startup_tray_show_and_ocr_activation() {
     drop(cold);
     fs::remove_dir_all(profile).unwrap();
 }
+
+#[test]
+#[ignore = "requires a stationary pointer and interactive desktop with English OCR"]
+fn hover_word_to_nonactivating_preview() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let profile = std::env::temp_dir().join(format!(
+        "hover-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    let config = serde_json::json!({
+        "HoverWordLookupEnabled":true,"HoverWordLookupModifier":"None",
+        "HoverWordLookupDelayMs":350,"HoverWordLookupUseOcrFallback":true,
+        "HoverWordLookupServiceId":"ollama","OllamaEndpoint":endpoint,
+        "OcrLanguage":"en-US","FirstLanguage":"zh","SecondLanguage":"en",
+        "HistoryEnabled":true,"EnableTranslateSelectionHotkey":false,
+        "EnableOcrTranslateHotkey":false,"EnableSilentOcrHotkey":false
+    });
+    fs::write(dir.join("settings.json"), config.to_string()).unwrap();
+    struct Fixture(HWND, HGDIOBJ);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            unsafe {
+                DestroyWindow(self.0);
+                DeleteObject(self.1);
+            }
+        }
+    }
+    let fixture = unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let mut p = std::mem::zeroed();
+        assert_ne!(GetCursorPos(&mut p), 0);
+
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            windows_sys::w!("STATIC"),
+            windows_sys::w!("HELLO"),
+            WS_POPUP | WS_VISIBLE | 0x201,
+            p.x - 260,
+            p.y - 75,
+            520,
+            150,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!hwnd.is_null());
+        let font = CreateFontW(
+            28,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            windows_sys::w!("Arial"),
+        );
+        SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
+        UpdateWindow(hwnd);
+        DwmFlush();
+        Fixture(hwnd, font)
+    };
+    let app = App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
+        .env("LOCALAPPDATA", &profile)
+        .env("OLLAMA_ENDPOINT", endpoint)
+        .env("NO_PROXY", "127.0.0.1")
+        .spawn()
+        .unwrap());
+    let (mut stream, request, _) = receive(&listener);
+    assert!(
+        request["messages"]
+            .to_string()
+            .to_uppercase()
+            .contains("HELLO")
+    );
+    assert!(!request.to_string().contains("base64"));
+    let preview = || {
+        window(
+            app.0.id(),
+            null_mut(),
+            windows_sys::w!("EasydictRustHover"),
+            null(),
+        )
+    };
+    let loading = wait_for("loading preview", || {
+        let h = preview();
+        (!h.is_null()).then_some(h)
+    });
+    let response = "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: [DONE]\n\n";
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+    drop(stream);
+    let translated = wait_for("translated preview", || {
+        let h = preview();
+        (!h.is_null() && h != loading && unsafe { IsWindowVisible(h) } != 0).then_some(h)
+    });
+    unsafe {
+        assert_ne!(IsWindowVisible(translated), 0);
+        assert_ne!(translated, GetForegroundWindow());
+    }
+    // First launch creates an empty ledger as a migration marker.
+    assert_eq!(
+        fs::read_to_string(dir.join("rust-history.json")).unwrap(),
+        "[]"
+    );
+    assert!(listener.accept().is_err());
+    drop(app);
+    drop(fixture);
+    fs::remove_dir_all(profile).unwrap();
+}

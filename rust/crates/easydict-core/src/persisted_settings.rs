@@ -80,6 +80,8 @@ pub struct AppSettings {
     pub always_on_top: bool,
     #[serde(default = "default_true")]
     pub close_to_background: bool,
+    pub minimize_to_tray: bool,
+    pub minimize_to_tray_on_startup: bool,
     pub clipboard_monitoring: bool,
     pub auto_translate: bool,
     #[serde(default = "default_true")]
@@ -154,6 +156,8 @@ impl Default for AppSettings {
             fixed_window_enabled_services: default_services(),
             always_on_top: false,
             close_to_background: true,
+            minimize_to_tray:true,
+            minimize_to_tray_on_startup:false,
             clipboard_monitoring: false,
             auto_translate: false,
             mouse_selection_translate: true,
@@ -237,8 +241,11 @@ impl SettingsFile {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
             Err(error) => return Err(error.into()),
         };
-        let settings: AppSettings =
+        let mut settings: AppSettings =
             serde_json::from_value(Value::Object(values.clone())).unwrap_or_default();
+        if !values.contains_key("CloseToBackground") {
+            settings.close_to_background = settings.minimize_to_tray;
+        }
         Ok(Self {
             path: path.to_owned(),
             values,
@@ -293,6 +300,30 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[test]
+    fn legacy_close_preference_only_falls_back_when_absent() {
+        let path = temp("tray");
+        std::fs::write(
+            &path,
+            r#"{"MinimizeToTray":false,"MinimizeToTrayOnStartup":true}"#,
+        )
+        .unwrap();
+        let file = SettingsFile::load_or_default(&path).unwrap();
+        assert!(!file.settings().close_to_background);
+        assert!(file.settings().minimize_to_tray_on_startup);
+        std::fs::write(
+            &path,
+            r#"{"MinimizeToTray":false,"CloseToBackground":true}"#,
+        )
+        .unwrap();
+        assert!(
+            SettingsFile::load_or_default(&path)
+                .unwrap()
+                .settings()
+                .close_to_background
+        );
+        std::fs::remove_file(path).unwrap();
+    }
     fn temp(name: &str) -> PathBuf {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)

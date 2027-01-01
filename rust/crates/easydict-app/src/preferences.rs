@@ -1,0 +1,266 @@
+use super::*;
+
+pub(super) fn install(
+    ui: &AppWindow,
+    settings_file: Arc<Mutex<SettingsFile>>,
+    providers: Providers,
+    auto_play_translation: Arc<AtomicBool>,
+    hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
+) {
+    ui.on_open_settings({
+        let main_weak = ui.as_weak();
+        let slot = std::cell::OnceCell::new();
+        move || {
+            let make = || {
+                create(
+                    main_weak.clone(),
+                    settings_file.clone(),
+                    providers.clone(),
+                    auto_play_translation.clone(),
+                    hotkey_runtime.clone(),
+                )
+            };
+            let window = match lazy_window(&slot, make, &main_weak) {
+                Some(w) => w,
+                None => return,
+            };
+            let Ok(snapshot) = settings_file.lock().map(|file| file.settings().clone()) else {
+                return;
+            };
+            vision::populate(window, &snapshot);
+            window.set_gemini_model(snapshot.gemini_model.into());
+            window.set_ollama_endpoint(snapshot.ollama_endpoint.into());
+            window.set_ollama_model(snapshot.ollama_model.into());
+            window.set_ollama_prompt_label(
+                prompt_style_name(&resolve_ollama_prompt_style(
+                    &snapshot.ollama_prompt_style,
+                    &snapshot.ollama_custom_prompt,
+                ))
+                .into(),
+            );
+            window.set_ollama_custom_prompt(snapshot.ollama_custom_prompt.into());
+            window.set_deep_l_use_free_api(snapshot.deep_l_use_free_api);
+            window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
+            window.set_custom_openai_endpoint(snapshot.custom_openai_endpoint.into());
+            window.set_custom_openai_model(snapshot.custom_openai_model.into());
+            window.set_openai_endpoint(snapshot.open_ai_endpoint.into());
+            window.set_openai_model(snapshot.open_ai_model.into());
+            window.set_auto_play_translation(snapshot.auto_play_translation);
+            window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
+            window.set_show_hotkey(snapshot.show_window_hotkey.into());
+            window.set_ocr_hotkey_enabled(snapshot.enable_ocr_translate_hotkey);
+            window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
+            window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
+            window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
+            window.set_ocr_language(snapshot.ocr_language.clone().into());
+            window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
+            window.set_selection_hotkey(snapshot.translate_selection_hotkey.into());
+            window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
+            let _ = window.show();
+        }
+    });
+}
+
+fn create(
+    main_weak: slint::Weak<AppWindow>,
+    settings_file: Arc<Mutex<SettingsFile>>,
+    providers: Providers,
+    auto_play_translation: Arc<AtomicBool>,
+    hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
+) -> Result<SettingsWindow, slint::PlatformError> {
+    let Providers {
+        gemini_model,
+        ollama_config,
+        custom_openai_config,
+        openai_config,
+        deepl_use_free_api,
+        deepl_use_quality_optimized,
+        ..
+    } = providers;
+    let settings_ui = SettingsWindow::new()?;
+    let _ = settings_ui.window().hide();
+    settings_ui
+        .window()
+        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+
+    let settings_weak = settings_ui.as_weak();
+    std::thread::spawn(move || {
+        let languages = ocr::installed_languages().unwrap_or_default();
+        let _ = settings_weak.upgrade_in_event_loop(move |ui| {
+            ui.set_installed_ocr(if languages.is_empty() {
+                "未检测到".into()
+            } else {
+                languages.join("、").into()
+            });
+        });
+    });
+
+    settings_ui.on_cycle_ollama_prompt({
+        let settings_weak = settings_ui.as_weak();
+        move || {
+            let Some(settings) = settings_weak.upgrade() else {
+                return;
+            };
+            let next = match settings.get_ollama_prompt_label().as_str() {
+                "Standard" => "Concise",
+                "Concise" => "Custom",
+                _ => "Standard",
+            };
+            settings.set_ollama_prompt_label(next.into());
+        }
+    });
+    vision::install(&settings_ui);
+    settings_ui.on_save_settings({
+        let settings_weak = settings_ui.as_weak();
+
+        move || {
+            let Some(window) = settings_weak.upgrade() else {
+                return;
+            };
+            let gemini_input = window.get_gemini_model().to_string();
+            let ollama_endpoint = window.get_ollama_endpoint().to_string();
+            let ollama_model = window.get_ollama_model().to_string();
+            let custom_openai_endpoint = window.get_custom_openai_endpoint().to_string();
+            let custom_openai_model = window.get_custom_openai_model().to_string();
+            let openai_endpoint = window.get_openai_endpoint().to_string();
+            let openai_model = window.get_openai_model().to_string();
+            let auto_play = window.get_auto_play_translation();
+            let show_hotkey_enabled = window.get_show_hotkey_enabled();
+            let show_hotkey = window.get_show_hotkey().to_string();
+            let selection_hotkey_enabled = window.get_selection_hotkey_enabled();
+            let selection_hotkey = window.get_selection_hotkey().to_string();
+            let custom_prompt = window.get_ollama_custom_prompt().to_string();
+            let custom_prompt = custom_prompt.trim().to_owned();
+            let prompt_style = match window.get_ollama_prompt_label().as_str() {
+                "Concise" => "Concise",
+                "Custom" if !custom_prompt.is_empty() => "Custom",
+                _ => "Standard",
+            };
+            let quality_optimized = window.get_deep_l_use_quality_optimized();
+            let use_web_first = !quality_optimized && window.get_deep_l_use_free_api();
+
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut guard| {
+                    let mut file = guard.clone();
+                    if let Err(e) = vision::apply(&window, &mut file) {
+                        window.set_settings_status(e.into());
+                        return Err(());
+                    }
+                    let settings = file.settings_mut();
+                    settings.gemini_model =
+                        nonempty_or(&gemini_input, easydict_gemini::DEFAULT_MODEL);
+                    settings.ollama_endpoint =
+                        nonempty_or(&ollama_endpoint, OLLAMA_DEFAULT_ENDPOINT);
+                    settings.ollama_model = nonempty_or(&ollama_model, OLLAMA_DEFAULT_MODEL);
+                    settings.ollama_prompt_style = prompt_style.to_owned();
+                    settings.ollama_custom_prompt = custom_prompt;
+                    settings.deep_l_use_free_api = use_web_first;
+                    settings.deep_l_use_quality_optimized = quality_optimized;
+                    settings.custom_openai_endpoint = custom_openai_endpoint.trim().to_owned();
+                    settings.custom_openai_model =
+                        nonempty_or(&custom_openai_model, CUSTOM_OPENAI_DEFAULT_MODEL);
+                    settings.open_ai_endpoint =
+                        nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
+                    settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
+                    settings.auto_play_translation = auto_play;
+                    settings.enable_ocr_translate_hotkey = window.get_ocr_hotkey_enabled();
+                    settings.enable_silent_ocr_hotkey = window.get_silent_ocr_hotkey_enabled();
+                    settings.ocr_translate_hotkey =
+                        nonempty_or(&window.get_ocr_hotkey(), "Ctrl+Alt+S");
+                    settings.silent_ocr_hotkey =
+                        nonempty_or(&window.get_silent_ocr_hotkey(), "Ctrl+Alt+Shift+S");
+                    settings.ocr_language = nonempty_or(&window.get_ocr_language(), "auto");
+                    settings.enable_show_window_hotkey = show_hotkey_enabled;
+                    settings.show_window_hotkey = nonempty_or(&show_hotkey, "Ctrl+Alt+T");
+                    settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
+                    settings.translate_selection_hotkey =
+                        nonempty_or(&selection_hotkey, "Ctrl+Alt+D");
+                    file.save().map_err(|_| {
+                        window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
+                    })?;
+                    *guard = file;
+                    Ok(())
+                })
+                .is_ok();
+            if !saved {
+                return;
+            }
+            let Some(snapshot) = settings_file
+                .lock()
+                .ok()
+                .map(|file| file.settings().clone())
+            else {
+                window.set_settings_status("设置已写入，但无法刷新运行时配置".into());
+                return;
+            };
+            let hotkey_update = hotkey_runtime.lock().ok().map(|mut runtime| {
+                let failures = runtime.reload(shortcuts(&snapshot));
+                (failures, runtime.registered())
+            });
+            if let Some((failures, _)) = &hotkey_update {
+                for failure in failures {
+                    eprintln!(
+                        "[rust-hotkey] {} shortcut not registered: {}",
+                        failure.slot.log_name(),
+                        failure.error
+                    );
+                }
+            }
+            refresh_runtime_engine_config(
+                &snapshot,
+                &gemini_model,
+                &ollama_config,
+                &custom_openai_config,
+                &openai_config,
+                &deepl_use_free_api,
+                &deepl_use_quality_optimized,
+            );
+            auto_play_translation.store(snapshot.auto_play_translation, Ordering::Relaxed);
+            vision::populate(&window, &snapshot);
+            window.set_gemini_model(snapshot.gemini_model.clone().into());
+            window.set_ollama_endpoint(snapshot.ollama_endpoint.clone().into());
+            window.set_ollama_model(snapshot.ollama_model.clone().into());
+            window.set_ollama_prompt_label(snapshot.ollama_prompt_style.clone().into());
+            window.set_ollama_custom_prompt(snapshot.ollama_custom_prompt.clone().into());
+            window.set_deep_l_use_free_api(snapshot.deep_l_use_free_api);
+            window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
+            window.set_custom_openai_endpoint(snapshot.custom_openai_endpoint.clone().into());
+            window.set_custom_openai_model(snapshot.custom_openai_model.clone().into());
+            window.set_openai_endpoint(snapshot.open_ai_endpoint.clone().into());
+            window.set_openai_model(snapshot.open_ai_model.clone().into());
+            window.set_auto_play_translation(snapshot.auto_play_translation);
+            window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
+            window.set_show_hotkey(snapshot.show_window_hotkey.clone().into());
+            window.set_ocr_hotkey_enabled(snapshot.enable_ocr_translate_hotkey);
+            window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
+            window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
+            window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
+            window.set_ocr_language(snapshot.ocr_language.clone().into());
+            window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
+            window.set_selection_hotkey(snapshot.translate_selection_hotkey.clone().into());
+            let hotkey_suffix = hotkey_update
+                .as_ref()
+                .map(|(_, registered)| hotkey_status_suffix(shortcuts(&snapshot), *registered));
+            let settings_status = match &hotkey_update {
+                None => "设置已保存；热键状态不可用；环境变量覆盖仍优先".to_owned(),
+                Some((failures, _)) if !failures.is_empty() => format!(
+                    "设置已保存；{}；环境变量覆盖仍优先",
+                    hotkey_failure_summary(failures)
+                ),
+                Some(_) => "设置已保存；热键已即时更新；环境变量覆盖仍优先".to_owned(),
+            };
+            window.set_settings_status(settings_status.into());
+            if let Some(main) = main_weak.upgrade() {
+                let main_status = match &hotkey_suffix {
+                    Some(suffix) => format!("设置已保存{suffix}"),
+                    None => "设置已保存；热键状态不可用".to_owned(),
+                };
+                main.set_status_text(main_status.into());
+            }
+        }
+    });
+
+    Ok(settings_ui)
+}

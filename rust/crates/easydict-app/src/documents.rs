@@ -36,6 +36,7 @@ slint::slint! {
         callback cancel();
         callback save();
         callback changed();
+        callback present();
         VerticalBox {
             padding: 18px; spacing: 12px;
             HorizontalBox {
@@ -96,7 +97,6 @@ pub(super) fn choose(ui: &DocumentWindow, save: bool) -> Option<PathBuf> {
 }
 
 pub(super) fn install(
-    main: &AppWindow,
     providers: Providers,
     engine: Arc<AtomicU8>,
     from: Arc<AtomicU8>,
@@ -134,7 +134,7 @@ pub(super) fn install(
             target.compact_label()
         )
     };
-    main.on_open_documents({
+    window.on_present({
         let weak = window.as_weak();
         let current = current.clone();
         move || {

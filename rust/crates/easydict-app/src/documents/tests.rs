@@ -69,11 +69,9 @@ fn document_window_import_translate_export() {
     let destination = Rc::new(std::cell::RefCell::new(output.clone()));
     let source = "# Example\n\nExample\n\nRetryMe\n\n~~~\nprivate_code\n~~~\n";
     std::fs::write(&input, source).unwrap();
-    let main = AppWindow::new().unwrap();
     let engine = Arc::new(AtomicU8::new(10));
     let create = || {
         install(
-            &main,
             providers.clone(),
             engine.clone(),
             Arc::new(AtomicU8::new(source_language_index("en"))),
@@ -102,7 +100,7 @@ fn document_window_import_translate_export() {
             rx.recv_timeout(Duration::from_secs(10)).unwrap()();
         }
     };
-    main.invoke_open_documents();
+    window.invoke_present();
     assert_eq!(window.get_concurrency(), 4);
     assert!(!window.get_persistent());
     assert!(!dir.join("jobs.db").exists());
@@ -117,7 +115,7 @@ fn document_window_import_translate_export() {
     window.invoke_start(false);
     assert!(!window.get_busy());
     engine.store(10, Ordering::Relaxed);
-    main.invoke_open_documents();
+    window.invoke_present();
     let responder = std::thread::spawn(move || {
         let mut attempts = 0;
         let mut successes = 0;
@@ -173,7 +171,7 @@ fn document_window_import_translate_export() {
     window.hide().unwrap();
     drop(window);
     let window = create();
-    main.invoke_open_documents();
+    window.invoke_present();
     assert_eq!(window.get_concurrency(), 2);
     assert!(!window.get_has_jobs());
     window.invoke_switch_store(true);

@@ -16,6 +16,7 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 
+static DESKTOP: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct App(Child);
 impl Drop for App {
     fn drop(&mut self) {
@@ -79,8 +80,7 @@ fn local_ppocr_translation_without_windows_fallback() {
 }
 
 fn exercise(path: &str) {
-    static DESKTOP: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _desktop = DESKTOP.lock().unwrap();
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
     let vision = TcpListener::bind("127.0.0.1:0").unwrap();
     vision.set_nonblocking(true).unwrap();
     let target = format!("http://{}{path}", vision.local_addr().unwrap());
@@ -367,4 +367,101 @@ fn serve_vision(listener: &TcpListener, path: &str, first: bool) {
     assert!(pixels.chunks_exact(4).any(|px| px[0] > 190));
     let response = reply.to_string();
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+}
+
+#[test]
+#[ignore = "requires Explorer notification area and an interactive Windows desktop"]
+fn startup_tray_show_and_ocr_activation() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = std::env::temp_dir().join(format!(
+        "easydict-activation-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("settings.json"),r#"{"MinimizeToTray":true,"MinimizeToTrayOnStartup":true,"CloseToBackground":true,"EnableShowWindowHotkey":true,"ShowWindowHotkey":"Ctrl+Alt+Shift+F22"}"#).unwrap();
+    let spawn = |args: &[&str]| {
+        App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
+            .args(args)
+            .env("LOCALAPPDATA", &profile)
+            .spawn()
+            .unwrap())
+    };
+    let primary = spawn(&["--startup"]);
+    let pid = primary.0.id();
+    let main = || {
+        window(
+            pid,
+            null_mut(),
+            null(),
+            windows_sys::w!("Easydict · Rust rewrite"),
+        )
+    };
+    let visible = || unsafe { IsWindowVisible(main()) != 0 };
+    let signal = |args: &[&str]| {
+        let mut other = spawn(args);
+        assert!(wait_for("secondary process exits", || other.0.try_wait().unwrap()).success());
+    };
+    wait_for("primary ready", || {
+        dir.join("rust-history.json").exists().then_some(())
+    });
+    signal(&["--startup"]);
+    thread::sleep(Duration::from_millis(500));
+    // Explorer can reject registration on managed desktops. The callback
+    // window only survives a successful Shell_NotifyIconW(NIM_ADD).
+    let tray = window(
+        pid,
+        null_mut(),
+        windows_sys::w!("STATIC"),
+        windows_sys::w!("EasydictRustTray"),
+    );
+    if tray.is_null() {
+        assert!(
+            visible(),
+            "tray unavailable: startup must leave the primary accessible"
+        );
+        unsafe {
+            PostMessageW(main(), WM_CLOSE, 0, 0);
+        }
+        wait_for("background close", || (!visible()).then_some(()));
+    } else {
+        assert!(
+            !visible(),
+            "startup must be hidden when the tray icon is present"
+        );
+    }
+    signal(&[]);
+    wait_for("manual launch restores primary", || visible().then_some(()));
+    assert!(window(pid, null_mut(), null(), windows_sys::w!("Easydict · 设置")).is_null());
+    let cancel = |owner: u32| {
+        let overlay = wait_for("OCR activation", || {
+            let h = window(
+                owner,
+                null_mut(),
+                windows_sys::w!("EasydictRustOcrSelector"),
+                null(),
+            );
+            (!h.is_null()).then_some(h)
+        });
+        unsafe {
+            PostMessageW(overlay, WM_RBUTTONDOWN, 0, 0);
+        }
+        wait_for("OCR cancel", || unsafe {
+            (IsWindow(overlay) == 0).then_some(())
+        });
+    };
+    for arg in ["--ocr-translate", "easydict://ocr-translate/"] {
+        signal(&[arg]);
+        cancel(pid);
+        wait_for("main restored", || visible().then_some(()));
+    }
+    drop(primary);
+    let cold = spawn(&["--ocr-translate"]);
+    cancel(cold.0.id());
+    drop(cold);
+    fs::remove_dir_all(profile).unwrap();
 }

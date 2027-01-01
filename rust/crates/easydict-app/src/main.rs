@@ -1,4 +1,6 @@
 mod documents;
+mod preferences;
+mod speech;
 mod vision;
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{Language, SettingsFile, TranslationProvider, TranslationRequest};
@@ -598,30 +600,61 @@ slint::slint! {
     }
 }
 
+// Secondary windows retain drafts across hides. Retry creation on failure.
+fn lazy_window<'a, T>(
+    slot: &'a std::cell::OnceCell<T>,
+    make: impl FnOnce() -> Result<T, slint::PlatformError>,
+    main: &slint::Weak<AppWindow>,
+) -> Option<&'a T> {
+    if slot.get().is_none() {
+        match make() {
+            Ok(window) => {
+                let _ = slot.set(window);
+            }
+            Err(error) => {
+                if let Some(ui) = main.upgrade() {
+                    ui.set_status_text(format!("无法打开窗口：{error}").into());
+                }
+                return None;
+            }
+        }
+    }
+    slot.get()
+}
+fn main_handle(ui: &AppWindow) -> Option<isize> {
+    let handle = ui.window().window_handle();
+    match HasWindowHandle::window_handle(&handle) {
+        Ok(raw) => match raw.as_raw() {
+            RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as isize),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
-    let ui = AppWindow::new()?;
-    let settings_ui = SettingsWindow::new()?;
-    let _ = settings_ui.window().hide();
-    settings_ui
-        .window()
-        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
+    use easydict_windows::activation::{Launch, Primary};
+    let launch = Launch::parse(
+        std::env::args_os()
+            .skip(1)
+            .filter_map(|s| s.into_string().ok()),
+    );
+    let primary = match Primary::claim(&local_app_data, launch) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            return Err(slint::PlatformError::Other(format!(
+                "无法初始化实例通信：{e}"
+            )));
+        }
+    };
+    let ui = AppWindow::new()?;
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
-    let settings_weak = settings_ui.as_weak();
-    std::thread::spawn(move || {
-        let languages = ocr::installed_languages().unwrap_or_default();
-        let _ = settings_weak.upgrade_in_event_loop(move |ui| {
-            ui.set_installed_ocr(if languages.is_empty() {
-                "未检测到".into()
-            } else {
-                languages.join("、").into()
-            });
-        });
-    });
     let settings = settings_file.settings().clone();
     let initial_theme = theme_code(&settings.app_theme);
     let theme_index = Arc::new(AtomicU8::new(initial_theme));
@@ -682,13 +715,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let custom_openai_config = Arc::new(Mutex::new(configured_custom_openai_config(&settings)));
     let openai_config = Arc::new(Mutex::new(configured_openai_config(&settings)));
     let auto_play_translation = Arc::new(AtomicBool::new(settings.auto_play_translation));
-    let speech_engine = match tts::SpeechEngine::new() {
-        Ok(engine) => Some(Arc::new(engine)),
-        Err(error) => {
-            eprintln!("[rust-tts] speech disabled: {error}");
-            None
-        }
-    };
+    let speech_engine = speech::Speech::default();
     let mut hotkey_runtime = HotkeyRuntime::default();
     let startup_hotkey_failures = hotkey_runtime.reload(shortcuts(&settings));
     for failure in &startup_hotkey_failures {
@@ -722,181 +749,6 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
-    settings_ui.on_cycle_ollama_prompt({
-        let settings_weak = settings_ui.as_weak();
-        move || {
-            let Some(settings) = settings_weak.upgrade() else {
-                return;
-            };
-            let next = match settings.get_ollama_prompt_label().as_str() {
-                "Standard" => "Concise",
-                "Concise" => "Custom",
-                _ => "Standard",
-            };
-            settings.set_ollama_prompt_label(next.into());
-        }
-    });
-    vision::install(&settings_ui);
-    settings_ui.on_save_settings({
-        let settings_weak = settings_ui.as_weak();
-        let settings_file = Arc::clone(&settings_file);
-        let gemini_model = Arc::clone(&gemini_model);
-        let ollama_config = Arc::clone(&ollama_config);
-        let custom_openai_config = Arc::clone(&custom_openai_config);
-        let openai_config = Arc::clone(&openai_config);
-        let auto_play_translation = Arc::clone(&auto_play_translation);
-        let deepl_use_free_api = Arc::clone(&deepl_use_free_api);
-        let deepl_use_quality_optimized = Arc::clone(&deepl_use_quality_optimized);
-        let hotkey_runtime = Arc::clone(&hotkey_runtime);
-        let main_weak = ui.as_weak();
-        move || {
-            let Some(window) = settings_weak.upgrade() else {
-                return;
-            };
-            let gemini_input = window.get_gemini_model().to_string();
-            let ollama_endpoint = window.get_ollama_endpoint().to_string();
-            let ollama_model = window.get_ollama_model().to_string();
-            let custom_openai_endpoint = window.get_custom_openai_endpoint().to_string();
-            let custom_openai_model = window.get_custom_openai_model().to_string();
-            let openai_endpoint = window.get_openai_endpoint().to_string();
-            let openai_model = window.get_openai_model().to_string();
-            let auto_play = window.get_auto_play_translation();
-            let show_hotkey_enabled = window.get_show_hotkey_enabled();
-            let show_hotkey = window.get_show_hotkey().to_string();
-            let selection_hotkey_enabled = window.get_selection_hotkey_enabled();
-            let selection_hotkey = window.get_selection_hotkey().to_string();
-            let custom_prompt = window.get_ollama_custom_prompt().to_string();
-            let custom_prompt = custom_prompt.trim().to_owned();
-            let prompt_style = match window.get_ollama_prompt_label().as_str() {
-                "Concise" => "Concise",
-                "Custom" if !custom_prompt.is_empty() => "Custom",
-                _ => "Standard",
-            };
-            let quality_optimized = window.get_deep_l_use_quality_optimized();
-            let use_web_first = !quality_optimized && window.get_deep_l_use_free_api();
-
-            let saved = settings_file
-                .lock()
-                .map_err(|_| ())
-                .and_then(|mut guard| {
-                    let mut file = guard.clone();
-                    if let Err(e) = vision::apply(&window, &mut file) {
-                        window.set_settings_status(e.into());
-                        return Err(());
-                    }
-                    let settings = file.settings_mut();
-                    settings.gemini_model =
-                        nonempty_or(&gemini_input, easydict_gemini::DEFAULT_MODEL);
-                    settings.ollama_endpoint =
-                        nonempty_or(&ollama_endpoint, OLLAMA_DEFAULT_ENDPOINT);
-                    settings.ollama_model = nonempty_or(&ollama_model, OLLAMA_DEFAULT_MODEL);
-                    settings.ollama_prompt_style = prompt_style.to_owned();
-                    settings.ollama_custom_prompt = custom_prompt;
-                    settings.deep_l_use_free_api = use_web_first;
-                    settings.deep_l_use_quality_optimized = quality_optimized;
-                    settings.custom_openai_endpoint = custom_openai_endpoint.trim().to_owned();
-                    settings.custom_openai_model =
-                        nonempty_or(&custom_openai_model, CUSTOM_OPENAI_DEFAULT_MODEL);
-                    settings.open_ai_endpoint =
-                        nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
-                    settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
-                    settings.auto_play_translation = auto_play;
-                    settings.enable_ocr_translate_hotkey = window.get_ocr_hotkey_enabled();
-                    settings.enable_silent_ocr_hotkey = window.get_silent_ocr_hotkey_enabled();
-                    settings.ocr_translate_hotkey =
-                        nonempty_or(&window.get_ocr_hotkey(), "Ctrl+Alt+S");
-                    settings.silent_ocr_hotkey =
-                        nonempty_or(&window.get_silent_ocr_hotkey(), "Ctrl+Alt+Shift+S");
-                    settings.ocr_language = nonempty_or(&window.get_ocr_language(), "auto");
-                    settings.enable_show_window_hotkey = show_hotkey_enabled;
-                    settings.show_window_hotkey = nonempty_or(&show_hotkey, "Ctrl+Alt+T");
-                    settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
-                    settings.translate_selection_hotkey =
-                        nonempty_or(&selection_hotkey, "Ctrl+Alt+D");
-                    file.save().map_err(|_| {
-                        window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
-                    })?;
-                    *guard = file;
-                    Ok(())
-                })
-                .is_ok();
-            if !saved {
-                return;
-            }
-            let Some(snapshot) = settings_file
-                .lock()
-                .ok()
-                .map(|file| file.settings().clone())
-            else {
-                window.set_settings_status("设置已写入，但无法刷新运行时配置".into());
-                return;
-            };
-            let hotkey_update = hotkey_runtime.lock().ok().map(|mut runtime| {
-                let failures = runtime.reload(shortcuts(&snapshot));
-                (failures, runtime.registered())
-            });
-            if let Some((failures, _)) = &hotkey_update {
-                for failure in failures {
-                    eprintln!(
-                        "[rust-hotkey] {} shortcut not registered: {}",
-                        failure.slot.log_name(),
-                        failure.error
-                    );
-                }
-            }
-            refresh_runtime_engine_config(
-                &snapshot,
-                &gemini_model,
-                &ollama_config,
-                &custom_openai_config,
-                &openai_config,
-                &deepl_use_free_api,
-                &deepl_use_quality_optimized,
-            );
-            auto_play_translation.store(snapshot.auto_play_translation, Ordering::Relaxed);
-            vision::populate(&window, &snapshot);
-            window.set_gemini_model(snapshot.gemini_model.clone().into());
-            window.set_ollama_endpoint(snapshot.ollama_endpoint.clone().into());
-            window.set_ollama_model(snapshot.ollama_model.clone().into());
-            window.set_ollama_prompt_label(snapshot.ollama_prompt_style.clone().into());
-            window.set_ollama_custom_prompt(snapshot.ollama_custom_prompt.clone().into());
-            window.set_deep_l_use_free_api(snapshot.deep_l_use_free_api);
-            window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
-            window.set_custom_openai_endpoint(snapshot.custom_openai_endpoint.clone().into());
-            window.set_custom_openai_model(snapshot.custom_openai_model.clone().into());
-            window.set_openai_endpoint(snapshot.open_ai_endpoint.clone().into());
-            window.set_openai_model(snapshot.open_ai_model.clone().into());
-            window.set_auto_play_translation(snapshot.auto_play_translation);
-            window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
-            window.set_show_hotkey(snapshot.show_window_hotkey.clone().into());
-            window.set_ocr_hotkey_enabled(snapshot.enable_ocr_translate_hotkey);
-            window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
-            window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
-            window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
-            window.set_ocr_language(snapshot.ocr_language.clone().into());
-            window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
-            window.set_selection_hotkey(snapshot.translate_selection_hotkey.clone().into());
-            let hotkey_suffix = hotkey_update
-                .as_ref()
-                .map(|(_, registered)| hotkey_status_suffix(shortcuts(&snapshot), *registered));
-            let settings_status = match &hotkey_update {
-                None => "设置已保存；热键状态不可用；环境变量覆盖仍优先".to_owned(),
-                Some((failures, _)) if !failures.is_empty() => format!(
-                    "设置已保存；{}；环境变量覆盖仍优先",
-                    hotkey_failure_summary(failures)
-                ),
-                Some(_) => "设置已保存；热键已即时更新；环境变量覆盖仍优先".to_owned(),
-            };
-            window.set_settings_status(settings_status.into());
-            if let Some(main) = main_weak.upgrade() {
-                let main_status = match &hotkey_suffix {
-                    Some(suffix) => format!("设置已保存{suffix}"),
-                    None => "设置已保存；热键状态不可用".to_owned(),
-                };
-                main.set_status_text(main_status.into());
-            }
-        }
-    });
     let cache_path = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -908,17 +760,14 @@ fn main() -> Result<(), slint::PlatformError> {
         DEFAULT_TTL_SECONDS,
     ));
     let weak = ui.as_weak();
-    let hwnd = {
-        let handle = ui.window().window_handle();
-        match HasWindowHandle::window_handle(&handle) {
-            Ok(raw) => match raw.as_raw() {
-                RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as isize),
-                _ => None,
-            },
-            Err(_) => None,
-        }
-    };
-    let _tray = hwnd.and_then(|hwnd| tray::TrayIcon::new(hwnd, "Easydict · Rust").ok());
+    let tray_icon = tray::TrayIcon::new("Easydict · Rust")
+        .map_err(|e| eprintln!("[rust-tray] {e}"))
+        .ok();
+    let hidden = launch.hidden(
+        settings.minimize_to_tray,
+        settings.minimize_to_tray_on_startup,
+        tray_icon.is_some(),
+    );
     let clipboard_monitoring = Arc::new(AtomicBool::new(settings.clipboard_monitoring));
     let auto_translate = Arc::new(AtomicBool::new(settings.auto_translate));
     ui.set_clipboard_monitoring(settings.clipboard_monitoring);
@@ -984,7 +833,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_ocr_active(false);
                     if visible || (!silent && !matches!(result, Ok(None))) {
                         let _ = ui.window().show();
-                        if let Some(hwnd) = hwnd {
+                        if let Some(hwnd) = main_handle(&ui) {
                             tray::activate_window(hwnd);
                         }
                     }
@@ -1023,6 +872,22 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     return;
                 }
+                if !selection_capture_active.load(Ordering::SeqCst) {
+                    match primary.poll() {
+                        Some(Launch::Ocr) => {
+                            ui.invoke_ocr_translate(false);
+                            return;
+                        }
+                        Some(Launch::Show) => {
+                            let _ = ui.window().show();
+                            if let Some(hwnd) = main_handle(&ui) {
+                                tray::activate_window(hwnd);
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 if matches!(hotkey_id, Some(3 | 4)) {
                     ui.invoke_ocr_translate(hotkey_id == Some(4));
                     return;
@@ -1031,12 +896,12 @@ fn main() -> Result<(), slint::PlatformError> {
                     let window = ui.window();
                     if should_hide_on_hotkey(
                         window.is_visible(),
-                        hwnd.is_some_and(tray::is_foreground),
+                        main_handle(&ui).is_some_and(tray::is_foreground),
                     ) {
                         let _ = window.hide();
                     } else {
                         let _ = window.show();
-                        if let Some(hwnd) = hwnd {
+                        if let Some(hwnd) = main_handle(&ui) {
                             tray::activate_window(hwnd);
                         }
                     }
@@ -1063,7 +928,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         selection_capture_active.store(false, Ordering::SeqCst);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
                             let _ = ui.window().show();
-                            if let Some(hwnd) = hwnd {
+                            if let Some(hwnd) = main_handle(&ui) {
                                 tray::activate_window(hwnd);
                             }
                             match selected {
@@ -1086,7 +951,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 if tray::left_clicked(tray_clicks) {
                     let _ = ui.window().show();
-                    if let Some(hwnd) = hwnd {
+                    if let Some(hwnd) = main_handle(&ui) {
                         tray::activate_window(hwnd);
                     }
                     return;
@@ -1095,7 +960,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     match command {
                         tray::TrayCommand::ShowWindow => {
                             let _ = ui.window().show();
-                            if let Some(hwnd) = hwnd {
+                            if let Some(hwnd) = main_handle(&ui) {
                                 tray::activate_window(hwnd);
                             }
                             ui.set_status_text("已从托盘显示 Easydict".into());
@@ -1103,7 +968,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         tray::TrayCommand::OcrTranslate => ui.invoke_ocr_translate(false),
                         tray::TrayCommand::TranslateClipboard => {
                             let _ = ui.window().show();
-                            if let Some(hwnd) = hwnd {
+                            if let Some(hwnd) = main_handle(&ui) {
                                 tray::activate_window(hwnd);
                             }
                             let result = clipboard::read_text();
@@ -1291,48 +1156,6 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
-    ui.on_open_settings({
-        let settings_weak = settings_ui.as_weak();
-        let settings_file = Arc::clone(&settings_file);
-        move || {
-            let Some(window) = settings_weak.upgrade() else {
-                return;
-            };
-            let Ok(snapshot) = settings_file.lock().map(|file| file.settings().clone()) else {
-                return;
-            };
-            vision::populate(&window, &snapshot);
-            window.set_gemini_model(snapshot.gemini_model.into());
-            window.set_ollama_endpoint(snapshot.ollama_endpoint.into());
-            window.set_ollama_model(snapshot.ollama_model.into());
-            window.set_ollama_prompt_label(
-                prompt_style_name(&resolve_ollama_prompt_style(
-                    &snapshot.ollama_prompt_style,
-                    &snapshot.ollama_custom_prompt,
-                ))
-                .into(),
-            );
-            window.set_ollama_custom_prompt(snapshot.ollama_custom_prompt.into());
-            window.set_deep_l_use_free_api(snapshot.deep_l_use_free_api);
-            window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
-            window.set_custom_openai_endpoint(snapshot.custom_openai_endpoint.into());
-            window.set_custom_openai_model(snapshot.custom_openai_model.into());
-            window.set_openai_endpoint(snapshot.open_ai_endpoint.into());
-            window.set_openai_model(snapshot.open_ai_model.into());
-            window.set_auto_play_translation(snapshot.auto_play_translation);
-            window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
-            window.set_show_hotkey(snapshot.show_window_hotkey.into());
-            window.set_ocr_hotkey_enabled(snapshot.enable_ocr_translate_hotkey);
-            window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
-            window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
-            window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
-            window.set_ocr_language(snapshot.ocr_language.clone().into());
-            window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
-            window.set_selection_hotkey(snapshot.translate_selection_hotkey.into());
-            window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
-            let _ = window.show();
-        }
-    });
     ui.on_toggle_clipboard({
         let weak = weak.clone();
         let settings_file = Arc::clone(&settings_file);
@@ -1469,18 +1292,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status_text("没有可朗读的译文".into());
                 return;
             }
-            let Some(engine) = speech_engine.as_ref() else {
-                ui.set_status_text("Windows 语音引擎不可用".into());
-                return;
-            };
             let language = target_language(target_index.load(Ordering::Relaxed));
-            match engine.speak(&text, language.bcp47()) {
-                Ok(()) => ui
-                    .set_status_text(format!("正在朗读译文 · {}", language.compact_label()).into()),
-                Err(error) => {
-                    ui.set_status_text(format!("朗读失败：{error}").into());
-                }
-            }
+            ui.set_status_text(format!("正在朗读译文 · {}", language.compact_label()).into());
+            speech_engine.play(&ui, &text, language);
         }
     });
     ui.on_toggle_pin({
@@ -1813,16 +1627,39 @@ fn main() -> Result<(), slint::PlatformError> {
         openai_config,
         glossary_terms,
     };
-    let _documents = documents::install(
+    preferences::install(
         &ui,
-        providers.clone(),
-        engine_index.clone(),
-        source_index.clone(),
-        target_index.clone(),
         settings_file.clone(),
-        local_app_data.join("Easydict").join("rust-documents.db"),
-        documents::choose,
-    )?;
+        providers.clone(),
+        auto_play_translation.clone(),
+        hotkey_runtime,
+    );
+    ui.on_open_documents({
+        let main = ui.as_weak();
+        let slot = std::cell::OnceCell::new();
+        let engine_index = engine_index.clone();
+        let source_index = source_index.clone();
+        let target_index = target_index.clone();
+        let providers = providers.clone();
+        let settings_file = settings_file.clone();
+        move || {
+            let create = || {
+                documents::install(
+                    providers.clone(),
+                    engine_index.clone(),
+                    source_index.clone(),
+                    target_index.clone(),
+                    settings_file.clone(),
+                    local_app_data.join("Easydict").join("rust-documents.db"),
+                    documents::choose,
+                )
+            };
+
+            if let Some(window) = lazy_window(&slot, create, &main) {
+                window.invoke_present();
+            }
+        }
+    });
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
@@ -1883,10 +1720,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 history_selected.store(usize::MAX, Ordering::Release);
                 clear_history_detail(&ui);
                 if auto_play_translation.load(Ordering::Relaxed) {
-                    if let Some(engine) = speech_engine.as_ref() {
-                        let language = Language::from_code(&result.to);
-                        let _ = engine.speak(&result.text, language.bcp47());
-                    }
+                    speech_engine.play(&ui,&result.text,Language::from_code(&result.to));
                 }
                 ui.set_result_text(result.text.into());
                 ui.set_status_text(format!("{engine} · Rust cache hit").into());
@@ -1952,10 +1786,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         history_selected_for_request.store(usize::MAX, Ordering::Release);
                         clear_history_detail(&ui);
                         if auto_play_for_request.load(Ordering::Relaxed) {
-                            if let Some(engine) = speech_engine_for_request.as_ref() {
-                                let language = Language::from_code(&result.to);
-                                let _ = engine.speak(&result.text, language.bcp47());
-                            }
+                            speech_engine_for_request.play(&ui,&result.text,Language::from_code(&result.to));
                         }
                         ui.set_result_text(result.text.into());
                         ui.set_status_text(
@@ -1972,7 +1803,17 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         }
     });
-    ui.show()?;
+    if !hidden {
+        ui.show()?;
+    }
+    if launch == Launch::Ocr {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_ocr_translate(false);
+            }
+        });
+    }
     slint::run_event_loop_until_quit()
 }
 
@@ -2883,6 +2724,24 @@ fn hotkey_failure_summary(failures: &[HotkeyFailure]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn secondary_windows_retry_failures_and_reuse_success() {
+        let slot = std::cell::OnceCell::new();
+        let main = slint::Weak::<AppWindow>::default();
+        assert!(
+            lazy_window(
+                &slot,
+                || Err(slint::PlatformError::Other("fixture".into())),
+                &main
+            )
+            .is_none()
+        );
+        assert_eq!(lazy_window(&slot, || Ok(42), &main), Some(&42));
+        assert_eq!(
+            lazy_window(&slot, || panic!("duplicate initialization"), &main),
+            Some(&42)
+        );
+    }
     #[test]
     fn ocr_only_translates_recognized_text() {
         use slint::platform::{

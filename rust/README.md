@@ -163,8 +163,15 @@ target while the migration is incomplete; none of its files are removed here.
   cannot be reconstructed. The app suppresses its clipboard monitor while a
   selection capture is active so the temporary copy cannot trigger
   auto-translation.
-  System tray uses Shell_NotifyIconW with a subclassed Slint window procedure;
-  left/double-click shows and activates the main window. Right-click builds a
+  One Rust instance owns the hotkeys and settings in each desktop session
+  and local profile. Manual relaunch shows that instance. Launch with
+  `--ocr-translate` or pass `easydict://ocr-translate/` as an argument to
+  start a capture in the existing process or after a cold start. Installation
+  and protocol registration remain separate from argument processing.
+  `--startup` starts hidden only when MinimizeToTray and
+  MinimizeToTrayOnStartup are enabled and the shell accepted the tray icon.
+  The native tray uses Shell_NotifyIconW with its own callback window.
+  Left/double-click shows and activates the main window. Right-click builds a
   native Win32 popup menu with Show, Translate Clipboard, OCR Translate, Settings and Exit commands;
   command IDs are queued atomically and executed on the Slint timer thread.
   Show activates the window, Translate Clipboard fills the source box and
@@ -238,7 +245,7 @@ target while the migration is incomplete; none of its files are removed here.
   shared atomic runtime state immediately and persist both settings. Selection
   capture also pauses the monitor until its clipboard restoration completes
   and then resynchronizes the observed sequence.
-  A native SAPI speech module runs on a dedicated COM apartment worker:
+  The first speech request initializes SAPI in the background. A dedicated COM apartment worker
   enumerates installed voices, chooses a matching language attribute
   (including Simplified/Traditional Chinese distinction), falls back to the
   default voice, and replaces current speech on each new utterance. The
@@ -285,6 +292,7 @@ target while the migration is incomplete; none of its files are removed here.
   `OPENAI_API_KEY` overrides are honored. Its endpoint is auto-detected as
   Responses or Chat Completions, and GPT-5-family compatibility rules select
   reasoning effort and temperature.
+  Settings, installed OCR languages and the document window load on first use.
   A second native Slint window ("设置") is reachable from the main toolbar and
   tray menu. It edits the Gemini model, Ollama endpoint/model/prompt style and
   custom prompt, OpenAI and Custom OpenAI endpoint/model, plus DeepL web-first
@@ -308,6 +316,16 @@ target while the migration is incomplete; none of its files are removed here.
   failure is retried on every save. The 60 ms UI event timer now always runs so
   hotkeys, tray commands, and clipboard monitoring enabled at runtime are
   observed even when everything was disabled at startup.
+
+## Measuring process startup on Windows
+
+Build with `cargo build --release --locked -p easydict-app`, then run
+`./scripts/Measure-Startup.ps1 -Executable ./target/release/easydict-rust.exe`
+from the Rust workspace, adjusting the target directory if needed. One run
+warms the file cache. The script times seven fresh processes using an isolated
+profile, waiting for a visible, responding main window. It samples private
+bytes, working set and threads one second later. This measures process launch
+with a warm file cache and does not measure first paint or cold disk access.
 
 ## Migration phases
 

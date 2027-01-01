@@ -4,6 +4,8 @@
 //! and no .NET helper). More platform modules are added as migration proceeds.
 
 #[cfg(windows)]
+pub mod activation;
+#[cfg(windows)]
 pub mod files;
 #[cfg(windows)]
 pub mod ocr;
@@ -525,6 +527,8 @@ pub mod tray {
 
     #[derive(Debug, Error)]
     pub enum TrayError {
+        #[error("Windows could not create the tray callback window (error {0})")]
+        Window(u32),
         #[error("Windows could not add the notification-area icon (error {0})")]
         ShellNotify(u32),
         #[error("Windows could not subclass the window for tray callbacks (error {0})")]
@@ -536,10 +540,41 @@ pub mod tray {
     }
 
     impl TrayIcon {
-        /// Adds a notification-area icon for an existing top-level HWND. The
-        /// tracker window must remain alive until this value is dropped.
-        pub fn new(hwnd: isize, tooltip: &str) -> Result<Self, TrayError> {
-            let hwnd = hwnd as HWND;
+        /// Independent of the Slint window, which may not exist during
+        /// tray-only startup and may be recreated after being hidden.
+        pub fn new(tooltip: &str) -> Result<Self, TrayError> {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP,
+            };
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    windows_sys::w!("STATIC"),
+                    windows_sys::w!("EasydictRustTray"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    std::ptr::null(),
+                )
+            };
+            if hwnd.is_null() {
+                return Err(TrayError::Window(last_error()));
+            }
+            let result = Self::attach(hwnd, tooltip);
+            if result.is_err() {
+                unsafe {
+                    DestroyWindow(hwnd);
+                }
+            }
+            result
+        }
+
+        fn attach(hwnd: HWND, tooltip: &str) -> Result<Self, TrayError> {
             let subclassed =
                 unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0) };
             if subclassed == 0 {
@@ -554,22 +589,33 @@ pub mod tray {
             // IDI_APPLICATION is a shared system icon; do not DestroyIcon it.
             data.hIcon = unsafe { LoadIconW(null_mut(), 32512 as *const u16) };
             copy_wide(&mut data.szTip, tooltip);
-            let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
+            let added = unsafe {
+                windows_sys::Win32::Foundation::SetLastError(0);
+                Shell_NotifyIconW(NIM_ADD, &data)
+            };
             if added == 0 {
+                let code = last_error();
                 unsafe {
                     RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
                 }
-                return Err(TrayError::ShellNotify(last_error()));
+                return Err(TrayError::ShellNotify(code));
             }
             Ok(Self { data })
         }
     }
 
+    #[test]
+    #[ignore = "needs interactive Windows notification area"]
+    fn tray_icon_lifetime() {
+        let icon = TrayIcon::new("Easydict tray test").unwrap();
+        drop(icon);
+    }
     impl Drop for TrayIcon {
         fn drop(&mut self) {
             unsafe {
                 Shell_NotifyIconW(NIM_DELETE, &self.data);
                 RemoveWindowSubclass(self.data.hWnd, Some(subclass_proc), SUBCLASS_ID);
+                windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.data.hWnd);
             }
         }
     }

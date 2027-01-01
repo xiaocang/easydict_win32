@@ -42,7 +42,8 @@ slint::slint! {
     import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker } from "chrome.slint";
     import { GuidePage } from "guide.slint";
     import { SavedPage, Saved, SavedRow, SavedAction, DraftChoice } from "saved.slint";
-    export { Palette, Saved, SavedRow, SavedAction, DraftChoice }
+    import { WindowServices, ServiceOption } from "profiles.slint";
+    export { Palette, ServiceOption, Saved, SavedRow, SavedAction, DraftChoice }
 
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
@@ -62,7 +63,6 @@ slint::slint! {
         model:string, endpoint:string, secret:string, clear-key:bool, saved:bool,
         remote:bool, temperature:string, format:int, style:int, prompt:string
     }
-    export struct ServiceOption {international:bool,available:bool,name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
         preferred-width: 720px;
@@ -528,8 +528,10 @@ slint::slint! {
         in-out property <string> fixed-key;
         in-out property <bool> edit-services;
         in-out property <bool> international-enabled: true;
-        in-out property <[ServiceOption]> service-options;
-        callback set-mode(int,int,int);
+        in-out property <[ServiceOption]> main-options;
+        in-out property <[ServiceOption]> mini-options;
+        in-out property <[ServiceOption]> fixed-options;
+        callback move-service(int,int,int);
         in-out property <bool> show-hotkey-enabled;
         in-out property <string> show-hotkey: "Ctrl+Alt+T";
         in-out property <bool> selection-hotkey-enabled;
@@ -746,15 +748,23 @@ slint::slint! {
                         }
                         Text {text:"测试会使用输入或已配置的密钥翻译 hello。勾选清除后，保存设置才会删除本机密钥。";wrap:word-wrap;font-size:12px;}
                         Text {text:"自动查询会将原文发送给该服务。手动查询仅在点击查询后发送。";wrap:word-wrap;}
-                        HorizontalBox {
-                            Text {text:"服务";horizontal-stretch:1;}
-                            for label in ["主窗口","迷你窗口","固定窗口"]: Text {text:label;width:108px;}
+                        WindowServices {
+                            heading: "主窗口";
+                            options <=> root.main-options;
+                            international-enabled: root.international-enabled;
+                            move-row(i,d) => { root.move-service(0,i,d); }
                         }
-                        for option[i] in root.service-options: HorizontalBox {
-                            Text {text:option.name;horizontal-stretch:1;vertical-alignment:center;}
-                            ComboBox {enabled:option.available && (!option.international || root.international-enabled);width:108px; model:["关闭","手动查询","自动查询"];current-index:option.main;selected(v)=>{root.set-mode(i,0,self.current-index);}}
-                            ComboBox {enabled:option.available && (!option.international || root.international-enabled);width:108px; model:["关闭","手动查询","自动查询"];current-index:option.mini;selected(v)=>{root.set-mode(i,1,self.current-index);}}
-                            ComboBox {enabled:option.available && (!option.international || root.international-enabled);width:108px; model:["关闭","手动查询","自动查询"];current-index:option.fixed;selected(v)=>{root.set-mode(i,2,self.current-index);}}
+                        WindowServices {
+                            heading: "迷你窗口（含截图翻译）";
+                            options <=> root.mini-options;
+                            international-enabled: root.international-enabled;
+                            move-row(i,d) => { root.move-service(1,i,d); }
+                        }
+                        WindowServices {
+                            heading: "固定窗口";
+                            options <=> root.fixed-options;
+                            international-enabled: root.international-enabled;
+                            move-row(i,d) => { root.move-service(2,i,d); }
                         }
                     }
                 }

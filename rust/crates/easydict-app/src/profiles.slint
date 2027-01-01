@@ -1,0 +1,54 @@
+import { Button, CheckBox, Switch } from "std-widgets.slint";
+
+export struct ServiceOption {
+    engine: int, name: string, available: bool, international: bool,
+    chosen: bool, automatic: bool,
+}
+
+export component WindowServices inherits VerticalLayout {
+    in property <string> heading;
+    in property <bool> international-enabled;
+    in-out property <[ServiceOption]> options;
+    callback move-row(int, int);
+    private property <bool> sorting;
+    spacing: 4px;
+
+    HorizontalLayout {
+        Text { text: root.heading; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+        Button {
+            text: root.sorting ? "完成排序" : "调整顺序";
+            clicked => { root.sorting = !root.sorting; }
+        }
+    }
+    for option[i] in root.options: HorizontalLayout {
+        spacing: 6px;
+        min-height: 32px;
+        CheckBox {
+            text: option.name;
+            enabled: option.available && (!option.international || root.international-enabled);
+            checked: option.chosen;
+            toggled => { option.chosen = self.checked; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if option.chosen: Switch {
+            enabled: option.available && (!option.international || root.international-enabled);
+            text: option.automatic ? "自动查询" : "手动查询";
+            checked: option.automatic;
+            toggled => { option.automatic = self.checked; }
+        }
+        if root.sorting: Button {
+            width: 36px;
+            text: "↑";
+            accessible-label: "上移 " + option.name;
+            enabled: i > 0;
+            clicked => { root.move-row(i, -1); }
+        }
+        if root.sorting: Button {
+            width: 36px;
+            text: "↓";
+            accessible-label: "下移 " + option.name;
+            enabled: i + 1 < root.options.length;
+            clicked => { root.move-row(i, 1); }
+        }
+    }
+}

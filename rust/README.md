@@ -338,7 +338,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   list. With no selection the shortcut focuses input for one routed query.
   Subsequent ordinary queries use Main. Screenshot translations use Mini in
   the shared window, including its manual/automatic service flags. The 翻译服务
-  section in settings configures each profile independently. Automatic rows
+  section in settings has separate Main, Mini and Fixed lists. Check a service
+  to show it and use its switch for automatic or manual queries. Select
+  调整顺序 to move rows up or down, then save. The Mini order controls
+  screenshot results. Enabled rows appear first on reload. Unrecognized
+  service IDs remain in the file when known services move.
+  Automatic rows
   send text to their respective providers, manual rows wait for 查询, and
   disabled rows receive nothing. Unsupported services remain in the settings
   file. Up to two rows run concurrently with independent streaming results.

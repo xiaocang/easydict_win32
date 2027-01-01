@@ -55,11 +55,39 @@ fn active_plan(file: &SettingsFile, profile: i32, selected: u8) -> Vec<(u8, bool
     }
     plan
 }
-fn mode(s: &AppSettings, p: i32, engine: u8) -> i32 {
-    rows(s, p)
-        .iter()
-        .find_map(|&(i, a)| (i == engine).then_some(if a { 2 } else { 1 }))
-        .unwrap_or(0)
+fn options(s: &AppSettings, p: i32, single: Option<u8>) -> slint::ModelRc<ServiceOption> {
+    let enabled = match single {
+        Some(id) => vec![(id, true)],
+        None => rows(s, p),
+    };
+    let count = accounts::count();
+    let mut modes = vec![(false, true); usize::from(count)];
+    for (key, auto) in services(s, p).1 {
+        if let Some(id) = engine_index_for_service(key) {
+            modes[id as usize].1 = *auto;
+        }
+    }
+    let mut order = Vec::with_capacity(count as usize);
+    for (id, auto) in enabled {
+        modes[id as usize] = (true, auto);
+        order.push(id);
+    }
+    order.extend((0..count).filter(|&id| !modes[id as usize].0));
+    let choices = order
+        .into_iter()
+        .map(|id| {
+            let (chosen, automatic) = modes[id as usize];
+            ServiceOption {
+                engine: id.into(),
+                name: engine_name(id).into(),
+                available: accounts::available(id),
+                international: international_only(id),
+                chosen,
+                automatic,
+            }
+        })
+        .collect::<Vec<_>>();
+    Rc::new(VecModel::from(choices)).into()
 }
 fn set_mode(list: &mut Vec<String>, flags: &mut Modes, engine: u8, value: i32) {
     let matches = |id: &String| engine_index_for_service(id) == Some(engine);
@@ -93,81 +121,115 @@ pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
     window.set_fixed_enabled(s.enable_show_fixed_window_hotkey);
     window.set_mini_key(s.show_mini_window_hotkey.clone().into());
     window.set_fixed_key(s.show_fixed_window_hotkey.clone().into());
-    let choices = Rc::new(VecModel::from(
-        (0..accounts::count())
-            .map(|i| ServiceOption {
-                international: international_only(i),
-                available: accounts::available(i),
-                name: engine_name(i).into(),
-                main: single
-                    .map_or_else(|| mode(s, 0, i), |chosen| if chosen == i { 2 } else { 0 }),
-                mini: mode(s, 1, i),
-                fixed: mode(s, 2, i),
-            })
-            .collect::<Vec<_>>(),
-    ));
-    window.set_service_options(choices.clone().into());
-    window.on_set_mode(move |idx, profile, value| {
-        let Some(mut row) = choices.row_data(idx as usize) else {
+    window.set_main_options(options(s, 0, single));
+    window.set_mini_options(options(s, 1, None));
+    window.set_fixed_options(options(s, 2, None));
+    let weak = window.as_weak();
+    window.on_move_service(move |profile, index, step| {
+        let Some(window) = weak.upgrade() else { return };
+        let model = match profile {
+            0 => window.get_main_options(),
+            1 => window.get_mini_options(),
+            2 => window.get_fixed_options(),
+            _ => return,
+        };
+        let Some(next) = index.checked_add(step) else {
             return;
         };
-        match profile {
-            1 => row.mini = value,
-            2 => row.fixed = value,
-            _ => row.main = value,
+        if !matches!(step, -1 | 1)
+            || index < 0
+            || next < 0
+            || next as usize >= model.row_count()
+            || index as usize >= model.row_count()
+        {
+            return;
         }
-        choices.set_row_data(idx as usize, row);
+        let mut entries = model.iter().collect::<Vec<_>>();
+        entries.swap(index as usize, next as usize);
+        let updated = Rc::new(VecModel::from(entries)).into();
+        match profile {
+            0 => window.set_main_options(updated),
+            1 => window.set_mini_options(updated),
+            _ => window.set_fixed_options(updated),
+        }
     });
+}
+
+fn save_profile(
+    s: &mut AppSettings,
+    profile: i32,
+    choices: slint::ModelRc<ServiceOption>,
+    single: Option<u8>,
+) -> bool {
+    let selected = choices
+        .iter()
+        .filter(|r| r.available && r.chosen)
+        .map(|r| (r.engine as u8, r.automatic))
+        .collect::<Vec<_>>();
+    if single.is_some_and(|id| selected == [(id, true)]) {
+        return false;
+    }
+    let before = rows(s, profile);
+    if before == selected {
+        return single.is_some();
+    }
+    let (list, flags) = match profile {
+        1 => (
+            &mut s.mini_window_enabled_services,
+            &mut s.mini_window_service_enabled_query,
+        ),
+        2 => (
+            &mut s.fixed_window_enabled_services,
+            &mut s.fixed_window_service_enabled_query,
+        ),
+        _ => (
+            &mut s.main_window_enabled_services,
+            &mut s.main_window_service_enabled_query,
+        ),
+    };
+    for &(id, _) in &before {
+        if !selected.iter().any(|&(i, _)| i == id) {
+            set_mode(list, flags, id, 0)
+        }
+    }
+    for &(id, automatic) in &selected {
+        if !before.contains(&(id, automatic)) {
+            set_mode(list, flags, id, if automatic { 2 } else { 1 })
+        }
+    }
+    // Reorder only recognized slots. Preserve spelling, unknown plug-ins and
+    // disabled accounts so the original app can still use the same settings.
+    let mut rank = [usize::MAX; 256];
+    for (i, &(id, _)) in selected.iter().enumerate() {
+        rank[id as usize] = i;
+    }
+    let mut slots = Vec::new();
+    let mut ids = Vec::new();
+    for (index, key) in list.iter().enumerate() {
+        if let Some(id) = engine_index_for_service(key) {
+            slots.push(index);
+            ids.push((id, key.clone()));
+        }
+    }
+    ids.sort_by_key(|(id, _)| rank[*id as usize]);
+    for (index, (_, key)) in slots.into_iter().zip(ids) {
+        list[index] = key
+    }
+    true
 }
 
 pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
     let single = single_override(file);
-    let choices = window.get_service_options();
-    let edited = single.is_some_and(|chosen| {
-        choices
-            .iter()
-            .enumerate()
-            .any(|(i, row)| row.main != if i == chosen as usize { 2 } else { 0 })
-    });
     let s = file.settings_mut();
     s.enable_international_services = window.get_international_enabled();
     s.enable_show_mini_window_hotkey = window.get_mini_enabled();
     s.enable_show_fixed_window_hotkey = window.get_fixed_enabled();
     s.show_mini_window_hotkey = nonempty_or(&window.get_mini_key(), "Ctrl+Alt+M");
     s.show_fixed_window_hotkey = nonempty_or(&window.get_fixed_key(), "Ctrl+Alt+F");
-    let mut main_changed = false;
-    for (index, option) in window.get_service_options().iter().enumerate() {
-        let i = index as u8;
-        if !accounts::available(i) {
-            continue;
-        }
-        if (single.is_none() || edited) && option.main != mode(s, 0, i) {
-            main_changed = true;
-            set_mode(
-                &mut s.main_window_enabled_services,
-                &mut s.main_window_service_enabled_query,
-                i,
-                option.main,
-            );
-        }
-        if option.mini != mode(s, 1, i) {
-            set_mode(
-                &mut s.mini_window_enabled_services,
-                &mut s.mini_window_service_enabled_query,
-                i,
-                option.mini,
-            );
-        }
-        if option.fixed != mode(s, 2, i) {
-            set_mode(
-                &mut s.fixed_window_enabled_services,
-                &mut s.fixed_window_service_enabled_query,
-                i,
-                option.fixed,
-            );
-        }
-    }
-    if main_changed || edited {
+    let main_changed = save_profile(s, 0, window.get_main_options(), single);
+    save_profile(s, 1, window.get_mini_options(), None);
+    save_profile(s, 2, window.get_fixed_options(), None);
+    if main_changed {
         file.set_raw_string("RustSelectedService", "");
     }
 }
@@ -512,24 +574,158 @@ pub fn install(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    mod controls {
+        use slint::{
+            ComponentHandle, Model,
+            platform::{PointerEventButton, WindowEvent},
+        };
+        slint::slint! {
+            #[edition = "1.19"]
+            import { WindowServices,ServiceOption } from "profiles.slint";
+            export component Fixture inherits Window {
+                in-out property <[ServiceOption]> entries;
+                callback moved(int,int);
+                WindowServices {
+                    heading: "Mini";
+                    options <=> root.entries;
+                    international-enabled: true;
+                    move-row(i,d)=>{ root.moved(i,d); }
+                }
+            }
+        }
+        pub(super) fn exercise() {
+            let ui = Fixture::new().unwrap();
+            ui.set_entries(
+                std::rc::Rc::new(slint::VecModel::from(vec![
+                    ServiceOption {
+                        name: "A".into(),
+                        available: true,
+                        automatic: true,
+                        ..Default::default()
+                    },
+                    ServiceOption {
+                        name: "B".into(),
+                        available: true,
+                        automatic: true,
+                        ..Default::default()
+                    },
+                ]))
+                .into(),
+            );
+            let window = ui.window();
+            window.dispatch_event(WindowEvent::Resized {
+                size: slint::LogicalSize::new(500., 108.),
+            });
+            let click = |x, y| {
+                let position = slint::LogicalPosition::new(x, y);
+                let button = PointerEventButton::Left;
+                window.dispatch_event(WindowEvent::PointerPressed { position, button });
+                window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            };
+            click(10., 54.);
+            assert!(ui.get_entries().row_data(0).unwrap().chosen);
+            click(480., 54.);
+            assert!(!ui.get_entries().row_data(0).unwrap().automatic);
+            let moved = std::rc::Rc::new(std::cell::Cell::new(None));
+            ui.on_moved({
+                let moved = moved.clone();
+                move |i, d| moved.set(Some((i, d)))
+            });
+            click(472., 15.);
+            click(482., 54.);
+            assert_eq!(moved.get(), Some((0, 1)));
+            // The next click must apply to the new occupant of this row.
+            let swapped = ui.get_entries().iter().collect::<Vec<_>>();
+            ui.set_entries(
+                std::rc::Rc::new(slint::VecModel::from(vec![
+                    swapped[1].clone(),
+                    swapped[0].clone(),
+                ]))
+                .into(),
+            );
+            click(10., 54.);
+            assert!(ui.get_entries().row_data(0).unwrap().chosen);
+            assert!(!ui.get_entries().row_data(1).unwrap().automatic);
+            click(482., 90.);
+            assert_eq!(moved.get(), Some((0, 1)));
+            click(440., 90.);
+            assert_eq!(moved.get(), Some((1, -1)));
+        }
+    }
+    fn manual(model: slint::ModelRc<ServiceOption>, engine: u8) {
+        let idx = model
+            .iter()
+            .position(|r| r.engine == i32::from(engine))
+            .unwrap();
+        let mut option = model.row_data(idx).unwrap();
+        option.chosen = true;
+        option.automatic = false;
+        model.set_row_data(idx, option);
+    }
+    fn order_roundtrip(config: &SettingsWindow) {
+        let path = std::env::temp_dir().join(format!("easydict-order-{}.json", std::process::id()));
+        let mut file = SettingsFile::defaults(&path);
+        let s = file.settings_mut();
+        s.main_window_enabled_services = vec!["youdao".into(), "google".into()];
+        s.mini_window_enabled_services = vec![
+            "Ollama".into(),
+            "mdx::local".into(),
+            "GOOGLE_WEB".into(),
+            "youdao".into(),
+        ];
+        s.fixed_window_enabled_services = vec!["google".into(), "youdao".into()];
+        s.mini_window_service_enabled_query
+            .insert("mdx::local".into(), false);
+        populate(config, &file);
+        config.invoke_move_service(1, 0, -1);
+        config.invoke_move_service(1, 1, 2);
+        config.invoke_move_service(1, 0, 1);
+        config.invoke_move_service(2, 1, -1);
+        manual(config.get_mini_options(), GOOGLE_DICT);
+        save(config, &mut file);
+        file.save().unwrap();
+        let copy = SettingsFile::load_or_default(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            copy.settings().mini_window_enabled_services,
+            ["GOOGLE_WEB", "mdx::local", "Ollama", "youdao"]
+        );
+        assert!(!copy.settings().mini_window_service_enabled_query["mdx::local"]);
+        assert_eq!(rows(copy.settings(), 0), [(0, true), (1, true)]);
+        assert_eq!(
+            rows(copy.settings(), 1),
+            [(GOOGLE_DICT, false), (10, true), (0, true)]
+        );
+        assert_eq!(rows(copy.settings(), 2), [(0, true), (1, true)]);
+        populate(config, &copy);
+        let first = config.get_mini_options().row_data(0).unwrap();
+        assert!(first.chosen && !first.automatic && first.engine == i32::from(GOOGLE_DICT));
+        config.invoke_move_service(1, 1, -1);
+        populate(config, &copy);
+        assert_eq!(config.get_mini_options().row_data(0).unwrap(), first);
+    }
     // Runs in the existing Slint test platform, which has one event loop per thread.
     pub(crate) fn routing_and_controls(config: &SettingsWindow) {
+        controls::exercise();
+        order_roundtrip(config);
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));
         file.set_raw_string("RustSelectedService", "ollama");
         file.settings_mut().fixed_window_enabled_services =
             vec!["ollama".into(), "google".into(), "custom-openai".into()];
         populate(config, &file);
-        assert_eq!(config.get_service_options().row_data(10).unwrap().main, 2);
+        assert_eq!(config.get_main_options().row_data(0).unwrap().engine, 10);
         config.set_mini_enabled(true);
         config.set_fixed_enabled(true);
-        config.invoke_set_mode(1, 2, 1);
+        manual(config.get_fixed_options(), 1);
         save(config, &mut file);
         assert_eq!(file.raw_string("RustSelectedService"), Some("ollama"));
         assert_eq!(
             &shortcuts(file.settings())[4..],
             &[Some("Ctrl+Alt+M"), Some("Ctrl+Alt+F")]
         );
-        config.invoke_set_mode(1, 0, 1);
+        manual(config.get_main_options(), 1);
+        config.invoke_move_service(0, 2, -1);
+        config.invoke_move_service(0, 1, -1);
         save(config, &mut file);
         assert_eq!(file.raw_string("RustSelectedService"), Some(""));
         assert_eq!(rows(file.settings(), 0), [(1, false), (10, true)]);
@@ -646,18 +842,21 @@ pub(super) mod tests {
                 vec!["NiuTrans".into(), "Caiyun".into(), "Volcano".into()];
             s.fixed_window_enabled_services = vec!["caiyun".into()];
             populate(config, &data);
-            config.invoke_set_mode(CAIYUN as i32, 1, 1);
+            manual(config.get_mini_options(), CAIYUN);
+            config.invoke_move_service(1, 2, -1);
+            config.invoke_move_service(1, 1, -1);
+            config.invoke_move_service(1, 2, -1);
             save(config, &mut data);
             assert_eq!(
                 rows(data.settings(), 1),
-                [(NIUTRANS, true), (CAIYUN, false), (VOLCANO, true)]
+                [(VOLCANO, true), (CAIYUN, false), (NIUTRANS, true)]
             );
         }
         ui.invoke_refresh_services();
         ui.invoke_translate(true);
         assert_eq!(
             seen.take(),
-            [(NIUTRANS as i32, 0, true), (VOLCANO as i32, 2, true)]
+            [(VOLCANO as i32, 0, true), (NIUTRANS as i32, 2, true)]
         );
         assert_eq!(ui.get_results().row_data(1).unwrap().name, "Caiyun");
         ui.invoke_translate(false);

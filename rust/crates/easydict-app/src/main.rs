@@ -218,16 +218,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .find_map(|service| engine_index(service))
         .unwrap_or(0);
     let engine_index = Arc::new(AtomicU8::new(initial_engine));
-    let initial_target = if settings
-        .second_language
-        .to_ascii_lowercase()
-        .starts_with("zh")
-    {
-        "中文"
-    } else {
-        "English"
-    };
-    ui.set_target_language(initial_target.into());
+    let target_index = Arc::new(AtomicU8::new(language_index(&settings.second_language)));
+    ui.set_target_language(language_label(target_index.load(Ordering::Relaxed)).into());
     ui.set_service_name(engine_name(engine_index.load(Ordering::Relaxed)).into());
     ui.set_status_text(
         format!(
@@ -303,23 +295,22 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_switch_target({
         let weak = weak.clone();
         let settings_file = Arc::clone(&settings_file);
+        let target_index = Arc::clone(&target_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            let next = if ui.get_target_language().as_str() == "English" {
-                "中文"
-            } else {
-                "English"
-            };
+            let previous = target_index
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
+                    Some((index + 1) % LANGUAGE_COUNT)
+                })
+                .unwrap_or(0);
+            let index = (previous + 1) % LANGUAGE_COUNT;
+            let next = language_label(index);
             ui.set_target_language(next.into());
             let saved = settings_file
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
-                    file.settings_mut().second_language = if next == "English" {
-                        "en".into()
-                    } else {
-                        "zh".into()
-                    };
+                    file.settings_mut().second_language = language_code(index).into();
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
@@ -438,6 +429,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
+        let target_index = Arc::clone(&target_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
@@ -446,11 +438,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let selected_engine = engine_index.load(Ordering::Relaxed);
-            let target = if ui.get_target_language().as_str() == "English" {
-                "en"
-            } else {
-                "zh-CHS"
-            };
+            let target = language_code(target_index.load(Ordering::Relaxed));
             let engine = engine_name(selected_engine);
             let cache_key = TranslationCache::cache_key(engine, "auto", target, &input);
             if let Some(result) = cache.get(&cache_key) {
@@ -598,6 +586,40 @@ fn engine_index(service: &str) -> Option<u8> {
     }
 }
 
+const LANGUAGE_COUNT: u8 = 7;
+const LANGUAGE_LABELS: [&str; LANGUAGE_COUNT as usize] = [
+    "中文",
+    "English",
+    "日本語",
+    "한국어",
+    "Français",
+    "Deutsch",
+    "Español",
+];
+const LANGUAGE_CODES: [&str; LANGUAGE_COUNT as usize] =
+    ["zh-CHS", "en", "ja", "ko", "fr", "de", "es"];
+
+fn language_label(index: u8) -> &'static str {
+    LANGUAGE_LABELS[index as usize % LANGUAGE_COUNT as usize]
+}
+
+fn language_code(index: u8) -> &'static str {
+    LANGUAGE_CODES[index as usize % LANGUAGE_COUNT as usize]
+}
+
+fn language_index(code: &str) -> u8 {
+    match code.trim().to_ascii_lowercase().as_str() {
+        "zh" | "zh-cn" | "zh-chs" | "simplifiedchinese" | "chinese" => 0,
+        "en" | "english" => 1,
+        "ja" | "jp" | "japanese" => 2,
+        "ko" | "kr" | "korean" => 3,
+        "fr" | "french" => 4,
+        "de" | "german" => 5,
+        "es" | "spanish" => 6,
+        _ => 0,
+    }
+}
+
 fn theme_code(theme: &str) -> u8 {
     match theme.trim().to_ascii_lowercase().as_str() {
         "light" => 1,
@@ -620,4 +642,28 @@ fn apply_theme(ui: &AppWindow, code: u8) {
         2 => i_slint_core::items::ColorScheme::Dark,
         _ => i_slint_core::items::ColorScheme::Unknown,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_cycle_covers_every_supported_code() {
+        for index in 0..LANGUAGE_COUNT {
+            assert_eq!(language_index(language_code(index)), index);
+            assert!(!language_label(index).is_empty());
+        }
+        assert_eq!(language_index("SimplifiedChinese"), 0);
+        assert_eq!(language_index("jp"), 2);
+        assert_eq!(language_index("unknown"), 0);
+    }
+
+    #[test]
+    fn engine_aliases_select_expected_provider() {
+        assert_eq!(engine_index("youdao"), Some(0));
+        assert_eq!(engine_index("google_web"), Some(1));
+        assert_eq!(engine_index("DeepSeek"), Some(2));
+        assert_eq!(engine_index("unknown"), None);
+    }
 }

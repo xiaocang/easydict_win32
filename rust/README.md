@@ -498,7 +498,21 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Command IDs are queued atomically and executed on the Slint timer thread.
   Show activates the window, Translate Clipboard fills the source box and
   invokes the selected engine, Settings opens the engine settings window, and
-  Exit quits the Slint event loop. Browser integration actions remain pending.
+  Exit quits the Slint event loop. 浏览器截图翻译 opens Chrome or Firefox
+  native messaging setup. The same actions and extension store links are in
+  the tray section of settings. Keep easydict-native-bridge.exe beside the
+  desktop executable. An explicit confirmation installs a separate host
+  under %LOCALAPPDATA%\Easydict\browser-bridge-rust for each browser and
+  switches its current-user com.easydict.bridge mapping. Run setup again to
+  update the copy after upgrading, or disable it to restore the previous
+  mapping. The extension is installed separately. The host accepts only
+  explicit ocr-translate requests, with a 1 MiB frame limit. It signals
+  the running Rust app for this profile and session. It never starts
+  Easydict itself or sends recognized text or images back to the browser.
+  The browser registration test uses a temporary HKCU subtree and is opt-in
+  (`cargo test -p easydict-windows --bin easydict-native-bridge -- --include-ignored`).
+  The packaged startup regression sends real framed requests to the host
+  with and without a running app.
   快速上手 opens from the main window or tray. It also appears once for a
   new profile on ordinary startup, respecting legacy QuickStart progress.
   Launch arguments bypass it. Selection and screenshot walkthroughs play

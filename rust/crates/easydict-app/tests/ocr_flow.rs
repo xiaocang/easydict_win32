@@ -1027,7 +1027,40 @@ fn startup_tray_show_and_ocr_activation() {
         cancel(pid);
         wait_for("main restored", || visible().then_some(()));
     }
+    // Exercise the packaged native host with actual redirected binary pipes.
+    // Cargo's standalone app test builds only the desktop binary.
+    let bridge = desktop_binary().with_file_name("easydict-native-bridge.exe");
+    let browser = || {
+        use std::process::Stdio;
+        let mut child = Command::new(&bridge)
+            .arg("chrome-extension://dmokdfinnomehfpmhoeekomncpobgagf/")
+            .env("LOCALAPPDATA", &profile)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let msg = br#"{"action":"ocr-translate"}"#;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(&(msg.len() as u32).to_le_bytes()).unwrap();
+        stdin.write_all(msg).unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let len = u32::from_le_bytes(out.stdout[..4].try_into().unwrap()) as usize;
+        assert_eq!(out.stdout.len(), len + 4);
+        let response: serde_json::Value = serde_json::from_slice(&out.stdout[4..]).unwrap();
+        assert_eq!(response["action"], "ocr-translate");
+        response["success"].as_bool().unwrap()
+    };
+    if std::env::var_os("EASYDICT_TEST_BINARY").is_some() {
+        assert!(browser());
+        cancel(pid);
+        wait_for("browser OCR restored", || visible().then_some(()));
+    }
     drop(primary);
+    if std::env::var_os("EASYDICT_TEST_BINARY").is_some() {
+        assert!(!browser());
+    }
     let cold = spawn(&["--ocr-translate"]);
     cancel(cold.0.id());
     drop(cold);

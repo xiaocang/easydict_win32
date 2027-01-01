@@ -519,6 +519,7 @@ slint::slint! {
         in-out property <bool> deep-l-use-quality-optimized;
         in-out property <bool> grammar-explanations;
         in-out property <bool> compact-mode;
+        callback browser-support(bool,bool);
         in-out property <int> tray-style;
         in-out property <bool> history-enabled;
         in-out property <int> history-days;
@@ -1104,6 +1105,13 @@ slint::slint! {
                         CheckBox {text:"开机启动时隐藏主窗口";checked <=> root.tray-on-startup;enabled:root.minimize-to-tray;}
                     }
                     if !root.tray-available: Text {text:"系统托盘暂不可用。最小化会保留任务栏按钮，可再次启动应用以恢复窗口。";wrap:word-wrap;font-size:12px;}
+                    HorizontalBox {
+                        Text {text:"浏览器截图翻译";vertical-alignment:center;}
+                        Button {text:"Chrome";clicked=>{root.browser-support(false,false);}}
+                        Button {text:"获取扩展";clicked=>{root.browser-support(false,true);}}
+                        Button {text:"Firefox";clicked=>{root.browser-support(true,false);}}
+                        Button {text:"获取扩展";clicked=>{root.browser-support(true,true);}}
+                    }
                     CheckBox {text:"紧凑模式 · 隐藏辅助按钮";checked <=> root.compact-mode;}
                     HorizontalBox {
                         CheckBox {text:"截图翻译"; enabled:!root.compact-mode;checked <=> root.show-ocr;}
@@ -1715,6 +1723,12 @@ fn main() -> Result<(), slint::PlatformError> {
                                     ui.set_status_text(format!("读取剪贴板失败：{error}").into());
                                 }
                             }
+                        }
+                        tray::TrayCommand::Chrome | tray::TrayCommand::Firefox => {
+                            easydict_windows::activation::browser_support(
+                                command == tray::TrayCommand::Firefox,
+                                false,
+                            )
                         }
                         tray::TrayCommand::QuickStart => ui.invoke_open_guide(),
                         tray::TrayCommand::OpenSettings => {

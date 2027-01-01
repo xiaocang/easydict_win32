@@ -5,11 +5,14 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $root
 try {
-    $messages = & cargo build --locked --release -p easydict-app --bin easydict-rust --message-format=json-render-diagnostics
+    $messages = & cargo build --locked --release -p easydict-app --bin easydict-rust -p easydict-windows --bin easydict-native-bridge --message-format=json-render-diagnostics
     if ($LASTEXITCODE -ne 0) { throw "Rust release build failed" }
     $artifacts = @($messages | ForEach-Object { ConvertFrom-Json $_ } |
         Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'easydict-rust' -and $_.executable })
     if ($artifacts.Count -ne 1) { throw "Expected one Rust desktop binary" }
+    $bridge = @($messages | ForEach-Object { ConvertFrom-Json $_ } |
+        Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'easydict-native-bridge' -and $_.executable })
+    if ($bridge.Count -ne 1) { throw "Expected one browser bridge" }
     $binary = $artifacts[0].executable
     if (!$OutputDirectory) { $OutputDirectory = Split-Path -Parent $binary }
     $folder = [IO.Directory]::CreateDirectory($OutputDirectory)
@@ -17,6 +20,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $files = [ordered]@{
         'easydict-rust.exe' = $binary
+        'easydict-native-bridge.exe' = $bridge[0].executable
         'README.md' = (Join-Path $root 'README.md')
         'LICENSE' = (Join-Path $root '..\LICENSE')
     }

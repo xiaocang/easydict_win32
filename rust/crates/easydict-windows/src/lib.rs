@@ -521,6 +521,8 @@ pub mod tray {
     const MENU_TRANSLATE_CLIPBOARD: u32 = 2;
     const MENU_SETTINGS: u32 = 3;
     const MENU_OCR: u32 = 5;
+    const MENU_CHROME: u32 = 9;
+    const MENU_FIREFOX: u32 = 10;
     const MENU_GUIDE: u32 = 8;
     const MENU_MINI: u32 = 6;
     const MENU_FIXED: u32 = 7;
@@ -534,6 +536,8 @@ pub mod tray {
         TranslateClipboard,
         OcrTranslate,
         QuickStart,
+        Chrome,
+        Firefox,
         MiniWindow,
         FixedWindow,
         OpenSettings,
@@ -546,6 +550,8 @@ pub mod tray {
                 Self::ShowWindow => MENU_SHOW,
                 Self::OcrTranslate => MENU_OCR,
                 Self::QuickStart => MENU_GUIDE,
+                Self::Chrome => MENU_CHROME,
+                Self::Firefox => MENU_FIREFOX,
                 Self::MiniWindow => MENU_MINI,
                 Self::FixedWindow => MENU_FIXED,
                 Self::TranslateClipboard => MENU_TRANSLATE_CLIPBOARD,
@@ -559,6 +565,8 @@ pub mod tray {
                 MENU_SHOW => Some(Self::ShowWindow),
                 MENU_OCR => Some(Self::OcrTranslate),
                 MENU_GUIDE => Some(Self::QuickStart),
+                MENU_CHROME => Some(Self::Chrome),
+                MENU_FIREFOX => Some(Self::Firefox),
                 MENU_MINI => Some(Self::MiniWindow),
                 MENU_FIXED => Some(Self::FixedWindow),
                 MENU_TRANSLATE_CLIPBOARD => Some(Self::TranslateClipboard),
@@ -871,6 +879,20 @@ pub mod tray {
                 }
             });
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            let browsers = CreatePopupMenu();
+            if !browsers.is_null() {
+                append_menu_item(browsers, MENU_CHROME, "Chrome…");
+                append_menu_item(browsers, MENU_FIREFOX, "Firefox…");
+                if AppendMenuW(
+                    menu,
+                    windows_sys::Win32::UI::WindowsAndMessaging::MF_POPUP,
+                    browsers as usize,
+                    windows_sys::w!("浏览器截图翻译"),
+                ) == 0
+                {
+                    DestroyMenu(browsers);
+                }
+            }
             append_menu_item(menu, MENU_GUIDE, "快速上手");
             append_menu_item(menu, MENU_SETTINGS, "设置");
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
@@ -978,6 +1000,8 @@ pub mod tray {
                 TrayCommand::TranslateClipboard,
                 TrayCommand::OcrTranslate,
                 TrayCommand::QuickStart,
+                TrayCommand::Chrome,
+                TrayCommand::Firefox,
                 TrayCommand::MiniWindow,
                 TrayCommand::FixedWindow,
                 TrayCommand::OpenSettings,

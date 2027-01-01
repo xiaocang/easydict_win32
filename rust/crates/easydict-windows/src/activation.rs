@@ -68,16 +68,77 @@ pub struct Primary {
     show: Handle,
     ocr: Handle,
 }
+fn event_name(profile: &Path, suffix: &str) -> Vec<u16> {
+    let mut hasher = DefaultHasher::new();
+    profile.to_string_lossy().to_lowercase().hash(&mut hasher);
+    let id = hasher.finish();
+    format!("Local\\Easydict-Rust-{id:016x}-{suffix}\0")
+        .encode_utf16()
+        .collect()
+}
+
+/// Browser requests never start the application or create unowned events.
+pub fn signal_ocr(profile: &Path) -> bool {
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW};
+    let Ok(event) = Handle::new(unsafe {
+        OpenEventW(EVENT_MODIFY_STATE, 0, event_name(profile, "Ocr").as_ptr())
+    }) else {
+        return false;
+    };
+    unsafe { SetEvent(event.0) != 0 }
+}
+
+/// Ask the shell to open the fixed store listing or the local setup dialog.
+pub fn browser_support(firefox: bool, store: bool) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::*};
+    let path = if store {
+        if firefox {
+            "https://addons.mozilla.org/firefox/addon/easydict-ocr-translate/".into()
+        } else {
+            "https://chromewebstore.google.com/detail/dmokdfinnomehfpmhoeekomncpobgagf".into()
+        }
+    } else {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        exe.with_file_name("easydict-native-bridge.exe")
+    };
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let args = if store {
+        null()
+    } else if firefox {
+        windows_sys::w!("--manage-firefox")
+    } else {
+        windows_sys::w!("--manage-chrome")
+    };
+    unsafe {
+        let result = ShellExecuteW(
+            std::ptr::null_mut(),
+            windows_sys::w!("open"),
+            wide.as_ptr(),
+            args,
+            null(),
+            SW_SHOWNORMAL,
+        );
+        if result as isize <= 32 {
+            let msg = if store {
+                windows_sys::w!("无法打开扩展商店")
+            } else {
+                windows_sys::w!("无法打开浏览器支持，请检查程序目录中的 easydict-native-bridge.exe")
+            };
+            MessageBoxW(
+                std::ptr::null_mut(),
+                msg,
+                windows_sys::w!("Easydict"),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+}
 impl Primary {
     pub fn claim(profile: &Path, launch: Launch) -> io::Result<Option<Self>> {
-        let mut hasher = DefaultHasher::new();
-        profile.to_string_lossy().to_lowercase().hash(&mut hasher);
-        let id = hasher.finish();
-        let name = |suffix: &str| {
-            format!("Local\\Easydict-Rust-{id:016x}-{suffix}\0")
-                .encode_utf16()
-                .collect::<Vec<_>>()
-        };
+        let name = |suffix: &str| event_name(profile, suffix);
         let event = |key| Handle::new(unsafe { CreateEventW(null(), 0, 0, name(key).as_ptr()) });
         let show = event("Show")?;
         let ocr = event("Ocr")?;

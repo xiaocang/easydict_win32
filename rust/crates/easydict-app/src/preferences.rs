@@ -155,6 +155,7 @@ fn create(
     } = providers;
     let settings_ui = SettingsWindow::new()?;
     let _ = settings_ui.window().hide();
+    settings_ui.on_browser_support(easydict_windows::activation::browser_support);
     speech.install(&settings_ui);
     saved::bind_cleanup(&settings_ui, main_weak.clone(), history);
     let weak = settings_ui.as_weak();

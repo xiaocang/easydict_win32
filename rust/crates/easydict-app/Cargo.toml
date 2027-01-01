@@ -12,6 +12,7 @@ path = "src/main.rs"
 easydict-core = { path = "../easydict-core" }
 easydict-youdao = { path = "../easydict-youdao" }
 easydict-google = { path = "../easydict-google" }
+easydict-openai = { path = "../easydict-openai" }
 easydict-cache = { path = "../easydict-cache" }
 easydict-windows = { path = "../easydict-windows" }
 raw-window-handle.workspace = true

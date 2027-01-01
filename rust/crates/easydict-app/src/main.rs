@@ -1,10 +1,11 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_google::GoogleProvider;
+use easydict_openai::OpenAiCompatibleProvider;
 use easydict_windows::{clipboard, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::slint! {
@@ -118,12 +119,12 @@ fn main() -> Result<(), slint::PlatformError> {
     } else {
         String::new()
     };
-    let use_youdao = Arc::new(AtomicBool::new(
-        settings
-            .main_window_enabled_services
-            .first()
-            .is_none_or(|service| service.eq_ignore_ascii_case("youdao")),
-    ));
+    let initial_engine = settings
+        .main_window_enabled_services
+        .iter()
+        .find_map(|service| engine_index(service))
+        .unwrap_or(0);
+    let engine_index = Arc::new(AtomicU8::new(initial_engine));
     let initial_target = if settings
         .second_language
         .to_ascii_lowercase()
@@ -134,14 +135,7 @@ fn main() -> Result<(), slint::PlatformError> {
         "English"
     };
     ui.set_target_language(initial_target.into());
-    ui.set_service_name(
-        if use_youdao.load(Ordering::Relaxed) {
-            "Youdao"
-        } else {
-            "Google Translate"
-        }
-        .into(),
-    );
+    ui.set_service_name(engine_name(engine_index.load(Ordering::Relaxed)).into());
     ui.set_status_text(
         format!(
             "Rust bootstrap · 默认服务: {}{}",
@@ -200,15 +194,15 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     ui.on_switch_service({
         let weak = weak.clone();
-        let use_youdao = Arc::clone(&use_youdao);
+        let engine_index = Arc::clone(&engine_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            let was_youdao = use_youdao.fetch_xor(true, Ordering::Relaxed);
-            let name = if was_youdao {
-                "Google Translate"
-            } else {
-                "Youdao"
-            };
+            let previous = engine_index
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
+                    Some((index + 1) % 3)
+                })
+                .unwrap_or(0);
+            let name = engine_name((previous + 1) % 3);
             ui.set_service_name(name.into());
             ui.set_status_text(format!("当前 Rust 翻译引擎：{name}").into());
         }
@@ -271,7 +265,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.on_translate({
-        let use_youdao = Arc::clone(&use_youdao);
+        let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
         move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -280,17 +274,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_result_text("请先输入要翻译的文本".into());
                 return;
             }
-            let use_youdao = use_youdao.load(Ordering::Relaxed);
+            let selected_engine = engine_index.load(Ordering::Relaxed);
             let target = if ui.get_target_language().as_str() == "English" {
                 "en"
             } else {
                 "zh-CHS"
             };
-            let engine = if use_youdao {
-                "Youdao"
-            } else {
-                "Google Translate"
-            };
+            let engine = engine_name(selected_engine);
             let cache_key = TranslationCache::cache_key(engine, "auto", target, &input);
             if let Some(result) = cache.get(&cache_key) {
                 ui.set_result_text(result.text.into());
@@ -300,14 +290,15 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
+            let deepseek_api_key = std::env::var("DEEPSEEK_API_KEY").unwrap_or_default();
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
                 let request = TranslationRequest::new(input, "auto", target);
-                let result = if use_youdao {
-                    YoudaoProvider::new().translate(&request)
-                } else {
-                    GoogleProvider::new().translate(&request)
+                let result = match selected_engine {
+                    0 => YoudaoProvider::new().translate(&request),
+                    1 => GoogleProvider::new().translate(&request),
+                    _ => OpenAiCompatibleProvider::deepseek(deepseek_api_key).translate(&request),
                 };
                 let _ = weak.upgrade_in_event_loop(move |ui| match result {
                     Ok(result) => {
@@ -326,4 +317,22 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.run()
+}
+
+fn engine_name(index: u8) -> &'static str {
+    match index {
+        0 => "Youdao",
+        1 => "Google Translate",
+        _ => "DeepSeek",
+    }
+}
+
+fn engine_index(service: &str) -> Option<u8> {
+    match service.to_ascii_lowercase().as_str() {
+        "youdao" => Some(0),
+        "google" | "google_web" => Some(1),
+        "deepseek" | "openai" | "custom_openai" | "groq" | "zhipu" | "kimi" | "openrouter"
+        | "orcarouter" | "github_models" | "doubao" => Some(2),
+        _ => None,
+    }
 }

@@ -1,0 +1,285 @@
+//! OpenAI-compatible chat-completions provider for DeepSeek and compatible services.
+//! This is the non-streaming first port of the WinUI BaseOpenAIService path.
+
+use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+pub const DEEPSEEK_DEFAULT_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/completions";
+pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
+
+pub struct OpenAiCompatibleProvider {
+    client: reqwest::blocking::Client,
+    service_id: String,
+    display_name: String,
+    endpoint: String,
+    api_key: String,
+    model: String,
+    temperature: f32,
+}
+
+impl OpenAiCompatibleProvider {
+    pub fn new(
+        service_id: impl Into<String>,
+        display_name: impl Into<String>,
+        endpoint: impl Into<String>,
+        api_key: impl Into<String>,
+        model: impl Into<String>,
+    ) -> Self {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .expect("static HTTP client configuration");
+        Self {
+            client,
+            service_id: service_id.into(),
+            display_name: display_name.into(),
+            endpoint: endpoint.into(),
+            api_key: api_key.into(),
+            model: model.into(),
+            temperature: 0.3,
+        }
+    }
+
+    pub fn deepseek(api_key: impl Into<String>) -> Self {
+        Self::new(
+            "deepseek",
+            "DeepSeek",
+            DEEPSEEK_DEFAULT_ENDPOINT,
+            api_key,
+            DEEPSEEK_DEFAULT_MODEL,
+        )
+    }
+
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = model.into();
+        self
+    }
+
+    pub fn with_temperature(mut self, temperature: f32) -> Self {
+        self.temperature = temperature.clamp(0.0, 2.0);
+        self
+    }
+
+    pub fn translate_text(
+        &self,
+        text: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<TranslationResult, ProviderError> {
+        self.translate(&TranslationRequest::new(text, from, to))
+    }
+}
+
+#[derive(Serialize)]
+struct ChatRequest<'a> {
+    model: &'a str,
+    messages: Vec<Message<'a>>,
+    temperature: f32,
+    stream: bool,
+}
+
+#[derive(Serialize)]
+struct Message<'a> {
+    role: &'a str,
+    content: &'a str,
+}
+
+#[derive(Deserialize)]
+struct ChatResponse {
+    choices: Option<Vec<Choice>>,
+    error: Option<ApiError>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    message: Option<ResponseMessage>,
+}
+
+#[derive(Deserialize)]
+struct ResponseMessage {
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ApiError {
+    message: Option<String>,
+}
+
+impl TranslationProvider for OpenAiCompatibleProvider {
+    fn id(&self) -> &str {
+        &self.service_id
+    }
+
+    fn translate(&self, request: &TranslationRequest) -> Result<TranslationResult, ProviderError> {
+        if self.api_key.trim().is_empty() {
+            return Err(ProviderError::Upstream(format!(
+                "{} API key is not configured",
+                self.display_name
+            )));
+        }
+        let text = request.text.trim();
+        if text.is_empty() {
+            return Err(ProviderError::Upstream("empty source text".into()));
+        }
+        let system_prompt = format!(
+            "You are a professional translation engine. Translate the user's text from {} to {}. Output only the translation, without explanations or quotes.",
+            request.from, request.to
+        );
+        let body = ChatRequest {
+            model: &self.model,
+            messages: vec![
+                Message {
+                    role: "system",
+                    content: &system_prompt,
+                },
+                Message {
+                    role: "user",
+                    content: text,
+                },
+            ],
+            temperature: self.temperature,
+            stream: false,
+        };
+        let response = self
+            .client
+            .post(&self.endpoint)
+            .bearer_auth(&self.api_key)
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .map_err(network_error)?;
+        let status = response.status();
+        let payload = response.text().map_err(network_error)?;
+        let parsed: ChatResponse = serde_json::from_str(&payload).unwrap_or(ChatResponse {
+            choices: None,
+            error: Some(ApiError {
+                message: Some(format!("HTTP {status}; response was not a chat completion")),
+            }),
+        });
+        if !status.is_success() {
+            let detail = parsed
+                .error
+                .and_then(|e| e.message)
+                .unwrap_or_else(|| "no API error message".into());
+            return Err(ProviderError::Upstream(format!(
+                "{} HTTP {status}: {detail}",
+                self.display_name
+            )));
+        }
+        let text = parsed
+            .choices
+            .and_then(|choices| choices.into_iter().next())
+            .and_then(|choice| choice.message)
+            .and_then(|message| message.content)
+            .map(|content| content.trim().to_owned())
+            .filter(|content| !content.is_empty())
+            .ok_or_else(|| {
+                ProviderError::Upstream(format!(
+                    "{} returned no message content",
+                    self.display_name
+                ))
+            })?;
+        Ok(TranslationResult {
+            service: self.display_name.clone(),
+            text,
+            from: request.from.clone(),
+            to: request.to.clone(),
+        })
+    }
+}
+
+fn network_error(error: reqwest::Error) -> ProviderError {
+    if error.is_timeout() || error.is_connect() || error.is_request() {
+        ProviderError::Network(error.to_string())
+    } else {
+        ProviderError::Upstream(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn one_shot_server(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!(
+            "http://{}/v1/chat/completions",
+            listener.local_addr().unwrap()
+        );
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = vec![0u8; 16384];
+            let read = stream.read(&mut bytes).unwrap();
+            let request = String::from_utf8_lossy(&bytes[..read]).to_string();
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            request
+        });
+        (endpoint, handle)
+    }
+
+    #[test]
+    fn sends_bearer_auth_model_and_translation_messages() {
+        let (endpoint, server) = one_shot_server(
+            "200 OK",
+            r#"{"choices":[{"message":{"role":"assistant","content":"你好"}}]}"#,
+        );
+        let provider = OpenAiCompatibleProvider::new(
+            "deepseek",
+            "DeepSeek",
+            endpoint,
+            "sk-test-secret",
+            "deepseek-chat",
+        );
+        let result = provider.translate_text("hello", "en", "zh-CHS").unwrap();
+        assert_eq!(result.text, "你好");
+        assert_eq!(result.service, "DeepSeek");
+        let request = server.join().unwrap();
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("authorization: bearer sk-test-secret"));
+        assert!(lower.contains("\"model\":\"deepseek-chat\""));
+        assert!(lower.contains("\"role\":\"system\""));
+        assert!(lower.contains("\"role\":\"user\""));
+        assert!(lower.contains("\"content\":\"hello\""));
+        assert!(lower.contains("\"stream\":false"));
+    }
+
+    #[test]
+    fn surfaces_api_error_without_leaking_the_key() {
+        let (endpoint, server) = one_shot_server(
+            "401 Unauthorized",
+            r#"{"error":{"message":"invalid api key"}}"#,
+        );
+        let provider =
+            OpenAiCompatibleProvider::new("deepseek", "DeepSeek", endpoint, "sk-private", "m");
+        let error = provider.translate_text("hello", "en", "zh").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("401"));
+        assert!(message.contains("invalid api key"));
+        assert!(!message.contains("sk-private"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn missing_key_fails_before_network() {
+        let provider = OpenAiCompatibleProvider::deepseek("");
+        let error = provider.translate_text("hello", "en", "zh").unwrap_err();
+        assert!(error.to_string().contains("API key is not configured"));
+    }
+
+    #[test]
+    fn malformed_or_empty_success_response_is_rejected() {
+        let (endpoint, server) = one_shot_server("200 OK", r#"{"choices":[]}"#);
+        let provider = OpenAiCompatibleProvider::new("x", "X", endpoint, "k", "m");
+        assert!(provider.translate_text("hello", "en", "zh").is_err());
+        server.join().unwrap();
+    }
+}

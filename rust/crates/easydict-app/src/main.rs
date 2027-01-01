@@ -1,5 +1,6 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
+use easydict_glossary;
 use easydict_google::GoogleProvider;
 use easydict_openai::OpenAiCompatibleProvider;
 use easydict_windows::{clipboard, credentials, hotkey, tray};
@@ -109,6 +110,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
     let settings = settings_file.settings().clone();
+    let mut glossary_text = settings.custom_glossary_terms.clone();
+    if settings.domain_glossary_enabled {
+        if let Ok(file) =
+            std::fs::read_to_string(local_app_data.join("Easydict").join("glossary.txt"))
+        {
+            glossary_text.push('\n');
+            glossary_text.push_str(&file);
+        }
+    }
+    let glossary_terms = Arc::new(easydict_glossary::parse_terms(&glossary_text));
     let legacy_deepseek_key = settings_file
         .raw_string("DeepSeekApiKey")
         .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())
@@ -278,6 +289,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
         let deepseek_api_key = Arc::clone(&deepseek_api_key);
+        let glossary_terms = Arc::clone(&glossary_terms);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
@@ -302,6 +314,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
             let deepseek_api_key_for_request = Arc::clone(&deepseek_api_key);
+            let glossary_terms_for_request = Arc::clone(&glossary_terms);
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
@@ -314,6 +327,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     )
                     .translate(&request),
                 };
+                let result = result.map(|mut result| {
+                    result.text =
+                        easydict_glossary::replace_terms(&result.text, &glossary_terms_for_request);
+                    result
+                });
                 let _ = weak.upgrade_in_event_loop(move |ui| match result {
                     Ok(result) => {
                         let persisted = cache.put(cache_key, result.clone()).is_ok();

@@ -66,6 +66,8 @@ pub struct AppSettings {
     #[serde(default = "default_history_days")]
     pub history_retention_days: u32,
     pub auto_play_translation: bool,
+    pub domain_glossary_enabled: bool,
+    pub custom_glossary_terms: String,
     // New Rust profiles leave every global shortcut opt-in. Existing files that
     // explicitly saved true/false keep their value verbatim.
     pub enable_show_window_hotkey: bool,
@@ -101,6 +103,8 @@ impl Default for AppSettings {
             history_enabled: false,
             history_retention_days: default_history_days(),
             auto_play_translation: false,
+            domain_glossary_enabled: false,
+            custom_glossary_terms: String::new(),
             enable_show_window_hotkey: false,
             enable_translate_selection_hotkey: false,
             enable_show_mini_window_hotkey: false,

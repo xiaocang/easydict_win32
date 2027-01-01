@@ -18,6 +18,12 @@ target while the migration is incomplete; none of its files are removed here.
   otherwise decrypts legacy `DeepSeekApiKey` from settings in memory.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
   JSON; the app checks it on the UI thread before scheduling network work.
+- `easydict-glossary`: parses custom `source => target` rules (also `=` and
+  `→`), applies longest-first case-insensitive whole-word replacements in one
+  pass, and protects code fences, inline code, URLs, link destinations,
+  emails, inline LaTeX and formula-like dollar spans. The app loads
+  `CustomGlossaryTerms` plus optional `glossary.txt` when domain glossary is
+  enabled and applies it before caching/display.
 - `easydict-windows`: native Win32 platform services. Clipboard Unicode read
   and write are implemented directly through OpenClipboard/GlobalAlloc/
   SetClipboardData and wired to the app's Paste source / Copy result buttons.

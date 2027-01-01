@@ -1117,6 +1117,7 @@ version = "0.1.0"
 dependencies = [
  "easydict-cache",
  "easydict-core",
+ "easydict-glossary",
  "easydict-google",
  "easydict-openai",
  "easydict-windows",
@@ -1142,6 +1143,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.29",
+]
+
+[[package]]
+name = "easydict-glossary"
+version = "0.1.0"
+dependencies = [
+ "regex",
 ]
 
 [[package]]

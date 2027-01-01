@@ -5,6 +5,7 @@ members = [
     "crates/easydict-youdao",
     "crates/easydict-google",
     "crates/easydict-openai",
+    "crates/easydict-glossary",
     "crates/easydict-cache",
     "crates/easydict-windows",
     "crates/easydict-app",
@@ -24,6 +25,7 @@ md-5 = "0.10"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 base64 = "0.22"
+regex = "1"
 raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

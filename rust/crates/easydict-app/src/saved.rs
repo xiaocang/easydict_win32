@@ -296,6 +296,75 @@ fn close(ui: &AppWindow, state: &mut Browser) {
     *state = Browser::default();
 }
 
+pub(super) fn dirty(ui: &AppWindow) -> bool {
+    let v = ui.global::<Saved>();
+    if !v.get_opened() || !v.get_editing() {
+        return false;
+    }
+    let item = v.get_item();
+    v.get_edit_note() != item.note
+        || v.get_edit_tags() != item.tags
+        || v.get_edit_pin() != item.pinned
+}
+
+/// Hold navigation until the editor has explicitly accepted it.
+/// Consume the continuation at most once, including on validation errors.
+pub(super) fn after_edit(ui: &AppWindow, next: impl FnOnce(&AppWindow) + 'static) {
+    let v = ui.global::<Saved>();
+    if v.get_leaving() {
+        return;
+    }
+    if !dirty(ui) {
+        next(ui);
+        return;
+    }
+    if ui.get_guide_open() {
+        ui.invoke_leave_guide();
+    }
+    let _ = ui.window().show();
+    if let Some(hwnd) = main_handle(ui) {
+        tray::activate_window(hwnd);
+    }
+    v.set_leaving(true);
+    let weak = ui.as_weak();
+    let pending = std::cell::Cell::new(Some(next));
+    v.on_resolve_draft(move |choice| {
+        let Some(ui) = weak.upgrade() else { return };
+        let v = ui.global::<Saved>();
+        let Some(next) = pending.take() else { return };
+        v.set_leaving(false);
+        match choice {
+            DraftChoice::Cancel => return,
+            DraftChoice::Discard => v.set_editing(false),
+            DraftChoice::Save => {
+                v.invoke_dispatch(SavedAction::Save, 0);
+                if v.get_editing() {
+                    return;
+                }
+            }
+        }
+        next(&ui);
+    });
+}
+
+pub(super) fn request_exit(ui: &AppWindow) {
+    after_edit(ui, |_| {
+        let _ = slint::quit_event_loop();
+    });
+}
+
+pub(super) fn external_text(ui: &AppWindow, text: String, source: &'static str, screenshot: bool) {
+    after_edit(ui, move |ui| {
+        dismiss(ui);
+        let count = text.chars().count();
+        ui.set_source_text(text.into());
+        if !source.is_empty() {
+            ui.set_status_text(format!("{source} · {count} 个字符").into());
+        }
+        ui.invoke_translate(screenshot);
+    });
+}
+
 pub fn dismiss(ui: &AppWindow) {
     if ui.global::<Saved>().get_opened() {
         ui.global::<Saved>().invoke_dispatch(SavedAction::Leave, 0);
@@ -412,6 +481,12 @@ pub fn install(
     ui.global::<Saved>().on_dispatch(move |action, value| {
         let Some(ui) = weak.upgrade() else { return };
         let v = ui.global::<Saved>();
+        if matches!(action, History | Favorites | Leave) && dirty(&ui) {
+            after_edit(&ui, move |ui| {
+                ui.global::<Saved>().invoke_dispatch(action, value)
+            });
+            return;
+        }
         // Page slots refer to the old ledger until the worker publishes a fresh view.
         if v.get_cleaning() > 0 && !matches!(action, Leave | Refresh | History | Favorites) {
             v.set_message("正在清理历史记录，请稍候".into());
@@ -470,6 +545,18 @@ pub fn install(
                     0
                 };
                 state.matches = indices(&ui, &store);
+                // Cleanup can hide the edited favorite from History. Keep its
+                // draft attached to that record in Favorites.
+                if action == Refresh
+                    && v.get_editing()
+                    && selected.is_some_and(|i| !state.matches.contains(&i))
+                {
+                    v.set_favorites(true);
+                    v.set_query(Default::default());
+                    reset(&ui);
+                    choices(&ui, &store);
+                    state.matches = indices(&ui, &store);
+                }
                 state.display(&ui, &store, page, selected);
                 if v.get_selected() < 0 {
                     v.set_editing(false);
@@ -662,6 +749,52 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
     assert_eq!(v.get_count(), 1);
     v.invoke_dispatch(SavedAction::Select, 0);
     assert_eq!(v.get_item().note, "revised note");
+    let queries = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = queries.clone();
+    ui.on_translate(move |ocr| {
+        assert!(ocr);
+        seen.set(seen.get() + 1);
+    });
+    v.set_editing(true);
+    v.set_edit_note("draft".into());
+    v.set_edit_tags(v.get_item().tags);
+    v.set_edit_pin(v.get_item().pinned);
+    v.invoke_dispatch(SavedAction::Leave, 0);
+    assert!(v.get_leaving());
+    v.invoke_resolve_draft(DraftChoice::Cancel);
+    assert!(v.get_editing() && !v.get_leaving());
+    let original = ui.get_source_text();
+    finish_ocr(&ui, Ok(Some("private".into())));
+    assert!(v.get_leaving());
+    assert_eq!(ui.get_source_text(), original);
+    v.invoke_resolve_draft(DraftChoice::Cancel);
+    assert_eq!(queries.get(), 0);
+    assert_eq!(v.get_edit_note(), "draft");
+    v.set_edit_note("x".repeat(2001).into());
+    finish_ocr(&ui, Ok(Some("invalid".into())));
+    v.invoke_resolve_draft(DraftChoice::Save);
+    assert!(v.get_editing() && !v.get_message().is_empty());
+    assert_eq!(queries.get(), 0);
+    assert_eq!(ui.get_source_text(), original);
+    v.set_edit_note("final note".into());
+    finish_ocr(&ui, Ok(Some("approved".into())));
+    v.invoke_resolve_draft(DraftChoice::Save);
+    v.invoke_resolve_draft(DraftChoice::Save);
+    assert_eq!(queries.get(), 1);
+    assert_eq!(ui.get_source_text(), "approved");
+    assert!(!v.get_opened());
+    v.invoke_dispatch(SavedAction::Favorites, 0);
+    v.invoke_dispatch(SavedAction::Select, 0);
+    assert_eq!(v.get_item().note, "final note");
+    v.set_editing(true);
+    v.set_edit_pin(!v.get_item().pinned);
+    v.invoke_dispatch(SavedAction::History, 0);
+    assert!(v.get_leaving());
+    v.invoke_resolve_draft(DraftChoice::Discard);
+    assert!(!v.get_favorites() && !v.get_editing());
+    v.invoke_dispatch(SavedAction::Favorites, 0);
+    v.invoke_dispatch(SavedAction::Select, 0);
+    assert!(v.get_item().pinned);
     v.invoke_dispatch(SavedAction::Favorite, 0);
     assert_eq!(v.get_count(), 0);
     v.invoke_dispatch(SavedAction::Leave, 0);
@@ -734,4 +867,39 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
     assert_eq!(v.get_count(), 0);
     v.invoke_dispatch(SavedAction::Favorites, 0);
     assert_eq!(v.get_count(), 1);
+
+    // Clearing History while editing a starred row must keep its draft and
+    // identity, even though its History slot no longer exists.
+    let mut active = ledger.lock().unwrap().entries()[0].clone();
+    active.source = "editing during cleanup".into();
+    active.hidden = false;
+    ledger.lock().unwrap().add(active, 0);
+    v.invoke_dispatch(SavedAction::History, 0);
+    v.invoke_dispatch(SavedAction::Select, 0);
+    v.set_editing(true);
+    v.set_edit_note(v.get_item().note);
+    v.set_edit_pin(v.get_item().pinned);
+    v.set_edit_tags(v.get_item().tags);
+    assert!(!dirty(&ui));
+    v.set_edit_tags("draft".into());
+    assert!(dirty(&ui));
+    config.set_confirming_clear(true);
+    config.invoke_cleanup_history(0);
+    while config.get_cleaning_history() {
+        pump();
+    }
+    assert!(v.get_favorites() && v.get_editing());
+    assert_eq!(v.get_item().source, "editing during cleanup");
+    assert_eq!(v.get_edit_tags(), "draft");
+    request_exit(&ui);
+    assert!(v.get_leaving());
+    v.invoke_resolve_draft(DraftChoice::Cancel);
+    assert!(dirty(&ui));
+    v.invoke_dispatch(SavedAction::Leave, 0);
+    v.invoke_resolve_draft(DraftChoice::Save);
+    assert!(!v.get_opened());
+    let db = ledger.lock().unwrap();
+    assert_eq!(db.entries()[0].tags, ["draft"]);
+    assert!(db.entries()[0].hidden);
+    assert!(db.entries()[1].tags.is_empty());
 }

@@ -333,25 +333,27 @@ pub fn install(
         let weak = weak.clone();
         move |profile, text| {
             let Some(ui) = weak.upgrade() else { return };
-            saved::dismiss(&ui);
-            if ui.get_guide_open() {
-                ui.invoke_leave_guide();
-            }
-            ui.invoke_invalidate_translation();
-            ui.set_profile_index(profile);
-            ui.set_next_profile(profile);
-            ui.set_source_text(text.clone());
-            ui.set_result_text("".into());
-            let _ = ui.window().show();
-            if let Some(hwnd) = main_handle(&ui) {
-                tray::activate_window(hwnd);
-            }
-            if text.trim().is_empty() {
-                ui.invoke_focus_input();
-                ui.set_status_text("请输入要翻译的文本".into());
-            } else {
-                ui.invoke_submit_profile(profile, false, false);
-            }
+            saved::after_edit(&ui, move |ui| {
+                saved::dismiss(ui);
+                if ui.get_guide_open() {
+                    ui.invoke_leave_guide();
+                }
+                ui.invoke_invalidate_translation();
+                ui.set_profile_index(profile);
+                ui.set_next_profile(profile);
+                ui.set_source_text(text.clone());
+                ui.set_result_text("".into());
+                let _ = ui.window().show();
+                if let Some(hwnd) = main_handle(&ui) {
+                    tray::activate_window(hwnd);
+                }
+                if text.trim().is_empty() {
+                    ui.invoke_focus_input();
+                    ui.set_status_text("请输入要翻译的文本".into());
+                } else {
+                    ui.invoke_submit_profile(profile, false, false);
+                }
+            });
         }
     });
     ui.on_use_answer({
@@ -381,8 +383,10 @@ pub fn install(
                 if ui.get_guide_open() {
                     ui.invoke_leave_guide();
                 }
-                saved::dismiss(&ui);
-                ui.invoke_submit_profile(i32::from(screenshot), screenshot, false);
+                saved::after_edit(&ui, move |ui| {
+                    saved::dismiss(ui);
+                    ui.invoke_submit_profile(i32::from(screenshot), screenshot, false);
+                });
             }
         }
     });

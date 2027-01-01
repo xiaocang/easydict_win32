@@ -278,6 +278,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   services for the same source, languages and kind across requests.
   Restore loads the result without a network call. Rerun uses current settings.
   Notes allow 2,000 grapheme clusters and up to 20 tags of 40 clusters each.
+  Leaving a changed favorite prompts to save, discard or cancel. Screenshot
+  recognition can finish while editing, but translation waits for the choice.
+  Cancel or a failed save keeps the draft and original input. Selection,
+  hover, tray clipboard, profile shortcuts and exit use the same guard.
+  Clearing or expiring History moves an active editor to the matching favorite.
   The one-time read-only import from `saved_items.db` includes hidden favorites,
   pins, tags, notes and starred results from other providers. A preview result
   favorite takes precedence over a query favorite for the same entry.

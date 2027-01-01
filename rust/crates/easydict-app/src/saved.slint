@@ -1,10 +1,13 @@
 import { Button, LineEdit, TextEdit, CheckBox, ComboBox, ScrollView, ListView } from "std-widgets.slint";
 import { Ink, Tool, Shapes, Card, Symbol } from "chrome.slint";
 
+export enum DraftChoice { cancel, discard, save }
 export enum SavedAction { history, favorites, search, filter, reset, page, select, restore, rerun, copy-source, copy-result, favorite, remove, save, refresh, leave }
 export struct SavedRow {source:string, answer:string, info:string, date:string, tags:string, note:string, favorite:bool, pinned:bool}
 export global Saved {
     callback dispatch(SavedAction, int);
+    callback resolve-draft(DraftChoice);
+    in-out property <bool> leaving;
     in-out property <bool> opened;
     in-out property <int> cleaning;
     in-out property <bool> favorites;
@@ -207,16 +210,22 @@ export component SavedPage inherits Rectangle {
     background: Ink.page;
     private property<bool> wide: root.width >= 960px;
     callback settings();
-    VerticalLayout {
+    callback stop-ocr();
+    in property <bool> recognizing;
+    if !Saved.leaving: VerticalLayout {
         x: 0px; y: 0px; width: parent.width; height: parent.height;
         padding: root.wide ? 24px : 16px; spacing: 12px;
         HorizontalLayout {
             spacing: 8px;
-            Tool {shape: Shapes.left; label: "返回翻译"; enabled: !Saved.editing; clicked => { Saved.dispatch(SavedAction.leave, 0); }}
-            Button {text: "历史记录"; primary: !Saved.favorites; enabled: !Saved.editing; clicked => {Saved.dispatch(SavedAction.history, 0);}}
-            Button {text: "收藏"; primary: Saved.favorites; enabled: !Saved.editing; clicked => {Saved.dispatch(SavedAction.favorites, 0);}}
+            Tool {shape: Shapes.left; label: "返回翻译"; clicked => { Saved.dispatch(SavedAction.leave, 0); }}
+            Button {text: "历史记录"; primary: !Saved.favorites; clicked => {Saved.dispatch(SavedAction.history, 0);}}
+            Button {text: "收藏"; primary: Saved.favorites; clicked => {Saved.dispatch(SavedAction.favorites, 0);}}
             Rectangle {horizontal-stretch: 1;}
             Tool {shape: Shapes.settings; label: "设置"; clicked => {root.settings();}}
+        }
+        if root.recognizing: HorizontalLayout {
+            Text { text: "正在识别选区…"; color: Ink.text; vertical-alignment: center; horizontal-stretch: 1; }
+            Button { text: "取消识别"; clicked => { root.stop-ocr(); } }
         }
         if Saved.disabled: Text {text: "历史记录已关闭，新的翻译不会自动保存。"; color: Ink.muted; wrap: word-wrap;}
         HorizontalLayout {
@@ -225,5 +234,22 @@ export component SavedPage inherits Rectangle {
             if root.wide || Saved.selected >= 0: SavedDetail {wide: root.wide; horizontal-stretch: 2;}
         }
         if Saved.message != "": Text {text: Saved.message; color: Ink.muted; wrap: word-wrap;}
+    }
+    if Saved.leaving: Card {
+        width: min(420px, parent.width - 32px);
+        height: content.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        content := VerticalLayout {
+            padding: 20px; spacing: 16px;
+            Text { text: "保存对收藏的更改？"; font-weight: 600; font-size: 18px; color: Ink.text; }
+            Text { text: "备注、标签或置顶状态有未保存的更改。"; wrap: word-wrap; color: Ink.muted; }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "保存"; primary: true; enabled: Saved.cleaning == 0; clicked => { Saved.resolve-draft(DraftChoice.save); } }
+                Button { text: "放弃"; clicked => { Saved.resolve-draft(DraftChoice.discard); } }
+                Button { text: "取消"; clicked => { Saved.resolve-draft(DraftChoice.cancel); } }
+            }
+        }
     }
 }

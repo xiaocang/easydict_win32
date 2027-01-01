@@ -41,8 +41,8 @@ slint::slint! {
     import { HorizontalBox, VerticalBox, LineEdit, TextEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
     import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker } from "chrome.slint";
     import { GuidePage } from "guide.slint";
-    import { SavedPage, Saved, SavedRow, SavedAction } from "saved.slint";
-    export { Palette, Saved, SavedRow, SavedAction }
+    import { SavedPage, Saved, SavedRow, SavedAction, DraftChoice } from "saved.slint";
+    export { Palette, Saved, SavedRow, SavedAction, DraftChoice }
 
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
@@ -180,6 +180,8 @@ slint::slint! {
         private property <int> pane;
         background: Ink.page;
         if Saved.opened && !root.guide-open: SavedPage {
+            recognizing:root.ocr-active;
+            stop-ocr=>{root.stop-ocr();}
             width:parent.width; height:parent.height;
             settings=>{root.open-settings();}
         }
@@ -1180,8 +1182,13 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     let ui = AppWindow::new()?;
     install_input(&ui);
-    ui.on_quit_app(|| {
-        let _ = slint::quit_event_loop();
+    ui.on_quit_app({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                saved::request_exit(&ui);
+            }
+        }
     });
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let settings_file = SettingsFile::load_or_default(&settings_path)
@@ -1320,8 +1327,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             // Keep a taskbar restore path when neither shell nor shortcut is available.
             ui.window().set_minimized(true);
-        } else {
-            let _ = slint::quit_event_loop();
+        } else if let Some(ui) = close_window.upgrade() {
+            saved::request_exit(&ui);
         }
         slint::CloseRequestResponse::KeepWindowShown
     });
@@ -1369,7 +1376,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 previous.cancel();
             }
             if !silent {
-                saved::dismiss(&ui);
+                let view = ui.global::<Saved>();
+                if view.get_leaving() {
+                    view.invoke_resolve_draft(DraftChoice::Cancel);
+                }
+                if !saved::dirty(&ui) {
+                    saved::dismiss(&ui);
+                }
             }
             if !silent && ui.get_guide_open() {
                 ui.invoke_leave_guide();
@@ -1466,7 +1479,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     match tray::take_command() {
                         Some(tray::TrayCommand::Exit) => {
                             ui.invoke_stop_ocr();
-                            let _ = slint::quit_event_loop();
+                            saved::request_exit(&ui);
                         }
                         Some(tray::TrayCommand::OcrTranslate) => ui.invoke_ocr_translate(false),
                         _ if matches!(hotkey_id, Some(3 | 4)) => {
@@ -1557,10 +1570,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                             match selected {
                                 Ok(Some(text)) if !text.trim().is_empty() => {
-                                    let count = text.chars().count();
-                                    ui.set_source_text(text.into());
-                                    ui.set_status_text(format!("选区翻译 · {count} 个字符").into());
-                                    ui.invoke_translate(false);
+                                    saved::external_text(&ui, text, "选区翻译", false);
                                 }
                                 Ok(_) => {
                                     ui.set_status_text("未检测到选中文本".into());
@@ -1611,12 +1621,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 .store(clipboard::sequence_number(), Ordering::Relaxed);
                             match result {
                                 Ok(Some(text)) if !text.trim().is_empty() => {
-                                    let count = text.chars().count();
-                                    ui.set_source_text(text.into());
-                                    ui.set_status_text(
-                                        format!("托盘翻译剪贴板 · {count} 个字符").into(),
-                                    );
-                                    ui.invoke_translate(false);
+                                    saved::external_text(&ui, text, "托盘翻译剪贴板", false);
                                 }
                                 Ok(_) => {
                                     ui.set_status_text("剪贴板中没有可翻译的文本".into());
@@ -1631,7 +1636,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.invoke_open_settings();
                         }
                         tray::TrayCommand::Exit => {
-                            let _ = slint::quit_event_loop();
+                            saved::request_exit(&ui);
                         }
                     }
                     return;
@@ -2777,12 +2782,18 @@ fn finish_silent_ocr<E: std::fmt::Display>(
 fn finish_ocr(ui: &AppWindow, result: Result<Option<String>, String>) {
     match result {
         Ok(Some(text)) if !text.trim().is_empty() => {
-            ui.set_source_text(text.into());
-            ui.invoke_translate(true);
+            if saved::dirty(ui) {
+                ui.set_status_text("识别完成，尚未翻译".into());
+            }
+            saved::external_text(ui, text, "", true);
         }
         Ok(Some(_)) => ui.set_status_text("未识别到文字".into()),
         Ok(None) => ui.set_status_text("已取消截图".into()),
         Err(error) => ui.set_status_text(format!("截图识别失败：{error}").into()),
+    }
+    let v = ui.global::<Saved>();
+    if v.get_opened() && !v.get_leaving() {
+        v.set_message(ui.get_status_text());
     }
 }
 

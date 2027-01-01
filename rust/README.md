@@ -14,8 +14,8 @@ target while the migration is incomplete; none of its files are removed here.
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429.
 - `easydict-openai`: non-streaming OpenAI-compatible chat-completions adapter
-  with DeepSeek defaults. The third UI engine reads `DEEPSEEK_API_KEY` from the
-  environment; DPAPI-decrypted legacy keys are not migrated yet.
+  with DeepSeek defaults. The third UI engine uses `DEEPSEEK_API_KEY` when set,
+  otherwise decrypts legacy `DeepSeekApiKey` from settings in memory.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
   JSON; the app checks it on the UI thread before scheduling network work.
 - `easydict-windows`: native Win32 platform services. Clipboard Unicode read
@@ -28,6 +28,9 @@ target while the migration is incomplete; none of its files are removed here.
   left-click events are polled by the app to toggle window visibility. Only the
   system default icon and tooltip are present so far; the full WinUI tray menu
   and its actions are still pending.
+  DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
+  CryptUnprotectData with the original scope-specific optional entropy. Legacy
+  `edloc1` AES-GCM machine-key values are reported unsupported, not guessed.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
   Chinese/English target selection. Target-language changes persist into the

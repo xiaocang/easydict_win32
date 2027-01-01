@@ -169,6 +169,12 @@ impl SettingsFile {
         &mut self.settings
     }
 
+    /// Read a single raw legacy value without deserializing it into the typed,
+    /// printable settings model. Used for DPAPI-protected credential fields.
+    pub fn raw_string(&self, key: &str) -> Option<&str> {
+        self.values.get(key).and_then(Value::as_str)
+    }
+
     /// Merge only known typed fields into the original JSON, then atomically replace.
     pub fn save(&mut self) -> Result<(), SettingsFileError> {
         let known = serde_json::to_value(&self.settings)?;

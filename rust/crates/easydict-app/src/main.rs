@@ -2,7 +2,7 @@ use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_google::GoogleProvider;
 use easydict_openai::OpenAiCompatibleProvider;
-use easydict_windows::{clipboard, hotkey, tray};
+use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -109,6 +109,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
     let settings = settings_file.settings().clone();
+    let legacy_deepseek_key = settings_file
+        .raw_string("DeepSeekApiKey")
+        .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())
+        .unwrap_or_default();
+    let deepseek_api_key = Arc::new(
+        std::env::var("DEEPSEEK_API_KEY")
+            .ok()
+            .filter(|key| !key.is_empty())
+            .unwrap_or(legacy_deepseek_key),
+    );
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
     } else {
@@ -267,6 +277,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
+        let deepseek_api_key = Arc::clone(&deepseek_api_key);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
@@ -290,7 +301,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
-            let deepseek_api_key = std::env::var("DEEPSEEK_API_KEY").unwrap_or_default();
+            let deepseek_api_key_for_request = Arc::clone(&deepseek_api_key);
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
@@ -298,7 +309,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let result = match selected_engine {
                     0 => YoudaoProvider::new().translate(&request),
                     1 => GoogleProvider::new().translate(&request),
-                    _ => OpenAiCompatibleProvider::deepseek(deepseek_api_key).translate(&request),
+                    _ => OpenAiCompatibleProvider::deepseek(
+                        deepseek_api_key_for_request.as_str().to_owned(),
+                    )
+                    .translate(&request),
                 };
                 let _ = weak.upgrade_in_event_loop(move |ui| match result {
                     Ok(result) => {

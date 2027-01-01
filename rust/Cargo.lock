@@ -1167,6 +1167,7 @@ dependencies = [
 name = "easydict-windows"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "thiserror 2.0.29",
  "windows-sys 0.59.0",
 ]

@@ -66,6 +66,7 @@ fn document_window_import_translate_export() {
     std::fs::create_dir(&dir).unwrap();
     let input = dir.join("input.md");
     let output = dir.join("result.html");
+    let destination = Rc::new(std::cell::RefCell::new(output.clone()));
     let source = "# Example\n\nExample\n\nRetryMe\n\n~~~\nprivate_code\n~~~\n";
     std::fs::write(&input, source).unwrap();
     let main = AppWindow::new().unwrap();
@@ -83,8 +84,14 @@ fn document_window_import_translate_export() {
             dir.join("jobs.db"),
             {
                 let input = input.clone();
-                let output = output.clone();
-                move |_, save| Some(if save { output.clone() } else { input.clone() })
+                let output = destination.clone();
+                move |_, save| {
+                    Some(if save {
+                        output.borrow().clone()
+                    } else {
+                        input.clone()
+                    })
+                }
             },
         )
         .unwrap()
@@ -187,6 +194,7 @@ fn document_window_import_translate_export() {
         source.replace("Example", "词汇").replace("RetryMe", "词汇")
     );
     window.invoke_save();
+    drain(&window);
     let html = std::fs::read_to_string(&output).unwrap();
     assert!(html.contains("# Example") && html.contains("# 词汇") && html.contains("private_code"));
     assert_eq!(std::fs::read_to_string(&input).unwrap(), source);
@@ -194,6 +202,16 @@ fn document_window_import_translate_export() {
     assert_eq!(window.get_pending_action(), 1);
     window.invoke_job_action(false);
     assert!(window.get_status().contains("result.html"));
+    let pdf = dir.join("translated.pdf");
+    *destination.borrow_mut() = pdf.clone();
+    window.set_pdf_mode(2);
+    window.invoke_save();
+    drain(&window);
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF"));
+    let other = dir.join("translated-bilingual.pdf");
+    assert!(std::fs::read(&other).unwrap().starts_with(b"%PDF"));
+    std::fs::remove_file(pdf).unwrap();
+    std::fs::remove_file(other).unwrap();
     window.invoke_job_action(true);
     assert!(window.get_has_jobs());
     window.invoke_job_action(true);
@@ -210,6 +228,13 @@ fn document_window_import_translate_export() {
             .settings()
             .long_doc_max_concurrency,
         2
+    );
+    assert_eq!(
+        SettingsFile::load_or_default(&settings_path)
+            .unwrap()
+            .settings()
+            .document_output_mode,
+        "Both"
     );
     std::fs::remove_file(settings_path).unwrap();
     std::fs::remove_dir(dir).unwrap();

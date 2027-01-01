@@ -88,6 +88,7 @@ pub struct AppSettings {
     #[serde(default = "default_history_days")]
     pub history_retention_days: u32,
     pub long_doc_max_concurrency: i32,
+    pub document_output_mode: String,
     pub auto_play_translation: bool,
     #[serde(default = "default_true")]
     pub deep_l_use_free_api: bool,
@@ -149,6 +150,7 @@ impl Default for AppSettings {
             history_enabled: false,
             history_retention_days: default_history_days(),
             long_doc_max_concurrency: 4,
+            document_output_mode: "Monolingual".into(),
             auto_play_translation: false,
             deep_l_use_free_api: true,
             deep_l_use_quality_optimized: false,

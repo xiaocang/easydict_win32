@@ -1,5 +1,6 @@
 mod history;
 use super::*;
+use document::export::Mode;
 use easydict_document::{self as document, Format};
 use slint::ComponentHandle;
 use std::{path::PathBuf, rc::Rc};
@@ -20,6 +21,7 @@ slint::slint! {
         in-out property <bool> markdown;
         callback load();
         in-out property <int> concurrency: 4;
+        in-out property <int> pdf-mode;
         in-out property <bool> retryable;
         in-out property <bool> persistent;
         in-out property <bool> has-jobs;
@@ -68,7 +70,8 @@ slint::slint! {
                 Button {text:"开始翻译";primary:true; enabled:!root.busy && root.source!=""; clicked=>{root.start(false);}}
                 if root.retryable: Button {text:"续译未完成片段";enabled:!root.busy;clicked=>{root.start(true);}}
                 Button {text:"取消";enabled:root.busy;clicked=>{root.cancel();}}
-                Button {text:"导出译文 / 双语 HTML"; enabled:!root.busy && root.translation!="";clicked=>{root.save();}}
+                ComboBox {model:["PDF · 译文","PDF · 双语","PDF · 两份"];current-index <=> root.pdf-mode;enabled:!root.busy;}
+                Button {text:"导出文件"; enabled:!root.busy && root.translation!="";clicked=>{root.save();}}
             }
         }
     }
@@ -102,6 +105,11 @@ pub(super) fn install(
     let window = DocumentWindow::new()?;
     if let Ok(file) = settings.lock() {
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
+        window.set_pdf_mode(match Mode::parse(&file.settings().document_output_mode) {
+            Mode::Monolingual => 0,
+            Mode::Bilingual => 1,
+            Mode::Both => 2,
+        });
     }
 
     let path = Arc::new(Mutex::new(None::<PathBuf>));
@@ -225,6 +233,7 @@ pub(super) fn install(
         }
     });
     window.on_start({
+        let settings = settings.clone();
         let history = history.clone();
         let path = path.clone();
         let weak = window.as_weak();
@@ -370,7 +379,7 @@ pub(super) fn install(
                             )
                         } else {
                             format!(
-                                "完成 · {} 个不重复片段，可导出 TXT、Markdown 或双语 HTML",
+                                "完成 · {} 个不重复片段，可导出 TXT、Markdown、双语 HTML 或 PDF",
                                 result.progress.total
                             )
                         };
@@ -392,6 +401,7 @@ pub(super) fn install(
         }
     });
     window.on_cancel({
+        let cancel = cancel.clone();
         let weak = window.as_weak();
         move || {
             cancel.store(true, Ordering::Release);
@@ -424,37 +434,70 @@ pub(super) fn install(
                 ui.set_status("请另存为新文件，避免覆盖原文。".into());
                 return;
             }
-            let text = match file
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "html" | "htm" => document::bilingual_html(&ui.get_source(), &ui.get_translation()),
-                "txt" | "md" | "markdown" => ui.get_translation().to_string(),
-                _ => {
-                    ui.set_status("请选择 .txt、.md 或 .html 后缀。".into());
-                    return;
-                }
+            let mode = match ui.get_pdf_mode() {
+                1 => Mode::Bilingual,
+                2 => Mode::Both,
+                _ => Mode::Monolingual,
             };
-            ui.set_status(
-                match std::fs::write(&file, text) {
-                    Ok(()) => {
-                        let mut history = history.lock().unwrap();
-                        if let Some(id) = history.active {
-                            if let Err(e) = history.store().exported(id, &file) {
-                                ui.set_status(format!("已导出，但任务记录更新失败：{e}").into());
-                                return;
-                            }
-                            history.refresh(&ui);
+            if file
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
+            {
+                if let Ok(mut settings) = settings.lock() {
+                    if Mode::parse(&settings.settings().document_output_mode) != mode {
+                        let previous = std::mem::replace(
+                            &mut settings.settings_mut().document_output_mode,
+                            mode.setting().to_owned(),
+                        );
+                        if let Err(e) = settings.save() {
+                            settings.settings_mut().document_output_mode = previous;
+                            ui.set_status(format!("保存 PDF 设置失败：{e}").into());
+                            return;
                         }
-                        format!("已导出到 {}", file.display())
                     }
-                    Err(e) => format!("导出失败：{e}"),
                 }
-                .into(),
-            );
+            }
+            let source = ui.get_source().to_string();
+            let translation = ui.get_translation().to_string();
+            ui.set_busy(true);
+            ui.set_status("正在导出…".into());
+            cancel.store(false, Ordering::Release);
+            let cancel = cancel.clone();
+            let weak = weak.clone();
+            let history = history.clone();
+            std::thread::spawn(move || {
+                let result = std::panic::catch_unwind(|| {
+                    document::export::save(&file, &source, &translation, mode, &cancel)
+                })
+                .unwrap_or_else(|_| Err("无法生成文档".into()));
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_status(
+                        match result {
+                            Ok(second) => {
+                                let mut history = history.lock().unwrap();
+                                if let Some(id) = history.active {
+                                    if let Err(e) = history.store().exported(id, &file) {
+                                        ui.set_status(
+                                            format!("已导出，但任务记录更新失败：{e}").into(),
+                                        );
+                                        return;
+                                    }
+                                    history.refresh(&ui);
+                                }
+                                match second {
+                                    Some(path) => {
+                                        format!("已导出 {} 和 {}", file.display(), path.display())
+                                    }
+                                    None => format!("已导出到 {}", file.display()),
+                                }
+                            }
+                            Err(e) => format!("导出未完成：{e}"),
+                        }
+                        .into(),
+                    );
+                });
+            });
         }
     });
     Ok(window)

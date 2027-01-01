@@ -4,7 +4,7 @@ use windows_sys::Win32::UI::Controls::Dialogs::*;
 
 pub fn choose_document(owner: isize, save: bool) -> Result<Option<PathBuf>, String> {
     let filter = if save {
-        "纯文本 (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0双语 HTML (*.html)\0*.html\0\0"
+        "纯文本 (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0双语 HTML (*.html)\0*.html\0PDF 文档 (*.pdf)\0*.pdf\0\0"
     } else {
         "文档 (*.txt;*.md;*.markdown;*.pdf)\0*.txt;*.md;*.markdown;*.pdf\0\0"
     }

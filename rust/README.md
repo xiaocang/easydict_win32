@@ -29,8 +29,17 @@ target while the migration is incomplete; none of its files are removed here.
   versioned. Deleting a job leaves its original and exported files intact.
   Markdown parsing retains syntax, code blocks,
   link destinations and math. Plain text protects common formulas and URLs.
-  Save UTF-8 TXT, Markdown or escaped bilingual HTML. PDF layout reconstruction,
-  PDF export, context passes and multi-file queues are outstanding. The current worker is an in-process Rust thread.
+  Export UTF-8 TXT, Markdown, escaped bilingual HTML or searchable A4 PDF.
+  Parley shapes the text with system fonts and Krilla embeds font subsets.
+  The PDF selector honors DocumentOutputMode (Monolingual, Bilingual or Both).
+  PDF import records logical page breaks with form feeds. Bilingual export
+  alternates reflowed source and translation sheets within each logical page.
+  Both creates an additional -bilingual.pdf using a hard link to a staged
+  file, so an existing sibling cannot be overwritten. On file systems without
+  hard links, export each mode separately. All formats stage their output
+  beside the chosen destination before replacing it.
+  Original PDF graphics, table geometry, coordinate backfill, context passes
+  and multi-file queues are outstanding. The current worker is an in-process Rust thread.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   The regular app test `document_window_import_translate_export` uses a

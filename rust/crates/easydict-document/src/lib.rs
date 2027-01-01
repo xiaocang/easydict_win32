@@ -1,5 +1,7 @@
 //! Native document import, structural translation and export.
+pub mod export;
 pub mod jobs;
+pub mod pdf;
 mod plan;
 pub use plan::{Completed, Progress, Report, translate};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -57,7 +59,7 @@ pub fn read_with_ocr(
                 chunks.push(text.trim().to_owned());
             }
         }
-        chunks.join("\n\n")
+        chunks.join("\n\n\x0c\n\n")
     } else {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
         decode(&bytes).ok_or("文件编码不支持，请使用 UTF-8 或带 BOM 的 UTF-16")?
@@ -178,6 +180,29 @@ mod tests {
         let path = std::env::temp_dir().join(format!("easydict-pdf-{}.pdf", std::process::id()));
         pdf.save(&path).unwrap();
         let result = read(&path, "2");
+        let (both, format) = read(&path, "1-2").unwrap();
+        let translated = translate(
+            &both,
+            format,
+            &std::sync::atomic::AtomicBool::new(false),
+            2,
+            Completed::default(),
+            |part| Ok(part.to_uppercase()),
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(translated.progress.total, 2);
+        let exported = crate::pdf::export(&both, &translated.text, true).unwrap();
+        let rendered = lopdf::Document::load_mem(&exported).unwrap();
+        assert_eq!(rendered.get_pages().len(), 4);
+        for (n, expected) in ["first", "FIRST", "second", "SECOND"].iter().enumerate() {
+            assert!(
+                rendered
+                    .extract_text(&[n as u32 + 1])
+                    .unwrap()
+                    .contains(expected)
+            );
+        }
         assert!(read_with_ocr(&path, "", |_| false, |_| panic!()).is_err());
         assert_eq!(
             read_with_ocr(&path, "1", |_| true, |_| panic!()).unwrap().0,

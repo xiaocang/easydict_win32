@@ -164,9 +164,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   before streamed text causes one refresh of a cached CLI endpoint.
   Requests bypass proxies, do not follow redirects and send no API key.
   The cache separates provider mode, endpoint setting and model ID.
-  The Rust implementation of `LocalAIProvider` supports FoundryLocal and
-  Auto (Foundry only). Explicit WindowsAI and OpenVINO settings are
-  preserved and remain unavailable unless changed.
+  The Rust implementation of `LocalAIProvider` supports FoundryLocal,
+  OpenVINO and Auto. Auto tries Foundry Local first, then an installed
+  NLLB bundle if translation fails before any text is emitted. An explicit
+  WindowsAI setting is preserved. Phi Silica is not yet available.
   连接并列出模型 queries the local /models endpoint. With the URL blank,
   启动服务并加载模型 runs Foundry CLI service start if needed, then model
   load with the entered ID. This may download model files. Cancel stops
@@ -180,6 +181,34 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Tests exercise child process lifecycle with a fixture CLI and screenshot
   translation with a loopback catalog and streaming endpoint. No model
   download or Foundry installation is required for these tests.
+- For offline translation choose Windows 本地 AI → OpenVINO · NLLB and
+  enable Windows 本地 AI in the desired service lists (Mini for screenshots).
+  The old `openvino-local-ai` ID is migrated to `windows-local-ai`, preserving
+  enabled lists and manual query settings. OpenVINO is translation-only.
+  The 43 language choices use the WinUI FLORES mappings. Automatic direction
+  uses a script hint. The input limit is 1,024 tokens including source
+  language and EOS. Greedy decoding stops at EOS, padding or 256 tokens.
+  The reusable encoder honors `OpenVinoDevice` (Auto/NPU/GPU/CPU) with
+  a CPU fallback. The CPU decoder requests logits only. Inference sessions
+  are released after 2–3 idle minutes.
+  下载模型和运行库 retrieves the WinUI-pinned Xenova NLLB-200 distilled 600M
+  int8 export from Hugging Face and Intel.ML.OnnxRuntime.OpenVino 1.21.0
+  for Windows x64 from NuGet (about 952 MB total). The portable ZIP
+  contains neither. Review the model license before use. Existing
+  `%LOCALAPPDATA%\Easydict\Models\nllb-200-distilled-600M` files and the
+  corresponding WinUI runtime are reused. The installer verifies SHA-256
+  for the package, weights and tokenizers, checks the JSON configuration,
+  and keeps verified files between attempts. Cancellation takes effect
+  between reads. Restart after installing if another ONNX runtime was
+  already loaded. A compatible ONNX Runtime DLL beside the executable
+  or the original OCR worker can also provide CPU inference.
+  Run `cargo test --release --locked -p easydict-nllb installed_model -- --ignored --nocapture`
+  for actual English/Chinese translation. Set EASYDICT_NLLB_TEST_DEVICE=Auto
+  to exercise hardware selection. To run the isolated screenshot regression,
+  set EASYDICT_TEST_NLLB to a verified model directory on the same volume
+  as TEMP with a compatible onnxruntime.dll in its parent, and run
+  screenshot_to_local_translation_and_history with --ignored. Unset it
+  afterwards for the standard suite.
 - Magpie (`magpie`) supports streaming translation and grammar correction.
   In Settings, use 连接 Magpie to verify the gateway and list its models,
   or enter a model ID directly. The default gateway is

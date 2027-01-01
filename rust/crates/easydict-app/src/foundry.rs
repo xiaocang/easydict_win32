@@ -14,6 +14,7 @@ struct Target {
 #[derive(Clone, Default)]
 pub(super) struct Config {
     pub mode: String,
+    pub device: String,
     pub endpoint: String,
     pub model: String,
     resolved: Arc<Mutex<Option<Target>>>,
@@ -21,6 +22,10 @@ pub(super) struct Config {
 impl Config {
     pub fn load(file: &SettingsFile) -> Self {
         Self {
+            device: file
+                .raw_string("OpenVinoDevice")
+                .unwrap_or("Auto")
+                .to_owned(),
             mode: file
                 .raw_string("LocalAIProvider")
                 .unwrap_or("Auto")
@@ -43,6 +48,37 @@ impl Config {
             && (self.endpoint.is_empty() || foundry::normalize(&self.endpoint).is_ok())
     }
     pub fn translate(
+        &self,
+        req: &TranslationRequest,
+        mut paint: impl FnMut(&str),
+    ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
+        if !self.mode.eq_ignore_ascii_case("OpenVINO") {
+            let mut started = false;
+            let result = self.foundry_translate(req, |part| {
+                started |= !part.is_empty();
+                paint(part)
+            });
+            if result.is_ok()
+                || started
+                || req.grammar.is_some()
+                || !self.mode.eq_ignore_ascii_case("Auto")
+                || !easydict_nllb::models::installed()
+            {
+                return result;
+            }
+        }
+        let mut input = req.clone();
+        if Language::from_code(&req.from) == Language::Auto {
+            input.from =
+                languages::direction(&req.text, Language::Auto, Language::from_code(&req.to))
+                    .0
+                    .code()
+                    .into();
+        }
+        easydict_nllb::translate(&self.device, &input, paint)
+            .map_err(easydict_core::ProviderError::Upstream)
+    }
+    fn foundry_translate(
         &self,
         req: &TranslationRequest,
         mut paint: impl FnMut(&str),
@@ -152,6 +188,7 @@ fn connect(
 }
 
 pub(super) fn install(ui: &SettingsWindow) {
+    install_download(ui);
     let active = Rc::new(std::cell::RefCell::new(None::<Arc<AtomicBool>>));
     let weak = ui.as_weak();
     let current = active.clone();
@@ -214,6 +251,70 @@ pub(super) fn install(ui: &SettingsWindow) {
     });
 }
 
+const MODES: [&str; 4] = ["Auto", "FoundryLocal", "OpenVINO", "WindowsAI"];
+const DEVICES: [&str; 4] = ["Auto", "NPU", "GPU", "CPU"];
+
+pub(super) fn migrate(file: &mut SettingsFile) {
+    let s = file.settings();
+    let has = |id: &str| {
+        s.main_window_enabled_services
+            .iter()
+            .chain(&s.mini_window_enabled_services)
+            .chain(&s.fixed_window_enabled_services)
+            .any(|v| v == id)
+    };
+    if has("openvino-local-ai")
+        && !has("windows-local-ai")
+        && file.raw_string("LocalAIProvider").is_none()
+    {
+        file.set_raw_string("LocalAIProvider", "OpenVINO");
+    }
+    file.redirect_ai_service("openvino-local-ai", Some("windows-local-ai"));
+}
+
+fn install_download(ui: &SettingsWindow) {
+    let active = std::cell::RefCell::new(None::<Arc<AtomicBool>>);
+    let weak = ui.as_weak();
+    ui.on_download_nllb(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_nllb_busy() {
+            if let Some(stop) = active.borrow().as_ref() {
+                stop.store(true, Ordering::Release)
+            }
+            ui.set_nllb_status("正在取消…".into());
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        active.replace(Some(stop.clone()));
+        ui.set_nllb_busy(true);
+        ui.set_nllb_status("正在校验本地模型…".into());
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let mut previous = None;
+            let result = easydict_nllb::models::download(&stop, |done, total| {
+                let pct = done * 100 / total;
+                if previous == Some(pct) || stop.load(Ordering::Acquire) {
+                    return;
+                }
+                previous = Some(pct);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_nllb_status(format!("正在下载并校验模型 · {pct}%").into())
+                });
+            });
+            let installed =
+                easydict_nllb::models::installed() && easydict_nllb::runtime::installed();
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_nllb_busy(false);
+                ui.set_nllb_installed(installed);
+                ui.set_nllb_status(match result {
+                    Ok(()) => "模型校验通过，请保存设置".into(),
+                    Err(e) => e.into(),
+                });
+            });
+        });
+    });
+}
+
 pub(super) fn populate(ui: &SettingsWindow, file: &SettingsFile) {
     ui.invoke_cancel_foundry();
     ui.set_foundry_status(Default::default());
@@ -221,8 +322,30 @@ pub(super) fn populate(ui: &SettingsWindow, file: &SettingsFile) {
     let config = Config::load(file);
     ui.set_foundry_url(config.endpoint.into());
     ui.set_foundry_model(config.model.into());
-    ui.set_foundry_selected(config.mode.eq_ignore_ascii_case("FoundryLocal"));
-    ui.set_local_mode(config.mode.into());
+    ui.set_local_provider(
+        MODES
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(&config.mode))
+            .unwrap_or(3) as i32,
+    );
+    ui.set_nllb_device(
+        DEVICES
+            .iter()
+            .position(|d| d.eq_ignore_ascii_case(&config.device))
+            .unwrap_or(0) as i32,
+    );
+    if !ui.get_nllb_busy() {
+        let installed = easydict_nllb::models::installed() && easydict_nllb::runtime::installed();
+        ui.set_nllb_installed(installed);
+        ui.set_nllb_status(
+            if installed {
+                "已找到本地模型和运行库"
+            } else {
+                "可复用原版已安装的模型和运行库"
+            }
+            .into(),
+        );
+    }
 }
 
 pub(super) fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), &'static str> {
@@ -230,20 +353,28 @@ pub(super) fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), 
     let endpoint = ui.get_foundry_url();
     let endpoint = endpoint.trim();
     let model = nonempty_or(&ui.get_foundry_model(), DEFAULT_MODEL);
-    let selected = ui.get_foundry_selected();
-    if endpoint == old.endpoint
-        && model == old.model
-        && selected == old.mode.eq_ignore_ascii_case("FoundryLocal")
+    let selected = MODES
+        .get(ui.get_local_provider() as usize)
+        .ok_or("请选择本地引擎")?;
+    let device = DEVICES
+        .get(ui.get_nllb_device() as usize)
+        .ok_or("请选择编码设备")?;
+    let changed = !selected.eq_ignore_ascii_case(&old.mode);
+    if !endpoint.is_empty()
+        && (endpoint != old.endpoint || (changed && *selected == "FoundryLocal"))
     {
-        return Ok(());
-    }
-    if !endpoint.is_empty() {
         foundry::normalize(endpoint)?;
     }
-    if selected {
-        file.set_raw_string("LocalAIProvider", "FoundryLocal")
-    } else if old.mode.eq_ignore_ascii_case("FoundryLocal") {
-        file.set_raw_string("LocalAIProvider", "Auto")
+    if changed
+        && (*selected != "WindowsAI" || MODES.iter().any(|m| m.eq_ignore_ascii_case(&old.mode)))
+    {
+        file.set_raw_string("LocalAIProvider", *selected);
+    }
+    if !device.eq_ignore_ascii_case(&old.device) {
+        file.set_raw_string("OpenVinoDevice", *device)
+    }
+    if endpoint == old.endpoint && model == old.model {
+        return Ok(());
     }
     file.set_raw_string("FoundryLocalEndpoint", endpoint);
     file.set_raw_string("FoundryLocalModel", model);
@@ -260,7 +391,11 @@ pub fn verify(ui: &SettingsWindow) {
     assert_eq!(ui.get_foundry_model(), DEFAULT_MODEL);
     apply(ui, &mut file).unwrap();
     assert_eq!(file.raw_string("LocalAIProvider"), Some("OpenVINO"));
-    ui.set_foundry_selected(true);
+    assert_eq!(ui.get_local_provider(), 2);
+    ui.set_nllb_device(2);
+    apply(ui, &mut file).unwrap();
+    assert_eq!(file.raw_string("OpenVinoDevice"), Some("GPU"));
+    ui.set_local_provider(1);
     ui.set_foundry_url("https://example.invalid".into());
     assert!(apply(ui, &mut file).is_err());
     ui.invoke_connect_foundry(false);
@@ -276,7 +411,7 @@ pub fn verify(ui: &SettingsWindow) {
     assert!(saved.configured());
     assert_eq!(saved.model, "test-model");
     assert_eq!(saved.endpoint, "http://localhost:4567");
-    ui.set_foundry_selected(false);
+    ui.set_local_provider(0);
     apply(ui, &mut file).unwrap();
     assert_eq!(file.raw_string("LocalAIProvider"), Some("Auto"));
 }
@@ -284,6 +419,29 @@ pub fn verify(ui: &SettingsWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migrates_standalone_nllb_without_changing_an_explicit_provider() {
+        for explicit in [false, true] {
+            let mut file = SettingsFile::defaults(std::path::Path::new("test"));
+            file.settings_mut().mini_window_enabled_services = vec!["openvino-local-ai".into()];
+            file.settings_mut()
+                .mini_window_service_enabled_query
+                .insert("openvino-local-ai".into(), false);
+            if explicit {
+                file.set_raw_string("LocalAIProvider", "FoundryLocal")
+            }
+            migrate(&mut file);
+            assert_eq!(
+                file.settings().mini_window_enabled_services,
+                ["windows-local-ai"]
+            );
+            assert!(!file.settings().mini_window_service_enabled_query["windows-local-ai"]);
+            assert_eq!(
+                Config::load(&file).mode,
+                if explicit { "FoundryLocal" } else { "OpenVINO" }
+            );
+        }
+    }
     #[test]
     fn status_only_accepts_local_listeners() {
         assert_eq!(status_endpoint("Docs https://example.com\nService is running at http://localhost:12345/openai/status").as_deref(),Some("http://localhost:12345/v1/chat/completions"));

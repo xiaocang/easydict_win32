@@ -500,8 +500,12 @@ slint::slint! {
         in-out property <bool> magpie-busy;
         in-out property <string> foundry-url;
         in-out property <string> foundry-model;
-        in-out property <string> local-mode;
-        in-out property <bool> foundry-selected;
+        in-out property <int> local-provider;
+        in-out property <int> nllb-device;
+        in-out property <bool> nllb-busy;
+        in-out property <bool> nllb-installed;
+        in-out property <string> nllb-status;
+        callback download-nllb();
         in-out property <bool> foundry-busy;
         in-out property <string> foundry-status;
         in-out property <[string]> foundry-models;
@@ -959,8 +963,22 @@ slint::slint! {
             GroupBox {
                 title: "Windows 本地 AI";
                 VerticalBox {
-                    CheckBox {text:"指定 Foundry Local";checked <=> root.foundry-selected;}
-                    Text {text:root.foundry-selected?"使用本机 Foundry 服务。":(root.local-mode=="Auto" || root.local-mode=="FoundryLocal" ? "自动模式目前仅支持 Foundry Local。":"原版配置为 "+root.local-mode+"。如需使用 Foundry Local，请勾选上方选项。");wrap:word-wrap;}
+                    HorizontalBox {
+                        Text {text:"推理引擎";}
+                        ComboBox {model:["自动","Foundry Local","OpenVINO · NLLB","Windows AI（暂不可用）"];current-index <=> root.local-provider;horizontal-stretch:1;}
+                    }
+                    if root.local-provider==0: Text {text:"优先使用 Foundry Local，失败且尚未输出译文时尝试已安装的 NLLB。";wrap:word-wrap;}
+                    if root.local-provider==3: Text {text:"保留原版 Windows AI 配置。此版本暂不支持 Phi Silica。";wrap:word-wrap;}
+                    if root.local-provider==0 || root.local-provider==2: VerticalBox {
+                        HorizontalBox {
+                            Text {text:"NLLB 编码设备";}
+                            ComboBox {model:["自动","NPU","GPU","CPU"];current-index <=> root.nllb-device;}
+                            Button {text:root.nllb-busy?"取消下载":root.nllb-installed?"校验并修复":"下载模型和运行库";clicked=>{root.download-nllb();}}
+                        }
+                        Text {text:"NLLB-200 与 Intel 运行库共约 952 MB，来自 Hugging Face 和 NuGet。加速不可用时使用 CPU，仅支持翻译。";wrap:word-wrap;font-size:12px;}
+                        Text {text:root.nllb-status;wrap:word-wrap;}
+                    }
+                    if root.local-provider==0 || root.local-provider==1: VerticalBox {
                     HorizontalBox {
                         Text {text:"本机地址";}
                         LineEdit {text <=> root.foundry-url;enabled:!root.foundry-busy;edited(t)=>{root.foundry-models=[];root.foundry-status="";}placeholder-text:"留空时通过 foundry service status 查找";horizontal-stretch:1;}
@@ -975,7 +993,7 @@ slint::slint! {
                         if root.foundry-url=="": Button {text:"启动服务并加载模型";enabled:!root.foundry-busy;clicked=>{root.connect-foundry(true);}}
                     }
                     if root.foundry-url=="": Text {text:"加载时可能下载模型并占用磁盘空间。取消操作不会卸载模型。";wrap:word-wrap;font-size:12px;}
-                    if root.foundry-status!="": Text {text:root.foundry-status;wrap:word-wrap;
+                    if root.foundry-status!="": Text {text:root.foundry-status;wrap:word-wrap;}
                     }
                 }
             }
@@ -1250,8 +1268,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let settings_path = local_app_data.join("Easydict").join("settings.json");
-    let settings_file = SettingsFile::load_or_default(&settings_path)
+    let mut settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    foundry::migrate(&mut settings_file);
     accounts::init(&settings_file);
     let settings = settings_file.settings().clone();
     let show_guide = guide::should_show(
@@ -2376,12 +2395,16 @@ fn main() -> Result<(), slint::PlatformError> {
             } else if ui.get_grammar_fallback() {
                 (first, Language::from_code(&ui.get_query_language()))
             } else if ui.get_auto_direction() {
-                // Let the service detect the exact source. Script is only a
-                // hint for selecting the opposite side of the language pair.
-                (
-                    Language::Auto,
-                    languages::direction(&input, first, second).1,
-                )
+                if selected_engine == LOCAL_AI {
+                    languages::direction(&input, first, second)
+                } else {
+                    // Let the service detect the exact source. Script is only a
+                    // hint for selecting the opposite side of the language pair.
+                    (
+                        Language::Auto,
+                        languages::direction(&input, first, second).1,
+                    )
+                }
             } else {
                 (first, second)
             };
@@ -3432,7 +3455,7 @@ fn builtin_index(service: &str) -> Option<u8> {
         "caiyun" => Some(CAIYUN),
         "niutrans" => Some(NIUTRANS),
         "volcano" => Some(VOLCANO),
-        "windows-local-ai" => Some(LOCAL_AI),
+        "windows-local-ai" | "openvino-local-ai" => Some(LOCAL_AI),
         "magpie" => Some(MAGPIE),
         _ => None,
     }
@@ -3487,7 +3510,8 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
         NIUTRANS => MachineTranslation::NiuTrans.supports(language),
         VOLCANO => MachineTranslation::Volcano.supports(language),
         DOUBAO => easydict_openai::doubao_supports_language(language),
-        LOCAL_AI | MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
+        LOCAL_AI => true,
+        MAGPIE | 2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
         10 => easydict_openai::ollama_supports_language(language),

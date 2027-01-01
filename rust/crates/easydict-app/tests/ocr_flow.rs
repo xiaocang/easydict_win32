@@ -114,6 +114,10 @@ fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 #[test]
 #[ignore = "needs interactive Windows desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_to_local_translation_and_history() {
+    if std::env::var_os("EASYDICT_TEST_NLLB").is_some() {
+        exercise("nllb");
+        return;
+    }
     if std::env::var_os("EASYDICT_TEST_NATIVE_SNIP").as_deref() == Some(std::ffi::OsStr::new("1")) {
         exercise("native");
         return;
@@ -236,7 +240,7 @@ fn exercise(path: &str) {
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
         "RustUseWindowsSnipping":path=="native",
         "EnableSilentOcrHotkey":path=="native","SilentOcrHotkey":"Ctrl+Alt+Shift+F24",
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"nllb"|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
@@ -265,6 +269,29 @@ fn exercise(path: &str) {
         settings["MiniWindowEnabledServices"] =
             serde_json::json!(["ai-profile:disabled", "ai-profile:two", "custom-openai"]);
         settings["MiniWindowServiceEnabledQuery"] = serde_json::json!({"custom-openai":false});
+    }
+    if path == "nllb" {
+        let src = std::path::PathBuf::from(std::env::var_os("EASYDICT_TEST_NLLB").unwrap());
+        let target = dir.join("Models/nllb-200-distilled-600M");
+        fs::create_dir_all(&target).unwrap();
+        for name in [
+            "encoder_model_quantized.onnx",
+            "decoder_model_quantized.onnx",
+            "sentencepiece.bpe.model",
+            "tokenizer.json",
+            "config.json",
+        ] {
+            fs::hard_link(src.join(name), target.join(name)).unwrap();
+        }
+        fs::copy(
+            src.parent().unwrap().join("onnxruntime.dll"),
+            dir.join("Models/onnxruntime.dll"),
+        )
+        .unwrap();
+        settings["MiniWindowEnabledServices"] = serde_json::json!(["openvino-local-ai"]);
+        settings["OpenVinoDevice"] = "Auto".into();
+        settings["EnableInternationalServices"] = false.into();
+        settings["DomainGlossaryEnabled"] = false.into();
     }
     if path == "foundry" {
         settings["MiniWindowEnabledServices"] = serde_json::json!(["windows-local-ai"]);
@@ -518,64 +545,69 @@ fn exercise(path: &str) {
         let body = r#"{"data":[{"id":"fixture-foundry-instruct-cpu"},{"id":"fixture-foundry-instruct-npu"}]}"#;
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
     }
-    let (mut stream, request, headers) = receive(&listener);
-    if path == "foundry" {
-        assert!(!headers.contains("authorization:"));
-        assert_eq!(request["model"], "fixture-foundry-instruct-npu");
-        assert_eq!(request["stream"], true);
-    }
-    if path == "magpie" {
-        assert!(headers.contains("authorization: bearer magpie-easydict"));
-        assert_eq!(request["model"], "fixture-magpie");
-        assert_eq!(request["temperature"], 0.3);
-    }
-    if path == "accounts" {
-        assert!(headers.contains("authorization: bearer test-two"));
-        assert_eq!(request["model"], "same-model");
-    }
-    let input = if doubao {
-        assert!(headers.contains("/api/v3/responses"));
-        assert!(headers.contains("authorization: bearer test-doubao"));
-        assert_eq!(request["model"], "seed-local");
-        let part = &request["input"][0]["content"][0];
-        assert_eq!(
-            part["translation_options"],
-            serde_json::json!({"source_language":"en","target_language":"zh"})
-        );
-        &part["text"]
+    let response = if path == "nllb" {
+        String::new()
     } else {
-        assert!(headers.contains("/v1/chat/completions"));
-        &request["messages"]
-    };
-    assert!(!request.to_string().contains("base64"));
-    assert!(
-        input
-            .to_string()
-            .to_uppercase()
-            .replace(' ', "")
-            .contains("HELLOWORLD")
-    );
-    let response = if doubao {
-        "event: response.output_text.delta\ndata: {\"delta\":\"你好，\"}\n\nevent: response.output_text.delta\ndata: {\"delta\":\"世界\"}\n\ndata: [DONE]\n\n"
-    } else if grammar {
+        let (mut stream, request, headers) = receive(&listener);
+        if path == "foundry" {
+            assert!(!headers.contains("authorization:"));
+            assert_eq!(request["model"], "fixture-foundry-instruct-npu");
+            assert_eq!(request["stream"], true);
+        }
+        if path == "magpie" {
+            assert!(headers.contains("authorization: bearer magpie-easydict"));
+            assert_eq!(request["model"], "fixture-magpie");
+            assert_eq!(request["temperature"], 0.3);
+        }
+        if path == "accounts" {
+            assert!(headers.contains("authorization: bearer test-two"));
+            assert_eq!(request["model"], "same-model");
+        }
+        let input = if doubao {
+            assert!(headers.contains("/api/v3/responses"));
+            assert!(headers.contains("authorization: bearer test-doubao"));
+            assert_eq!(request["model"], "seed-local");
+            let part = &request["input"][0]["content"][0];
+            assert_eq!(
+                part["translation_options"],
+                serde_json::json!({"source_language":"en","target_language":"zh"})
+            );
+            &part["text"]
+        } else {
+            assert!(headers.contains("/v1/chat/completions"));
+            &request["messages"]
+        };
+        assert!(!request.to_string().contains("base64"));
         assert!(
-            request["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .contains("Never translate")
+            input
+                .to_string()
+                .to_uppercase()
+                .replace(' ', "")
+                .contains("HELLOWORLD")
         );
-        assert!(
-            request["messages"][1]["content"]
-                .as_str()
-                .unwrap()
-                .contains("Correct the grammar")
-        );
-        "data: {\"choices\":[{\"delta\":{\"content\":\"Hello, World!\\n--\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"-\\nAdd punctuation.\"}}]}\n\ndata: [DONE]\n\n"
-    } else {
-        "data: {\"choices\":[{\"delta\":{\"content\":\"你好，世界\"}}]}\n\ndata: [DONE]\n\n"
+        let response = if doubao {
+            "event: response.output_text.delta\ndata: {\"delta\":\"你好，\"}\n\nevent: response.output_text.delta\ndata: {\"delta\":\"世界\"}\n\ndata: [DONE]\n\n"
+        } else if grammar {
+            assert!(
+                request["messages"][0]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Never translate")
+            );
+            assert!(
+                request["messages"][1]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Correct the grammar")
+            );
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hello, World!\\n--\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"-\\nAdd punctuation.\"}}]}\n\ndata: [DONE]\n\n"
+        } else {
+            "data: {\"choices\":[{\"delta\":{\"content\":\"你好，世界\"}}]}\n\ndata: [DONE]\n\n"
+        };
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+        drop(stream);
+        response.to_owned()
     };
-    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
-    drop(stream);
     let history = dir.join("rust-history.json");
     let record = wait_for("translated history entry", || {
         let rows: Vec<serde_json::Value> =
@@ -604,7 +636,17 @@ fn exercise(path: &str) {
         assert_eq!(record["to"], "en");
     } else {
         assert_eq!(record["kind"], "screenshot_translation");
-        assert_eq!(record["translation"], "你好，世界");
+        if path == "nllb" {
+            assert_eq!(record["service"], "OpenVINO NLLB");
+            assert_eq!(record["service_id"], "windows-local-ai");
+            assert!(
+                record["translation"].as_str().unwrap().contains("世界"),
+                "{record}"
+            );
+            assert!(listener.accept().is_err());
+        } else {
+            assert_eq!(record["translation"], "你好，世界");
+        }
     }
     assert!(
         record["source"]
@@ -658,7 +700,7 @@ fn exercise(path: &str) {
     }
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
-    if path.is_empty() || grammar || matches!(path, "magpie" | "accounts" | "foundry") {
+    if path.is_empty() || grammar || matches!(path, "magpie" | "accounts" | "foundry" | "nllb") {
         assert!(dir.join("rust-translation-cache.db").is_file());
         fs::rename(&history, dir.join("second.json")).unwrap();
         let restarted = spawn();

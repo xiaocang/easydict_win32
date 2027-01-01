@@ -112,6 +112,8 @@ impl Translator {
             match self.selected_engine {
                 crate::LOCAL_AI => {
                     field(&self.keys.foundry.mode);
+                    field(&self.keys.foundry.device);
+                    field("nllb-261c31d1");
                     field(&self.keys.foundry.endpoint);
                     field(&self.keys.foundry.model);
                 }

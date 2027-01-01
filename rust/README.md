@@ -133,6 +133,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   original text at its baseline, preserving graphics and unchanged cells.
   Scans, rotations, complex forms and text that cannot fit use searchable A4
   translation sheets. Export reports which source pages needed reflow.
+  With layout preservation enabled, local bookmarks retain their titles,
+  hierarchy and expansion state. Monolingual output targets the first
+  translation sheet, bilingual output the original page. Destinations follow
+  the actual number of reflowed pages. A section outside the page selection
+  points to its first included descendant. Branches with no retained page
+  and external actions are omitted. Bookmarks jump to the page top.
   Restored jobs verify the original PDF against its saved SHA-256 digest.
   Disable layout preservation for a missing or changed file. Editing the source
   or changing format also switches to reflow for both languages.
@@ -143,7 +149,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Context and custom prompts bypass the legacy cache. Reusing a guide requires
   matching source, format, languages, service configuration and prompt. Clearing
   the cache keeps the guide available only to resume its original job.
-  Complex layout reconstruction, PDF bookmarks and multi-file queues are outstanding. The current worker is an in-process Rust thread.
+  Complex layout reconstruction and multi-file queues are outstanding. The current worker is an in-process Rust thread.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted

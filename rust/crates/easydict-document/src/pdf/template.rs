@@ -32,6 +32,7 @@ pub(crate) struct Template {
     original: PdfDocument,
     background: Option<PdfDocument>,
     pages: Vec<Sheet>,
+    bookmarks: Vec<bookmarks::Bookmark>,
 }
 struct Sheet {
     section: String,
@@ -147,6 +148,8 @@ impl Template {
         if pages.is_empty() || sources.next().is_some() || translations.next().is_some() {
             return Err("文档页数已改变，请关闭保留版面后导出".into());
         }
+        // Every selected page id was validated while constructing its sheet.
+        let bookmarks = bookmarks::read(&doc, origin.pages.iter().map(|n| page_ids[n]));
         let background = if pages.iter().any(|p| p.rows.is_some()) {
             let mut bytes = Vec::new();
             doc.save_to(&mut bytes).map_err(|e| e.to_string())?;
@@ -158,6 +161,7 @@ impl Template {
             original: PdfDocument::new(original),
             background,
             pages,
+            bookmarks,
         })
     }
 
@@ -172,7 +176,11 @@ impl Template {
     pub fn render(&self, bilingual: bool) -> Result<Vec<u8>, String> {
         let mut doc = Document::new();
         let mut typesetter = Typesetter::default();
+        let mut starts = Vec::with_capacity(self.pages.len());
+        let mut output_pages = 0;
         for sheet in &self.pages {
+            // In dual mode the original is always the first sheet in a group.
+            starts.push(output_pages);
             let size = Size::from_wh(sheet.w, sheet.h).ok_or("PDF 页面尺寸异常")?;
             let settings = || PageSettings::from_wh(sheet.w, sheet.h).unwrap();
             if bilingual {
@@ -181,6 +189,7 @@ impl Template {
                 surface.draw_pdf_page(&self.original, size, sheet.index);
                 surface.finish();
                 page.finish();
+                output_pages += 1;
             }
             if let Some(rows) = &sheet.rows {
                 let mut page = doc.start_page_with(settings());
@@ -202,6 +211,7 @@ impl Template {
                 }
                 surface.finish();
                 page.finish();
+                output_pages += 1;
             } else {
                 let text = sheet
                     .section
@@ -209,15 +219,17 @@ impl Template {
                     .replace("\r\n", "\n")
                     .replace('\t', "    ");
                 let layout = typesetter.layout(&text, BODY);
-                for start in (0..layout.len()).step_by(ROWS) {
+                for start in (0..layout.len().max(1)).step_by(ROWS) {
                     let heading = format!(
                         "EASYDICT   /   SOURCE PAGE {}   /   TRANSLATION",
                         sheet.index + 1
                     );
                     typesetter.page(&mut doc, &heading, &text, &layout, start)?;
+                    output_pages += 1;
                 }
             }
         }
+        bookmarks::attach(&mut doc, &self.bookmarks, &starts);
         doc.finish()
             .map_err(|e| format!("保留版面导出失败：{e:?}，可关闭保留版面重试"))
     }
@@ -256,7 +268,82 @@ mod tests {
         );
         let catalog = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>root});
         doc.trailer.set("Root", catalog);
+        let pages = doc.get_pages();
+        let dest = |n: u32| lopdf::Object::Array(vec![pages[&n].into(), "Fit".into()]);
+        let outlines = doc.new_object_id();
+        let section = doc.new_object_id();
+        let child = doc.new_object_id();
+        let excluded = doc.new_object_id();
+        let label = doc.add_object(lopdf::text_string("第二页 · 表格"));
+        let name = lopdf::Object::string_literal("table");
+        let bookmark = doc.add_object(dictionary! {"D"=>dest(2)});
+        let leaf = doc.add_object(dictionary! {"Names"=>vec![name.clone(),bookmark.into()]});
+        let names = doc.add_object(dictionary! {"Kids"=>vec![leaf.into()]});
+        let action = doc.add_object(dictionary! {"S"=>"GoTo","D"=>name});
+        doc.objects.insert(
+            outlines,
+            dictionary! {"Type"=>"Outlines","First"=>section,"Last"=>excluded,"Count"=>3}.into(),
+        );
+        doc.objects.insert(section,dictionary!{"Title"=>lopdf::text_string("Section"),"Parent"=>outlines,"Dest"=>dest(1),"Next"=>excluded,"Count"=>1,"First"=>child,"Last"=>child}.into());
+        doc.objects.insert(
+            child,
+            dictionary! {"Title"=>label,"Parent"=>section,"A"=>action}.into(),
+        );
+        doc.objects.insert(excluded,dictionary!{"Title"=>lopdf::text_string("Introduction"),"Parent"=>outlines,"Prev"=>section,"Dest"=>"intro"}.into());
+        let catalog = doc.catalog_mut().unwrap();
+        catalog.set("Outlines", outlines);
+        catalog.set("Names", dictionary! {"Dests"=>names});
+        catalog.set("Dests", dictionary! {"intro"=>dest(1)});
         doc.save(file).unwrap();
+    }
+
+    fn entries(pdf: &Doc) -> Vec<(usize, String, usize)> {
+        let toc = pdf.get_toc().unwrap();
+        assert!(toc.errors.is_empty(), "{:?}", toc.errors);
+        toc.toc
+            .into_iter()
+            .map(|e| (e.level, e.title, e.page))
+            .collect()
+    }
+
+    #[test]
+    fn overflowing_translation_shifts_subsequent_bookmarks() {
+        let file = std::env::temp_dir().join(format!("{}.pdf", uuid::Uuid::new_v4()));
+        fixture(&file);
+        let input = crate::import(&file, "", |_| true, |_| panic!()).unwrap();
+        let translated = format!(
+            "{}\n\n\x0c\n\n名称\n\n数量\n\n苹果\n\n12",
+            "First page wraps.\n".repeat(105)
+        );
+        let template = Template::prepare(
+            &file,
+            input.origin.as_ref().unwrap(),
+            &input.text,
+            &translated,
+        )
+        .unwrap();
+        fs::remove_file(file).unwrap();
+        assert_eq!(template.reflowed(), [1]);
+        for dual in [false, true] {
+            let output = Doc::load_mem(&template.render(dual).unwrap()).unwrap();
+            let total = output.get_pages().len();
+            let second_page = total - usize::from(dual);
+            assert!(second_page > 3);
+            assert_eq!(
+                entries(&output),
+                vec![
+                    (1, "Section".into(), 1),
+                    (2, "第二页 · 表格".into(), second_page),
+                    (1, "Introduction".into(), 1)
+                ]
+            );
+            assert!(
+                output
+                    .extract_text(&[total as u32])
+                    .unwrap()
+                    .contains("苹果")
+            );
+        }
     }
 
     #[test]
@@ -298,6 +385,17 @@ mod tests {
         assert_eq!(mono.get_pages().len(), 1);
         let both = Doc::load(&dual).unwrap();
         assert_eq!(both.get_pages().len(), 2);
+        for pdf in [&mono, &both] {
+            assert_eq!(
+                entries(pdf),
+                vec![(1, "Section".into(), 1), (2, "第二页 · 表格".into(), 1)]
+            );
+            let outlines = pdf
+                .get_dict_in_dict(pdf.catalog().unwrap(), b"Outlines")
+                .unwrap();
+            let parent = pdf.get_dict_in_dict(outlines, b"First").unwrap();
+            assert_eq!(parent.get(b"Count").unwrap().as_i64().unwrap(), 1);
+        }
         assert!(both.extract_text(&[2]).unwrap().contains("苹果"));
         for stream in mono.objects.values().filter_map(|v| v.as_stream().ok()) {
             let bytes = stream.get_plain_content().unwrap_or_default();

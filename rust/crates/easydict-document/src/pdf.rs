@@ -1,5 +1,6 @@
 //! Searchable PDF output with optional source graphics. Parley does shaping, line breaking and
 //! platform font fallback. Krilla embeds the subset and maps glyphs to Unicode.
+mod bookmarks;
 mod geometry;
 mod template;
 use krilla::{

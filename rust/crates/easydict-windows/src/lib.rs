@@ -10,8 +10,8 @@ pub mod clipboard {
     use thiserror::Error;
     use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
-        OpenClipboard, SetClipboardData,
+        CloseClipboard, CountClipboardFormats, EmptyClipboard, GetClipboardData,
+        GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
     };
     use windows_sys::Win32::System::Memory::{
         GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -23,6 +23,12 @@ pub mod clipboard {
     /// counter is cheap and does not require opening the clipboard.
     pub fn sequence_number() -> u32 {
         unsafe { GetClipboardSequenceNumber() }
+    }
+
+    /// Number of formats currently available on the Windows clipboard. Zero
+    /// means the clipboard is empty (or the count could not be read).
+    pub fn format_count() -> usize {
+        unsafe { CountClipboardFormats().max(0) as usize }
     }
 
     #[derive(Debug, Error)]
@@ -116,6 +122,15 @@ pub mod clipboard {
         Ok(())
     }
 
+    /// Empties the clipboard while preserving its empty, format-free state.
+    pub fn clear() -> Result<(), ClipboardError> {
+        let _guard = open_retry()?;
+        if unsafe { EmptyClipboard() } == 0 {
+            return Err(last_error());
+        }
+        Ok(())
+    }
+
     fn last_error() -> ClipboardError {
         ClipboardError::Windows(std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32)
     }
@@ -157,6 +172,48 @@ pub mod clipboard {
                 decode_utf16z(&[0xD800, 0]),
                 Err(ClipboardError::InvalidUtf16)
             ));
+        }
+
+        #[test]
+        #[ignore = "temporarily writes and clears the Windows clipboard"]
+        fn clipboard_write_read_clear_probe_restores_original_state() {
+            let original_text = read_text().expect("read clipboard before probing");
+            let original_was_empty = format_count() == 0;
+            if original_text.is_none() && !original_was_empty {
+                println!("skipped: clipboard currently contains non-text formats");
+                return;
+            }
+
+            let sentinel = "Easydict Rust 剪贴板往返 🚀";
+            let mut outcome = Ok(());
+            if let Err(error) = write_text(sentinel) {
+                outcome = Err(format!("write failed: {error}"));
+            } else if read_text().ok().flatten().as_deref() != Some(sentinel) {
+                outcome = Err("written text did not read back".into());
+            } else if format_count() == 0 {
+                outcome = Err("format count stayed empty after writing text".into());
+            } else if let Err(error) = clear() {
+                outcome = Err(format!("clear failed: {error}"));
+            } else if format_count() != 0 {
+                outcome = Err("format count stayed non-zero after clearing".into());
+            } else {
+                match read_text() {
+                    Ok(Some(_)) => outcome = Err("cleared clipboard still returned text".into()),
+                    Ok(None) => {}
+                    Err(error) => outcome = Err(format!("read after clear failed: {error}")),
+                }
+            }
+
+            if let Some(text) = original_text {
+                if let Err(error) = write_text(&text) {
+                    println!("warning: could not restore original clipboard text: {error}");
+                }
+            } else if let Err(error) = clear() {
+                println!("warning: could not restore original empty clipboard: {error}");
+            }
+
+            assert!(outcome.is_ok(), "{}", outcome.unwrap_err());
+            println!("clipboard write/read/clear round trip passed");
         }
     }
 }

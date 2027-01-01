@@ -728,6 +728,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_clipboard_monitoring(settings.clipboard_monitoring);
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
+    let selection_capture_active = Arc::new(AtomicBool::new(false));
     let _event_timer = if show_hotkey_registration.is_some()
         || selection_hotkey_registration.is_some()
         || _tray.is_some()
@@ -736,6 +737,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let timer = slint::Timer::default();
         let weak = weak.clone();
         let clipboard_sequence = Arc::clone(&clipboard_sequence);
+        let selection_capture_active = Arc::clone(&selection_capture_active);
         let clipboard_monitoring = Arc::clone(&clipboard_monitoring);
         let auto_translate = Arc::clone(&auto_translate);
         timer.start(
@@ -762,10 +764,23 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 if hotkey_id == Some(2) {
                     let weak = weak.clone();
+                    let selection_capture_active = Arc::clone(&selection_capture_active);
+                    let clipboard_sequence = Arc::clone(&clipboard_sequence);
+                    if selection_capture_active
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        // Match the legacy single-flight capture gate: ignore a
+                        // repeated selection hotkey until the active capture
+                        // has restored the clipboard and released the monitor.
+                        return;
+                    }
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(150));
                         let selected =
                             selection::capture_selected_text(std::time::Duration::from_millis(800));
+                        clipboard_sequence.store(clipboard::sequence_number(), Ordering::Relaxed);
+                        selection_capture_active.store(false, Ordering::SeqCst);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
                             let _ = ui.window().show();
                             if let Some(hwnd) = hwnd {
@@ -837,6 +852,9 @@ fn main() -> Result<(), slint::PlatformError> {
                             let _ = slint::quit_event_loop();
                         }
                     }
+                    return;
+                }
+                if selection_capture_active.load(Ordering::SeqCst) {
                     return;
                 }
                 if !clipboard_monitoring.load(Ordering::Relaxed) {

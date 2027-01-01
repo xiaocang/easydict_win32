@@ -91,9 +91,20 @@ target while the migration is incomplete; none of its files are removed here.
   `TranslateSelectionHotkey`/`EnableTranslateSelectionHotkey` settings. A
   dedicated UI Automation worker reads the focused element's TextPattern
   selection ranges (first non-whitespace range), returns empty for unsupported
-  patterns, and enforces an 800 ms timeout from the UI worker. The clipboard
-  Ctrl+C fallback used by WinUI for some Electron/legacy apps is not migrated
-  yet, so UIA providers without a TextPattern are currently unsupported.
+  patterns, and enforces an 800 ms timeout from the UI worker. Explicitly
+  empty UIA selections skip clipboard fallback. Known Electron processes use
+  a clipboard-first capture with a 1200 ms wait; other eligible apps retry
+  through the clipboard for 450 ms when UIA reports no usable selection.
+  Terminals, this process, and targets whose process cannot be identified
+  never receive synthetic Ctrl+C. The fallback snapshots clipboard text and
+  empty state, preserves held modifier sides, sends Ctrl+C with the legacy
+  synthetic-key marker, polling the clipboard sequence number, and restores
+  the clipboard only while the captured sequence remains current. Text that
+  was already identical stays untouched, an originally empty clipboard is
+  cleared, and a non-text original is left as-is because arbitrary formats
+  cannot be reconstructed. The app suppresses its clipboard monitor while a
+  selection capture is active so the temporary copy cannot trigger
+  auto-translation.
   System tray uses Shell_NotifyIconW with a subclassed Slint window procedure;
   left/double-click shows and activates the main window. Right-click builds a
   native Win32 popup menu with Show, Translate Clipboard, Settings and Exit commands;
@@ -115,7 +126,9 @@ target while the migration is incomplete; none of its files are removed here.
   can invoke translation automatically when AutoTranslate is enabled. Copying
   a result records the resulting sequence number to suppress self-created
   clipboard events. Clipboard-monitoring and auto-translate buttons update
-  shared atomic runtime state immediately and persist both settings.
+  shared atomic runtime state immediately and persist both settings. Selection
+  capture also pauses the monitor until its clipboard restoration completes
+  and then resynchronizes the observed sequence.
   A native SAPI speech module runs on a dedicated COM apartment worker:
   enumerates installed voices, chooses a matching language attribute
   (including Simplified/Traditional Chinese distinction), falls back to the

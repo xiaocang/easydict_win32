@@ -114,6 +114,11 @@ fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 #[test]
 #[ignore = "needs interactive Windows desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_to_local_translation_and_history() {
+    if std::env::var("EASYDICT_TEST_LIVE_BING").as_deref() == Ok("1") {
+        // The local vision fixture supplies fixed text. Only this text goes to Bing.
+        exercise("bing");
+        return;
+    }
     if std::env::var_os("EASYDICT_TEST_NLLB").is_some() {
         exercise("nllb");
         return;
@@ -220,6 +225,8 @@ fn workers(parent: u32) -> Vec<u32> {
 }
 
 fn exercise(path: &str) {
+    let bing = path == "bing";
+    let path = if bing { "/v1/responses" } else { path };
     let grammar = path == "grammar";
     let doubao = path == "doubao";
     let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
@@ -273,6 +280,11 @@ fn exercise(path: &str) {
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
+    if bing {
+        settings["MiniWindowEnabledServices"] = serde_json::json!(["bing"]);
+        settings["EnableInternationalServices"] = false.into();
+        settings["DomainGlossaryEnabled"] = false.into();
+    }
     if path == "mdx" {
         let dict = dir.join("fruit.mdx");
         fs::write(&dict, include_bytes!("../src/mdx/fruit.mdx")).unwrap();
@@ -614,7 +626,7 @@ fn exercise(path: &str) {
         let body = r#"{"data":[{"id":"fixture-foundry-instruct-cpu"},{"id":"fixture-foundry-instruct-npu"}]}"#;
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
     }
-    let response = if path == "nllb" {
+    let response = if bing || path == "nllb" {
         String::new()
     } else {
         let (mut stream, request, headers) = receive(&listener);
@@ -705,7 +717,15 @@ fn exercise(path: &str) {
         assert_eq!(record["to"], "en");
     } else {
         assert_eq!(record["kind"], "screenshot_translation");
-        if path == "nllb" {
+        if bing {
+            assert_eq!(record["service"], "Bing Translate");
+            assert_eq!(record["service_id"], "bing");
+            assert!(
+                record["translation"].as_str().unwrap().contains("世界"),
+                "{record}"
+            );
+            assert!(listener.accept().is_err());
+        } else if path == "nllb" {
             assert_eq!(record["service"], "OpenVINO NLLB");
             assert_eq!(record["service_id"], "windows-local-ai");
             assert!(
@@ -804,7 +824,11 @@ fn exercise(path: &str) {
     }
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
-    if path.is_empty() || grammar || matches!(path, "magpie" | "accounts" | "foundry" | "nllb") {
+    if bing
+        || path.is_empty()
+        || grammar
+        || matches!(path, "magpie" | "accounts" | "foundry" | "nllb")
+    {
         assert!(dir.join("rust-translation-cache.db").is_file());
         fs::rename(&history, dir.join("second.json")).unwrap();
         let restarted = spawn();

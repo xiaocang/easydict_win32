@@ -3164,6 +3164,7 @@ impl Translator {
                         .get_or_init(GoogleProvider::new)
                         .translate(&request)
                 }
+                BING => easydict_mt::bing::translate(keys.international, &request, cancelled),
                 GOOGLE_DICT => {
                     static DICT: std::sync::OnceLock<easydict_google::web::GoogleDictionary> =
                         std::sync::OnceLock::new();
@@ -3326,6 +3327,7 @@ fn builtin_name(index: u8) -> &'static str {
     match index {
         0 => "Youdao",
         1 => "Google Translate",
+        BING => easydict_mt::bing::NAME,
         GOOGLE_DICT => easydict_google::web::NAME,
         2 => "DeepSeek",
         3 => "Groq",
@@ -3355,7 +3357,8 @@ const VOLCANO: u8 = 17;
 const MAGPIE: u8 = 18;
 const GOOGLE_DICT: u8 = 19;
 const LOCAL_AI: u8 = 20;
-const ENGINE_COUNT: u8 = 21;
+const BING: u8 = 21;
+const ENGINE_COUNT: u8 = 22;
 fn international_only(engine: u8) -> bool {
     matches!(
         ENGINE_IDS.get(engine as usize).copied(),
@@ -3394,6 +3397,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "magpie",
     "google_web",
     "windows-local-ai",
+    "bing",
 ];
 
 fn engine_id(index: u8) -> String {
@@ -3825,6 +3829,7 @@ fn builtin_index(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
         "google" => Some(1),
+        "bing" => Some(BING),
         "google_web" => Some(GOOGLE_DICT),
         "deepseek" => Some(2),
         "groq" => Some(3),
@@ -3892,6 +3897,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
     let engine = accounts::get(engine).map_or(engine, |a| a.base);
     match engine {
         0 => easydict_youdao::supports_language(language),
+        BING => easydict_mt::bing::supports(language),
         1 | GOOGLE_DICT => easydict_google::supports_language(language),
         CAIYUN => MachineTranslation::Caiyun.supports(language),
         NIUTRANS => MachineTranslation::NiuTrans.supports(language),
@@ -4505,7 +4511,7 @@ mod tests {
             let Some(credential) = engine_credential(engine) else {
                 assert!(matches!(
                     engine,
-                    10 | VOLCANO | MAGPIE | GOOGLE_DICT | LOCAL_AI
+                    10 | VOLCANO | MAGPIE | GOOGLE_DICT | LOCAL_AI | BING
                 ));
                 continue;
             };

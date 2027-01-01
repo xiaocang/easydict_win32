@@ -40,6 +40,7 @@ macro_rules! asset {
 fn bytes(key: &str) -> Option<&'static [u8]> {
     Some(match key {
         "youdao" => asset!("Youdao"),
+        "bing" => asset!("Bing"),
         "google" => asset!("Google"),
         "google_web" => asset!("google_web"),
         "deepseek" => asset!("DeepSeek"),

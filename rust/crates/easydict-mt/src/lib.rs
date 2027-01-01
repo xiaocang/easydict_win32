@@ -1,4 +1,5 @@
 //! Fixed-endpoint JSON translation APIs from the WinUI translation services.
+pub mod bing;
 mod volcano;
 use easydict_core::{Language, ProviderError as Error, TranslationRequest, TranslationResult};
 use reqwest::{blocking::Client, header::HeaderValue, redirect::Policy};

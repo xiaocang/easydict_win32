@@ -110,6 +110,11 @@ impl Translator {
                 field(&preset.endpoint);
             }
             match self.selected_engine {
+                crate::BING => field(if self.keys.international {
+                    "www.bing.com"
+                } else {
+                    "cn.bing.com"
+                }),
                 crate::LOCAL_AI => {
                     field(&self.keys.foundry.mode);
                     if self.keys.foundry.mode.eq_ignore_ascii_case("Auto")
@@ -235,7 +240,11 @@ mod tests {
                 .to_string()
                 .contains("国际服务")
         );
+        translator.selected_engine = crate::BING;
+        let domestic = translator.cache_scope();
+        assert!(!crate::international_only(crate::BING));
         translator.keys.international = true;
+        assert_ne!(domestic, translator.cache_scope());
         for engine in [1, crate::GOOGLE_DICT] {
             translator.selected_engine = engine;
             assert!(scopes.insert(translator.lookup_key("en", "zh", "world")));

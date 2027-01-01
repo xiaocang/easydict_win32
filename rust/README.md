@@ -507,6 +507,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   supports copy, pronunciation and retry. The toolbar follows the first
   successful row in profile order. Choosing an engine under 更多操作 selects
   one Main provider until the Main service choices are edited again.
+  Bing Translate uses the WinUI service ID `bing`. It sends text to
+  www.bing.com (which may redirect to cn.bing.com) or directly to
+  cn.bing.com when international services are disabled. No API key is
+  required. Regional sessions stay in memory and cache keys are separate.
+  Inputs over 3000 UTF-16 units are rejected instead of silently truncated.
   The 启用国际服务 switch reads and saves WinUI's `EnableInternationalServices`
   (default true). Turning it off skips Google Translate, Google Dict, DeepL,
   OpenAI, Gemini, Groq, GitHub Models, OpenRouter and OrcaRouter in new
@@ -935,7 +940,7 @@ with a warm file cache and does not measure first paint or cold disk access.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google Translate, Google Dict, DeepL, Gemini, Doubao, Caiyun, NiuTrans, Volcano and eleven OpenAI-compatible providers
+   Youdao, Bing Translate, Google Translate, Google Dict, DeepL, Gemini, Doubao, Caiyun, NiuTrans, Volcano and eleven OpenAI-compatible providers
    (including local Ollama, official OpenAI and custom endpoints) are
    connected, including Chat Completions/Responses SSE streaming; remaining
    provider families still need to be migrated. The WinUI long-document

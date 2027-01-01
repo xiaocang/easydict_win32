@@ -1118,6 +1118,7 @@ dependencies = [
  "easydict-cache",
  "easydict-core",
  "easydict-google",
+ "easydict-windows",
  "easydict-youdao",
  "slint",
 ]
@@ -1148,6 +1149,14 @@ dependencies = [
  "easydict-core",
  "reqwest",
  "serde_json",
+]
+
+[[package]]
+name = "easydict-windows"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.29",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

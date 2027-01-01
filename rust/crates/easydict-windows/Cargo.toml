@@ -1,0 +1,9 @@
+[package]
+name = "easydict-windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+windows-sys.workspace = true

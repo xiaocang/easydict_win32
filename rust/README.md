@@ -15,10 +15,14 @@ target while the migration is incomplete; none of its files are removed here.
   used when gtx returns HTTP 429.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
   JSON; the app checks it on the UI thread before scheduling network work.
+- `easydict-windows`: native Win32 platform services. Clipboard Unicode read
+  and write are implemented directly through OpenClipboard/GlobalAlloc/
+  SetClipboardData and wired to the app's Paste source / Copy result buttons.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and UI switching between Youdao and Google plus
   Chinese/English target selection. Target-language changes persist into the
-  shared settings file; provider preference and theme UI are not wired yet.
+   shared settings file; provider preference and theme UI are not wired yet.
+   Clipboard paste/copy uses the native Rust Win32 module.
 
 ## Migration phases
 

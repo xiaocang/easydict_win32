@@ -1,6 +1,7 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_google::GoogleProvider;
+use easydict_windows::clipboard;
 use easydict_youdao::YoudaoProvider;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,8 @@ slint::slint! {
         callback translate();
         callback switch-service();
         callback switch-target();
+        callback paste-source();
+        callback copy-result();
 
         VerticalBox {
             padding: 24px;
@@ -48,6 +51,14 @@ slint::slint! {
                 Button {
                     text: "目标语言 · " + root.target-language;
                     clicked => { root.switch-target(); }
+                }
+                Button {
+                    text: "粘贴原文";
+                    clicked => { root.paste-source(); }
+                }
+                Button {
+                    text: "复制结果";
+                    clicked => { root.copy-result(); }
                 }
             }
             GroupBox {
@@ -178,6 +189,37 @@ fn main() -> Result<(), slint::PlatformError> {
                 })
                 .is_ok();
             ui.set_status_text(format!("目标语言已切换为：{next} · saved={saved}").into());
+        }
+    });
+    ui.on_paste_source({
+        let weak = weak.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            match clipboard::read_text() {
+                Ok(Some(text)) => {
+                    ui.set_source_text(text.clone().into());
+                    ui.set_status_text(
+                        format!("已粘贴 {} 个字符 · Win32 clipboard", text.chars().count()).into(),
+                    );
+                }
+                Ok(None) => ui.set_status_text("剪贴板中没有文本".into()),
+                Err(error) => ui.set_status_text(format!("粘贴失败：{error}").into()),
+            };
+        }
+    });
+    ui.on_copy_result({
+        let weak = weak.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = ui.get_result_text();
+            if text.trim().is_empty() || text.as_str() == "翻译结果" {
+                ui.set_status_text("没有可复制的结果".into());
+                return;
+            }
+            match clipboard::write_text(text.as_str()) {
+                Ok(()) => ui.set_status_text("结果已复制到剪贴板 · Win32 clipboard".into()),
+                Err(error) => ui.set_status_text(format!("复制失败：{error}").into()),
+            };
         }
     });
     ui.on_translate({

@@ -41,6 +41,12 @@ fn default_ollama_prompt_style() -> String {
 fn default_custom_openai_model() -> String {
     "gpt-3.5-turbo".into()
 }
+fn default_openai_endpoint() -> String {
+    "https://api.openai.com/v1/responses".into()
+}
+fn default_openai_model() -> String {
+    "gpt-6-luna".into()
+}
 fn default_hotkey_show() -> String {
     "Ctrl+Alt+T".into()
 }
@@ -99,6 +105,10 @@ pub struct AppSettings {
     #[serde(default = "default_custom_openai_model")]
     #[serde(rename = "CustomOpenAIModel")]
     pub custom_openai_model: String,
+    #[serde(default = "default_openai_endpoint", rename = "OpenAIEndpoint")]
+    pub open_ai_endpoint: String,
+    #[serde(default = "default_openai_model", rename = "OpenAIModel")]
+    pub open_ai_model: String,
     pub domain_glossary_enabled: bool,
     pub custom_glossary_terms: String,
     // New Rust profiles leave every global shortcut opt-in. Existing files that
@@ -146,6 +156,8 @@ impl Default for AppSettings {
             ollama_custom_prompt: String::new(),
             custom_openai_endpoint: String::new(),
             custom_openai_model: default_custom_openai_model(),
+            open_ai_endpoint: default_openai_endpoint(),
+            open_ai_model: default_openai_model(),
             domain_glossary_enabled: false,
             custom_glossary_terms: String::new(),
             enable_show_window_hotkey: false,
@@ -281,6 +293,11 @@ mod tests {
         assert_eq!(file.settings().ollama_prompt_style, "Standard");
         assert!(file.settings().custom_openai_endpoint.is_empty());
         assert_eq!(file.settings().custom_openai_model, "gpt-3.5-turbo");
+        assert_eq!(
+            file.settings().open_ai_endpoint,
+            "https://api.openai.com/v1/responses"
+        );
+        assert_eq!(file.settings().open_ai_model, "gpt-6-luna");
     }
 
     #[test]
@@ -296,7 +313,8 @@ mod tests {
               "DeepLUseFreeApi":false,"DeepLUseQualityOptimized":true,
               "GeminiModel":"gemini-2.5-pro","OllamaEndpoint":"http://127.0.0.1:11435/v1/chat/completions",
               "OllamaModel":"qwen3:8b","OllamaPromptStyle":"Concise","OllamaCustomPrompt":"Custom",
-              "CustomOpenAIEndpoint":"http://127.0.0.1:8080/v1/chat/completions","CustomOpenAIModel":"custom-model"
+              "CustomOpenAIEndpoint":"http://127.0.0.1:8080/v1/chat/completions","CustomOpenAIModel":"custom-model",
+              "OpenAIEndpoint":"https://gateway.example/v1/responses","OpenAIModel":"gpt-5.1"
             }"#,
         )
         .unwrap();
@@ -327,6 +345,11 @@ mod tests {
             "http://127.0.0.1:8080/v1/chat/completions"
         );
         assert_eq!(file.settings().custom_openai_model, "custom-model");
+        assert_eq!(
+            file.settings().open_ai_endpoint,
+            "https://gateway.example/v1/responses"
+        );
+        assert_eq!(file.settings().open_ai_model, "gpt-5.1");
         std::fs::remove_file(path).unwrap();
     }
 
@@ -345,6 +368,7 @@ mod tests {
         file.settings_mut().gemini_model = "gemini-2.5-pro".into();
         file.settings_mut().ollama_model = "qwen3:8b".into();
         file.settings_mut().custom_openai_model = "custom-model".into();
+        file.settings_mut().open_ai_model = "gpt-5.1".into();
         file.save().unwrap();
 
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -354,6 +378,7 @@ mod tests {
         assert_eq!(raw["GeminiModel"], "gemini-2.5-pro");
         assert_eq!(raw["OllamaModel"], "qwen3:8b");
         assert_eq!(raw["CustomOpenAIModel"], "custom-model");
+        assert_eq!(raw["OpenAIModel"], "gpt-5.1");
         assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();

@@ -6,8 +6,8 @@ use easydict_glossary;
 use easydict_google::GoogleProvider;
 use easydict_history::{HistoryEntry, HistoryStore, import_legacy_history};
 use easydict_openai::{
-    CUSTOM_OPENAI_DEFAULT_MODEL, OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL,
-    OpenAiCompatibleProvider, PromptStyle,
+    ApiFormat, CUSTOM_OPENAI_DEFAULT_MODEL, OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL,
+    OPENAI_DEFAULT_ENDPOINT, OPENAI_DEFAULT_MODEL, OpenAiCompatibleProvider, PromptStyle,
 };
 use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, Palette } from "std-widgets.slint";
+    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette } from "std-widgets.slint";
     export { Palette }
 
     export component AppWindow inherits Window {
@@ -205,11 +205,14 @@ slint::slint! {
         in-out property <bool> deep-l-use-quality-optimized;
         in-out property <string> custom-openai-endpoint;
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
+        in-out property <string> openai-endpoint: "https://api.openai.com/v1/responses";
+        in-out property <string> openai-model: "gpt-6-luna";
         in-out property <string> settings-status: "修改后点击保存，立即应用到后续翻译。";
         callback save-settings();
         callback cycle-ollama-prompt();
 
-        VerticalBox {
+        ScrollView {
+            VerticalBox {
             padding: 20px;
             spacing: 12px;
 
@@ -219,6 +222,36 @@ slint::slint! {
                 font-weight: 700;
                 color: #155e75;
                 horizontal-alignment: left;
+            }
+            GroupBox {
+                title: "OpenAI（Responses / Chat Completions）";
+                VerticalBox {
+                    spacing: 10px;
+                    HorizontalBox {
+                        spacing: 10px;
+                        Text {
+                            text: "端点";
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            placeholder-text: "https://api.openai.com/v1/responses";
+                            text <=> root.openai-endpoint;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalBox {
+                        spacing: 10px;
+                        Text {
+                            text: "模型";
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            placeholder-text: "gpt-6-luna";
+                            text <=> root.openai-model;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
             }
             GroupBox {
                 title: "Gemini";
@@ -344,6 +377,7 @@ slint::slint! {
                 wrap: word-wrap;
                 horizontal-alignment: left;
             }
+            }
         }
     }
 }
@@ -418,6 +452,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let gemini_model = Arc::new(Mutex::new(configured_gemini_model(&settings)));
     let ollama_config = Arc::new(Mutex::new(configured_ollama_config(&settings)));
     let custom_openai_config = Arc::new(Mutex::new(configured_custom_openai_config(&settings)));
+    let openai_config = Arc::new(Mutex::new(configured_openai_config(&settings)));
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
     } else {
@@ -470,6 +505,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let gemini_model = Arc::clone(&gemini_model);
         let ollama_config = Arc::clone(&ollama_config);
         let custom_openai_config = Arc::clone(&custom_openai_config);
+        let openai_config = Arc::clone(&openai_config);
         let deepl_use_free_api = Arc::clone(&deepl_use_free_api);
         let deepl_use_quality_optimized = Arc::clone(&deepl_use_quality_optimized);
         move || {
@@ -481,6 +517,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let ollama_model = window.get_ollama_model().to_string();
             let custom_openai_endpoint = window.get_custom_openai_endpoint().to_string();
             let custom_openai_model = window.get_custom_openai_model().to_string();
+            let openai_endpoint = window.get_openai_endpoint().to_string();
+            let openai_model = window.get_openai_model().to_string();
             let custom_prompt = window.get_ollama_custom_prompt().to_string();
             let custom_prompt = custom_prompt.trim().to_owned();
             let prompt_style = match window.get_ollama_prompt_label().as_str() {
@@ -508,6 +546,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     settings.custom_openai_endpoint = custom_openai_endpoint.trim().to_owned();
                     settings.custom_openai_model =
                         nonempty_or(&custom_openai_model, CUSTOM_OPENAI_DEFAULT_MODEL);
+                    settings.open_ai_endpoint =
+                        nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
+                    settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
@@ -528,6 +569,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 &gemini_model,
                 &ollama_config,
                 &custom_openai_config,
+                &openai_config,
                 &deepl_use_free_api,
                 &deepl_use_quality_optimized,
             );
@@ -540,6 +582,8 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
             window.set_custom_openai_endpoint(snapshot.custom_openai_endpoint.clone().into());
             window.set_custom_openai_model(snapshot.custom_openai_model.clone().into());
+            window.set_openai_endpoint(snapshot.open_ai_endpoint.clone().into());
+            window.set_openai_model(snapshot.open_ai_model.clone().into());
             window.set_settings_status("设置已保存并应用到后续翻译；环境变量覆盖仍优先".into());
         }
     });
@@ -831,6 +875,8 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_deep_l_use_quality_optimized(snapshot.deep_l_use_quality_optimized);
             window.set_custom_openai_endpoint(snapshot.custom_openai_endpoint.into());
             window.set_custom_openai_model(snapshot.custom_openai_model.into());
+            window.set_openai_endpoint(snapshot.open_ai_endpoint.into());
+            window.set_openai_model(snapshot.open_ai_model.into());
             window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
             let _ = window.show();
         }
@@ -1043,6 +1089,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let gemini_model = Arc::clone(&gemini_model);
         let ollama_config = Arc::clone(&ollama_config);
         let custom_openai_config = Arc::clone(&custom_openai_config);
+        let openai_config = Arc::clone(&openai_config);
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
@@ -1099,6 +1146,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let gemini_model_for_request = Arc::clone(&gemini_model);
             let ollama_config_for_request = Arc::clone(&ollama_config);
             let custom_openai_config_for_request = Arc::clone(&custom_openai_config);
+            let openai_config_for_request = Arc::clone(&openai_config);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
@@ -1125,6 +1173,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     .map(|config| config.clone())
                     .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
                 let custom_openai_config = custom_openai_config_for_request
+                    .lock()
+                    .map(|config| config.clone())
+                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+                let openai_config = openai_config_for_request
                     .lock()
                     .map(|config| config.clone())
                     .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
@@ -1174,9 +1226,20 @@ fn main() -> Result<(), slint::PlatformError> {
                                 keys.get(12).to_owned(),
                                 custom_openai_config.model.as_str(),
                             )
-                            .with_optional_api_key();
+                            .with_optional_api_key()
+                            .with_api_format(ApiFormat::detect_from_endpoint(
+                                custom_openai_config.endpoint.as_str(),
+                            ));
                             provider.translate_stream(&request, |delta| paint_stream(delta))
                         }
+                    }
+                    13 => {
+                        let format = ApiFormat::detect_from_endpoint(openai_config.endpoint.as_str());
+                        OpenAiCompatibleProvider::openai(keys.get(13).to_owned())
+                            .with_endpoint(openai_config.endpoint.as_str())
+                            .with_model(openai_config.model.as_str())
+                            .with_api_format(format)
+                            .translate_stream(&request, |delta| paint_stream(delta))
                     }
                     engine => {
                         let provider = openai_provider(engine, &keys.openai);
@@ -1271,11 +1334,12 @@ fn engine_name(index: u8) -> &'static str {
         10 => "Ollama",
         11 => "OrcaRouter",
         12 => "Custom OpenAI",
+        13 => "OpenAI",
         _ => "DeepSeek",
     }
 }
 
-const ENGINE_COUNT: u8 = 13;
+const ENGINE_COUNT: u8 = 14;
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
     "google_web",
@@ -1290,6 +1354,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "ollama",
     "orcarouter",
     "custom-openai",
+    "openai",
 ];
 
 fn engine_id(index: u8) -> &'static str {
@@ -1307,7 +1372,7 @@ fn initial_engine(preferred: Option<&str>, legacy_services: &[String]) -> u8 {
         .unwrap_or(0)
 }
 
-const OPENAI_API_KEY_COUNT: usize = 8;
+const OPENAI_API_KEY_COUNT: usize = 9;
 
 #[derive(Clone, Copy)]
 enum CredentialSlot {
@@ -1355,6 +1420,7 @@ fn engine_credential(engine: u8) -> Option<EngineCredential> {
             "CUSTOM_OPENAI_API_KEY",
             CredentialSlot::OpenAi(7),
         ),
+        13 => ("OpenAIApiKey", "OPENAI_API_KEY", CredentialSlot::OpenAi(8)),
         _ => return None,
     };
     Some(EngineCredential {
@@ -1510,6 +1576,12 @@ struct CustomOpenAiConfig {
     model: String,
 }
 
+#[derive(Clone)]
+struct OpenAiConfig {
+    endpoint: String,
+    model: String,
+}
+
 fn configured_ollama_config(settings: &easydict_core::AppSettings) -> OllamaConfig {
     let endpoint = environment_value(&["OLLAMA_ENDPOINT", "OLLAMA_BASE_URL", "OLLAMA_HOST"])
         .map(|value| normalize_chat_completions_endpoint(&value))
@@ -1540,6 +1612,19 @@ fn configured_custom_openai_config(settings: &easydict_core::AppSettings) -> Cus
     CustomOpenAiConfig { endpoint, model }
 }
 
+fn configured_openai_config(settings: &easydict_core::AppSettings) -> OpenAiConfig {
+    let endpoint = environment_value(&["OPENAI_ENDPOINT"])
+        .or_else(|| {
+            environment_value(&["OPENAI_BASE_URL"])
+                .map(|value| normalize_responses_endpoint(&value))
+        })
+        .unwrap_or_else(|| nonempty_or(&settings.open_ai_endpoint, OPENAI_DEFAULT_ENDPOINT));
+    let model = environment_value(&["OPENAI_MODEL"])
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_else(|| nonempty_or(&settings.open_ai_model, OPENAI_DEFAULT_MODEL));
+    OpenAiConfig { endpoint, model }
+}
+
 fn environment_value(names: &[&str]) -> Option<String> {
     names.iter().find_map(|name| environment_api_key(name))
 }
@@ -1559,6 +1644,16 @@ fn normalize_chat_completions_endpoint(endpoint: &str) -> String {
         trimmed.to_owned()
     } else {
         format!("{trimmed}/chat/completions")
+    }
+}
+
+fn normalize_responses_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with("/responses") || lower.ends_with("/chat/completions") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}/responses")
     }
 }
 
@@ -1585,6 +1680,7 @@ fn refresh_runtime_engine_config(
     gemini_model: &Mutex<String>,
     ollama_config: &Mutex<OllamaConfig>,
     custom_openai_config: &Mutex<CustomOpenAiConfig>,
+    openai_config: &Mutex<OpenAiConfig>,
     deepl_use_free_api: &AtomicBool,
     deepl_use_quality_optimized: &AtomicBool,
 ) {
@@ -1596,6 +1692,9 @@ fn refresh_runtime_engine_config(
     }
     if let Ok(mut runtime) = custom_openai_config.lock() {
         *runtime = configured_custom_openai_config(settings);
+    }
+    if let Ok(mut runtime) = openai_config.lock() {
+        *runtime = configured_openai_config(settings);
     }
     deepl_use_free_api.store(settings.deep_l_use_free_api, Ordering::Relaxed);
     deepl_use_quality_optimized.store(settings.deep_l_use_quality_optimized, Ordering::Relaxed);
@@ -1616,6 +1715,7 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
         "ollama" => Some(10),
         "orcarouter" => Some(11),
         "custom-openai" | "custom_openai" => Some(12),
+        "openai" => Some(13),
         _ => None,
     }
 }
@@ -1664,7 +1764,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
     match engine {
         0 => easydict_youdao::supports_language(language),
         1 => easydict_google::supports_language(language),
-        2..=7 | 11 | 12 => easydict_openai::supports_language(language),
+        2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
         10 => easydict_openai::ollama_supports_language(language),
@@ -1754,10 +1854,10 @@ mod tests {
         assert_eq!(engine_index_for_service("ollama"), Some(10));
         assert_eq!(engine_index_for_service("orcarouter"), Some(11));
         assert_eq!(engine_index_for_service("custom-openai"), Some(12));
+        assert_eq!(engine_index_for_service("openai"), Some(13));
         for index in 0..ENGINE_COUNT {
             assert!(!engine_name(index).is_empty());
         }
-        assert_eq!(engine_index_for_service("openai"), None);
         assert_eq!(engine_index_for_service("custom_openai"), Some(12));
         assert_eq!(engine_index_for_service("doubao"), None);
         assert_eq!(engine_index_for_service("unknown"), None);
@@ -1856,6 +1956,22 @@ mod tests {
     }
 
     #[test]
+    fn responses_endpoint_normalization_preserves_explicit_routes() {
+        assert_eq!(
+            normalize_responses_endpoint("https://api.openai.com/v1"),
+            "https://api.openai.com/v1/responses"
+        );
+        assert_eq!(
+            normalize_responses_endpoint("https://gateway.example/v1/chat/completions/"),
+            "https://gateway.example/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_responses_endpoint("https://gateway.example/v1/responses"),
+            "https://gateway.example/v1/responses"
+        );
+    }
+
+    #[test]
     fn show_hotkey_hides_only_a_visible_foreground_window() {
         assert!(should_hide_on_hotkey(true, true));
         assert!(!should_hide_on_hotkey(true, false));
@@ -1886,7 +2002,13 @@ mod tests {
             endpoint: String::new(),
             model: CUSTOM_OPENAI_DEFAULT_MODEL.into(),
         });
-        refresh_runtime_engine_config(&settings, &gemini, &ollama, &custom, &free, &quality);
+        let openai = Mutex::new(OpenAiConfig {
+            endpoint: OPENAI_DEFAULT_ENDPOINT.into(),
+            model: OPENAI_DEFAULT_MODEL.into(),
+        });
+        refresh_runtime_engine_config(
+            &settings, &gemini, &ollama, &custom, &openai, &free, &quality,
+        );
         assert!(!free.load(Ordering::Relaxed));
         assert!(quality.load(Ordering::Relaxed));
     }
@@ -1906,6 +2028,7 @@ mod tests {
         assert!(!engine_supports_language(10, Language::Hindi));
         assert!(engine_supports_language(11, Language::Persian));
         assert!(engine_supports_language(12, Language::Persian));
+        assert!(engine_supports_language(13, Language::Persian));
 
         for engine in 0..ENGINE_COUNT {
             for current in 0..LANGUAGE_COUNT {

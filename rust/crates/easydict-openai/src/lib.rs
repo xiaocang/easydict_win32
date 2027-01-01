@@ -10,6 +10,8 @@ use std::time::Duration;
 
 pub const DEEPSEEK_DEFAULT_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/completions";
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
+pub const OPENAI_DEFAULT_ENDPOINT: &str = "https://api.openai.com/v1/responses";
+pub const OPENAI_DEFAULT_MODEL: &str = "gpt-6-luna";
 pub const OLLAMA_DEFAULT_ENDPOINT: &str = "http://localhost:11434/v1/chat/completions";
 pub const OLLAMA_DEFAULT_MODEL: &str = "llama3.2";
 pub const CUSTOM_OPENAI_DEFAULT_MODEL: &str = "gpt-3.5-turbo";
@@ -24,6 +26,29 @@ pub enum PromptStyle {
     Standard,
     Concise,
     Custom(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiFormat {
+    ChatCompletions,
+    Responses,
+}
+
+impl ApiFormat {
+    pub fn detect_from_endpoint(endpoint: &str) -> Self {
+        let path = endpoint
+            .trim()
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
+        if path.ends_with("/responses") {
+            Self::Responses
+        } else {
+            Self::ChatCompletions
+        }
+    }
 }
 
 /// Common OpenAI-compatible language set from WinUI `BaseOpenAIService`.
@@ -104,6 +129,8 @@ pub struct OpenAiCompatibleProvider {
     requires_api_key: bool,
     prompt_style: PromptStyle,
     ollama_output_limit: bool,
+    api_format: ApiFormat,
+    official_openai: bool,
 }
 
 impl OpenAiCompatibleProvider {
@@ -131,6 +158,8 @@ impl OpenAiCompatibleProvider {
             requires_api_key: true,
             prompt_style: PromptStyle::Standard,
             ollama_output_limit: false,
+            api_format: ApiFormat::ChatCompletions,
+            official_openai: false,
         }
     }
 
@@ -154,6 +183,19 @@ impl OpenAiCompatibleProvider {
         );
         provider.requires_api_key = false;
         provider.ollama_output_limit = true;
+        provider
+    }
+
+    pub fn openai(api_key: impl Into<String>) -> Self {
+        let mut provider = Self::new(
+            "openai",
+            "OpenAI",
+            OPENAI_DEFAULT_ENDPOINT,
+            api_key,
+            OPENAI_DEFAULT_MODEL,
+        );
+        provider.api_format = ApiFormat::Responses;
+        provider.official_openai = true;
         provider
     }
 
@@ -245,6 +287,11 @@ impl OpenAiCompatibleProvider {
         self
     }
 
+    pub fn with_api_format(mut self, api_format: ApiFormat) -> Self {
+        self.api_format = api_format;
+        self
+    }
+
     pub fn with_temperature(mut self, temperature: f64) -> Self {
         self.temperature = temperature.clamp(0.0, 2.0);
         self
@@ -310,6 +357,128 @@ impl OpenAiCompatibleProvider {
         ) as u32)
     }
 
+    fn effective_temperature(&self) -> f64 {
+        if self.official_openai && is_legacy_gpt5_reasoning_model(&self.model) {
+            1.0
+        } else {
+            self.temperature
+        }
+    }
+
+    fn translate_responses_stream(
+        &self,
+        request: &TranslationRequest,
+        mut on_delta: impl FnMut(&str),
+    ) -> Result<TranslationResult, ProviderError> {
+        if self.requires_api_key && self.api_key.trim().is_empty() {
+            return Err(ProviderError::Upstream(format!(
+                "{} API key is not configured",
+                self.display_name
+            )));
+        }
+        if request.text.trim().is_empty() {
+            return Err(ProviderError::Upstream("empty source text".into()));
+        }
+        let system_prompt = self.system_prompt(request);
+        let user_prompt = self.user_prompt(request);
+        let reasoning = self
+            .official_openai
+            .then(|| responses_reasoning_effort(&self.model))
+            .flatten()
+            .map(|effort| ResponsesReasoning { effort });
+        let body = ResponsesRequest {
+            model: &self.model,
+            instructions: &system_prompt,
+            input: &user_prompt,
+            temperature: self.effective_temperature(),
+            stream: true,
+            store: false,
+            max_output_tokens: self.max_output_tokens(request),
+            reasoning,
+        };
+        let response = self
+            .chat_request()
+            .header("Accept", "text/event-stream")
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .map_err(network_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            let payload = response.text().map_err(network_error)?;
+            return Err(ProviderError::Upstream(format!(
+                "{} streaming HTTP {status}: {}",
+                self.display_name,
+                api_error_message(&payload)
+            )));
+        }
+        let reader = std::io::BufReader::new(response);
+        let mut current_event: Option<String> = None;
+        let mut accumulated = String::new();
+        for line in reader.lines() {
+            let line = line.map_err(|error| ProviderError::Network(error.to_string()))?;
+            let line = line.trim_end_matches('\r');
+            if line.is_empty() {
+                current_event = None;
+                continue;
+            }
+            if let Some(event) = line.strip_prefix("event:") {
+                current_event = Some(event.trim().to_owned());
+                continue;
+            }
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data == "[DONE]" {
+                break;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+                continue;
+            };
+            let event_type = value.get("type").and_then(serde_json::Value::as_str);
+            if event_type == Some("error") || event_type == Some("response.failed") {
+                let message = value
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| {
+                        value
+                            .pointer("/error/message")
+                            .and_then(serde_json::Value::as_str)
+                    })
+                    .unwrap_or("Responses API stream error");
+                return Err(ProviderError::Upstream(format!(
+                    "{} stream error: {message}",
+                    self.display_name
+                )));
+            }
+            let is_delta = current_event.as_deref() == Some("response.output_text.delta")
+                || event_type == Some("response.output_text.delta");
+            if !is_delta {
+                continue;
+            }
+            if let Some(delta) = value.get("delta").and_then(serde_json::Value::as_str) {
+                if !delta.is_empty() {
+                    accumulated.push_str(delta);
+                    on_delta(delta);
+                }
+            }
+        }
+        let text = accumulated.trim().to_owned();
+        if text.is_empty() {
+            return Err(ProviderError::Upstream(format!(
+                "{} Responses API returned no content",
+                self.display_name
+            )));
+        }
+        Ok(TranslationResult {
+            service: self.display_name.clone(),
+            text,
+            from: request.from.clone(),
+            to: request.to.clone(),
+        })
+    }
+
     pub fn translate_text(
         &self,
         text: &str,
@@ -327,6 +496,9 @@ impl OpenAiCompatibleProvider {
         request: &TranslationRequest,
         mut on_delta: impl FnMut(&str),
     ) -> Result<TranslationResult, ProviderError> {
+        if self.api_format == ApiFormat::Responses {
+            return self.translate_responses_stream(request, on_delta);
+        }
         if self.requires_api_key && self.api_key.trim().is_empty() {
             return Err(ProviderError::Upstream(format!(
                 "{} API key is not configured",
@@ -352,7 +524,7 @@ impl OpenAiCompatibleProvider {
                     content: &user_prompt,
                 },
             ],
-            temperature: self.temperature,
+            temperature: self.effective_temperature(),
             stream: true,
             max_tokens,
         };
@@ -437,6 +609,25 @@ struct ChatRequest<'a> {
 }
 
 #[derive(Serialize)]
+struct ResponsesRequest<'a> {
+    model: &'a str,
+    instructions: &'a str,
+    input: &'a str,
+    temperature: f64,
+    stream: bool,
+    store: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_output_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<ResponsesReasoning<'a>>,
+}
+
+#[derive(Serialize)]
+struct ResponsesReasoning<'a> {
+    effort: &'a str,
+}
+
+#[derive(Serialize)]
 struct Message<'a> {
     role: &'a str,
     content: &'a str,
@@ -469,6 +660,9 @@ impl TranslationProvider for OpenAiCompatibleProvider {
     }
 
     fn translate(&self, request: &TranslationRequest) -> Result<TranslationResult, ProviderError> {
+        if self.api_format == ApiFormat::Responses {
+            return self.translate_responses_stream(request, |_| {});
+        }
         if self.requires_api_key && self.api_key.trim().is_empty() {
             return Err(ProviderError::Upstream(format!(
                 "{} API key is not configured",
@@ -494,7 +688,7 @@ impl TranslationProvider for OpenAiCompatibleProvider {
                     content: &user_prompt,
                 },
             ],
-            temperature: self.temperature,
+            temperature: self.effective_temperature(),
             stream: false,
             max_tokens,
         };
@@ -566,6 +760,65 @@ fn language_display_name(code: &str) -> String {
     } else {
         language.display_name().to_owned()
     }
+}
+
+fn responses_reasoning_effort(model: &str) -> Option<&'static str> {
+    if supports_none_reasoning_effort(model) {
+        Some("none")
+    } else if is_legacy_gpt5_reasoning_model(model) {
+        Some("minimal")
+    } else {
+        None
+    }
+}
+
+fn supports_none_reasoning_effort(model: &str) -> bool {
+    let normalized = model.trim().to_ascii_lowercase();
+    let Some(suffix) = normalized.strip_prefix("gpt-") else {
+        return false;
+    };
+    let major_length = suffix
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if major_length == 0 {
+        return false;
+    }
+    let Ok(major) = suffix[..major_length].parse::<u32>() else {
+        return false;
+    };
+    let rest = &suffix[major_length..];
+    if rest.starts_with("-pro") {
+        return false;
+    }
+    if major > 5 {
+        return true;
+    }
+    if major != 5 || !rest.starts_with('.') {
+        return false;
+    }
+    let minor_suffix = &rest[1..];
+    let minor_length = minor_suffix
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if minor_length == 0 {
+        return false;
+    }
+    let Ok(minor) = minor_suffix[..minor_length].parse::<u32>() else {
+        return false;
+    };
+    minor >= 1 && !minor_suffix[minor_length..].starts_with("-pro")
+}
+
+fn is_legacy_gpt5_reasoning_model(model: &str) -> bool {
+    let normalized = model.trim().to_ascii_lowercase();
+    normalized == "gpt-5"
+        || normalized.starts_with("gpt-5-2025-")
+        || normalized == "gpt-5-mini"
+        || normalized.starts_with("gpt-5-mini-")
+        || normalized == "gpt-5-nano"
+        || normalized.starts_with("gpt-5-nano-")
 }
 
 fn api_error_message(payload: &str) -> String {
@@ -708,6 +961,116 @@ mod tests {
         assert!(!supports_language(Language::Malay));
         assert!(!supports_language(Language::Bulgarian));
         assert!(!supports_language(Language::ClassicalChinese));
+    }
+
+    #[test]
+    fn detects_responses_format_from_endpoint_suffix() {
+        assert_eq!(
+            ApiFormat::detect_from_endpoint("https://api.openai.com/v1/responses"),
+            ApiFormat::Responses
+        );
+        assert_eq!(
+            ApiFormat::detect_from_endpoint("https://gateway.example/v1/responses/?api-version=1"),
+            ApiFormat::Responses
+        );
+        assert_eq!(
+            ApiFormat::detect_from_endpoint("https://gateway.example/v1/chat/completions"),
+            ApiFormat::ChatCompletions
+        );
+    }
+
+    #[test]
+    fn official_openai_model_compatibility_matches_legacy_rules() {
+        assert_eq!(responses_reasoning_effort("gpt-6-luna"), Some("none"));
+        assert_eq!(responses_reasoning_effort("gpt-5.1"), Some("none"));
+        assert_eq!(responses_reasoning_effort("gpt-5-pro"), None);
+        assert_eq!(responses_reasoning_effort("gpt-5"), Some("minimal"));
+        assert_eq!(responses_reasoning_effort("gpt-5-mini"), Some("minimal"));
+        assert_eq!(responses_reasoning_effort("other-model"), None);
+
+        let official = OpenAiCompatibleProvider::openai("key");
+        assert_eq!(official.api_format, ApiFormat::Responses);
+        assert_eq!(official.effective_temperature(), 0.3);
+        let legacy = official.with_model("gpt-5");
+        assert_eq!(legacy.effective_temperature(), 1.0);
+        let custom = OpenAiCompatibleProvider::new(
+            "custom-openai",
+            "Custom OpenAI",
+            "http://placeholder.invalid",
+            "",
+            "gpt-5",
+        )
+        .with_optional_api_key()
+        .with_api_format(ApiFormat::Responses);
+        assert_eq!(custom.effective_temperature(), 0.3);
+    }
+
+    #[test]
+    fn official_openai_streams_responses_sse_and_sends_responses_body() {
+        let (endpoint, server) = one_shot_server(
+            "200 OK",
+            "event: response.output_text.delta\n\
+             data: {\"type\":\"response.output_text.delta\",\"delta\":\"你\"}\n\n\
+             data: {\"type\":\"response.output_text.delta\",\"delta\":\"好\"}\n\n\
+             data: [DONE]\n\n",
+        );
+        let provider = OpenAiCompatibleProvider::openai("sk-openai-test").with_endpoint(endpoint);
+        let mut deltas = Vec::new();
+        let result = provider
+            .translate_stream(&TranslationRequest::new("hello", "en", "zh"), |delta| {
+                deltas.push(delta.to_owned())
+            })
+            .unwrap();
+        assert_eq!(deltas, ["你", "好"]);
+        assert_eq!(result.service, "OpenAI");
+        assert_eq!(result.text, "你好");
+        let request = server.join().unwrap();
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("authorization: bearer sk-openai-test"));
+        assert!(lower.contains("accept: text/event-stream"));
+        let body = request.split("\r\n\r\n").nth(1).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["model"], "gpt-6-luna");
+        assert_eq!(payload["instructions"], TRANSLATION_SYSTEM_PROMPT);
+        assert_eq!(
+            payload["input"],
+            "Translate the following English text into Chinese (Simplified) text: \"\"\"hello\"\"\""
+        );
+        assert_eq!(payload["stream"], true);
+        assert_eq!(payload["store"], false);
+        assert_eq!(payload["reasoning"]["effort"], "none");
+        assert!(payload.get("max_output_tokens").is_none());
+    }
+
+    #[test]
+    fn custom_responses_endpoint_omits_reasoning_and_auth_when_unkeyed() {
+        let (endpoint, server) = one_shot_server(
+            "200 OK",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}\n\n\
+             data: [DONE]\n\n",
+        );
+        let provider = OpenAiCompatibleProvider::new(
+            "custom-openai",
+            "Custom OpenAI",
+            "http://placeholder.invalid",
+            "",
+            "custom-model",
+        )
+        .with_endpoint(endpoint)
+        .with_optional_api_key()
+        .with_api_format(ApiFormat::Responses);
+        let result = provider
+            .translate(&TranslationRequest::new("hello", "en", "zh"))
+            .unwrap();
+        assert_eq!(result.service, "Custom OpenAI");
+        assert_eq!(result.text, "你好");
+        let request = server.join().unwrap();
+        assert!(!request.to_ascii_lowercase().contains("authorization:"));
+        let body = request.split("\r\n\r\n").nth(1).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["model"], "custom-model");
+        assert_eq!(payload["stream"], true);
+        assert!(payload.get("reasoning").is_none());
     }
 
     #[test]

@@ -90,7 +90,12 @@ impl History {
     }
 }
 
-fn restore(ui: &DocumentWindow, job: Job, path: &Mutex<Option<PathBuf>>) {
+fn restore(
+    ui: &DocumentWindow,
+    job: Job,
+    path: &Mutex<Option<PathBuf>>,
+    origin: &Mutex<Option<document::pdf::Origin>>,
+) {
     let (draft, remaining) = job.completed.preview(&job.source, job.format);
     ui.set_markdown(job.format == Format::Markdown);
     ui.set_pages(job.pages.into());
@@ -102,6 +107,9 @@ fn restore(ui: &DocumentWindow, job: Job, path: &Mutex<Option<PathBuf>>) {
             .into(),
     );
     *path.lock().unwrap() = job.path;
+    ui.set_has_layout(job.origin.is_some());
+    ui.set_keep_layout(job.origin.is_some());
+    *origin.lock().unwrap() = job.origin;
     ui.set_source(job.source.into());
     ui.set_translation(draft.into());
     ui.set_retryable(remaining > 0);
@@ -116,6 +124,7 @@ pub(super) fn install(
     window: &DocumentWindow,
     file: PathBuf,
     path: Arc<Mutex<Option<PathBuf>>>,
+    origin: Arc<Mutex<Option<document::pdf::Origin>>>,
 ) -> Result<Shared, slint::PlatformError> {
     let history = Arc::new(Mutex::new(History {
         session: Store::session().map_err(|e| slint::PlatformError::Other(e.to_string()))?,
@@ -200,7 +209,7 @@ pub(super) fn install(
                     Ok(job) => {
                         history.active = Some(id);
                         drop(history);
-                        restore(&ui, job, &path);
+                        restore(&ui, job, &path, &origin);
                     }
                     Err(e) => ui.set_status(format!("恢复失败：{e}").into()),
                 }

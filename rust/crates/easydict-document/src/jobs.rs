@@ -1,7 +1,7 @@
 //! Per-document journal. A committed span can be reused after interruption.
 //! The default connection exists only for the lifetime of the current session.
 use crate::{Completed, Format};
-use rusqlite::{Connection, Result, params};
+use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::path::{Path, PathBuf};
 
 pub struct Store(Connection);
@@ -18,6 +18,7 @@ pub struct Entry {
 
 #[derive(Debug)]
 pub struct Job {
+    pub origin: Option<crate::pdf::Origin>,
     pub source: String,
     pub format: Format,
     pub path: Option<PathBuf>,
@@ -51,6 +52,7 @@ impl Store {
                 output TEXT,
                 updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS pdf_origins(job INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, metadata TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS spans(
                 job INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
                 source TEXT NOT NULL,
@@ -70,6 +72,18 @@ impl Store {
         pages: &str,
         service: &str,
     ) -> Result<i64> {
+        self.begin_with_origin(source, format, path, pages, service, None)
+    }
+
+    pub fn begin_with_origin(
+        &mut self,
+        source: &str,
+        format: Format,
+        path: Option<&Path>,
+        pages: &str,
+        service: &str,
+        origin: Option<&crate::pdf::Origin>,
+    ) -> Result<i64> {
         let tx = self.0.transaction()?;
         tx.execute(
             "INSERT INTO jobs(source,markdown,path,pages,service) VALUES(?,?,?,?,?)",
@@ -82,6 +96,14 @@ impl Store {
             ],
         )?;
         let id = tx.last_insert_rowid();
+        if let Some(origin) = origin {
+            let data = serde_json::to_string(origin)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            tx.execute(
+                "INSERT INTO pdf_origins(job,metadata) VALUES(?,?)",
+                params![id, data],
+            )?;
+        }
         // Match the WinUI history FIFO independently for each store.
         tx.execute("DELETE FROM jobs WHERE id IN (SELECT id FROM jobs ORDER BY id DESC LIMIT -1 OFFSET 50)",[])?;
         tx.commit()?;
@@ -147,6 +169,7 @@ impl Store {
             [id],
             |row| {
                 Ok(Job {
+                    origin: None,
                     source: row.get(0)?,
                     format: if row.get::<_, bool>(1)? {
                         Format::Markdown
@@ -161,6 +184,15 @@ impl Store {
                 })
             },
         )?;
+        job.origin = self
+            .0
+            .query_row(
+                "SELECT metadata FROM pdf_origins WHERE job=?",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|s| serde_json::from_str(&s).ok());
         let mut stmt = self
             .0
             .prepare("SELECT source,translated FROM spans WHERE job=?")?;

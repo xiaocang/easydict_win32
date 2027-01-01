@@ -1,0 +1,332 @@
+use super::*;
+use krilla::{
+    geom::Size,
+    pdf::{Pdf, PdfDocument},
+};
+use sha2::{Digest, Sha256};
+use std::{path::Path, sync::Arc};
+
+/// Bind the page map to the exact bytes opened by the user. Reopening a job
+/// never silently substitutes a newer PDF from the same location.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Origin {
+    digest: [u8; 32],
+    pub(crate) pages: Vec<u32>,
+}
+
+impl Origin {
+    pub(crate) fn new(bytes: &[u8]) -> Self {
+        Self {
+            digest: Sha256::digest(bytes).into(),
+            pages: vec![],
+        }
+    }
+    pub(crate) fn extract(doc: &lopdf::Document, id: lopdf::ObjectId, fallback: String) -> String {
+        geometry::analyze(doc, id)
+            .map(|p| p.text())
+            .unwrap_or(fallback)
+    }
+}
+
+pub(crate) struct Template {
+    original: PdfDocument,
+    background: Option<PdfDocument>,
+    pages: Vec<Sheet>,
+}
+struct Sheet {
+    section: String,
+    index: usize,
+    w: f32,
+    h: f32,
+    rows: Option<Vec<Placed>>,
+}
+struct Placed {
+    x: f32,
+    y: f32,
+    color: [u8; 3],
+    text: String,
+    layout: Layout<()>,
+}
+
+fn embedded(bytes: Vec<u8>) -> Result<PdfDocument, String> {
+    Pdf::new(bytes)
+        .map(|p| PdfDocument::new(Arc::new(p)))
+        .map_err(|e| format!("PDF 页面加载失败：{e:?}"))
+}
+
+impl Template {
+    pub fn prepare(
+        file: &Path,
+        origin: &Origin,
+        source: &str,
+        translated: &str,
+    ) -> Result<Self, String> {
+        let bytes = std::fs::read(file).map_err(|e| format!("读取原 PDF 失败：{e}"))?;
+        if Origin::new(&bytes).digest != origin.digest {
+            return Err("原 PDF 已变更，请重新导入或关闭保留版面".into());
+        }
+        let mut doc = lopdf::Document::load_mem(&bytes).map_err(|e| e.to_string())?;
+        let original = Arc::new(Pdf::new(bytes).map_err(|e| format!("PDF 页面加载失败：{e:?}"))?);
+        let mut pages = vec![];
+        let page_ids = doc.get_pages();
+        let mut typesetter = Typesetter::default();
+        let mut sources = source.split('\x0c');
+        let mut translations = translated.split('\x0c');
+        for &number in &origin.pages {
+            let index = number.checked_sub(1).ok_or("无效页码")? as usize;
+            let page = original.pages().get(index).ok_or("原 PDF 页码不匹配")?;
+            let (w, h) = page.render_dimensions();
+            if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+                return Err(format!("第 {number} 页尺寸无效"));
+            }
+            let crop = page.intersected_crop_box();
+            let src = sources.next().ok_or("原文页数不匹配")?.trim();
+            let dst = translations.next().ok_or("译文页数不匹配")?.trim();
+            let id = *page_ids.get(&number).ok_or("原 PDF 页码不匹配")?;
+            let rows = (|| {
+                let geometry = geometry::analyze(&doc, id)?;
+                if geometry.text() != src {
+                    return None;
+                }
+                let parts: Vec<_> = dst.split("\n\n").map(str::trim).collect();
+                if parts.len() != geometry.rows.len() {
+                    return None;
+                }
+                let mut rows = Vec::new();
+                for (row, &text) in geometry.rows.iter().zip(&parts) {
+                    if text == row.text {
+                        continue;
+                    }
+                    if text.is_empty() || text.contains(['\n', '\r']) {
+                        return None;
+                    }
+                    let x = row.x - crop.x0 as f32;
+                    let y = crop.y1 as f32 - row.y;
+                    let width = (row.right - crop.x0 as f32).min(w - 2.) - x;
+                    if x < 0. || width <= 0. || y < row.size * 0.65 || y + row.size * 0.18 > h {
+                        return None;
+                    }
+                    let mut size = row.size;
+                    let fitted = loop {
+                        let layout = typesetter.fit_layout(text, size, width);
+                        if layout.len() == 1 && layout.width() <= width + 0.05 {
+                            break layout;
+                        }
+                        size *= 0.94;
+                        if size < row.size * 0.65 || size < 6. {
+                            return None;
+                        }
+                    };
+                    rows.push(Placed {
+                        x,
+                        y,
+                        color: row.color,
+                        text: text.to_owned(),
+                        layout: fitted,
+                    });
+                }
+                let data = geometry.background(&parts)?;
+                // Allocate a private stream even when the original Contents
+                // object was shared with another selected page.
+                let stream = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), data));
+                doc.get_object_mut(id)
+                    .ok()?
+                    .as_dict_mut()
+                    .ok()?
+                    .set("Contents", stream);
+                Some(rows)
+            })();
+            pages.push(Sheet {
+                section: dst.to_owned(),
+                index,
+                w,
+                h,
+                rows,
+            });
+        }
+        if pages.is_empty() || sources.next().is_some() || translations.next().is_some() {
+            return Err("文档页数已改变，请关闭保留版面后导出".into());
+        }
+        let background = if pages.iter().any(|p| p.rows.is_some()) {
+            let mut bytes = Vec::new();
+            doc.save_to(&mut bytes).map_err(|e| e.to_string())?;
+            Some(embedded(bytes)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            original: PdfDocument::new(original),
+            background,
+            pages,
+        })
+    }
+
+    pub fn reflowed(&self) -> Vec<usize> {
+        self.pages
+            .iter()
+            .filter(|p| p.rows.is_none())
+            .map(|p| p.index + 1)
+            .collect()
+    }
+
+    pub fn render(&self, bilingual: bool) -> Result<Vec<u8>, String> {
+        let mut doc = Document::new();
+        let mut typesetter = Typesetter::default();
+        for sheet in &self.pages {
+            let size = Size::from_wh(sheet.w, sheet.h).ok_or("PDF 页面尺寸异常")?;
+            let settings = || PageSettings::from_wh(sheet.w, sheet.h).unwrap();
+            if bilingual {
+                let mut page = doc.start_page_with(settings());
+                let mut surface = page.surface();
+                surface.draw_pdf_page(&self.original, size, sheet.index);
+                surface.finish();
+                page.finish();
+            }
+            if let Some(rows) = &sheet.rows {
+                let mut page = doc.start_page_with(settings());
+                let mut surface = page.surface();
+                surface.draw_pdf_page(self.background.as_ref().unwrap(), size, sheet.index);
+                for row in rows {
+                    let [r, g, b] = row.color;
+                    surface.set_fill(Some(Fill {
+                        paint: rgb::Color::new(r, g, b).into(),
+                        ..Default::default()
+                    }));
+                    typesetter.draw_at(
+                        &mut surface,
+                        row.layout.get(0).unwrap(),
+                        &row.text,
+                        row.x,
+                        row.y,
+                    )?;
+                }
+                surface.finish();
+                page.finish();
+            } else {
+                let text = sheet
+                    .section
+                    .trim()
+                    .replace("\r\n", "\n")
+                    .replace('\t', "    ");
+                let layout = typesetter.layout(&text, BODY);
+                for start in (0..layout.len()).step_by(ROWS) {
+                    let heading = format!(
+                        "EASYDICT   /   SOURCE PAGE {}   /   TRANSLATION",
+                        sheet.index + 1
+                    );
+                    typesetter.page(&mut doc, &heading, &text, &layout, start)?;
+                }
+            }
+        }
+        doc.finish()
+            .map_err(|e| format!("保留版面导出失败：{e:?}，可关闭保留版面重试"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        export::{Mode, save_with_layout},
+        jobs::Store,
+    };
+    use lopdf::{Document as Doc, Stream, dictionary};
+    use std::{fs, sync::atomic::AtomicBool};
+
+    fn fixture(file: &Path) {
+        let mut doc = Doc::with_version("1.7");
+        let root = doc.new_object_id();
+        let font=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"});
+        let image=doc.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Image","Width"=>1,"Height"=>1,"ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8},vec![12,154,140]));
+        let mut kids = vec![];
+        for data in [
+            "BT /F1 14 Tf 30 200 Td (Excluded) Tj ET",
+            "q 40 0 0 40 30 30 cm /Logo Do Q
+        20 130 360 100 re 180 130 m 180 230 l 20 180 m 380 180 l S
+        BT /F1 14 Tf 0.1 0.2 0.6 rg 1 0 0 1 30 200 Tm (Name) Tj 160 0 Td (Value) Tj
+        0 g 1 0 0 1 30 150 Tm (Apple) Tj 160 0 Td (12) Tj ET",
+        ] {
+            let stream = doc.add_object(Stream::new(dictionary! {}, data.as_bytes().to_vec()));
+            let page=doc.add_object(dictionary!{"Type"=>"Page","Parent"=>root,"Contents"=>stream,"MediaBox"=>vec![0.into(),0.into(),400.into(),250.into()],"Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>font},"XObject"=>dictionary!{"Logo"=>image}}});
+            kids.push(page.into());
+        }
+        doc.objects.insert(
+            root,
+            dictionary! {"Type"=>"Pages","Kids"=>kids,"Count"=>2}.into(),
+        );
+        let catalog = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>root});
+        doc.trailer.set("Root", catalog);
+        doc.save(file).unwrap();
+    }
+
+    #[test]
+    fn selected_table_survives_restore_and_dual_export() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("source.pdf");
+        fixture(&file);
+        let input = crate::import(&file, "2", |_| true, |_| panic!()).unwrap();
+        assert_eq!(input.text, "Name\n\nValue\n\nApple\n\n12");
+        let mut store = Store::session().unwrap();
+        let id = store
+            .begin_with_origin(
+                &input.text,
+                input.format,
+                Some(&file),
+                "2",
+                "demo",
+                input.origin.as_ref(),
+            )
+            .unwrap();
+        let job = store.load(id).unwrap();
+        let origin = job.origin.unwrap();
+        assert_eq!(origin.pages, [2]);
+        let translated = "名称\n\n数量\n\n苹果\n\n12";
+        let out = dir.join("out.pdf");
+        let (dual, fallback) = save_with_layout(
+            &out,
+            &job.source,
+            translated,
+            Mode::Both,
+            &AtomicBool::new(false),
+            Some((&file, &origin)),
+        )
+        .unwrap();
+        assert!(fallback.is_empty());
+        let dual = dual.unwrap();
+        let mono = Doc::load(out).unwrap();
+        assert_eq!(mono.get_pages().len(), 1);
+        let both = Doc::load(&dual).unwrap();
+        assert_eq!(both.get_pages().len(), 2);
+        assert!(both.extract_text(&[2]).unwrap().contains("苹果"));
+        for stream in mono.objects.values().filter_map(|v| v.as_stream().ok()) {
+            let bytes = stream.get_plain_content().unwrap_or_default();
+            assert!(!String::from_utf8_lossy(&bytes).contains("Apple"));
+        }
+        if let Some(dest) = std::env::var_os("EASYDICT_LAYOUT_FIXTURE") {
+            fs::copy(dual, dest).unwrap();
+        }
+        let long = translated.replace("苹果", &"字".repeat(100));
+        let template = Template::prepare(&file, &origin, &job.source, &long).unwrap();
+        assert_eq!(template.reflowed(), [2]);
+        assert_eq!(
+            Doc::load_mem(&template.render(true).unwrap())
+                .unwrap()
+                .get_pages()
+                .len(),
+            2
+        );
+        let mut rotated = Doc::load(&file).unwrap();
+        let page = rotated.get_pages()[&2];
+        rotated
+            .get_object_mut(page)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Rotate", 90);
+        assert!(geometry::analyze(&rotated, page).is_none());
+        fs::write(&file, b"changed").unwrap();
+        assert!(Template::prepare(&file, &origin, &job.source, translated).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

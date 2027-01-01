@@ -22,6 +22,8 @@ slint::slint! {
         callback load();
         in-out property <int> concurrency: 4;
         in-out property <int> pdf-mode;
+        in-out property <bool> has-layout;
+        in-out property <bool> keep-layout;
         in-out property <bool> retryable;
         in-out property <bool> persistent;
         in-out property <bool> has-jobs;
@@ -43,6 +45,7 @@ slint::slint! {
             HorizontalBox {
                 Button {text:"打开文档"; enabled:!root.busy; clicked=>{root.load();}}
                 LineEdit { placeholder-text:"PDF 页码，如 1-3,5（打开前填写）"; text<=>root.pages; enabled:!root.busy; horizontal-stretch:1; }
+                if root.has-layout: CheckBox {text:"保留 PDF 版面";checked <=> root.keep-layout;enabled:!root.busy;}
                 Button {text:root.markdown?"格式 · Markdown":"格式 · 纯文本"; enabled:!root.busy; clicked=>{root.markdown=!root.markdown;root.changed();}}
             }
             HorizontalBox {
@@ -113,7 +116,8 @@ pub(super) fn install(
     }
 
     let path = Arc::new(Mutex::new(None::<PathBuf>));
-    let history = history::install(&window, journal_path, path.clone())?;
+    let origin = Arc::new(Mutex::new(None::<document::pdf::Origin>));
+    let history = history::install(&window, journal_path, path.clone(), origin.clone())?;
     let cancel = Arc::new(AtomicBool::new(false));
     let current = Rc::new(move || {
         (
@@ -143,11 +147,15 @@ pub(super) fn install(
         }
     });
     window.on_changed({
+        let origin = origin.clone();
         let history = history.clone();
         let weak = window.as_weak();
         move || {
             if let Some(ui) = weak.upgrade() {
                 history.lock().unwrap().active = None;
+                *origin.lock().unwrap() = None;
+                ui.set_has_layout(false);
+                ui.set_keep_layout(false);
                 ui.set_pending_action(0);
                 ui.set_retryable(false);
                 ui.set_translation("".into());
@@ -160,6 +168,7 @@ pub(super) fn install(
         let choose = choose.clone();
         let weak = window.as_weak();
         let path = path.clone();
+        let origin = origin.clone();
         let cancel = cancel.clone();
         move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -181,11 +190,12 @@ pub(super) fn install(
             let weak = weak.clone();
             // Remember the source only after a successful import via the UI callback.
             let source_path = path.clone();
+            let origin = origin.clone();
 
             std::thread::spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut reader = None;
-                    document::read_with_ocr(
+                    document::import(
                         &file,
                         &pages,
                         |page| {
@@ -216,11 +226,18 @@ pub(super) fn install(
                         return;
                     }
                     match result {
-                        Ok((source, format)) => {
+                        Ok(document::Imported {
+                            text: source,
+                            format,
+                            origin: metadata,
+                        }) => {
                             ui.set_filename(file.display().to_string().into());
                             ui.set_markdown(format == Format::Markdown);
                             ui.set_source(source.into());
                             ui.invoke_changed();
+                            ui.set_has_layout(metadata.is_some());
+                            ui.set_keep_layout(metadata.is_some());
+                            *origin.lock().unwrap() = metadata;
                             ui.set_status(
                                 "请检查原文及主窗口所选引擎，开始后将向该引擎发送文字。".into(),
                             );
@@ -236,6 +253,7 @@ pub(super) fn install(
         let settings = settings.clone();
         let history = history.clone();
         let path = path.clone();
+        let origin = origin.clone();
         let weak = window.as_weak();
         let cancel = cancel.clone();
         move |retry| {
@@ -286,12 +304,13 @@ pub(super) fn install(
                     }
                 } else {
                     let file = path.lock().unwrap();
-                    match journal.store().begin(
+                    match journal.store().begin_with_origin(
                         &source,
                         format,
                         file.as_deref(),
                         &ui.get_pages(),
                         &service,
+                        origin.lock().unwrap().as_ref(),
                     ) {
                         Ok(id) => {
                             journal.active = Some(id);
@@ -459,6 +478,14 @@ pub(super) fn install(
             }
             let source = ui.get_source().to_string();
             let translation = ui.get_translation().to_string();
+            let layout = if ui.get_keep_layout() {
+                path.lock()
+                    .unwrap()
+                    .clone()
+                    .zip(origin.lock().unwrap().clone())
+            } else {
+                None
+            };
             ui.set_busy(true);
             ui.set_status("正在导出…".into());
             cancel.store(false, Ordering::Release);
@@ -467,14 +494,21 @@ pub(super) fn install(
             let history = history.clone();
             std::thread::spawn(move || {
                 let result = std::panic::catch_unwind(|| {
-                    document::export::save(&file, &source, &translation, mode, &cancel)
+                    document::export::save_with_layout(
+                        &file,
+                        &source,
+                        &translation,
+                        mode,
+                        &cancel,
+                        layout.as_ref().map(|(p, o)| (p.as_path(), o)),
+                    )
                 })
                 .unwrap_or_else(|_| Err("无法生成文档".into()));
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_busy(false);
                     ui.set_status(
                         match result {
-                            Ok(second) => {
+                            Ok((second, reflowed)) => {
                                 let mut history = history.lock().unwrap();
                                 if let Some(id) = history.active {
                                     if let Err(e) = history.store().exported(id, &file) {
@@ -485,11 +519,16 @@ pub(super) fn install(
                                     }
                                     history.refresh(&ui);
                                 }
-                                match second {
+                                let saved = match second {
                                     Some(path) => {
                                         format!("已导出 {} 和 {}", file.display(), path.display())
                                     }
                                     None => format!("已导出到 {}", file.display()),
+                                };
+                                if reflowed.is_empty() {
+                                    saved
+                                } else {
+                                    format!("译文重新排版的原页码 {reflowed:?} · {saved}")
                                 }
                             }
                             Err(e) => format!("导出未完成：{e}"),

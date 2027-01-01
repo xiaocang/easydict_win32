@@ -5,11 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-krilla = { version = "0.8.2", default-features = false }
+krilla = { version = "0.8.2", default-features = false, features = ["pdf"] }
 parley = { version = "0.12", features = ["complex-scripts"] }
 lopdf = { version = "0.48", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 regex.workspace = true
+sha2 = "0.11"
+serde.workspace = true
+serde_json.workspace = true
 rusqlite.workspace = true
 uuid.workspace = true
 unicode-segmentation.workspace = true

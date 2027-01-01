@@ -25,9 +25,26 @@ pub fn read(path: &Path, pages: &str) -> Result<(String, Format), String> {
 pub fn read_with_ocr(
     path: &Path,
     pages: &str,
+    proceed: impl FnMut(u32) -> bool,
+    ocr: impl FnMut(u32) -> Result<String, String>,
+) -> Result<(String, Format), String> {
+    let imported = import(path, pages, proceed, ocr)?;
+    Ok((imported.text, imported.format))
+}
+
+pub struct Imported {
+    pub text: String,
+    pub format: Format,
+    pub origin: Option<pdf::Origin>,
+}
+
+pub fn import(
+    path: &Path,
+    pages: &str,
     mut proceed: impl FnMut(u32) -> bool,
     mut ocr: impl FnMut(u32) -> Result<String, String>,
-) -> Result<(String, Format), String> {
+) -> Result<Imported, String> {
+    let mut origin = None;
     let format = match path
         .extension()
         .and_then(|s| s.to_str())
@@ -41,24 +58,31 @@ pub fn read_with_ocr(
         _ => return Err("请选择 TXT、Markdown 或 PDF 文件".into()),
     };
     let text = if format == Format::Pdf {
-        let pdf = lopdf::Document::load(path).map_err(|e| format!("PDF 读取失败：{e}"))?;
+        let bytes = fs::read(path).map_err(|e| e.to_string())?;
+        let pdf = lopdf::Document::load_mem(&bytes).map_err(|e| format!("PDF 读取失败：{e}"))?;
         if pdf.is_encrypted() {
             return Err("请先解锁 PDF".into());
         }
         let selected = page_numbers(pages, pdf.get_pages().len() as u32)?;
         let mut chunks = Vec::new();
+        let mut layout = pdf::Origin::new(&bytes);
+        let page_ids = pdf.get_pages();
         for page in selected {
             if !proceed(page) {
                 return Err("已取消读取".into());
             }
             let text = match pdf.extract_text(&[page]) {
-                Ok(text) if !text.trim().is_empty() => text,
+                Ok(text) if !text.trim().is_empty() => {
+                    pdf::Origin::extract(&pdf, page_ids[&page], text)
+                }
                 _ => ocr(page).map_err(|error| format!("第 {page} 页 OCR 失败：{error}"))?,
             };
             if !text.trim().is_empty() {
                 chunks.push(text.trim().to_owned());
+                layout.pages.push(page);
             }
         }
+        origin = Some(layout);
         chunks.join("\n\n\x0c\n\n")
     } else {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
@@ -67,7 +91,11 @@ pub fn read_with_ocr(
     if text.trim().is_empty() {
         return Err("文档没有可读取的文字".into());
     }
-    Ok((text, format))
+    Ok(Imported {
+        text,
+        format,
+        origin,
+    })
 }
 
 fn decode(bytes: &[u8]) -> Option<String> {

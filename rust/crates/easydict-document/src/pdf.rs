@@ -1,5 +1,7 @@
-//! Searchable, reflowed A4 output. Parley does shaping, line breaking and
+//! Searchable PDF output with optional source graphics. Parley does shaping, line breaking and
 //! platform font fallback. Krilla embeds the subset and maps glyphs to Unicode.
+mod geometry;
+mod template;
 use krilla::{
     Document,
     color::rgb,
@@ -13,6 +15,8 @@ use parley::{
     StyleProperty,
 };
 use std::collections::HashMap;
+pub use template::Origin;
+pub(crate) use template::Template;
 
 const WIDTH: f32 = 595.28;
 const HEIGHT: f32 = 841.89;
@@ -31,6 +35,9 @@ struct Typesetter {
 
 impl Typesetter {
     fn layout(&mut self, text: &str, size: f32) -> Layout<()> {
+        self.fit_layout(text, size, WIDTH - 2. * MARGIN)
+    }
+    fn fit_layout(&mut self, text: &str, size: f32, width: f32) -> Layout<()> {
         let mut builder = self
             .context
             .ranged_builder(&mut self.fonts, text, 1., false);
@@ -38,7 +45,7 @@ impl Typesetter {
         builder.push_default(StyleProperty::LineHeight(LineHeight::Absolute(STEP)));
         builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
         let mut layout = builder.build(text);
-        layout.break_all_lines(Some(WIDTH - 2. * MARGIN));
+        layout.break_all_lines(Some(width));
         layout.align(Alignment::Start, AlignmentOptions::default());
         layout
     }
@@ -50,7 +57,17 @@ impl Typesetter {
         text: &str,
         y: f32,
     ) -> Result<(), String> {
-        let mut x = MARGIN + line.metrics().offset;
+        self.draw_at(surface, line, text, MARGIN, y)
+    }
+    fn draw_at(
+        &mut self,
+        surface: &mut krilla::surface::Surface<'_>,
+        line: parley::layout::Line<'_, ()>,
+        text: &str,
+        left: f32,
+        y: f32,
+    ) -> Result<(), String> {
+        let mut x = left + line.metrics().offset;
         for run in line.runs() {
             let face = run.font();
             let key = (face.data.id(), face.index);

@@ -54,6 +54,17 @@ pub fn save(
     mode: Mode,
     cancel: &AtomicBool,
 ) -> Result<Option<PathBuf>, String> {
+    save_with_layout(path, source, translated, mode, cancel, None).map(|(second, _)| second)
+}
+
+pub fn save_with_layout(
+    path: &Path,
+    source: &str,
+    translated: &str,
+    mode: Mode,
+    cancel: &AtomicBool,
+    origin: Option<(&Path, &super::pdf::Origin)>,
+) -> Result<(Option<PathBuf>, Vec<usize>), String> {
     let check = || {
         if cancel.load(Ordering::Acquire) {
             Err("已取消导出")
@@ -68,10 +79,24 @@ pub fn save(
         .unwrap_or_default()
         .to_ascii_lowercase();
     let mut second = None;
+    let mut reflowed = vec![];
     let primary = match ext.as_str() {
         "html" | "htm" => super::bilingual_html(source, translated).into_bytes(),
         "txt" | "md" | "markdown" => translated.as_bytes().to_vec(),
         "pdf" => {
+            let template = origin
+                .map(|(file, metadata)| {
+                    super::pdf::Template::prepare(file, metadata, source, translated)
+                })
+                .transpose()?;
+            check()?;
+            if let Some(t) = &template {
+                reflowed = t.reflowed();
+            }
+            let render = |dual| match &template {
+                Some(t) => t.render(dual),
+                None => super::pdf::export(source, translated, dual),
+            };
             if mode == Mode::Both {
                 let mut name = path.file_stem().ok_or("无效文件名")?.to_owned();
                 name.push("-bilingual.pdf");
@@ -79,10 +104,10 @@ pub fn save(
                 if other.try_exists().map_err(|e| e.to_string())? {
                     return Err(format!("双语文件已存在，请更换文件名：{}", other.display()));
                 }
-                second = Some((other, super::pdf::export(source, translated, true)?));
+                second = Some((other, render(true)?));
                 check()?;
             }
-            super::pdf::export(source, translated, mode == Mode::Bilingual)?
+            render(mode == Mode::Bilingual)?
         }
         _ => return Err("请选择 .txt、.md、.html 或 .pdf 后缀".into()),
     };
@@ -106,7 +131,7 @@ pub fn save(
             None => e.to_string(),
         });
     }
-    Ok(sibling)
+    Ok((sibling, reflowed))
 }
 
 #[cfg(test)]

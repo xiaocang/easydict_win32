@@ -224,6 +224,21 @@ pub fn install(
             Duration::from_millis(50),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
+                if let Some(word) = current
+                    .as_ref()
+                    .and_then(|s| s.popup.as_ref())
+                    .and_then(Popup::take_open)
+                {
+                    if let Some(state) = current.as_mut() {
+                        state.cancelled.store(true, Ordering::Release);
+                        state.inbox = None;
+                        state.popup = None;
+                    }
+                    if !ui.get_ocr_active() {
+                        ui.invoke_open_profile(1, word.into());
+                    }
+                    return;
+                }
                 let p = trigger
                     .pointer(&modifier)
                     .filter(|_| !ui.get_ocr_active() && !selecting.load(Ordering::Acquire));

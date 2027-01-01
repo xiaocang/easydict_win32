@@ -77,6 +77,11 @@ pub struct AppSettings {
     pub mini_window_enabled_services: Vec<String>,
     #[serde(default = "default_services")]
     pub fixed_window_enabled_services: Vec<String>,
+    pub main_window_service_enabled_query: std::collections::BTreeMap<String, bool>,
+    pub mini_window_service_enabled_query: std::collections::BTreeMap<String, bool>,
+    pub fixed_window_service_enabled_query: std::collections::BTreeMap<String, bool>,
+    pub show_mini_window_hotkey: String,
+    pub show_fixed_window_hotkey: String,
     pub always_on_top: bool,
     #[serde(default = "default_true")]
     pub close_to_background: bool,
@@ -161,6 +166,11 @@ impl Default for AppSettings {
             main_window_enabled_services: default_services(),
             mini_window_enabled_services: default_services(),
             fixed_window_enabled_services: default_services(),
+            main_window_service_enabled_query:Default::default(),
+            mini_window_service_enabled_query:Default::default(),
+            fixed_window_service_enabled_query:Default::default(),
+            show_mini_window_hotkey:"Ctrl+Alt+M".into(),
+            show_fixed_window_hotkey:"Ctrl+Alt+F".into(),
             always_on_top: false,
             close_to_background: true,
             minimize_to_tray:true,

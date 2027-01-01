@@ -508,6 +508,10 @@ fn hover_word_to_nonactivating_preview() {
         "HoverWordLookupEnabled":true,"HoverWordLookupModifier":"None",
         "HoverWordLookupDelayMs":350,"HoverWordLookupUseOcrFallback":true,
         "HoverWordLookupServiceId":"ollama","OllamaEndpoint":endpoint,
+        "MiniWindowEnabledServices":["ollama","custom-openai","openai"],
+        "MiniWindowServiceEnabledQuery":{"openai":false},
+        "MainWindowEnabledServices":["custom-openai"],
+        "CustomOpenAiEndpoint":endpoint,
         "OcrLanguage":"en-US","FirstLanguage":"zh","SecondLanguage":"en",
         "HistoryEnabled":true,"EnableTranslateSelectionHotkey":false,
         "EnableOcrTranslateHotkey":false,"EnableSilentOcrHotkey":false
@@ -527,11 +531,12 @@ fn hover_word_to_nonactivating_preview() {
         let mut p = std::mem::zeroed();
         assert_ne!(GetCursorPos(&mut p), 0);
 
+        // WindowFromPoint skips STATIC labels and can hit the translator beneath.
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            windows_sys::w!("STATIC"),
-            windows_sys::w!("HELLO"),
-            WS_POPUP | WS_VISIBLE | 0x201,
+            windows_sys::w!("BUTTON"),
+            windows_sys::w!("WORLD"),
+            WS_POPUP | WS_VISIBLE,
             p.x - 260,
             p.y - 75,
             520,
@@ -543,7 +548,7 @@ fn hover_word_to_nonactivating_preview() {
         );
         assert!(!hwnd.is_null());
         let font = CreateFontW(
-            28,
+            38,
             0,
             0,
             0,
@@ -561,10 +566,15 @@ fn hover_word_to_nonactivating_preview() {
         SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
         UpdateWindow(hwnd);
         DwmFlush();
+        assert_eq!(WindowFromPoint(p), hwnd);
         Fixture(hwnd, font)
     };
     let app = App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
         .env("LOCALAPPDATA", &profile)
+        .env("OPENAI_ENDPOINT", &endpoint)
+        .env("OPENAI_API_KEY", "test-only")
+        .env("CUSTOM_OPENAI_API_KEY", "test-only")
+        .env("CUSTOM_OPENAI_ENDPOINT", &endpoint)
         .env("OLLAMA_ENDPOINT", endpoint)
         .env("NO_PROXY", "127.0.0.1")
         .spawn()
@@ -574,7 +584,7 @@ fn hover_word_to_nonactivating_preview() {
         request["messages"]
             .to_string()
             .to_uppercase()
-            .contains("HELLO")
+            .contains("WORLD")
     );
     assert!(!request.to_string().contains("base64"));
     let preview = || {
@@ -606,6 +616,55 @@ fn hover_word_to_nonactivating_preview() {
         "[]"
     );
     assert!(listener.accept().is_err());
+    unsafe {
+        let dpi = GetDpiForWindow(translated) as isize;
+        assert_ne!(
+            PostMessageW(
+                translated,
+                WM_LBUTTONDOWN,
+                1,
+                (268 * dpi / 96) | ((22 * dpi / 96) << 16)
+            ),
+            0
+        );
+    }
+    wait_for("hover button to dismiss popup", || {
+        preview().is_null().then_some(())
+    });
+    // Both auto rows must start before either response is released.
+    let first = receive(&listener);
+    let second = receive(&listener);
+    for (mut stream, mini, _) in [second, first] {
+        assert!(
+            mini["messages"]
+                .to_string()
+                .to_uppercase()
+                .contains("WORLD")
+        );
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+        drop(stream);
+    }
+    wait_for("mini profile result", || {
+        assert!(listener.accept().is_err(), "manual service was called");
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&fs::read(dir.join("rust-history.json")).ok()?).ok()?;
+        if rows.len() < 2 {
+            return None;
+        }
+        assert_eq!(rows.len(), 2);
+        for expected in ["ollama", "custom"] {
+            assert!(rows.iter().any(|row| {
+                row["service"]
+                    .as_str()
+                    .unwrap()
+                    .to_lowercase()
+                    .contains(expected)
+                    && row["translation"] == "你好"
+            }));
+        }
+        Some(())
+    });
+    assert!(preview().is_null());
     drop(app);
     drop(fixture);
     fs::remove_dir_all(profile).unwrap();

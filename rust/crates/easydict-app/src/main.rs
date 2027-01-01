@@ -1,6 +1,7 @@
 mod documents;
 mod hover;
 mod preferences;
+mod profiles;
 mod requests;
 mod speech;
 mod vision;
@@ -28,6 +29,8 @@ slint::slint! {
     import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
     export { Palette }
 
+    export struct ServiceRow {name:string, engine:int, answer:string, busy:bool, success:bool}
+    export struct ServiceOption {name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
         width: 720px;
@@ -54,6 +57,16 @@ slint::slint! {
         in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
         callback translate(bool);
+        public function focus-input(){source-edit.focus();}
+        callback open-profile(int,string);
+        callback submit-profile(int,bool);
+        callback query-service(int,int,bool);
+        callback use-answer(int,bool);
+        in-out property <int> profile-index;
+        in-out property <int> next-profile;
+        in-out property <bool> screenshot-query;
+        in-out property <[ServiceRow]> results;
+        callback refresh-services();
         callback reload-hover();
         callback invalidate-translation();
         callback ocr-translate(bool);
@@ -96,7 +109,7 @@ slint::slint! {
             Button {text: "长文档翻译"; clicked => { root.open-documents(); }}
             }
             Text {
-                text: "Rust 原生窗口 — 多引擎、密钥与系统集成";
+                text: root.profile-index == 1 ? "迷你窗口 · 翻译服务" : root.profile-index == 2 ? "固定窗口 · 翻译服务" : "Rust 原生窗口 — 多引擎、密钥与系统集成";
                 font-size: 14px;
                 color: #64748b;
                 horizontal-alignment: left;
@@ -228,10 +241,11 @@ slint::slint! {
                 title: "原文";
                 HorizontalBox {
                     spacing: 10px;
-                    LineEdit {
+                    source-edit := LineEdit {
                         placeholder-text: "输入或粘贴要翻译的文本…";
                         text <=> root.source-text;
-                        edited => {root.invalidate-translation();}
+                        accepted => {root.submit-profile(root.next-profile,false);}
+                        edited => {root.invalidate-translation();root.profile-index=root.next-profile;}
                         enabled:!root.ocr-active;
                         horizontal-stretch: 1;
                     }
@@ -243,18 +257,34 @@ slint::slint! {
                         text: "翻译";
                         enabled:!root.ocr-active;
                         primary: true;
-                        clicked => { root.translate(false); }
+                        clicked => { root.submit-profile(root.next-profile,false); }
                     }
                 }
             }
             GroupBox {
                 title: "翻译结果";
-                Text {
+                if root.results.length == 0: Text {
                     text: root.result-text;
                     wrap: word-wrap;
                     vertical-stretch: 1;
                     horizontal-alignment: left;
                     vertical-alignment: top;
+                }
+                if root.results.length > 0: ScrollView {
+                    vertical-stretch:1;
+                    VerticalBox {
+                        for row[i] in root.results: VerticalBox {
+                            spacing:4px;
+                            HorizontalBox {
+                                Text {text:row.name; font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
+                                if row.success: Button {text:"复制"; clicked=>{root.use-answer(i,false);}}
+                                if row.success: Button {text:"朗读"; clicked=>{root.use-answer(i,true);}}
+                                Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active; clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
+                            }
+                            if row.answer!="": Text {text:row.answer;wrap:word-wrap;}
+                            Rectangle {height:1px;background:#94a3b844;}
+                        }
+                    }
                 }
             }
             Text {
@@ -279,6 +309,13 @@ slint::slint! {
         in-out property <bool> deep-l-use-free-api: true;
         in-out property <bool> deep-l-use-quality-optimized;
         in-out property <bool> auto-play-translation;
+        in-out property <bool> mini-enabled;
+        in-out property <bool> fixed-enabled;
+        in-out property <string> mini-key;
+        in-out property <string> fixed-key;
+        in-out property <bool> edit-services;
+        in-out property <[ServiceOption]> service-options;
+        callback set-mode(int,int,int);
         in-out property <bool> show-hotkey-enabled;
         in-out property <string> show-hotkey: "Ctrl+Alt+T";
         in-out property <bool> selection-hotkey-enabled;
@@ -385,6 +422,12 @@ slint::slint! {
                         }
                     }
                     HorizontalBox {
+                        CheckBox {text:"迷你窗口";checked <=> root.mini-enabled;}
+                        LineEdit {text <=> root.mini-key; horizontal-stretch:1;}
+                        CheckBox {text:"固定窗口";checked <=> root.fixed-enabled;}
+                        LineEdit {text <=> root.fixed-key; horizontal-stretch:1;}
+                    }
+                    HorizontalBox {
                         Text { text: "OCR 语言"; }
                         LineEdit { placeholder-text: "auto"; text <=> root.ocr-language; horizontal-stretch: 1; }
                     }
@@ -394,6 +437,25 @@ slint::slint! {
                         font-size: 12px;
                         color: #64748b;
                         wrap: word-wrap;
+                    }
+                }
+            }
+            GroupBox {
+                title:"翻译服务";
+                VerticalBox {
+                    Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
+                    if root.edit-services: VerticalBox {
+                        Text {text:"自动查询会将原文发送给该服务。手动查询仅在点击查询后发送。";wrap:word-wrap;}
+                        HorizontalBox {
+                            Text {text:"服务";horizontal-stretch:1;}
+                            for label in ["主窗口","迷你窗口","固定窗口"]: Text {text:label;width:108px;}
+                        }
+                        for option[i] in root.service-options: HorizontalBox {
+                            Text {text:option.name;horizontal-stretch:1;vertical-alignment:center;}
+                            ComboBox {width:108px; model:["关闭","手动查询","自动查询"];current-index:option.main;selected(v)=>{root.set-mode(i,0,self.current-index);}}
+                            ComboBox {width:108px; model:["关闭","手动查询","自动查询"];current-index:option.mini;selected(v)=>{root.set-mode(i,1,self.current-index);}}
+                            ComboBox {width:108px; model:["关闭","手动查询","自动查询"];current-index:option.fixed;selected(v)=>{root.set-mode(i,2,self.current-index);}}
+                        }
                     }
                 }
             }
@@ -936,7 +998,21 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     return;
                 }
-                if hotkey_id == Some(2) {
+                if let Some(slot @ (2 | 5 | 6)) = hotkey_id {
+                    let profile = match slot {
+                        5 => 1,
+                        6 => 2,
+                        _ => 0,
+                    };
+                    if profile != 0
+                        && should_hide_on_hotkey(
+                            ui.window().is_visible(),
+                            main_handle(&ui).is_some_and(tray::is_foreground),
+                        )
+                    {
+                        let _ = ui.window().hide();
+                        return;
+                    }
                     let weak = weak.clone();
                     let selection_capture_active = Arc::clone(&selection_capture_active);
                     let clipboard_sequence = Arc::clone(&clipboard_sequence);
@@ -956,6 +1032,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         clipboard_sequence.store(clipboard::sequence_number(), Ordering::Relaxed);
                         selection_capture_active.store(false, Ordering::SeqCst);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
+                            if profile != 0 {
+                                let text = selected.ok().flatten().unwrap_or_default();
+                                ui.invoke_open_profile(profile, text.into());
+                                return;
+                            }
                             let _ = ui.window().show();
                             if let Some(hwnd) = main_handle(&ui) {
                                 tray::activate_window(hwnd);
@@ -1064,6 +1145,8 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let Some(ui) = weak.upgrade() else { return };
             ui.invoke_invalidate_translation();
+            ui.set_profile_index(0);
+            ui.set_next_profile(0);
             let previous = engine_state
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
                     Some((index + 1) % ENGINE_COUNT)
@@ -1703,12 +1786,33 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
-    let requests = requests::Requests::default();
+    profiles::install(
+        &ui,
+        settings_file.clone(),
+        engine_index.clone(),
+        providers.provider_keys.clone(),
+    );
+    let requests = Arc::new(std::array::from_fn::<_, { ENGINE_COUNT as usize }, _>(
+        |_| requests::Requests::default(),
+    ));
+    let queue = requests::Requests::default();
     ui.on_invalidate_translation({
+        let queue = queue.clone();
         let requests = requests.clone();
         let weak = weak.clone();
         move || {
-            if requests.invalidate() {
+            queue.invalidate();
+            let mut cancelled = false;
+            for request in requests.iter() {
+                cancelled |= request.invalidate();
+            }
+            if let Some(ui) = weak.upgrade() {
+                if slint::Model::row_count(&ui.get_results()) > 0 {
+                    ui.set_result_text("".into());
+                }
+                ui.set_results(Default::default());
+            }
+            if cancelled {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_status_text("已停止等待翻译".into());
                     ui.set_result_text("".into());
@@ -1716,8 +1820,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
-    ui.on_translate({
-        let engine_index = Arc::clone(&engine_index);
+    ui.on_query_service({
         let cache = Arc::clone(&cache);
         let auto_play_translation = Arc::clone(&auto_play_translation);
         let speech_engine = speech_engine.clone();
@@ -1726,7 +1829,13 @@ fn main() -> Result<(), slint::PlatformError> {
         let history_selected = Arc::clone(&history_selected);
         let target_index = Arc::clone(&target_index);
         let source_index = Arc::clone(&source_index);
-        move |screenshot| {
+        move |selected_engine, row, screenshot| {
+            let Ok(selected_engine) = u8::try_from(selected_engine) else {
+                return;
+            };
+            let Some(requests) = requests.get(selected_engine as usize) else {
+                return;
+            };
             let kind = if screenshot {
                 HistoryKind::ScreenshotTranslation
             } else {
@@ -1739,14 +1848,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_result_text("请先输入要翻译的文本".into());
                 return;
             }
-            let selected_engine = engine_index.load(Ordering::Relaxed);
             let engine = engine_name(selected_engine);
             let source_language = source_language(source_index.load(Ordering::Relaxed));
             let target_language = target_language(target_index.load(Ordering::Relaxed));
             if !engine_supports_language(selected_engine, source_language)
                 || !engine_supports_language(selected_engine, target_language)
             {
-                ui.invoke_invalidate_translation();
+                profiles::display(&ui, row, "不支持当前语言组合".into(), false, false);
                 ui.set_status_text(
                     format!("{engine} 不支持当前语言组合，请切换源语言或目标语言").into(),
                 );
@@ -1809,14 +1917,14 @@ fn main() -> Result<(), slint::PlatformError> {
                         history_cursor_for_request.store(0, Ordering::Relaxed);
                         history_selected_for_request.store(usize::MAX, Ordering::Release);
                         clear_history_detail(&ui);
-                        if auto_play_for_request.load(Ordering::Relaxed) {
+                        if row <= 0 && auto_play_for_request.load(Ordering::Relaxed) {
                             speech_engine_for_request.play(
                                 &ui,
                                 &result.text,
                                 Language::from_code(&result.to),
                             );
                         }
-                        ui.set_result_text(result.text.into());
+                        profiles::display(&ui, row, result.text.into(), false, true);
                         ui.set_status_text(
                             format!(
                                 "{engine} · {status}{}",
@@ -1830,7 +1938,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         );
                     }
                     Err(error) => {
-                        ui.set_result_text(format!("翻译失败：{error}").into());
+                        profiles::display(
+                            &ui,
+                            row,
+                            format!("翻译失败：{error}").into(),
+                            false,
+                            false,
+                        );
                         ui.set_status_text(
                             "请检查 API 密钥或网络连接后重试 · Rust provider".into(),
                         );
@@ -1841,10 +1955,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 complete(ui, Ok(result), "已使用缓存");
                 return;
             }
-            ui.set_result_text("".into());
+            profiles::display(&ui, row, "".into(), true, false);
             ui.set_status_text(format!("正在通过 {engine} 翻译…").into());
-            let queue = stream_requests.clone();
-            queue.submit(move || {
+            let work = move || {
                 if !stream_requests.current(&stream_ticket) {
                     return;
                 }
@@ -1868,7 +1981,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let t = stream_ticket.clone();
                         let _ = stream_weak.clone().upgrade_in_event_loop(move |ui| {
                             if q.current(&t) {
-                                ui.set_result_text(snapshot.into());
+                                profiles::display(&ui, row, snapshot.into(), true, false);
                             }
                         });
                     }
@@ -1884,7 +1997,12 @@ fn main() -> Result<(), slint::PlatformError> {
                     _ => "翻译成功",
                 };
                 let _ = weak.upgrade_in_event_loop(move |ui| complete(ui, result, status));
-            });
+            };
+            if row < 0 {
+                queue.submit(work);
+            } else {
+                queue.submit_row(work);
+            }
         }
     });
     if !hidden {
@@ -2664,6 +2782,8 @@ enum HotkeySlot {
     Selection,
     Ocr,
     SilentOcr,
+    Mini,
+    Fixed,
 }
 
 impl HotkeySlot {
@@ -2673,6 +2793,8 @@ impl HotkeySlot {
             Self::Selection => "选区",
             Self::Ocr => "截图翻译",
             Self::SilentOcr => "静默识别",
+            Self::Mini => "迷你",
+            Self::Fixed => "固定",
         }
     }
 
@@ -2682,6 +2804,8 @@ impl HotkeySlot {
             Self::Selection => "selection",
             Self::Ocr => "ocr",
             Self::SilentOcr => "silent-ocr",
+            Self::Mini => "mini",
+            Self::Fixed => "fixed",
         }
     }
 }
@@ -2692,13 +2816,15 @@ struct HotkeyFailure {
     error: hotkey::HotkeyError,
 }
 
-const HOTKEY_SLOTS: [HotkeySlot; 4] = [
+const HOTKEY_SLOTS: [HotkeySlot; 6] = [
     HotkeySlot::Show,
     HotkeySlot::Selection,
     HotkeySlot::Ocr,
     HotkeySlot::SilentOcr,
+    HotkeySlot::Mini,
+    HotkeySlot::Fixed,
 ];
-type Shortcuts<'a> = [Option<&'a str>; 4];
+type Shortcuts<'a> = [Option<&'a str>; 6];
 
 fn shortcuts(settings: &easydict_core::AppSettings) -> Shortcuts<'_> {
     [
@@ -2714,13 +2840,19 @@ fn shortcuts(settings: &easydict_core::AppSettings) -> Shortcuts<'_> {
         settings
             .enable_silent_ocr_hotkey
             .then_some(settings.silent_ocr_hotkey.as_str()),
+        settings
+            .enable_show_mini_window_hotkey
+            .then_some(settings.show_mini_window_hotkey.as_str()),
+        settings
+            .enable_show_fixed_window_hotkey
+            .then_some(settings.show_fixed_window_hotkey.as_str()),
     ]
 }
 
 #[derive(Default)]
 struct HotkeyRuntime {
-    registrations: [Option<hotkey::HotkeyRegistration>; 4],
-    registered_signature: Option<[Option<String>; 4]>,
+    registrations: [Option<hotkey::HotkeyRegistration>; 6],
+    registered_signature: Option<[Option<String>; 6]>,
 }
 
 impl HotkeyRuntime {
@@ -2748,12 +2880,12 @@ impl HotkeyRuntime {
         failures
     }
 
-    fn registered(&self) -> [bool; 4] {
+    fn registered(&self) -> [bool; 6] {
         self.registrations.each_ref().map(Option::is_some)
     }
 }
 
-fn hotkey_status_suffix(keys: Shortcuts<'_>, registered: [bool; 4]) -> String {
+fn hotkey_status_suffix(keys: Shortcuts<'_>, registered: [bool; 6]) -> String {
     let mut labels = Vec::new();
     let mut warnings = Vec::new();
     for (index, key) in keys.into_iter().enumerate() {
@@ -2879,6 +3011,7 @@ mod tests {
         vision::apply(&config, &mut file).unwrap();
         assert_eq!(file.raw_string("OcrApiKey"), Some(""));
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
+        profiles::tests::routing_and_controls(&config);
         let ui = AppWindow::new().unwrap();
         ui.set_source_text("original".into());
         let calls = Rc::new(Cell::new(0));
@@ -3278,17 +3411,27 @@ mod tests {
     fn shortcuts_track_enabled_settings_only() {
         let mut settings = easydict_core::AppSettings::default();
         settings.show_window_hotkey = "disabled".into();
-        assert_eq!(shortcuts(&settings), [None; 4]);
+        assert_eq!(shortcuts(&settings), [None; 6]);
         settings.enable_ocr_translate_hotkey = true;
         settings.enable_silent_ocr_hotkey = true;
         assert_eq!(
             shortcuts(&settings),
-            [None, None, Some("Ctrl+Alt+S"), Some("Ctrl+Alt+Shift+S")]
+            [
+                None,
+                None,
+                Some("Ctrl+Alt+S"),
+                Some("Ctrl+Alt+Shift+S"),
+                None,
+                None
+            ]
         );
         settings.ocr_translate_hotkey = "Ctrl+Q".into();
         assert_eq!(shortcuts(&settings)[2], Some("Ctrl+Q"));
         assert_eq!(
-            hotkey_status_suffix(shortcuts(&settings), [false, false, true, false]),
+            hotkey_status_suffix(
+                shortcuts(&settings),
+                [false, false, true, false, false, false]
+            ),
             " · 热键 截图翻译 Ctrl+Q · 静默识别热键注册失败"
         );
     }
@@ -3297,31 +3440,51 @@ mod tests {
     fn hotkey_status_lists_registered_and_failed_slots() {
         assert_eq!(
             hotkey_status_suffix(
-                [Some("Ctrl+Alt+T"), Some("Ctrl+Alt+D"), None, None],
-                [true, true, false, false]
+                [
+                    Some("Ctrl+Alt+T"),
+                    Some("Ctrl+Alt+D"),
+                    None,
+                    None,
+                    None,
+                    None
+                ],
+                [true, true, false, false, false, false]
             ),
             " · 热键 显示 Ctrl+Alt+T / 选区 Ctrl+Alt+D"
         );
         assert_eq!(
-            hotkey_status_suffix([Some("T"), None, None, None], [false, false, false, false]),
+            hotkey_status_suffix(
+                [Some("T"), None, None, None, None, None],
+                [false, false, false, false, false, false]
+            ),
             " · 显示热键注册失败"
         );
         assert_eq!(
             hotkey_status_suffix(
-                [None, Some("Ctrl+Alt+D"), None, None],
-                [false, true, false, false]
+                [None, Some("Ctrl+Alt+D"), None, None, None, None],
+                [false, true, false, false, false, false]
             ),
             " · 热键 选区 Ctrl+Alt+D"
         );
         assert_eq!(
             hotkey_status_suffix(
-                [Some("Ctrl+Alt+T"), Some("Ctrl+Alt+D"), None, None],
-                [true, false, false, false]
+                [
+                    Some("Ctrl+Alt+T"),
+                    Some("Ctrl+Alt+D"),
+                    None,
+                    None,
+                    None,
+                    None
+                ],
+                [true, false, false, false, false, false]
             ),
             " · 热键 显示 Ctrl+Alt+T · 选区热键注册失败"
         );
         assert_eq!(
-            hotkey_status_suffix([None, None, None, None], [false, false, false, false]),
+            hotkey_status_suffix(
+                [None, None, None, None, None, None],
+                [false, false, false, false, false, false]
+            ),
             ""
         );
     }
@@ -3352,7 +3515,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "temporarily registers global hotkeys Ctrl+Alt+Shift+F20..F24"]
+    #[ignore = "temporarily registers global hotkeys Ctrl+Alt+Shift+F19..F24"]
     fn hotkey_runtime_reloads_and_releases_registrations() {
         let mut runtime = HotkeyRuntime::default();
         assert!(
@@ -3360,6 +3523,8 @@ mod tests {
                 .reload([
                     Some("Ctrl+Alt+Shift+F24"),
                     Some("Ctrl+Alt+Shift+F23"),
+                    None,
+                    None,
                     None,
                     None
                 ])
@@ -3375,6 +3540,8 @@ mod tests {
                     Some("Ctrl+Alt+Shift+F24"),
                     Some("Ctrl+Alt+Shift+F23"),
                     None,
+                    None,
+                    None,
                     None
                 ])
                 .is_empty()
@@ -3387,10 +3554,12 @@ mod tests {
             Some("Ctrl+Alt+Shift+F23"),
             Some("Ctrl+Alt+Shift+F22"),
             Some("Ctrl+Alt+Shift+F21"),
+            Some("Ctrl+Alt+Shift+F20"),
+            Some("Ctrl+Alt+Shift+F19"),
         ];
         assert!(runtime.reload(all).is_empty());
-        assert_eq!(runtime.registered(), [true; 4]);
-        let duplicate = [None, None, all[2], all[2]];
+        assert_eq!(runtime.registered(), [true; 6]);
+        let duplicate = [None, None, all[2], all[2], None, None];
         assert_eq!(runtime.reload(duplicate)[0].slot, HotkeySlot::SilentOcr);
         assert_eq!(runtime.reload(duplicate)[0].slot, HotkeySlot::SilentOcr);
         // Both old registrations are released before the new ones are added.
@@ -3399,6 +3568,8 @@ mod tests {
                 .reload([
                     Some("Ctrl+Alt+Shift+F22"),
                     Some("Ctrl+Alt+Shift+F21"),
+                    None,
+                    None,
                     None,
                     None
                 ])
@@ -3414,6 +3585,8 @@ mod tests {
             Some("Ctrl+Alt+Shift+F20"),
             None,
             None,
+            None,
+            None,
         ]);
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].slot, HotkeySlot::Selection);
@@ -3425,18 +3598,27 @@ mod tests {
         assert!(!runtime.registered()[1]);
 
         // Disabling both slots drops every registration.
-        assert!(runtime.reload([None, None, None, None]).is_empty());
+        assert!(
+            runtime
+                .reload([None, None, None, None, None, None])
+                .is_empty()
+        );
         assert!(!runtime.registered()[0]);
         assert!(!runtime.registered()[1]);
 
         // Invalid input fails and is retried instead of being cached as success.
-        let failures = runtime.reload([Some("T"), None, None, None]);
+        let failures = runtime.reload([Some("T"), None, None, None, None, None]);
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].slot, HotkeySlot::Show);
         assert!(matches!(
             &failures[0].error,
             hotkey::HotkeyError::MissingModifier
         ));
-        assert_eq!(runtime.reload([Some("T"), None, None, None]).len(), 1);
+        assert_eq!(
+            runtime
+                .reload([Some("T"), None, None, None, None, None])
+                .len(),
+            1
+        );
     }
 }

@@ -171,8 +171,20 @@ target while the migration is incomplete; none of its files are removed here.
   but applications with inaccessible custom controls may not flag them.
   Disable OCR fallback to require accessible text. A nonactivating preview
   shows the word, translation and provider. Releasing the trigger or moving
-  away dismisses it. In-flight calls can finish after dismissal. Phonetics
-  and opening the mini window from the preview are still pending.
+  away dismisses it. In-flight calls can finish after dismissal. Click 打开 ↗
+  to query the word with the Mini service list. Phonetics are pending.
+  As in the current WinUI app, Main, Mini and Fixed share a window. Enable
+  Ctrl+Alt+M or Ctrl+Alt+F to translate a selection with the Mini or Fixed
+  list. With no selection the shortcut focuses input for one routed query.
+  Subsequent ordinary queries and screenshots use Main. The 翻译服务
+  section in settings configures each profile independently. Automatic rows
+  send text to their respective providers, manual rows wait for 查询, and
+  disabled rows receive nothing. Unsupported services remain in the settings
+  file. Up to two rows run concurrently with independent streaming results.
+  Editing the input invalidates queued work and callbacks. A result row
+  supports copy, pronunciation and retry. The toolbar follows the first
+  successful row in profile order. Cycling the engine explicitly selects
+  one Main provider until the Main service choices are edited again.
   A second hotkey can trigger selection translation using the legacy
   `TranslateSelectionHotkey`/`EnableTranslateSelectionHotkey` settings. A
   dedicated UI Automation worker reads the focused element's TextPattern
@@ -335,9 +347,9 @@ target while the migration is incomplete; none of its files are removed here.
   language's BCP-47 tag; the setting persists and updates runtime state
   immediately.
   The settings window edits shortcut sequences and enable flags for show,
-  selection translation, screenshot translation and silent OCR. Saving reloads all four
+  selection translation, screenshot translation, silent OCR, Mini and Fixed. Saving reloads all six
   immediately on the UI thread: existing registrations are released first,
-  enabled slots are re-registered with IDs 1 through 4, and failures are reported
+  enabled slots are re-registered with IDs 1 through 6, and failures are reported
   in the settings status with a concrete parse or Windows error (the main
   status shows registered/failed slot labels). A configuration that already
   registered successfully is not churned on unrelated saves, while a previous

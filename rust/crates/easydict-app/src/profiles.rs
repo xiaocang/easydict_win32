@@ -1,0 +1,401 @@
+//! Main, Mini and Fixed share one surface, with independent ordered service lists.
+use super::*;
+use easydict_core::AppSettings;
+use slint::{ComponentHandle, Model, VecModel};
+use std::{collections::BTreeMap, rc::Rc};
+
+type Modes = BTreeMap<String, bool>;
+fn services(s: &AppSettings, profile: i32) -> (&[String], &Modes) {
+    match profile {
+        1 => (
+            &s.mini_window_enabled_services,
+            &s.mini_window_service_enabled_query,
+        ),
+        2 => (
+            &s.fixed_window_enabled_services,
+            &s.fixed_window_service_enabled_query,
+        ),
+        _ => (
+            &s.main_window_enabled_services,
+            &s.main_window_service_enabled_query,
+        ),
+    }
+}
+fn rows(s: &AppSettings, profile: i32) -> Vec<(u8, bool)> {
+    let (list, flags) = services(s, profile);
+    let mut out = Vec::new();
+    for id in list {
+        let Some(engine) = engine_index_for_service(id) else {
+            continue;
+        };
+        if out.iter().any(|&(i, _)| i == engine) {
+            continue;
+        }
+        let auto = flags
+            .get(id)
+            .copied()
+            .or_else(|| {
+                flags
+                    .iter()
+                    .find_map(|(k, &v)| (engine_index_for_service(k) == Some(engine)).then_some(v))
+            })
+            .unwrap_or(true);
+        out.push((engine, auto));
+    }
+    out
+}
+fn mode(s: &AppSettings, p: i32, engine: u8) -> i32 {
+    rows(s, p)
+        .iter()
+        .find_map(|&(i, a)| (i == engine).then_some(if a { 2 } else { 1 }))
+        .unwrap_or(0)
+}
+fn set_mode(list: &mut Vec<String>, flags: &mut Modes, engine: u8, value: i32) {
+    let matches = |id: &String| engine_index_for_service(id) == Some(engine);
+    flags.retain(|k, _| !matches(k));
+    if value == 0 {
+        list.retain(|id| !matches(id));
+    } else {
+        let id = list
+            .iter()
+            .find(|id| matches(id))
+            .cloned()
+            .unwrap_or_else(|| {
+                let id = engine_id(engine).to_owned();
+                list.push(id.clone());
+                id
+            });
+        flags.insert(id, value == 2);
+    }
+}
+
+fn single_override(file: &SettingsFile) -> Option<u8> {
+    file.raw_string("RustSelectedService")
+        .and_then(engine_index_for_service)
+}
+
+pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
+    let s = file.settings();
+    let single = single_override(file);
+    window.set_mini_enabled(s.enable_show_mini_window_hotkey);
+    window.set_fixed_enabled(s.enable_show_fixed_window_hotkey);
+    window.set_mini_key(s.show_mini_window_hotkey.clone().into());
+    window.set_fixed_key(s.show_fixed_window_hotkey.clone().into());
+    let choices = Rc::new(VecModel::from(
+        (0..ENGINE_COUNT)
+            .map(|i| ServiceOption {
+                name: engine_name(i).into(),
+                main: single
+                    .map_or_else(|| mode(s, 0, i), |chosen| if chosen == i { 2 } else { 0 }),
+                mini: mode(s, 1, i),
+                fixed: mode(s, 2, i),
+            })
+            .collect::<Vec<_>>(),
+    ));
+    window.set_service_options(choices.clone().into());
+    window.on_set_mode(move |idx, profile, value| {
+        let Some(mut row) = choices.row_data(idx as usize) else {
+            return;
+        };
+        match profile {
+            1 => row.mini = value,
+            2 => row.fixed = value,
+            _ => row.main = value,
+        }
+        choices.set_row_data(idx as usize, row);
+    });
+}
+
+pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
+    let single = single_override(file);
+    let choices = window.get_service_options();
+    let edited = single.is_some_and(|chosen| {
+        choices
+            .iter()
+            .enumerate()
+            .any(|(i, row)| row.main != if i == chosen as usize { 2 } else { 0 })
+    });
+    let s = file.settings_mut();
+    s.enable_show_mini_window_hotkey = window.get_mini_enabled();
+    s.enable_show_fixed_window_hotkey = window.get_fixed_enabled();
+    s.show_mini_window_hotkey = nonempty_or(&window.get_mini_key(), "Ctrl+Alt+M");
+    s.show_fixed_window_hotkey = nonempty_or(&window.get_fixed_key(), "Ctrl+Alt+F");
+    let mut main_changed = false;
+    for (index, option) in window.get_service_options().iter().enumerate() {
+        let i = index as u8;
+        if (single.is_none() || edited) && option.main != mode(s, 0, i) {
+            main_changed = true;
+            set_mode(
+                &mut s.main_window_enabled_services,
+                &mut s.main_window_service_enabled_query,
+                i,
+                option.main,
+            );
+        }
+        if option.mini != mode(s, 1, i) {
+            set_mode(
+                &mut s.mini_window_enabled_services,
+                &mut s.mini_window_service_enabled_query,
+                i,
+                option.mini,
+            );
+        }
+        if option.fixed != mode(s, 2, i) {
+            set_mode(
+                &mut s.fixed_window_enabled_services,
+                &mut s.fixed_window_service_enabled_query,
+                i,
+                option.fixed,
+            );
+        }
+    }
+    if main_changed || edited {
+        file.set_raw_string("RustSelectedService", "");
+    }
+}
+
+pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, success: bool) {
+    if row < 0 {
+        ui.set_result_text(text);
+        return;
+    }
+    let model = ui.get_results();
+    let Some(mut item) = model.row_data(row as usize) else {
+        return;
+    };
+    item.answer = text;
+    item.busy = busy;
+    item.success = success;
+    model.set_row_data(row as usize, item);
+    // Copy and speech in the main toolbar follow the first successful
+    // service in configured order, independent of completion order.
+    ui.set_result_text(
+        model
+            .iter()
+            .find(|r| r.success)
+            .map(|r| r.answer)
+            .unwrap_or_default(),
+    );
+}
+
+pub fn install(
+    ui: &AppWindow,
+    file: Arc<Mutex<SettingsFile>>,
+    engine: Arc<AtomicU8>,
+    keys: Arc<Mutex<ProviderKeys>>,
+) {
+    let weak = ui.as_weak();
+    ui.on_refresh_services({
+        let weak = weak.clone();
+        let file = file.clone();
+        let engine = engine.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(file) = file.lock() else { return };
+            let index = initial_engine(
+                file.raw_string("RustSelectedService"),
+                &file.settings().main_window_enabled_services,
+            );
+            drop(file);
+            if engine.swap(index, Ordering::Relaxed) != index {
+                ui.set_service_name(engine_name(index).into());
+                sync_credential_ui(&ui, index, keys.as_ref());
+            }
+        }
+    });
+    ui.on_open_profile({
+        let weak = weak.clone();
+        move |profile, text| {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_invalidate_translation();
+            ui.set_profile_index(profile);
+            ui.set_next_profile(profile);
+            ui.set_source_text(text.clone());
+            ui.set_result_text("".into());
+            let _ = ui.window().show();
+            if let Some(hwnd) = main_handle(&ui) {
+                tray::activate_window(hwnd);
+            }
+            if text.trim().is_empty() {
+                ui.invoke_focus_input();
+                ui.set_status_text("请输入要翻译的文本".into());
+            } else {
+                ui.invoke_submit_profile(profile, false);
+            }
+        }
+    });
+    ui.on_use_answer({
+        let weak = weak.clone();
+        move |idx, speak| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(row) = ui.get_results().row_data(idx as usize) else {
+                return;
+            };
+            if !row.success {
+                return;
+            }
+            let old = ui.get_result_text();
+            ui.set_result_text(row.answer);
+            if speak {
+                ui.invoke_speak_result();
+            } else {
+                ui.invoke_copy_result();
+            }
+            ui.set_result_text(old);
+        }
+    });
+    ui.on_translate({
+        let weak = weak.clone();
+        move |screenshot| {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_submit_profile(0, screenshot);
+            }
+        }
+    });
+    let last_group = std::cell::RefCell::new(slint::SharedString::default());
+    ui.on_submit_profile(move |profile, screenshot| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Ok(file) = file.lock() else { return };
+        let single = profile == 0 && single_override(&file).is_some();
+        let plan = if single {
+            vec![(engine.load(Ordering::Relaxed), true)]
+        } else {
+            rows(file.settings(), profile)
+        };
+        drop(file);
+        let compact = profile == 0 && matches!(plan.as_slice(), [(_, true)]);
+        if !compact
+            && profile == ui.get_profile_index()
+            && screenshot == ui.get_screenshot_query()
+            && *last_group.borrow() == ui.get_source_text()
+            && ui.get_results().iter().any(|row| row.busy)
+        {
+            return;
+        }
+        if !compact || ui.get_profile_index() != profile || ui.get_results().row_count() > 0 {
+            ui.invoke_invalidate_translation();
+        }
+        ui.set_profile_index(profile);
+        ui.set_screenshot_query(screenshot);
+        if ui.get_source_text().trim().is_empty() {
+            ui.invoke_invalidate_translation();
+            ui.set_result_text("请先输入要翻译的文本".into());
+            return;
+        }
+        ui.set_next_profile(0);
+        if compact {
+            ui.invoke_query_service(plan[0].0.into(), -1, screenshot);
+            return;
+        }
+        ui.set_result_text("".into());
+        if plan.is_empty() {
+            ui.set_status_text("当前窗口没有可用的翻译服务，请在设置中选择。".into());
+            return;
+        }
+        last_group.replace(ui.get_source_text());
+        let results = plan
+            .iter()
+            .map(|&(i, _)| ServiceRow {
+                name: engine_name(i).into(),
+                engine: i.into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        ui.set_results(Rc::new(VecModel::from(results)).into());
+        ui.set_status_text("点击查询可单独使用一项服务".into());
+        for (idx, (i, auto)) in plan.into_iter().enumerate() {
+            if auto {
+                ui.invoke_query_service(i.into(), idx as i32, screenshot);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    // Runs in the existing Slint test platform, which has one event loop per thread.
+    pub(crate) fn routing_and_controls(config: &SettingsWindow) {
+        let mut file = SettingsFile::defaults(std::path::Path::new("test"));
+        file.set_raw_string("RustSelectedService", "ollama");
+        file.settings_mut().fixed_window_enabled_services =
+            vec!["ollama".into(), "google".into(), "custom-openai".into()];
+        populate(config, &file);
+        assert_eq!(config.get_service_options().row_data(10).unwrap().main, 2);
+        config.set_mini_enabled(true);
+        config.set_fixed_enabled(true);
+        config.invoke_set_mode(1, 2, 1);
+        save(config, &mut file);
+        assert_eq!(file.raw_string("RustSelectedService"), Some("ollama"));
+        assert_eq!(
+            &shortcuts(file.settings())[4..],
+            &[Some("Ctrl+Alt+M"), Some("Ctrl+Alt+F")]
+        );
+        config.invoke_set_mode(1, 0, 1);
+        save(config, &mut file);
+        assert_eq!(file.raw_string("RustSelectedService"), Some(""));
+        assert_eq!(rows(file.settings(), 0), [(1, false), (10, true)]);
+        let ui = AppWindow::new().unwrap();
+        install(
+            &ui,
+            Arc::new(Mutex::new(file)),
+            Default::default(),
+            Default::default(),
+        );
+        ui.set_source_text("original".into());
+        ui.on_invalidate_translation({
+            let weak = ui.as_weak();
+            move || weak.unwrap().set_results(Default::default())
+        });
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        ui.on_query_service({
+            let seen = seen.clone();
+            move |engine, row, ocr| seen.borrow_mut().push((engine, row, ocr))
+        });
+        ui.set_next_profile(2);
+        ui.invoke_submit_profile(ui.get_next_profile(), false);
+        assert_eq!(ui.get_next_profile(), 0);
+        assert_eq!(seen.take(), [(10, 0, false), (12, 2, false)]);
+        assert_eq!(ui.get_results().row_count(), 3);
+        assert_eq!(ui.get_results().row_data(1).unwrap().engine, 1);
+        display(&ui, 0, "".into(), true, false);
+        ui.invoke_submit_profile(2, false);
+        assert!(seen.borrow().is_empty());
+        display(&ui, 2, "last".into(), false, true);
+        display(&ui, 0, "first".into(), false, true);
+        assert_eq!(ui.get_result_text(), "first");
+        assert_eq!(ui.get_results().row_data(2).unwrap().answer, "last");
+        ui.invoke_translate(true);
+        assert_eq!(seen.take(), [(10, 1, true)]);
+        assert_eq!(ui.get_profile_index(), 0);
+        assert_eq!(ui.get_results().row_count(), 2);
+    }
+    #[test]
+    fn alias_order_manual_and_unavailable_providers() {
+        let mut s = AppSettings::default();
+        s.mini_window_enabled_services = vec![
+            "ollama".into(),
+            "google".into(),
+            "google_web".into(),
+            "mdx::local".into(),
+        ];
+        s.mini_window_service_enabled_query
+            .insert("GOOGLE_WEB".into(), false);
+        assert_eq!(rows(&s, 1), [(10, true), (1, false)]);
+        assert_eq!(rows(&s, 2), [(0, true)]);
+        set_mode(
+            &mut s.mini_window_enabled_services,
+            &mut s.mini_window_service_enabled_query,
+            1,
+            0,
+        );
+        assert_eq!(s.mini_window_enabled_services, ["ollama", "mdx::local"]);
+        set_mode(
+            &mut s.mini_window_enabled_services,
+            &mut s.mini_window_service_enabled_query,
+            10,
+            1,
+        );
+        assert_eq!(rows(&s, 1), [(10, false)]);
+    }
+}

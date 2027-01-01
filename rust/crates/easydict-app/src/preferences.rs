@@ -24,7 +24,10 @@ pub(super) fn install(
                 Some(w) => w,
                 None => return,
             };
-            let Ok(snapshot) = settings_file.lock().map(|file| file.settings().clone()) else {
+            let Ok(snapshot) = settings_file.lock().map(|file| {
+                profiles::populate(window, &file);
+                file.settings().clone()
+            }) else {
                 return;
             };
             vision::populate(window, &snapshot);
@@ -149,6 +152,7 @@ fn create(
                         window.set_settings_status(e.into());
                         return Err(());
                     }
+                    profiles::save(&window, &mut file);
                     let settings = file.settings_mut();
                     settings.gemini_model =
                         nonempty_or(&gemini_input, easydict_gemini::DEFAULT_MODEL);
@@ -255,6 +259,7 @@ fn create(
             };
             window.set_settings_status(settings_status.into());
             if let Some(main) = main_weak.upgrade() {
+                main.invoke_refresh_services();
                 main.invoke_reload_hover();
                 main.invoke_invalidate_translation();
                 let main_status = match &hotkey_suffix {

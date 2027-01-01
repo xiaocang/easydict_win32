@@ -9,7 +9,7 @@ type Work = Box<dyn FnOnce() + Send>;
 struct State {
     active: Option<(String, Ticket, HistoryKind)>,
     workers: usize,
-    pending: Option<Work>,
+    pending: std::collections::VecDeque<Work>,
 }
 #[derive(Clone, Default)]
 pub struct Requests(Arc<Mutex<State>>);
@@ -20,7 +20,7 @@ pub struct Ticket(Arc<()>);
 impl Requests {
     pub fn invalidate(&self) -> bool {
         let mut s = self.0.lock().unwrap();
-        s.pending = None;
+        s.pending.clear();
         s.active.take().is_some()
     }
 
@@ -32,7 +32,7 @@ impl Requests {
                 return None;
             }
         }
-        s.pending = None;
+        s.pending.clear();
         let ticket = Ticket::default();
         s.active = Some((key.to_owned(), ticket.clone(), kind));
         Some(ticket)
@@ -58,10 +58,20 @@ impl Requests {
     }
 
     pub fn submit(&self, work: impl FnOnce() + Send + 'static) {
+        self.schedule(work, false);
+    }
+    // Profile rows belong to the same query and must not replace one another.
+    pub fn submit_row(&self, work: impl FnOnce() + Send + 'static) {
+        self.schedule(work, true);
+    }
+    fn schedule(&self, work: impl FnOnce() + Send + 'static, append: bool) {
         let mut work: Work = Box::new(work);
         let mut state = self.0.lock().unwrap();
         if state.workers >= 2 {
-            state.pending = Some(work);
+            if !append {
+                state.pending.clear();
+            }
+            state.pending.push_back(work);
             return;
         }
         state.workers += 1;
@@ -71,7 +81,7 @@ impl Requests {
             loop {
                 work();
                 let mut s = queue.0.lock().unwrap();
-                if let Some(next) = s.pending.take() {
+                if let Some(next) = s.pending.pop_front() {
                     work = next;
                 } else {
                     s.workers -= 1;
@@ -191,6 +201,36 @@ mod tests {
         assert!(q.invalidate());
         assert_eq!(q.finish(&again), None);
     }
+    #[test]
+    fn waiting_rows_run_together_and_invalidation_discards_old_rows() {
+        use std::{sync::mpsc, time::Duration};
+        let q = Requests::default();
+        let (tx, rx) = mpsc::channel();
+        let mut resume = Vec::new();
+        for _ in 0..2 {
+            let (signal, wait) = mpsc::channel::<()>();
+            resume.push(signal);
+            q.submit_row(move || {
+                let _ = wait.recv();
+            });
+        }
+        let stale = tx.clone();
+        q.submit_row(move || stale.send(0).unwrap());
+        q.invalidate();
+        for i in 1..=5 {
+            let tx = tx.clone();
+            q.submit_row(move || tx.send(i).unwrap());
+        }
+        drop(tx);
+        drop(resume);
+        let mut received = (0..5)
+            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect::<Vec<_>>();
+        received.sort();
+        assert_eq!(received, [1, 2, 3, 4, 5]);
+        assert!(rx.recv().is_err());
+    }
+
     #[test]
     fn burst_keeps_only_newest_waiting_input() {
         use std::{sync::mpsc, time::Duration};

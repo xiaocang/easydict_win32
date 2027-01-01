@@ -5,6 +5,7 @@ struct Content {
     body: String,
     service: String,
     dpi: i32,
+    open: Cell<bool>,
 }
 
 fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
@@ -55,7 +56,7 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
                 &mut rect,
                 flags | DT_CALCRECT,
             );
-            rect.right = px(304);
+            rect.right = if size == 20 { px(222) } else { px(304) };
             rect.bottom = rect.bottom.clamp(y + px(size), y + px((size + 6) * limit));
             if !measure {
                 DrawTextW(
@@ -64,6 +65,26 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
                     text.len() as i32,
                     &mut rect,
                     flags | DT_END_ELLIPSIS,
+                );
+            }
+            if size == 20 && !measure {
+                let mut button = RECT {
+                    left: px(228),
+                    right: px(308),
+                    top: px(8),
+                    bottom: px(43),
+                };
+                let bg = CreateSolidBrush(0xf5f4dc);
+                FillRect(dc, &button, bg);
+                DeleteObject(bg);
+                SetTextColor(dc, 0x755e15);
+                let mut label: Vec<_> = "打开 ↗".encode_utf16().collect();
+                DrawTextW(
+                    dc,
+                    label.as_mut_ptr(),
+                    label.len() as i32,
+                    &mut button,
+                    DT_SINGLELINE | DT_CENTER | DT_VCENTER,
                 );
             }
             y = rect.bottom + px(8);
@@ -78,6 +99,17 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
     unsafe {
         if msg == WM_MOUSEACTIVATE {
             return MA_NOACTIVATE as LRESULT;
+        }
+        if msg == WM_LBUTTONDOWN {
+            let data = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Content;
+            if let Some(content) = data.as_ref() {
+                let x = (l as i16 as i32) * 96 / content.dpi;
+                let y = ((l >> 16) as i16 as i32) * 96 / content.dpi;
+                if (228..308).contains(&x) && (8..43).contains(&y) {
+                    content.open.set(true);
+                }
+            }
+            return 0;
         }
         if msg == WM_PAINT {
             let mut ps = zeroed();
@@ -145,6 +177,7 @@ impl Popup {
                 body: body.chars().take(512).collect(),
                 service: service.to_owned(),
                 dpi,
+                open: Cell::new(false),
             });
             // The allocation stays stable until Drop disconnects the window.
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&*content as *const Content) as isize);
@@ -180,13 +213,19 @@ impl Popup {
             Some(popup)
         }
     }
+    pub fn take_open(&self) -> Option<String> {
+        self.content
+            .open
+            .replace(false)
+            .then(|| self.content.word.clone())
+    }
     pub fn contains(&self, p: Position) -> bool {
         unsafe {
             let mut r = zeroed();
             if GetWindowRect(self.hwnd, &mut r) == 0 {
                 return false;
             }
-            let gap = 12 * self.content.dpi / 96;
+            let gap = 20 * self.content.dpi / 96;
             (r.left - gap..=r.right + gap).contains(&p.0)
                 && (r.top - gap..=r.bottom + gap).contains(&p.1)
         }

@@ -9,6 +9,7 @@ name = "easydict-rust"
 path = "src/main.rs"
 
 [dependencies]
+zip = {version="2.4.2",default-features=false,features=["deflate"]}
 boa_engine = {version="0.22",default-features=false}
 lzokay = { version="2.0.1", default-features=false, features=["decompress"] }
 image = { version="0.25", default-features=false, features=["png","jpeg"] }

@@ -105,6 +105,8 @@ slint::slint! {
     }
 
     export struct ActionDraft {glyph:string, key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
+    export struct BobField {key:string,label:string,hint:string,secret:bool,value:string,clear:bool,choices:[string],values:[string],choice:int}
+    export struct BobDraft {id:string,label:string,version:string,summary:string,cache:bool,retry:bool,expanded:bool,removed:bool,pending:bool,trusted:bool,valid:bool,fields:[BobField]}
     export struct MtKey {youdao:bool,pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct Suggestion {word:string,dictionary:string}
@@ -996,7 +998,12 @@ slint::slint! {
         in-out property <string> fixed-key;
         in-out property <bool> edit-services;
         in-out property <bool> bob-network;
-        in-out property <bool> has-bob;
+        in-out property <bool> bob-busy;
+        in-out property <bool> bob-open;
+        in-out property <bool> bob-ready;
+        in-out property <string> bob-status;
+        in-out property <[BobDraft]> bob-rows;
+        callback bob-action(bool);
         in-out property <bool> international-enabled: true;
         in-out property <bool> proxy-enabled;
         in-out property <string> proxy-uri;
@@ -1284,9 +1291,42 @@ slint::slint! {
                         CheckBox {text:"中国大陆服务不使用代理";checked <=> root.proxy-bypass-china;}
                         Text {text:"代理设置在重启后生效。请勿在地址中填写账号或密码。";wrap:word-wrap;font-size:12px;}
                     }
+                    Button {text:root.bob-open?"收起 Bob 插件":"管理 Bob 插件";clicked=>{root.bob-open=!root.bob-open;if root.bob-open {root.bob-action(false);}}}
+                    if root.bob-open: VerticalBox {
+                        Button {text:"安装或更新 .bobplugin";enabled:root.bob-ready && !root.bob-busy;clicked=>{root.bob-action(true);}}
+                        Text {text:"新插件保存后加入主窗口，默认手动查询。仅安装可信来源的插件。";wrap:word-wrap;font-size:12px;}
+                        CheckBox {text:"允许所有 Bob 插件通过 HTTPS 发送查询内容和插件选项";checked <=> root.bob-network;}
+                        if root.bob-status!="": Text {text:root.bob-status;wrap:word-wrap;}
+                        for plugin in root.bob-rows: VerticalBox {
+                            HorizontalBox {
+                                Text {text:plugin.label+" · "+plugin.version;horizontal-stretch:1;overflow:elide;vertical-alignment:center;}
+                                Button {text:plugin.expanded?"收起":"选项";enabled:!plugin.removed;clicked=>{plugin.expanded=!plugin.expanded;}}
+                                CheckBox {text:"移除";checked:plugin.removed;toggled=>{plugin.removed=self.checked;}}
+                            }
+                            if plugin.removed: Text {text:"保存后移除服务和密钥，原版安装目录保留。";wrap:word-wrap;}
+                            if plugin.expanded && !plugin.removed: VerticalBox {
+                                Text {text:plugin.id;wrap:word-wrap;font-size:12px;}
+                                if !plugin.valid: Text {text:"无法读取插件文件，请重新安装。";}
+                                if plugin.valid: VerticalBox {
+                                    if plugin.summary!="": Text {text:plugin.summary;wrap:word-wrap;}
+                                    if plugin.pending: CheckBox {text:"我信任该插件，并允许它读取本实例的选项和密钥";checked:plugin.trusted;toggled=>{plugin.trusted=self.checked;}}
+                                    for f in plugin.fields: HorizontalBox {
+                                        Text {width:124px;text:f.label;wrap:word-wrap;vertical-alignment:center;}
+                                        if f.choices.length>0: ComboBox {model:f.choices;current-index:f.choice;horizontal-stretch:1;selected(t)=>{f.choice=self.current-index;}}
+                                        if f.choices.length==0 && !f.secret: LineEdit {text:f.value;placeholder-text:f.hint;horizontal-stretch:1;edited(v)=>{f.value=v;}}
+                                        if f.secret: LineEdit {input-type:password;text:f.value;placeholder-text:f.hint;enabled:!f.clear;horizontal-stretch:1;edited(v)=>{f.value=v;}}
+                                        if f.secret: CheckBox {text:"清除";checked:f.clear;toggled=>{f.clear=self.checked;}}
+                                    }
+                                    HorizontalBox {
+                                        CheckBox {text:"允许结果缓存";checked:plugin.cache;toggled=>{plugin.cache=self.checked;}}
+                                        CheckBox {text:"允许文档自动重试";checked:plugin.retry;toggled=>{plugin.retry=self.checked;}}
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
                     if root.edit-services: VerticalBox {
-                        if root.has-bob: CheckBox {text:"允许已安装的 Bob 插件通过 HTTPS 发送查询内容及插件选项";checked <=> root.bob-network;}
                         CheckBox {text:"启用国际服务";checked <=> root.international-enabled;}
                         for item[i] in root.mt-keys: VerticalBox {
                             if item.youdao: CheckBox {text:"优先使用有道官方 API（需同时配置两项，连接失败时改用网页版）";checked <=> root.youdao-official;}
@@ -1864,7 +1904,7 @@ slint::slint! {
                 spacing: 10px;
                 Button {
                     text: "保存设置";
-                    enabled: !root.importing && !root.model-busy && !root.cleaning-history && !root.integration-busy;
+                    enabled: !root.bob-busy && !root.importing && !root.model-busy && !root.cleaning-history && !root.integration-busy;
                     primary: true;
                     clicked => { root.save-settings(); }
                 }
@@ -5093,6 +5133,7 @@ mod tests {
         preferences::verify_appearance(&config);
         preferences::verify_openai_options(&config);
         mt_settings::verify(&config);
+        bob::manage::verify(&config);
         language_menu::verify(&config);
         foundry::verify(&config);
         foundry::recovery::verify();

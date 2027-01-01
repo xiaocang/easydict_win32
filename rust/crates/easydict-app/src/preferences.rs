@@ -210,6 +210,7 @@ pub(super) fn install(
     ui.on_open_settings({
         let main_weak = ui.as_weak();
         let slot = std::cell::OnceCell::new();
+        let plugins: bob::manage::Shared = Default::default();
         move || {
             if let Some(ui) = main_weak.upgrade() {
                 ui.set_hide_on_blur(false);
@@ -223,6 +224,7 @@ pub(super) fn install(
                     speech.clone(),
                     history.clone(),
                     hotkey_runtime.clone(),
+                    plugins.clone(),
                 )
             };
             let window = match lazy_window(&slot, make, &main_weak) {
@@ -231,7 +233,7 @@ pub(super) fn install(
             };
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 language_menu::populate(window, &file);
-                window.set_has_bob(!file.bob_plugins().is_empty());
+                bob::manage::reset(window, &plugins);
                 window.set_bob_network(file.settings().rust_bob_https);
                 accounts::populate(window, &file);
                 profiles::populate(window, &file);
@@ -314,6 +316,7 @@ fn create(
     speech: speech::Speech,
     history: Arc<Mutex<HistoryStore>>,
     hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
+    plugins: bob::manage::Shared,
 ) -> Result<SettingsWindow, slint::PlatformError> {
     let Providers {
         provider_keys,
@@ -404,6 +407,7 @@ fn create(
     });
     vision::install(&settings_ui);
     accounts::install(&settings_ui);
+    bob::manage::install(&settings_ui, plugins.clone(), settings_file.clone());
     accounts::install_actions(&settings_ui, settings_file.clone());
     mt_settings::install(&settings_ui, provider_keys.clone());
     foundry::install(&settings_ui);
@@ -521,6 +525,8 @@ fn create(
                     accounts_changed = accounts::apply(&window, &mut file).map_err(|error| {
                         window.set_settings_status(error.into());
                     })?;
+                    accounts_changed |= bob::manage::apply(&window, &mut file, &plugins)
+                        .map_err(|e| window.set_settings_status(e.into()))?;
                     accounts_changed |=
                         guard.settings().rust_bob_https != file.settings().rust_bob_https;
                     super::mdx::manage::save(&window, &mut file)
@@ -534,6 +540,7 @@ fn create(
                     file.save().map_err(|_| {
                         window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
                     })?;
+                    bob::manage::commit(&plugins, &guard, &file);
                     *guard = file;
                     Ok(())
                 })
@@ -543,6 +550,7 @@ fn create(
             }
             let Some(snapshot) = settings_file.lock().ok().map(|file| {
                 *presets.lock().unwrap_or_else(|e| e.into_inner()) = presets::load(&file);
+                bob::manage::reset(&window, &plugins);
                 if accounts_changed {
                     accounts::init(&file);
                     *provider_keys.lock().unwrap_or_else(|e| e.into_inner()) =

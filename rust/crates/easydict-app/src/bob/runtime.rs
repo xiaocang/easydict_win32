@@ -30,7 +30,7 @@ pub(super) fn limit(child: &std::process::Child) -> Option<OwnedHandle> {
     }
 }
 
-fn read(path: &Path, root: &Path) -> Option<String> {
+pub(super) fn read(path: &Path, root: &Path) -> Option<String> {
     let p = path.canonicalize().ok()?;
     if !p.starts_with(root) || !p.is_file() {
         return None;
@@ -206,11 +206,8 @@ pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Val
         return None;
     }
     let manifest = read(&root.join("info.json"), &root)?;
-    let info: Value = serde_json::from_str(manifest.trim_start_matches('\u{feff}')).ok()?;
-    if info["identifier"] != job.identifier
-        || info["version"] != job.version
-        || !info["category"].as_str()?.eq_ignore_ascii_case("translate")
-    {
+    let info = package::info(&manifest).ok()?;
+    if info["identifier"] != job.identifier || info["version"] != job.version {
         return None;
     }
     let main = read(&root.join("main.js"), &root)?;

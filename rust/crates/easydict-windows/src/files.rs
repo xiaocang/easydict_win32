@@ -40,6 +40,9 @@ pub fn choose_document(owner: isize, save: bool) -> Result<Option<PathBuf>, Stri
     };
     choose(owner, save, filter)
 }
+pub fn choose_bob_plugin(owner: isize) -> Result<Option<PathBuf>, String> {
+    choose(owner, false, "Bob 翻译插件 (*.bobplugin)\0*.bobplugin\0\0")
+}
 pub fn choose_dictionary(owner: isize) -> Result<Option<PathBuf>, String> {
     choose(owner, false, "MDict 词典 (*.mdx)\0*.mdx\0\0")
 }

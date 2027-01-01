@@ -754,8 +754,6 @@ impl SettingsFile {
         self.values.contains_key(key)
     }
 
-    /// Read a single raw legacy value without deserializing it into the typed,
-    /// printable settings model. Used for DPAPI-protected credential fields.
     pub fn bob_root(&self) -> Option<PathBuf> {
         Some(self.path.parent()?.join("plugins").join("bob"))
     }
@@ -767,6 +765,23 @@ impl SettingsFile {
             .unwrap_or_default()
     }
 
+    pub fn set_bob_plugins(&mut self, values: Vec<Value>) -> Result<(), &'static str> {
+        if self
+            .values
+            .get("InstalledBobPlugins")
+            .is_some_and(|v| !v.is_array())
+        {
+            return Err("原有 Bob 插件设置不是列表，请检查配置");
+        }
+        self.values
+            .insert("InstalledBobPlugins".to_owned(), Value::Array(values));
+        Ok(())
+    }
+    pub fn remove_bob_option(&mut self, service: &str, option: &str) {
+        self.values.remove(&format!("BobOption:{service}:{option}"));
+    }
+
+    /// Read raw legacy values without copying credentials into the printable settings model.
     pub fn raw_string(&self, key: &str) -> Option<&str> {
         self.values.get(key).and_then(Value::as_str)
     }

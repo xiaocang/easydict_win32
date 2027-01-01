@@ -1238,7 +1238,16 @@ The phases above are the roadmap, not a claim of completed parity.
 
 The Rust host recognizes WinUI `InstalledBobPlugins` entries in settings.json
 and the corresponding `plugins/bob/<identifier>/<version>` directories.
-Select an installed service under 翻译服务 in the main, Mini or fixed profile.
+Open 翻译服务 → 管理 Bob 插件 to import a local `.bobplugin`, update a
+matching instance, edit text/menu options or remove it. Confirm the source
+before saving. An update can access previously saved keys. Secure options
+are protected with Windows DPAPI. New services are manual in the main
+window and can be enabled in the Mini and fixed profiles. Extraction runs
+off the UI thread with limits of 2,000 entries, 32 MiB per file and 64 MiB
+total. The preview requires strict JSON and a UTF-8 main.js of at most
+8 MiB. A fresh directory is activated only after settings are saved.
+Removal clears service references and credentials. Original WinUI plugin
+folders are retained.
 The registry uses the full `bob:<identifier>:<instance>` ID. It reads ordinary
 options and only that instance's protected `BobOption:` values. The original
 Bob SDK prelude runs in Boa, inside a disposable worker with a 384 MiB process
@@ -1251,8 +1260,8 @@ Network access starts off. Enabling Bob HTTPS under 翻译服务 allows **all**
 installed plugins to send text and their own options to HTTPS endpoints they
 choose, including private hosts. Only enable this for trusted installations.
 GET and POST have a 4 MiB response cap, no redirects and up to 16 calls per
-translation. HTTP streams are delivered as one buffered chunk. No package
-installer, writable sandbox, CryptoJS or persistent script state yet.
+translation. HTTP streams are delivered as one buffered chunk. Writable sandbox,
+CryptoJS and persistent script state are still pending.
 This preview uses the built-in engine and needs no Node or .NET runtime.
 
 ## Local toolchain used

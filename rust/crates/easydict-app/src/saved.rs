@@ -152,7 +152,14 @@ fn select(ui: &AppWindow, store: &HistoryStore, index: Option<usize>, slot: i32)
     let e = &store.entries()[index];
     view.set_item(row(e, false));
     let mut providers = BTreeSet::new();
-    providers.insert(&e.service);
+    fn provider(e: &HistoryEntry) -> &str {
+        if e.service_id.is_empty() {
+            &e.service
+        } else {
+            &e.service_id
+        }
+    }
+    providers.insert(provider(e));
     let related = store
         .entries()
         .iter()
@@ -162,7 +169,7 @@ fn select(ui: &AppWindow, store: &HistoryStore, index: Option<usize>, slot: i32)
                 && other.from == e.from
                 && other.to == e.to
                 && other.source == e.source
-                && providers.insert(&other.service)
+                && providers.insert(provider(other))
         })
         .map(|e| row(e, false))
         .collect();
@@ -217,12 +224,61 @@ impl Browser {
     }
 }
 
-type Current = Mutex<Option<HistoryEntry>>;
+// -1 is the compact single answer. Other keys are stable row positions for
+// one query, independent of completion order and changes to ledger indices.
+type Answers = std::collections::BTreeMap<i32, HistoryEntry>;
+pub(super) type Current = Mutex<Answers>;
+
+fn visible(ui: &AppWindow, row: i32, entry: &HistoryEntry) -> bool {
+    if row == -1 {
+        return ui.get_results().row_count() == 0
+            && !ui.get_working()
+            && ui.get_answer_service() == entry.service.as_str()
+            && ui.get_result_text() == entry.translation.as_str();
+    }
+    row >= 0
+        && ui.get_results().row_data(row as usize).is_some_and(|item| {
+            item.success
+                && !item.busy
+                && item.name == entry.service.as_str()
+                && item.answer == entry.translation.as_str()
+        })
+}
+
+fn show_star(ui: &AppWindow, row: i32, entry: &HistoryEntry) {
+    if !visible(ui, row, entry) {
+        return;
+    }
+    if row == -1 {
+        show_history_detail(ui, entry);
+    } else {
+        let model = ui.get_results();
+        if let Some(mut item) = model.row_data(row as usize) {
+            item.favorite = entry.favorite;
+            model.set_row_data(row as usize, item);
+        }
+    }
+}
+
+fn sync_stars(ui: &AppWindow, active: &mut Answers, updated: &HistoryEntry) {
+    for (&row, entry) in active.iter_mut() {
+        if entry.same_result(updated) {
+            entry.favorite = updated.favorite;
+            if !updated.favorite {
+                entry.pinned = false;
+                entry.tags.clear();
+                entry.note.clear();
+            }
+            show_star(ui, row, entry);
+        }
+    }
+}
 
 pub fn record(
     ui: &AppWindow,
     ledger: &Mutex<HistoryStore>,
     current: &Current,
+    row: i32,
     mut entry: HistoryEntry,
 ) -> bool {
     let v = ui.global::<Saved>();
@@ -235,15 +291,13 @@ pub fn record(
         store.add(entry.clone(), v.get_retention_days().max(1) as u32);
         saved = store.save().is_ok();
     }
-    if ui.get_answer_service() == entry.service.as_str()
-        && ui.get_result_text() == entry.translation.as_str()
-    {
+    if visible(ui, row, &entry) {
         if let Some(index) = store.index_of(&entry) {
-            entry = store.entries()[index].clone();
+            entry.favorite = store.entries()[index].favorite;
         }
-        show_history_detail(ui, &entry);
-        if let Ok(mut item) = current.lock() {
-            *item = Some(entry);
+        if let Ok(mut active) = current.lock() {
+            show_star(ui, row, &entry);
+            active.insert(row, entry);
         }
     }
     drop(store);
@@ -277,7 +331,8 @@ fn restore(ui: &AppWindow, entry: &HistoryEntry, current: &Current, rerun: bool)
         );
     }
     if let Ok(mut item) = current.lock() {
-        *item = Some(entry.clone());
+        item.clear();
+        item.insert(-1, entry.clone());
     }
     show_history_detail(ui, entry);
     ui.set_status_text(
@@ -593,27 +648,32 @@ pub fn install(
                 let Ok(mut active) = current.lock() else {
                     return;
                 };
-                let active_index = active.as_ref().and_then(|e| store.index_of(e));
                 let index = if v.get_opened() {
-                    state.selected(&store)
+                    let Some(i) = state.selected(&store) else {
+                        return;
+                    };
+                    i
                 } else {
-                    active_index
-                };
-                let Some(index) = index else {
-                    if !v.get_opened() && action == Favorite {
-                        if let Some(entry) = active.as_ref() {
-                            match store.favorite_only(entry) {
-                                Ok(i) => {
-                                    let item = &store.entries()[i];
-                                    show_history_detail(&ui, item);
-                                    *active = Some(item.clone());
-                                    ui.set_status_text("已收藏".into());
-                                }
-                                Err(_) => ui.set_status_text("收藏保存失败".into()),
-                            }
-                        }
+                    if action != Favorite {
+                        return;
                     }
-                    return;
+                    let Some(entry) = active
+                        .get(&value)
+                        .filter(|entry| visible(&ui, value, entry))
+                    else {
+                        return;
+                    };
+                    let Some(i) = store.index_of(entry) else {
+                        match store.favorite_only(entry) {
+                            Ok(index) => {
+                                sync_stars(&ui, &mut active, &store.entries()[index]);
+                                ui.set_status_text("已收藏".into());
+                            }
+                            Err(_) => ui.set_status_text("收藏保存失败".into()),
+                        }
+                        return;
+                    };
+                    i
                 };
                 let tags = parse_tag_list(v.get_edit_tags().as_str());
                 let note = v.get_edit_note();
@@ -626,6 +686,8 @@ pub fn install(
                     Remove => Edit::RemoveHistory,
                     _ => Edit::ToggleFavorite,
                 };
+                // Unstarring a private favorite removes the row entirely.
+                let mut updated = store.entries()[index].clone();
                 let removed = match store.edit(index, edit) {
                     Err(error) => {
                         let msg = match error {
@@ -641,19 +703,8 @@ pub fn install(
                     }
                     Ok(removed) => removed,
                 };
-                if active_index == Some(index) {
-                    if let Some(item) = active.as_mut() {
-                        if removed {
-                            item.favorite = false;
-                            item.pinned = false;
-                            item.note.clear();
-                            item.tags.clear();
-                        } else {
-                            *item = store.entries()[index].clone();
-                        }
-                        show_history_detail(&ui, item);
-                    }
-                }
+                updated.favorite = !removed && store.entries()[index].favorite;
+                sync_stars(&ui, &mut active, &updated);
                 let msg = match action {
                     Save => "已保存收藏",
                     Remove => "已从历史记录移除",
@@ -679,9 +730,17 @@ pub fn install(
         }
     });
     let weak = ui.as_weak();
-    ui.on_toggle_history_favorite(move || {
+    ui.on_toggle_history_favorite(move |row| {
         if let Some(ui) = weak.upgrade() {
-            ui.global::<Saved>().invoke_dispatch(Favorite, 0);
+            let view = ui.global::<Saved>();
+            if view.get_opened() {
+                return;
+            }
+            if view.get_cleaning() > 0 {
+                ui.set_status_text("正在清理历史记录，请稍候".into());
+                return;
+            }
+            view.invoke_dispatch(Favorite, row);
         }
     });
 }
@@ -694,7 +753,7 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
         .set_metadata(1, "work note", &["Tech".into(), "reading".into()])
         .unwrap();
     let ledger = Arc::new(Mutex::new(store));
-    let current = Arc::new(Mutex::new(None));
+    let current = Arc::new(Current::default());
     install(
         &ui,
         ledger.clone(),
@@ -803,9 +862,9 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
     fresh.source = "private".into();
     ui.set_answer_service(fresh.service.as_str().into());
     ui.set_result_text(fresh.translation.as_str().into());
-    assert!(record(&ui, &ledger, &current, fresh.clone()));
+    assert!(record(&ui, &ledger, &current, -1, fresh.clone()));
     assert_eq!(ledger.lock().unwrap().len(), 2);
-    ui.invoke_toggle_history_favorite();
+    ui.invoke_toggle_history_favorite(-1);
     assert!(ui.get_history_favorite());
     assert!(
         ledger
@@ -821,8 +880,9 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
             .matching_indices_filtered("private", true),
         [0]
     );
-    ui.invoke_toggle_history_favorite();
+    ui.invoke_toggle_history_favorite(-1);
     assert_eq!(ledger.lock().unwrap().len(), 2);
+    verify_row_stars(&ui, &ledger, &current, fresh.clone());
     let mut db = ledger.lock().unwrap();
     db.clear();
     for i in 0..1000 {
@@ -902,4 +962,76 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
     assert_eq!(db.entries()[0].tags, ["draft"]);
     assert!(db.entries()[0].hidden);
     assert!(db.entries()[1].tags.is_empty());
+}
+
+#[cfg(test)]
+fn verify_row_stars(
+    ui: &AppWindow,
+    ledger: &Mutex<HistoryStore>,
+    current: &Current,
+    mut entry: HistoryEntry,
+) {
+    let view = ui.global::<Saved>();
+    assert!(view.get_disabled());
+    let initial = ledger.lock().unwrap().len();
+    entry.kind = HistoryKind::ScreenshotTranslation;
+    entry.service = "shared".into();
+    entry.source = "screen".into();
+    entry.translation = "same answer".into();
+    entry.service_id = "ai-profile:second".into();
+    let mut first = entry.clone();
+    first.service_id = "custom-openai".into();
+    ui.set_results(model(vec![
+        ServiceRow {
+            name: "shared".into(),
+            ..Default::default()
+        };
+        2
+    ]));
+    let star = |i| ui.get_results().row_data(i).unwrap().favorite;
+    profiles::display(ui, 0, "partial".into(), true, false);
+    profiles::display(ui, 1, entry.translation.as_str().into(), false, true);
+    assert!(record(ui, ledger, current, 1, entry.clone()));
+    assert!(ui.get_working());
+    ui.invoke_toggle_history_favorite(1);
+    assert!(star(1));
+    ui.invoke_toggle_history_favorite(0);
+    ui.invoke_toggle_history_favorite(-1);
+    ui.invoke_toggle_history_favorite(9);
+    profiles::display(ui, 0, first.translation.as_str().into(), false, true);
+    assert!(record(ui, ledger, current, 0, first.clone()));
+    assert!(star(1) && !star(0));
+    {
+        let db = ledger.lock().unwrap();
+        assert_eq!(db.len(), initial + 1);
+        let saved = &db.entries()[0];
+        assert!(saved.hidden && saved.favorite && saved.same_result(&entry));
+        assert_eq!(saved.kind, HistoryKind::ScreenshotTranslation);
+    }
+    ui.invoke_toggle_history_favorite(0);
+    assert!(star(0) && star(1));
+    view.invoke_dispatch(SavedAction::Favorites, 0);
+    view.invoke_dispatch(SavedAction::Select, 0);
+    view.invoke_dispatch(SavedAction::Favorite, 0);
+    view.invoke_dispatch(SavedAction::Leave, 0);
+    assert!(!star(0) && star(1));
+    profiles::display(ui, 1, "".into(), true, false);
+    ui.invoke_toggle_history_favorite(1);
+    assert_eq!(ledger.lock().unwrap().len(), initial + 1);
+    profiles::display(ui, 1, entry.translation.as_str().into(), false, true);
+    assert!(record(ui, ledger, current, 1, entry));
+    assert!(star(1));
+    ui.invoke_toggle_history_favorite(1);
+    assert!(!star(1));
+    assert_eq!(ledger.lock().unwrap().len(), initial);
+    view.set_disabled(false);
+    assert!(record(ui, ledger, current, 0, first));
+    ui.invoke_toggle_history_favorite(0);
+    assert!(star(0));
+    assert!(!ledger.lock().unwrap().entries()[0].hidden);
+    ui.invoke_toggle_history_favorite(0);
+    assert_eq!(ledger.lock().unwrap().len(), initial + 1);
+    view.set_disabled(true);
+    current.lock().unwrap().clear();
+    ui.set_results(Default::default());
 }

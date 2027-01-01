@@ -270,6 +270,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 - `easydict-history`: newest-first JSON history ledger with exact dedupe,
   capacity bound, age retention and atomic persistence. Successful/cached
   results append to `rust-history.json` when `HistoryEnabled` is true.
+  Each successful result has its own star, including manual queries,
+  screenshots and grammar corrections. A completed row can be starred while
+  another service is still streaming. New entries and WinUI imports retain
+  the service ID so identically named accounts can save the same text
+  independently. Older JSON records without an ID still match by display
+  name for primary services. They remain separate from additional AI profiles.
   Automatic recording defaults to off. Users can opt in and choose 1–3650
   days of retention. Starring a result with recording disabled saves it
   only in Favorites. Removing history keeps favorites, and removing the last

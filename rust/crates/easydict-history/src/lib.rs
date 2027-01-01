@@ -51,7 +51,7 @@ pub fn import_legacy_history(
     let query = if has_favorites {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
                 COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, \
-                COALESCE(fr.id, fq.id), COALESCE(fr.note, fq.note, ''), COALESCE(fr.pinned, fq.pinned, 0), q.history_visible \
+                COALESCE(fr.id, fq.id), COALESCE(fr.note, fq.note, ''), COALESCE(fr.pinned, fq.pinned, 0), q.history_visible, q.preview_provider_id \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
          LEFT JOIN favorites fq ON fq.query_id = q.id AND fq.result_id IS NULL \
@@ -62,14 +62,14 @@ pub fn import_legacy_history(
            AND q.mode IN ('translation','ocr','grammar') \
          UNION ALL \
          SELECT q.created_utc, r.provider_name, q.source_text, r.plain_text, q.source_language, q.target_language, \
-                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fr.id, COALESCE(fr.note, ''), fr.pinned, 0 \
+                q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, fr.id, COALESCE(fr.note, ''), fr.pinned, 0, r.provider_id \
          FROM favorites fr JOIN saved_results r ON r.id = fr.result_id \
          JOIN saved_queries q ON q.id = fr.query_id AND q.id = r.query_id \
          WHERE r.provider_id <> q.preview_provider_id AND q.mode IN ('translation','ocr','grammar') \
          ORDER BY 1 DESC"
     } else {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
-                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END \
+                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, CASE WHEN q.mode = 'grammar' THEN r.payload_json END, q.preview_provider_id \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
          WHERE q.history_visible = 1 AND q.mode IN ('translation','ocr','grammar') \
@@ -112,6 +112,7 @@ pub fn import_legacy_history(
             favorite_note,
             has_favorites && row.get::<_, bool>(11)?,
             has_favorites && !row.get::<_, bool>(12)?,
+            row.get::<_, String>(if has_favorites { 13 } else { 9 })?,
         ))
     })?;
     let mut entries = Vec::new();
@@ -129,6 +130,7 @@ pub fn import_legacy_history(
             favorite_note,
             pinned,
             hidden,
+            service_id,
         ) = row?;
         let parsed = chrono::DateTime::parse_from_rfc3339(&created)
             .map_err(|_| ImportError::Timestamp(created.clone()))?;
@@ -145,6 +147,7 @@ pub fn import_legacy_history(
             kind,
             created_at: parsed.timestamp().max(0) as u64,
             service,
+            service_id,
             source,
             translation,
             from,
@@ -195,6 +198,8 @@ pub struct HistoryEntry {
     pub kind: HistoryKind,
     pub created_at: u64,
     pub service: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service_id: String,
     pub source: String,
     pub translation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +274,27 @@ fn text_element_count(value: &str) -> usize {
 }
 
 impl HistoryEntry {
+    /// A result keeps its identity when its timestamp, notes or visibility change.
+    pub fn same_result(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.same_provider(other)
+            && self.source == other.source
+            && self.translation == other.translation
+            && self.from == other.from
+            && self.to == other.to
+    }
+
+    fn same_provider(&self, other: &Self) -> bool {
+        if !self.service_id.is_empty() && !other.service_id.is_empty() {
+            return self.service_id == other.service_id;
+        }
+        // Early Rust ledgers only had display names. Do not guess which
+        // additional AI account an unkeyed record belonged to.
+        self.service == other.service
+            && !self.service_id.starts_with("ai-profile:")
+            && !other.service_id.starts_with("ai-profile:")
+    }
+
     fn local_time(&self) -> Option<chrono::DateTime<chrono::Local>> {
         chrono::DateTime::from_timestamp(i64::try_from(self.created_at).ok()?, 0)
             .map(|dt| dt.with_timezone(&chrono::Local))
@@ -366,14 +392,9 @@ impl HistoryStore {
     }
 
     pub fn index_of(&self, entry: &HistoryEntry) -> Option<usize> {
-        self.entries.iter().position(|existing| {
-            existing.kind == entry.kind
-                && existing.service == entry.service
-                && existing.source == entry.source
-                && existing.translation == entry.translation
-                && existing.from == entry.from
-                && existing.to == entry.to
-        })
+        self.entries
+            .iter()
+            .position(|existing| existing.same_result(entry))
     }
 
     /// An explicit star must work even when automatic recording is disabled.
@@ -693,6 +714,7 @@ mod tests {
             explanation: None,
             created_at: 100,
             service: "Youdao".into(),
+            service_id: String::new(),
             source: source.into(),
             translation: "你好".into(),
             from: "auto".into(),
@@ -703,6 +725,31 @@ mod tests {
             tags: Vec::new(),
             note: String::new(),
         }
+    }
+
+    #[test]
+    fn same_label_accounts_keep_independent_stars_after_reload() {
+        let file = path("same-label");
+        let mut store = HistoryStore::load(&file, 10);
+        let mut first = entry("same");
+        first.service = "shared".into();
+        first.service_id = "custom-openai".into();
+        let mut other = first.clone();
+        other.service_id = "ai-profile:second".into();
+        store.add(first.clone(), 0);
+        store.favorite_only(&other).unwrap();
+        let mut loaded = HistoryStore::load(&file, 10);
+        assert_eq!(loaded.len(), 2);
+        assert!(!loaded.entries()[loaded.index_of(&first).unwrap()].favorite);
+        other.service = "renamed".into();
+        loaded.add(other, 0);
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded.entries()[0].favorite);
+        let mut old = first.clone();
+        old.service_id.clear();
+        assert!(old.same_result(&first));
+        assert!(!old.same_result(&loaded.entries()[0]));
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]
@@ -1196,6 +1243,7 @@ mod tests {
         assert_eq!(imported[3].kind, HistoryKind::Grammar);
         assert_eq!(imported[3].note, "grammar note");
         assert_eq!(imported[0].source, "selected");
+        assert_eq!(imported[0].service_id, "youdao");
         assert_eq!(imported[0].translation, "selected translation");
         assert!(imported[0].favorite);
         assert_eq!(imported[0].note, "result note");
@@ -1225,6 +1273,7 @@ mod tests {
         let all = import_legacy_history(&db, 1).unwrap();
         assert_eq!(all.len(), 4);
         let alt = all.iter().find(|e| e.service == "DeepL").unwrap();
+        assert_eq!(alt.service_id, "deepl");
         assert!(alt.favorite && alt.hidden && alt.pinned);
         assert_eq!(alt.tags, ["alternate-tag"]);
         assert_eq!(alt.translation, "alternate");

@@ -498,6 +498,7 @@ fn exercise(path: &str) {
     });
     if path == "accounts" {
         assert_eq!(record["service"], "Shared label");
+        assert_eq!(record["service_id"], "ai-profile:two");
     }
     if path == "magpie" {
         assert_eq!(record["service"], "Magpie");
@@ -566,7 +567,13 @@ fn exercise(path: &str) {
                 serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
             rows.into_iter().next()
         });
-        for field in ["kind", "translation", "explanation", "service"] {
+        for field in [
+            "kind",
+            "translation",
+            "explanation",
+            "service",
+            "service_id",
+        ] {
             assert_eq!(restored[field], record[field]);
         }
         drop(restarted);
@@ -593,6 +600,14 @@ fn exercise(path: &str) {
             wait_for("account-specific result", || {
                 let rows: Vec<serde_json::Value> =
                     serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
+                assert_eq!(
+                    rows.first()?["service_id"],
+                    if id == "one" {
+                        "custom-openai"
+                    } else {
+                        "ai-profile:two"
+                    }
+                );
                 (rows.first()?["translation"] == id).then_some(())
             });
             drop(app);

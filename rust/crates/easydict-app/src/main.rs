@@ -48,7 +48,7 @@ slint::slint! {
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct IdleService {initial:string,name:string, automatic:bool}
-    export struct ServiceRow {duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export struct ServiceRow {favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component DictionaryText inherits VerticalLayout {
         in property <string> readings;
         in property <string> body;
@@ -130,7 +130,7 @@ slint::slint! {
         callback quit-app();
         callback toggle-pin();
         callback cycle-theme();
-        callback toggle-history-favorite();
+        callback toggle-history-favorite(int);
         callback cycle-source(int);
         callback toggle-clipboard();
         callback toggle-auto-translate();
@@ -401,7 +401,7 @@ slint::slint! {
                             Text {text:root.grammar-mode?"语法纠错":"翻译结果";font-size:16px;font-weight:600;color:Ink.muted;vertical-alignment:center;}
                             if root.profile-index!=0: Text {text:root.profile-index==1?"  /  Mini":"  /  固定窗口";vertical-alignment:center;color:Ink.muted;}
                             Rectangle {horizontal-stretch:1;}
-                            if root.history-has-selection && !root.working: Tool {shape:Shapes.star;label:root.history-favorite?"取消收藏":"收藏";checked:root.history-favorite;clicked=>{root.toggle-history-favorite();}}
+                            if root.results.length==0 && root.history-has-selection && !root.working: Tool {shape:Shapes.star;label:root.history-favorite?"取消收藏":"收藏";checked:root.history-favorite;clicked=>{root.toggle-history-favorite(-1);}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.copy;label:"复制译文";clicked=>{root.copy-result();}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.play;label:"朗读译文";clicked=>{root.speak-result();}}
                         }
@@ -437,6 +437,10 @@ slint::slint! {
                                         HorizontalLayout {
                                             Text {text:row.name;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
                                             Text {text:row.duration;color:Ink.muted;font-size:12px;vertical-alignment:center;}
+                                            if row.success && row.answer!="": Tool {
+                                                label:row.favorite?"取消收藏":"收藏";shape:Shapes.star;checked:row.favorite;
+                                                clicked=>{root.toggle-history-favorite(i);}
+                                            }
                                             if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
                                             if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
                                             Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
@@ -1257,7 +1261,7 @@ fn main() -> Result<(), slint::PlatformError> {
         eprintln!("[rust-history] could not prune expired history: {error}");
     }
     let history_store = Arc::new(Mutex::new(history));
-    let history_selected = Arc::new(Mutex::new(None));
+    let history_selected = Arc::new(saved::Current::default());
     let provider_keys = Arc::new(Mutex::new(ProviderKeys::load(&settings_file)));
     let deepl_use_free_api = Arc::new(AtomicBool::new(settings.deep_l_use_free_api));
     let deepl_use_quality_optimized =
@@ -2262,7 +2266,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if let Some(ui) = weak.upgrade() {
                 if let Ok(mut active) = selected.lock() {
-                    *active = None;
+                    active.clear();
                 }
                 clear_history_detail(&ui);
                 ui.set_result_text("".into());
@@ -2373,6 +2377,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let stream_ticket = ticket.clone();
             let started = std::time::Instant::now();
             let completed_engine = engine.clone();
+            let service_id = engine_id(selected_engine);
             let complete = move |ui: AppWindow,
                                  result: Result<
                 easydict_core::TranslationResult,
@@ -2394,6 +2399,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             kind,
                             created_at: 0,
                             service: result.service.clone(),
+                            service_id,
                             source: history_source.clone(),
                             translation: result.text.clone(),
                             explanation: result.explanation.clone(),
@@ -2417,6 +2423,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             &ui,
                             &history_store_for_request,
                             &history_selected_for_request,
+                            row,
                             entry,
                         );
                         ui.set_status_text(
@@ -3988,6 +3995,7 @@ mod tests {
                 explanation: None,
                 created_at: 1,
                 service: "DeepL".into(),
+                service_id: String::new(),
                 source: "hello".into(),
                 translation: "你好".into(),
                 from: "en".into(),
@@ -4006,6 +4014,7 @@ mod tests {
                 explanation: None,
                 created_at: 2,
                 service: "Youdao".into(),
+                service_id: String::new(),
                 source: "bonjour".into(),
                 translation: "你好".into(),
                 from: "fr".into(),

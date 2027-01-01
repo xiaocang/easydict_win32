@@ -318,6 +318,9 @@ pub fn set_elapsed(ui: &AppWindow, row: i32, elapsed: &str) {
 pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, success: bool) {
     if row < 0 {
         ui.set_working(busy);
+        if !success {
+            clear_history_detail(ui);
+        }
         if busy {
             ui.set_duration(Default::default());
         }
@@ -345,6 +348,7 @@ pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, 
     }
     item.busy = busy;
     item.success = success;
+    item.favorite = false;
     model.set_row_data(row as usize, item);
     ui.set_working(model.iter().any(|r| r.busy));
     // Copy and speech in the main toolbar follow the first successful

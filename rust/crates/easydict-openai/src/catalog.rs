@@ -22,7 +22,7 @@ pub enum Source<'a> {
     OrcaRouter,
 }
 type Result<T> = std::result::Result<T, &'static str>;
-const LIMIT: u64 = 8 * 1024 * 1024;
+pub(super) const LIMIT: u64 = 8 * 1024 * 1024;
 const UNSUPPORTED: &str = "目录接口不可用";
 
 fn sibling(endpoint: &str, suffixes: &[&str], tail: &str) -> Result<Url> {
@@ -124,25 +124,32 @@ pub(super) fn fetch_json(
     let response = request
         .send()
         .map_err(|_| "无法读取模型列表，请检查网络和端点")?;
-    match response.status().as_u16() {
+    catalog_status(response.status())?;
+    let mut data = Vec::new();
+    response
+        .take(LIMIT + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| "读取模型列表失败")?;
+    if cancel.load(Ordering::Acquire) {
+        return Err("已取消");
+    }
+    catalog_json(&data)
+}
+pub(super) fn catalog_status(status: reqwest::StatusCode) -> Result<()> {
+    match status.as_u16() {
         200..=299 => {}
         401 | 403 => return Err("服务拒绝访问，请检查账户密钥"),
         404 | 405 => return Err(UNSUPPORTED),
         429 => return Err("请求过于频繁，请稍后重试"),
         _ => return Err("模型服务返回错误状态"),
     }
-    let mut data = Vec::new();
-    response
-        .take(LIMIT + 1)
-        .read_to_end(&mut data)
-        .map_err(|_| "读取模型列表失败")?;
+    Ok(())
+}
+pub(super) fn catalog_json(data: &[u8]) -> Result<Value> {
     if data.len() as u64 > LIMIT {
         return Err("模型列表超过 8 MiB");
     }
-    if cancel.load(Ordering::Acquire) {
-        return Err("已取消");
-    }
-    serde_json::from_slice(&data).map_err(|_| "无效的模型列表 JSON")
+    serde_json::from_slice(data).map_err(|_| "无效的模型列表 JSON")
 }
 
 fn free(item: &Value, id: &str) -> bool {

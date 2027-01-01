@@ -163,6 +163,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   `foundry service status` via foundry.exe on PATH. A network failure
   before streamed text causes one refresh of a cached CLI endpoint.
   Requests bypass proxies, do not follow redirects and send no API key.
+  Cancelling or superseding the query interrupts CLI discovery, model
+  lookup and streamed translation, including the wait for HTTP headers.
+  The client drops the request without retrying or starting NLLB. The
+  local server controls when it stops generating after disconnection.
   The cache separates provider mode, endpoint setting and model ID.
   The Rust implementation of `LocalAIProvider` supports FoundryLocal,
   OpenVINO and Auto. Auto tries Foundry Local first, then an installed

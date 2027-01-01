@@ -621,29 +621,7 @@ impl OpenAiCompatibleProvider {
                 self.display_name
             )));
         }
-        let text = request.text.trim();
-        if text.is_empty() {
-            return Err(ProviderError::Upstream("empty source text".into()));
-        }
-        let system_prompt = self.system_prompt(request);
-        let user_prompt = self.user_prompt(request);
-        let max_tokens = self.max_output_tokens(request);
-        let body = ChatRequest {
-            model: &self.model,
-            messages: vec![
-                Message {
-                    role: "system",
-                    content: &system_prompt,
-                },
-                Message {
-                    role: "user",
-                    content: &user_prompt,
-                },
-            ],
-            temperature: self.effective_temperature(),
-            stream: true,
-            max_tokens,
-        };
+        let body = self.chat_body(request, true)?;
         let response = self
             .chat_request()
             .header("Accept", "text/event-stream")
@@ -664,40 +642,87 @@ impl OpenAiCompatibleProvider {
         let mut accumulated = String::new();
         for line in reader.lines() {
             let line = line.map_err(|e| ProviderError::Network(e.to_string()))?;
-            let Some(data) = line.strip_prefix("data:") else {
-                continue;
-            };
-            let data = data.trim();
-            if data.is_empty() {
-                continue;
-            }
-            if data == "[DONE]" {
+            if self.consume_chat_line(&line, &mut accumulated, &mut on_delta)? {
                 break;
             }
-            let value: serde_json::Value = serde_json::from_str(data).map_err(|e| {
-                ProviderError::Upstream(format!("invalid streaming JSON chunk: {e}"))
-            })?;
-            if let Some(message) = value
-                .get("error")
-                .and_then(|error| error.get("message"))
-                .and_then(|message| message.as_str())
-            {
-                return Err(ProviderError::Upstream(format!(
-                    "{} stream error: {message}",
-                    self.display_name
-                )));
-            }
-            if let Some(delta) = value
-                .get("choices")
-                .and_then(|choices| choices.get(0))
-                .and_then(|choice| choice.get("delta"))
-                .and_then(|delta| delta.get("content"))
-                .and_then(|content| content.as_str())
-            {
-                accumulated.push_str(delta);
-                on_delta(delta);
-            }
         }
+        self.finish_chat(request, accumulated)
+    }
+
+    fn chat_body<'a>(
+        &'a self,
+        request: &TranslationRequest,
+        stream: bool,
+    ) -> Result<ChatRequest<'a>, ProviderError> {
+        let text = request.text.trim();
+        if text.is_empty() {
+            return Err(ProviderError::Upstream("empty source text".into()));
+        }
+        let max_tokens = self.max_output_tokens(request);
+        Ok(ChatRequest {
+            model: &self.model,
+            messages: vec![
+                Message {
+                    role: "system",
+                    content: self.system_prompt(request),
+                },
+                Message {
+                    role: "user",
+                    content: self.user_prompt(request),
+                },
+            ],
+            temperature: self.effective_temperature(),
+            stream,
+            max_tokens,
+        })
+    }
+
+    fn consume_chat_line(
+        &self,
+        line: &str,
+        accumulated: &mut String,
+        on_delta: &mut impl FnMut(&str),
+    ) -> Result<bool, ProviderError> {
+        let Some(data) = line.strip_prefix("data:") else {
+            return Ok(false);
+        };
+        let data = data.trim();
+        if data.is_empty() {
+            return Ok(false);
+        }
+        if data == "[DONE]" {
+            return Ok(true);
+        }
+        let value: serde_json::Value = serde_json::from_str(data)
+            .map_err(|e| ProviderError::Upstream(format!("invalid streaming JSON chunk: {e}")))?;
+        if let Some(message) = value
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(|message| message.as_str())
+        {
+            return Err(ProviderError::Upstream(format!(
+                "{} stream error: {message}",
+                self.display_name
+            )));
+        }
+        if let Some(delta) = value
+            .get("choices")
+            .and_then(|choices| choices.get(0))
+            .and_then(|choice| choice.get("delta"))
+            .and_then(|delta| delta.get("content"))
+            .and_then(|content| content.as_str())
+        {
+            accumulated.push_str(delta);
+            on_delta(delta);
+        }
+        Ok(false)
+    }
+
+    fn finish_chat(
+        &self,
+        request: &TranslationRequest,
+        accumulated: String,
+    ) -> Result<TranslationResult, ProviderError> {
         let text = accumulated.trim().to_owned();
         if text.is_empty() {
             return Err(ProviderError::Upstream(format!(
@@ -749,7 +774,7 @@ struct ResponsesReasoning<'a> {
 #[derive(Serialize)]
 struct Message<'a> {
     role: &'a str,
-    content: &'a str,
+    content: String,
 }
 
 #[derive(Deserialize)]
@@ -788,29 +813,7 @@ impl TranslationProvider for OpenAiCompatibleProvider {
                 self.display_name
             )));
         }
-        let text = request.text.trim();
-        if text.is_empty() {
-            return Err(ProviderError::Upstream("empty source text".into()));
-        }
-        let system_prompt = self.system_prompt(request);
-        let user_prompt = self.user_prompt(request);
-        let max_tokens = self.max_output_tokens(request);
-        let body = ChatRequest {
-            model: &self.model,
-            messages: vec![
-                Message {
-                    role: "system",
-                    content: &system_prompt,
-                },
-                Message {
-                    role: "user",
-                    content: &user_prompt,
-                },
-            ],
-            temperature: self.effective_temperature(),
-            stream: false,
-            max_tokens,
-        };
+        let body = self.chat_body(request, false)?;
         let response = self
             .chat_request()
             .header("Content-Type", "application/json")
@@ -987,7 +990,7 @@ mod tests {
         );
         let mut request = TranslationRequest::new("I is.", "en", "en");
         request.grammar = Some(true);
-        let result = foundry::translate(&url, "fixture", &request, |_| {}).unwrap();
+        let result = foundry::translate(&url, "fixture", &request, |_| {}, &|| false).unwrap();
         let sent = server.join().unwrap();
         assert!(!sent.to_lowercase().contains("authorization:"));
         assert!(sent.contains("Correct the grammar"));

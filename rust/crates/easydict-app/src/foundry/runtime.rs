@@ -16,12 +16,8 @@ pub(super) struct Runtime {
     fixture: Option<PathBuf>,
 }
 
-fn check(cancel: &AtomicBool) -> Result<()> {
-    if cancel.load(Ordering::Acquire) {
-        Err("已取消")
-    } else {
-        Ok(())
-    }
+fn check(cancel: &dyn Fn() -> bool) -> Result<()> {
+    if cancel() { Err("已取消") } else { Ok(()) }
 }
 
 impl Runtime {
@@ -54,7 +50,12 @@ impl Runtime {
         cmd
     }
 
-    fn run(&self, mut cmd: Command, timeout: Duration, cancel: &AtomicBool) -> Result<String> {
+    fn run(
+        &self,
+        mut cmd: Command,
+        timeout: Duration,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<String> {
         check(cancel)?;
         let mut child = cmd.spawn().map_err(|_| "无法启动 Foundry Local CLI")?;
         let output = child.stdout.take().map(|mut pipe| {
@@ -88,23 +89,33 @@ impl Runtime {
             }
         }
         if let Some(rx) = output {
-            let data = rx
-                .recv_timeout(Duration::from_secs(1))
-                .map_err(|_| "无法读取 Foundry Local 服务状态")?;
+            let since_exit = Instant::now();
+            let data = loop {
+                check(cancel)?;
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(data) => break data,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                        if since_exit.elapsed() < Duration::from_secs(1) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => return Err("无法读取 Foundry Local 服务状态"),
+                }
+            };
             Ok(String::from_utf8_lossy(&data).into_owned())
         } else {
             Ok(String::new())
         }
     }
 
-    fn status(&self, args: &[&str], cancel: &AtomicBool) -> Result<Option<String>> {
+    fn status(&self, args: &[&str], cancel: &dyn Fn() -> bool) -> Result<Option<String>> {
         let mut cmd = self.command(args);
         cmd.stdout(Stdio::piped());
         let text = self.run(cmd, Duration::from_secs(8), cancel)?;
         Ok(status_endpoint(&text))
     }
 
-    pub fn discover(&self, cancel: &AtomicBool) -> Result<String> {
+    pub fn discover(&self, cancel: &dyn Fn() -> bool) -> Result<String> {
         for args in [
             &["service", "status"][..],
             &["service", "status", "--verbose"],
@@ -119,7 +130,7 @@ impl Runtime {
         Err("未检测到本机 Foundry 服务，请启动服务或填写地址")
     }
 
-    fn start(&self, cancel: &AtomicBool) -> Result<()> {
+    fn start(&self, cancel: &dyn Fn() -> bool) -> Result<()> {
         check(cancel)?;
         let mut starter = self
             .command(&["service", "start"])
@@ -145,9 +156,10 @@ impl Runtime {
     pub fn prepare(
         &self,
         model: &str,
-        cancel: &AtomicBool,
+        flag: &AtomicBool,
         progress: impl Fn(&'static str),
     ) -> Result<String> {
+        let cancel = &|| flag.load(Ordering::Acquire);
         let model = model.trim();
         if model.is_empty() || model.starts_with('-') || model.chars().any(char::is_control) {
             return Err("请填写有效的 Foundry Local 模型 ID");
@@ -179,6 +191,10 @@ mod tests {
         let dir = PathBuf::from(dir);
         let args = std::env::var("EASYDICT_MOCK_ARGS").unwrap();
         match args.as_str() {
+            "service|status" if dir.join("stall").exists() => {
+                fs::write(dir.join("waiting"), "").unwrap();
+                std::thread::sleep(Duration::from_secs(30));
+            }
             "service|status" if dir.join("running").exists() => {
                 println!("Service at http://127.0.0.1:5555/status")
             }
@@ -214,6 +230,15 @@ mod tests {
             });
             assert_eq!(result.unwrap_err(), "已取消");
         });
+        fs::write(root.join("stall"), "").unwrap();
+        assert_eq!(
+            runtime
+                .discover(&|| root.join("waiting").exists())
+                .unwrap_err(),
+            "已取消"
+        );
+        fs::remove_file(root.join("waiting")).unwrap();
+        fs::remove_file(root.join("stall")).unwrap();
         fs::remove_file(root.join("running")).unwrap();
         fs::remove_file(root.join("loaded")).unwrap();
         fs::remove_dir(root).unwrap();

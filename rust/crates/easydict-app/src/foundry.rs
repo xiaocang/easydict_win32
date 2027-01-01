@@ -55,10 +55,14 @@ impl Config {
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
         if !self.mode.eq_ignore_ascii_case("OpenVINO") {
             let mut started = false;
-            let result = self.foundry_translate(req, |part| {
-                started |= !part.is_empty();
-                paint(part)
-            });
+            let result = self.foundry_translate(
+                req,
+                |part| {
+                    started |= !part.is_empty();
+                    paint(part)
+                },
+                cancelled,
+            );
             if result.is_ok()
                 || cancelled()
                 || started
@@ -84,6 +88,7 @@ impl Config {
         &self,
         req: &TranslationRequest,
         mut paint: impl FnMut(&str),
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
         use easydict_core::ProviderError::Upstream;
         if !self.configured() {
@@ -94,22 +99,32 @@ impl Config {
         let mut sent = false;
         for attempt in 0..=1 {
             let (target, cached) = {
-                let mut resolved = self
-                    .resolved
-                    .lock()
-                    .map_err(|_| Upstream("读取 Foundry 服务状态失败".into()))?;
+                let mut resolved = loop {
+                    if cancelled() {
+                        return Err(Upstream("翻译已取消".into()));
+                    }
+                    match self.resolved.try_lock() {
+                        Ok(guard) => break guard,
+                        Err(std::sync::TryLockError::WouldBlock) => {
+                            std::thread::sleep(Duration::from_millis(15))
+                        }
+                        Err(_) => return Err(Upstream("读取 Foundry 服务状态失败".into())),
+                    }
+                };
                 let cached = resolved.is_some();
                 if !cached {
-                    let flag = AtomicBool::new(false);
                     let address = if self.endpoint.is_empty() {
                         Runtime::find()
-                            .and_then(|r| r.discover(&flag))
+                            .and_then(|r| r.discover(cancelled))
                             .map_err(|e| Upstream(e.into()))?
                     } else {
                         self.endpoint.clone()
                     };
                     // A manually configured chat server may not implement /models.
-                    let models = foundry::models(&address, &flag).unwrap_or_default();
+                    let models = foundry::models(&address, cancelled).unwrap_or_default();
+                    if cancelled() {
+                        return Err(Upstream("翻译已取消".into()));
+                    }
                     let model = foundry::resolve(&models, &self.model)
                         .unwrap_or(&self.model)
                         .to_owned();
@@ -117,11 +132,18 @@ impl Config {
                 }
                 (resolved.clone().unwrap(), cached)
             };
-            let result = foundry::translate(&target.address, &target.model, req, |delta| {
-                sent = true;
-                paint(delta)
-            });
+            let result = foundry::translate(
+                &target.address,
+                &target.model,
+                req,
+                |delta| {
+                    sent = true;
+                    paint(delta)
+                },
+                cancelled,
+            );
             if matches!(result, Err(easydict_core::ProviderError::Network(_)))
+                && !cancelled()
                 && !sent
                 && self.endpoint.is_empty()
                 && cached
@@ -167,7 +189,7 @@ fn connect(
         if load {
             runtime.prepare(model, cancel, &progress)?
         } else {
-            runtime.discover(cancel)?
+            runtime.discover(&|| cancel.load(Ordering::Acquire))?
         }
     };
     progress("正在读取模型列表…");
@@ -176,7 +198,7 @@ fn connect(
         if cancel.load(Ordering::Acquire) {
             return Err("已取消");
         }
-        let result = foundry::models(&address, cancel);
+        let result = foundry::models(&address, &|| cancel.load(Ordering::Acquire));
         if !load
             || start.elapsed() >= Duration::from_secs(12)
             || result

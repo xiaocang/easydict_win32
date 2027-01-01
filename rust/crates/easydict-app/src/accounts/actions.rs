@@ -36,18 +36,25 @@ fn prepare(file: &SettingsFile, mut row: AccountDraft, refresh: bool) -> Result<
     // Validate the submitted fields even when they equal the persisted values.
     // Listing models must work before the first model is chosen.
     row.fresh = true;
-    row.active = !refresh;
+    let cli = matches!(base, CLAUDE | CODEX);
+    if cli && !row.consent {
+        return Err("请先确认允许该账户调用命令行程序");
+    }
+    row.active = !refresh || cli;
+    if refresh && cli && row.model.trim().is_empty() {
+        row.model = "catalog".into();
+    }
     editor::update(&mut staged, &mut value, &row, base)?;
     let mut profile: Profile = serde_json::from_value(value).map_err(|_| "账户配置无效")?;
     profile.is_enabled = true;
     let secret_field = format!("AiProfileSecret:{}:apiKey", profile.profile_id);
-    let key = if matches!(base, 10) || refresh && base == 6 {
+    let key = if matches!(base, 10 | CLAUDE | CODEX) || refresh && base == 6 {
         String::new()
     } else {
         credentials::unprotect_or_plaintext(staged.raw_string(&secret_field).unwrap_or_default())
             .map_err(|_| "无法读取密钥，请重新填写")?
     };
-    if !refresh && !matches!(base, 10 | 12 | MAGPIE) && key.trim().is_empty() {
+    if !refresh && !matches!(base, 10 | 12 | MAGPIE | CLAUDE | CODEX) && key.trim().is_empty() {
         return Err("请先填写账户密钥");
     }
     let account = Account {
@@ -69,6 +76,10 @@ impl DraftRequest {
         if refresh {
             let endpoint = a.value("endpoint", "");
             let models = match a.base {
+                CLAUDE | CODEX => a
+                    .cli()
+                    .unwrap()
+                    .models(a.base, &|| cancel.load(Ordering::Acquire))?,
                 MAGPIE => a.gateway(&self.key).models(cancel)?,
                 base => {
                     let source = match base {
@@ -95,9 +106,13 @@ impl DraftRequest {
             "en",
             "zh",
         );
-        let result = a
-            .translate(&self.key, &request, |_| {})
-            .map_err(|_| "测试失败，请检查端点、密钥、模型和网络")?;
+        let cancelled = || cancel.load(Ordering::Acquire);
+        let result = if let Some(cli) = a.cli() {
+            cli.query(a.base, &request, |_| {}, &cancelled)?
+        } else {
+            a.translate(&self.key, &request, |_| {}, &cancelled)
+                .map_err(|_| "测试失败，请检查端点、密钥、模型和网络")?
+        };
         if result.text.trim().is_empty() {
             return Err("服务未返回译文");
         }
@@ -233,6 +248,29 @@ mod tests {
             temperature: "0.7".into(),
             format: 1,
             ..Default::default()
+        }
+    }
+    #[test]
+    fn cli_drafts_require_explicit_consent_even_for_discovery() {
+        let file = SettingsFile::defaults(std::path::Path::new("unused"));
+        for base in [CLAUDE, CODEX] {
+            let mut draft = row("");
+            draft.provider = ENGINE_IDS[base as usize].into();
+            draft.cli = true;
+            draft.effort = "high".into();
+            draft.model = "fixture".into();
+            for refresh in [true, false] {
+                assert!(
+                    matches!(prepare(&file,draft.clone(),refresh),Err(e) if e.contains("允许"))
+                );
+                draft.consent = true;
+                let request = prepare(&file, draft.clone(), refresh).unwrap();
+                assert!(request.key.is_empty());
+                let c = request.account.cli().unwrap();
+                assert!(c.enabled);
+                assert_eq!(c.effort, if base == CODEX { "high" } else { "none" });
+                draft.consent = false;
+            }
         }
     }
     #[test]

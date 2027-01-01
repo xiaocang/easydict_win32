@@ -305,10 +305,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 - On startup the Rust app reads version 1 of the WinUI `AiServiceProfiles`
   collection. Legacy service IDs and `ai-profile:<ProfileId>` entries route
   to their own account configuration for OpenAI, Ollama, DeepSeek, Groq,
-  Zhipu, Kimi, OpenRouter, OrcaRouter, Gemini, Custom OpenAI, Magpie and
-  Doubao. Choose the account in 翻译服务 for Main, Mini (including OCR)
+  Zhipu, Kimi, OpenRouter, OrcaRouter, Gemini, Custom OpenAI, Magpie,
+  Doubao, Claude Code and Codex CLI. Choose the account in 翻译服务 for Main, Mini (including OCR)
   or Fixed, or select it for hover lookup. Disabled accounts are skipped.
-  Imported accounts use their own `AiProfileSecret:<ProfileId>:apiKey`
+  Imported API accounts use their own `AiProfileSecret:<ProfileId>:apiKey`
   and ignore global provider environment overrides. A profile using a legacy
   ID takes precedence over that provider's standalone settings. Account
   identity, configuration and revision participate in Rust cache keys.
@@ -323,8 +323,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   window modes, hover, layout and text actions to the first remaining
   account of that type, removing references if none remain. Existing requests
   retain their original configuration and credentials. Changes made outside
-  Rust require restarting. Copilot and CLI profiles remain outside this
-  editor and are preserved when saving.
+  Rust require restarting. Copilot profiles remain outside this editor
+  and are preserved when saving.
+- Each CLI profile uses its own model, program path and approval. Codex
+  profiles also select reasoning effort. Existing WinUI profiles require
+  explicit consent in the Rust account editor before use, including draft
+  tests and model refresh. Editing the path clears approval. These profiles
+  use the login of the selected executable, without an Easydict API key.
+  Several profiles pointing to one installation may share a subscription.
+  Refresh reads Claude aliases from `--help` or visible Codex entries from
+  `debug models` and merges them with the built-in suggestions.
 - 测试账户 uses the selected draft, including unsaved credentials, to
   translate a fixed English sentence into Simplified Chinese. This can
   consume provider quota. It bypasses history and cache and never saves

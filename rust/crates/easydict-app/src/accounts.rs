@@ -20,6 +20,43 @@ struct Profile {
     #[serde(default)]
     configuration: BTreeMap<String, String>,
 }
+impl Profile {
+    fn cli_path_key(base: u8) -> &'static str {
+        if base == CLAUDE {
+            "executablePath"
+        } else {
+            "rustExecutablePath"
+        }
+    }
+    // A copied profile, a provider change or a changed executable must not
+    // silently inherit approval for a different command.
+    fn consent(&self, path: &str) -> String {
+        serde_json::to_string(&(&self.profile_id, &self.provider_type, path)).unwrap()
+    }
+    fn cli(&self, base: u8) -> agent_cli::Config {
+        let get = |key: &str| self.configuration.get(key).map(|v| v.trim()).unwrap_or("");
+        let path = get(Self::cli_path_key(base));
+        let model = get("model");
+        let effort = get("reasoningEffort").to_ascii_lowercase();
+        agent_cli::Config {
+            enabled: self.is_enabled && get("rustCliConsent") == self.consent(path),
+            path: path.into(),
+            model: if !model.is_empty() {
+                model
+            } else if base == CODEX {
+                agent_cli::DEFAULT_CODEX
+            } else {
+                "haiku"
+            }
+            .into(),
+            effort: if base == CODEX && agent_cli::EFFORTS.contains(&effort.as_str()) {
+                effort
+            } else {
+                "none".into()
+            },
+        }
+    }
+}
 fn enabled() -> bool {
     true
 }
@@ -122,7 +159,7 @@ impl Registry {
 }
 
 fn supported(base: u8) -> bool {
-    matches!(base, 2..=6 | 9..=14 | MAGPIE)
+    matches!(base, 2..=6 | 9..=14 | MAGPIE | CLAUDE | CODEX)
 }
 pub(super) fn init(file: &SettingsFile) {
     let registry = file
@@ -189,9 +226,13 @@ impl Account {
             key: key.into(),
         }
     }
+    pub fn cli(&self) -> Option<agent_cli::Config> {
+        matches!(self.base, CLAUDE | CODEX).then(|| self.profile.cli(self.base))
+    }
     pub fn grammar(&self, key: &str) -> bool {
         self.enabled()
             && match self.base {
+                CLAUDE | CODEX => self.profile.cli(self.base).enabled,
                 DOUBAO => false,
                 10 => true,
                 12 => !self.value("endpoint", "").is_empty(),
@@ -204,9 +245,13 @@ impl Account {
         key: &str,
         req: &TranslationRequest,
         delta: impl FnMut(&str),
+        cancel: &dyn Fn() -> bool,
     ) -> Result<TranslationResult, ProviderError> {
         if !self.enabled() {
             return Err(ProviderError::Upstream("此 AI 账户已停用".into()));
+        }
+        if let Some(cli) = self.cli() {
+            return cli.translate(self.base, req, delta, cancel);
         }
         if self.base != 10 && !matches!(self.base, 12 | MAGPIE) && key.trim().is_empty() {
             return Err(ProviderError::Upstream(format!(
@@ -352,7 +397,7 @@ mod tests {
         assert!(!a.grammar("authorized"));
         let request = TranslationRequest::new("hello", "en", "zh");
         assert!(
-            a.translate("authorized", &request, |_| {})
+            a.translate("authorized", &request, |_| {}, &|| false)
                 .unwrap_err()
                 .to_string()
                 .contains("HTTPS")
@@ -362,7 +407,7 @@ mod tests {
         let r = Registry::parse(&[p]).unwrap();
         assert!(
             r.by_slot[&ENGINE_COUNT]
-                .translate("", &request, |_| {})
+                .translate("", &request, |_| {}, &|| false)
                 .unwrap_err()
                 .to_string()
                 .contains("密钥")

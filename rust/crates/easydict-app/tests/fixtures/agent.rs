@@ -24,6 +24,17 @@ fn main() {
         }
         return;
     }
+    if has("debug") && has("models") {
+        println!(
+            "{}",
+            r#"{"models":[{"slug":"fixture-codex"},{"slug":"private","visibility":"hide"}]}"#
+        );
+        return;
+    }
+    if has("--help") && !has("exec") {
+        println!("  --model <model> Choose 'fixture-claude' or 'sonnet'");
+        return;
+    }
     if has("--help") {
         println!(
             "--json --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --sandbox --cd --config --disable --strict-config"
@@ -36,7 +47,10 @@ fn main() {
     }
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
-    assert!(input.contains("BANANA") || input.to_lowercase().contains("banana"));
+    assert!(
+        input.contains("Hello. Please translate this sentence into Chinese.")
+            || input.to_lowercase().contains("banana")
+    );
     if has("exec") {
         let instructions = std::fs::read_to_string("instructions.txt").unwrap();
         assert!(!instructions.contains("BANANA"));
@@ -49,6 +63,14 @@ fn main() {
                 && has("plugins")
         );
         assert_eq!(args.last().unwrap(), "-");
+        if has("fixture-high") {
+            assert!(has("model_reasoning_effort=high"));
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"香蕉（高）"}}"#
+            );
+            return;
+        }
         println!(
             "{}",
             r#"{"type":"item.completed","item":{"type":"reasoning","text":"hidden"}}"#

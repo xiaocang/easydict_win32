@@ -139,6 +139,7 @@ slint::slint! {
     export struct AccountDraft {
         id:string, provider:string, label:string, active:bool, deleted:bool, fresh:bool,
         model:string, endpoint:string, secret:string, clear-key:bool, saved:bool,
+        cli:bool, executable:string, consent:bool, effort:string,
         remote:bool, temperature:string, format:int, style:int, prompt:string
     }
     export component AppWindow inherits Window {
@@ -983,7 +984,18 @@ slint::slint! {
                                     if row.provider=="ollama" || row.provider=="openai" || row.provider=="custom-openai" || row.provider=="magpie" || row.provider=="doubao": LineEdit {
                                         text:row.endpoint;placeholder-text:"API 端点";edited(t)=>{row.endpoint=t;root.reset-account-action();}
                                     }
-                                    if row.provider!="ollama": HorizontalBox {
+                                    if row.cli: VerticalLayout {
+                                        spacing:6px;
+                                        LineEdit {text:row.executable;placeholder-text:"可信的 .exe 完整路径，留空自动查找";edited(t)=>{row.executable=t;row.consent=false;root.reset-account-action();}}
+                                        if row.provider=="codex": HorizontalLayout {
+                                            spacing:8px;
+                                            Text {text:"推理强度";vertical-alignment:center;}
+                                            ComboBox {model:["none","minimal","low","medium","high","xhigh"];current-value:row.effort;selected(v)=>{row.effort=v;root.reset-account-action();}}
+                                        }
+                                        Text {text:"刷新模型会运行本机程序。测试和翻译会通过该程序发送文本，可能消耗当前登录账户的额度。";wrap:word-wrap;font-size:12px;}
+                                        CheckBox {text:"允许此账户调用命令行程序";checked:row.consent;toggled=>{row.consent=self.checked;root.reset-account-action();}}
+                                    }
+                                    if row.provider!="ollama" && !row.cli: HorizontalBox {
                                         LineEdit {input-type:password;text:row.secret;horizontal-stretch:1;enabled:!row.clear-key;
                                             placeholder-text:row.saved?"已保存密钥，留空保留":"API 密钥";edited(t)=>{row.secret=t;root.reset-account-action();}}
                                         CheckBox {text:"清除密钥";checked:row.clear-key;toggled=>{row.clear-key=self.checked;root.reset-account-action();}}
@@ -3022,7 +3034,10 @@ fn main() -> Result<(), slint::PlatformError> {
                             false,
                         );
                         ui.set_status_text(
-                            if matches!(selected_engine, CLAUDE | CODEX) {
+                            if matches!(
+                                accounts::get(selected_engine).map_or(selected_engine, |a| a.base),
+                                CLAUDE | CODEX
+                            ) {
                                 "请检查命令行翻译设置和登录状态"
                             } else {
                                 "请检查 API 密钥或网络连接后重试"
@@ -3289,7 +3304,7 @@ impl Translator {
             let key = keys.account_keys.get(selected_engine).ok_or_else(|| {
                 easydict_core::ProviderError::Upstream("无法解密 AI 账户密钥".into())
             })?;
-            account.translate(key, &request, |delta| paint_stream(delta))
+            account.translate(key, &request, |delta| paint_stream(delta), cancelled)
         } else {
             match *selected_engine {
                 0 => {
@@ -3693,7 +3708,7 @@ impl ProviderKeys {
         for engine in 2..accounts::count() {
             if let Some(account) = accounts::get(engine) {
                 if account.enabled() {
-                    let secret = if account.base == 10 {
+                    let secret = if matches!(account.base, 10 | CLAUDE | CODEX) {
                         Some(String::new())
                     } else {
                         credentials::unprotect_or_plaintext(

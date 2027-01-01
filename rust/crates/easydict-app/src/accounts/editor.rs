@@ -3,10 +3,14 @@ use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, VecModel};
 use std::rc::Rc;
 
-const TYPES: &[u8] = &[13, 10, 2, 3, 4, 5, 6, 11, 9, 12, MAGPIE, DOUBAO];
+const TYPES: &[u8] = &[
+    13, 10, 2, 3, 4, 5, 6, 11, 9, 12, MAGPIE, DOUBAO, CLAUDE, CODEX,
+];
 
 fn defaults(base: u8) -> (&'static str, &'static str) {
     match base {
+        CLAUDE => ("", "haiku"),
+        CODEX => ("", agent_cli::DEFAULT_CODEX),
         13 => (OPENAI_DEFAULT_ENDPOINT, OPENAI_DEFAULT_MODEL),
         10 => (OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL),
         9 => ("", easydict_gemini::DEFAULT_MODEL),
@@ -29,12 +33,22 @@ fn draft(p: &Profile, base: u8, file: Option<&SettingsFile>) -> AccountDraft {
         )
     };
     let (endpoint, model) = defaults(base);
+    let cli = matches!(base, CLAUDE | CODEX);
+    let config = if cli { p.cli(base) } else { Default::default() };
     AccountDraft {
         id: p.profile_id.as_str().into(),
         provider: p.provider_type.as_str().into(),
         label: p.name.as_str().into(),
         active: p.is_enabled,
-        model: value("model", model),
+        cli,
+        consent: config.enabled,
+        executable: config.path.into(),
+        effort: config.effort.into(),
+        model: if cli {
+            config.model.into()
+        } else {
+            value("model", model)
+        },
         endpoint: value("endpoint", endpoint),
         remote: value("allowRemote", "false").eq_ignore_ascii_case("true"),
         style: match value("promptStyle", "").to_ascii_lowercase().as_str() {
@@ -147,6 +161,10 @@ pub(super) fn update(
     let edit_secret = row.clear_key && old.saved || !row.clear_key && !key.is_empty();
     let details = row.label.as_str() != p.name || row.active != p.is_enabled;
     let config = row.fresh
+        || old.executable != row.executable
+        || old.effort != row.effort
+        || old.consent != row.consent
+        || (old.cli && old.active != row.active)
         || old.model != row.model
         || old.endpoint != row.endpoint
         || old.style != row.style
@@ -192,6 +210,30 @@ pub(super) fn update(
             cfg["endpoint"] = row.endpoint.trim().into();
         }
         match base {
+            CLAUDE | CODEX => {
+                let path = row.executable.trim();
+                if row.active && row.consent {
+                    if !agent_cli::valid(row.model.trim()) {
+                        return Err("请填写有效的 CLI 模型名");
+                    }
+                    if !path.is_empty() && !agent_cli::executable(std::path::Path::new(path)) {
+                        return Err("请指定已有的 .exe 文件的完整路径");
+                    }
+                }
+                cfg[Profile::cli_path_key(base)] = path.into();
+                cfg["rustCliConsent"] = if row.active && row.consent {
+                    p.consent(path)
+                } else {
+                    String::new()
+                }
+                .into();
+                if base == CODEX {
+                    if !agent_cli::EFFORTS.contains(&row.effort.as_str()) {
+                        return Err("推理强度无效");
+                    }
+                    cfg["reasoningEffort"] = row.effort.as_str().into();
+                }
+            }
             13 => {
                 let temp = row
                     .temperature
@@ -215,7 +257,7 @@ pub(super) fn update(
         revision = revision.saturating_add(1);
     }
     let slot = format!("AiProfileSecret:{}:apiKey", p.profile_id);
-    if edit_secret && base != 10 {
+    if edit_secret && !matches!(base, 10 | CLAUDE | CODEX) {
         if row.clear_key {
             file.remove_ai_secret(&p.profile_id)
         } else {
@@ -400,6 +442,42 @@ pub(crate) fn verify(ui: &SettingsWindow) {
     assert_eq!(after["AiServiceProfiles"], original["AiServiceProfiles"]);
     assert_eq!(after["MiniWindowEnabledServices"], json!([]));
     assert_eq!(after["MainWindowEnabledServices"], json!(["youdao"]));
+    let mut values = file.ai_profiles().unwrap().to_vec();
+    values.push(json!({"ProfileId":"legacy","ProviderType":"claude-code","ServiceId":"claude-code","Name":"Claude","Configuration":{"model":"opus","customField":"preserved"}}));
+    file.set_ai_profiles(values);
+    populate(ui, &file);
+    let mut legacy = ui.get_accounts().row_data(0).unwrap();
+    assert!(legacy.cli && !legacy.consent && legacy.model == "opus");
+    assert!(!apply(ui, &mut file).unwrap());
+    legacy.consent = true;
+    ui.get_accounts().set_row_data(0, legacy);
+    for (i, effort) in ["medium", "high"].iter().enumerate() {
+        ui.invoke_add_account(TYPES.iter().position(|&v| v == CODEX).unwrap() as i32);
+        let mut row = ui.get_accounts().row_data(i + 1).unwrap();
+        assert!(row.cli && !row.consent);
+        row.consent = true;
+        row.effort = (*effort).into();
+        row.model = format!("fixture-{i}").into();
+        ui.get_accounts().set_row_data(i + 1, row);
+    }
+    assert!(apply(ui, &mut file).unwrap());
+    file.save().unwrap();
+    file = SettingsFile::load_or_default(&path).unwrap();
+    let values = file.ai_profiles().unwrap();
+    assert_eq!(values[1]["Configuration"]["customField"], "preserved");
+    let registry = Registry::parse(values).unwrap();
+    assert!(registry.get(CLAUDE).unwrap().grammar(""));
+    let first = registry.get(ENGINE_COUNT).unwrap();
+    let second = registry.get(ENGINE_COUNT + 1).unwrap();
+    assert_ne!(first.scope(), second.scope());
+    assert_eq!(first.cli().unwrap().effort, "medium");
+    assert_eq!(second.cli().unwrap().model, "fixture-1");
+    let mut changed = values.to_vec();
+    changed[1]["Configuration"]["executablePath"] = "different.exe".into();
+    let changed = Registry::parse(&changed).unwrap();
+    assert!(!changed.get(CLAUDE).unwrap().grammar(""));
+    populate(ui, &file);
+    assert!(!apply(ui, &mut file).unwrap());
     std::fs::remove_file(path).unwrap();
     super::actions::verify(ui);
 }

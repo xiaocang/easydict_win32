@@ -3,6 +3,7 @@ pub mod layout;
 pub mod layout_models;
 pub mod models;
 mod pixels;
+pub mod tatr;
 use ort::{session::Session, value::Tensor};
 use pixels::{Image, Input};
 use std::{
@@ -25,12 +26,12 @@ struct Pipeline {
     chars: Vec<String>,
 }
 
-fn runtime() -> Result<ort::environment::Environment, String> {
+fn runtime(preferred: Option<PathBuf>) -> Result<ort::environment::Environment, String> {
     static READY: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
     READY
         .get_or_init(|| {
             // Use explicit absolute DLL paths, never the current working directory.
-            let mut candidates = vec![];
+            let mut candidates: Vec<_> = preferred.into_iter().collect();
             if let Ok(exe) = std::env::current_exe() {
                 candidates.push(exe.with_file_name("onnxruntime.dll"));
             }
@@ -62,7 +63,7 @@ fn message(e: impl std::fmt::Display) -> String {
     format!("PP-OCRv6 推理失败：{e}")
 }
 fn session(file: &Path, opt: &Options) -> Result<Session, String> {
-    let mut builder = Session::builder(&runtime()?)
+    let mut builder = Session::builder(&runtime(None)?)
         .map_err(message)?
         .with_intra_threads(opt.threads.clamp(1, 16))
         .map_err(message)?

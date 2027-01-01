@@ -140,7 +140,7 @@ impl Transform {
     }
 }
 
-fn iou([l, t, r, b]: [u32; 4], [x, y, u, v]: [u32; 4]) -> f32 {
+pub(crate) fn iou([l, t, r, b]: [u32; 4], [x, y, u, v]: [u32; 4]) -> f32 {
     let common = r.min(u).saturating_sub(l.max(x)) * b.min(v).saturating_sub(t.max(y));
     common as f32 / ((r - l) * (b - t) + (u - x) * (v - y) - common) as f32
 }
@@ -157,28 +157,7 @@ pub fn directory() -> Option<PathBuf> {
 
 impl Detector {
     pub fn open() -> Result<Self, String> {
-        let dir = directory().ok_or("未找到版面模型目录")?;
-        let file = dir.join("doclayout_yolo.onnx");
-        if !file.is_file() {
-            return Err("未安装 DocLayout-YOLO".into());
-        }
-        let dll = dir.join("onnxruntime.dll");
-        let env = if dll.is_file() {
-            ort::init_from(dll)
-                .map_err(|e| e.to_string())?
-                .build()
-                .map_err(|e| e.to_string())?
-        } else {
-            super::runtime()?
-        };
-        let session = Session::builder(&env)
-            .map_err(|e| e.to_string())?
-            .with_intra_threads(4)
-            .map_err(|e| e.to_string())?
-            .with_inter_threads(1)
-            .map_err(|e| e.to_string())?
-            .commit_from_file(file)
-            .map_err(|e| e.to_string())?;
+        let session = open_session("doclayout_yolo.onnx")?;
         if session.inputs().len() != 1 || session.outputs().is_empty() {
             return Err("版面模型输入输出异常".into());
         }
@@ -250,4 +229,23 @@ mod tests {
             assert!(boxes.is_empty());
         }
     }
+}
+
+pub(crate) fn open_session(name: &str) -> Result<Session, String> {
+    let dir = directory().ok_or("未找到版面模型目录")?;
+    let file = dir.join(name);
+    if !file.is_file() {
+        return Err(format!("未安装 {name}"));
+    }
+    let dll = dir.join("onnxruntime.dll");
+    let env = super::runtime(Some(dll))?;
+    let session = Session::builder(&env)
+        .map_err(|e| e.to_string())?
+        .with_intra_threads(4)
+        .map_err(|e| e.to_string())?
+        .with_inter_threads(1)
+        .map_err(|e| e.to_string())?
+        .commit_from_file(file)
+        .map_err(|e| e.to_string())?;
+    Ok(session)
 }

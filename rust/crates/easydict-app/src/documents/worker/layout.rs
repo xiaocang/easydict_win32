@@ -1,6 +1,7 @@
 use super::Capture;
 use easydict_document::pdf::Region;
 use easydict_ppocr::layout::{Detector, Kind};
+use easydict_ppocr::tatr::Recognizer;
 
 /// The importer owns one session for the entire job. Loading failure or
 /// incompatible output disables model retries until the next import.
@@ -9,21 +10,28 @@ pub(super) enum Layout {
     Auto {
         force: bool,
         session: Option<Box<Detector>>,
+        tables: Option<std::sync::OnceLock<Option<Recognizer>>>,
     },
 }
 impl Layout {
-    pub fn new(mode: &str) -> Self {
+    pub fn new(mode: &str, tatr: bool) -> Self {
         match mode {
             "Auto" | "" | "OnnxLocal" => Self::Auto {
                 force: mode == "OnnxLocal",
                 session: None,
+                tables: tatr.then(Default::default),
             },
             _ => Self::Off,
         }
     }
 
     pub fn regions(&mut self, image: &Capture) -> Option<Vec<Region>> {
-        let Self::Auto { force, session } = self else {
+        let Self::Auto {
+            force,
+            session,
+            tables,
+        } = self
+        else {
             return None;
         };
         if !*force && !complex(image) {
@@ -43,19 +51,41 @@ impl Layout {
             *self = Self::Off;
             return None;
         };
-        // Tables have their own rule-preserving pipeline. Don't turn
-        // unmatched table borders into running text.
-        if hits.iter().any(|d| d.kind == Kind::Table) {
-            return None;
-        }
-        let regions = hits
-            .into_iter()
-            .map(|hit| Region {
+        let mut regions = Vec::new();
+        let mut count = 0;
+        for hit in hits {
+            let cells = if hit.kind == Kind::Table {
+                count += 1;
+                if count > 8 {
+                    return None;
+                }
+                let slot = tables.as_mut()?;
+                slot.get_or_init(|| Recognizer::open().ok());
+                let model = slot.get_mut()?.as_mut()?;
+                let [l, t, r, b] = hit.bounds;
+                // A small margin keeps header and edge rows visible to DETR.
+                let pad = ((r - l).min(b - t) * 3 / 100).clamp(4, 64);
+                let crop = [
+                    l.saturating_sub(pad),
+                    t.saturating_sub(pad),
+                    (r + pad).min(image.width),
+                    (b + pad).min(image.height),
+                ];
+                Some(
+                    model
+                        .cells(&image.bgra, image.width, image.height, crop)
+                        .ok()??,
+                )
+            } else {
+                None
+            };
+            regions.push(Region {
                 bounds: hit.bounds,
                 preserve: matches!(hit.kind, Kind::Figure | Kind::Formula),
-            })
-            .collect::<Vec<_>>();
-        (regions.len() > 1 && regions.iter().any(|r| !r.preserve)).then_some(regions)
+                cells,
+            });
+        }
+        (count > 0 || (regions.len() > 1 && regions.iter().any(|r| !r.preserve))).then_some(regions)
     }
 }
 
@@ -121,7 +151,7 @@ mod tests {
         }
         assert!(complex(&image));
         for mode in ["Heuristic", "VisionLLM"] {
-            assert!(Layout::new(mode).regions(&image).is_none());
+            assert!(Layout::new(mode, true).regions(&image).is_none());
         }
     }
 }

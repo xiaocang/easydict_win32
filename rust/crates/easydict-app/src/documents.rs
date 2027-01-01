@@ -32,6 +32,9 @@ slint::slint! {
         in-out property <bool> model-present;
         in-out property <bool> model-ready;
         in-out property <string> model-status;
+        in-out property <int> model-kind;
+        in-out property <bool> tatr-enabled;
+        callback toggle-tatr(bool);
         callback manage-model(int);
         callback stop-download();
         in-out property <[string]> queue;
@@ -76,7 +79,9 @@ slint::slint! {
                 Text { text: root.service; vertical-alignment:center; }
             }
             if root.model-panel: HorizontalBox {
-                Text {text: root.model-confirm?"将删除与原版共用的 DocLayout-YOLO 和运行库，原版也将无法使用。":root.model-status; horizontal-stretch:1; vertical-alignment:center; wrap:word-wrap; }
+                ComboBox {model:["版面定位","表格结构"];current-index <=> root.model-kind;enabled:!root.model-working;selected(v)=>{root.model-confirm=false;root.manage-model(0);}}
+                if root.model-kind==1: CheckBox {text:"启用";checked <=> root.tatr-enabled;enabled:!root.busy;toggled=>{root.toggle-tatr(self.checked);}}
+                Text {text: root.model-confirm?(root.model-kind==1?"将删除与原版共用的 TATR 表格模型，保留版面定位模型。":"将删除与原版共用的 DocLayout-YOLO 和运行库，原版也将无法使用。"):root.model-status; horizontal-stretch:1; vertical-alignment:center; wrap:word-wrap; }
                 if root.model-downloading: Button {text:"取消下载";clicked=>{root.stop-download();}}
                 if root.model-confirm: Button {text:"取消"; clicked=>{root.model-confirm=false;}}
                 if !root.model-working && !root.model-confirm && !root.model-ready: Button {text:"下载缺失文件"; enabled:!root.busy; clicked=>{root.manage-model(1);}}
@@ -186,6 +191,7 @@ pub(super) fn install(
         window.set_context_enabled(file.settings().long_doc_enable_document_context_pass);
         window.set_custom_prompt(file.settings().long_doc_custom_prompt.clone().into());
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
+        window.set_tatr_enabled(file.settings().enable_tatr_table_structure);
         window.set_layout_mode(match file.settings().layout_detection_mode.as_str() {
             "Heuristic" | "VisionLLM" => 1,
             "OnnxLocal" => 2,
@@ -199,6 +205,25 @@ pub(super) fn install(
     }
 
     models::bind(&window);
+    window.on_toggle_tatr({
+        let weak = window.as_weak();
+        let settings = settings.clone();
+        move |enabled| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(mut file) = settings.lock() else {
+                return;
+            };
+            file.settings_mut().enable_tatr_table_structure = enabled;
+            ui.set_status(
+                if file.save().is_err() {
+                    "仅本次生效，设置未保存"
+                } else {
+                    "表格设置将在下次导入时生效"
+                }
+                .into(),
+            );
+        }
+    });
     window.on_choose_layout({
         let weak = window.as_weak();
         let settings = settings.clone();

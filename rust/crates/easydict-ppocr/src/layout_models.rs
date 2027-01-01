@@ -1,4 +1,4 @@
-//! Explicit management of the two files shared with WinUI's layout detector.
+//! Explicit management of files shared with WinUI's layout detector.
 use crate::models::cancellable;
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,6 +15,15 @@ struct Asset {
     hash: &'static str,
     urls: &'static [&'static str],
 }
+const TATR: Asset = Asset {
+    name: "tatr_structure.onnx",
+    size: 115811109,
+    hash: "2c90a63298df61006a45267932f47b345a8b104ce53fd504eacf11aee3c05a41",
+    urls: &[
+        "https://huggingface.co/Xenova/table-transformer-structure-recognition/resolve/main/onnx/model.onnx",
+        "https://hf-mirror.com/Xenova/table-transformer-structure-recognition/resolve/main/onnx/model.onnx",
+    ],
+};
 const DLL: Asset = Asset {
     name: "onnxruntime.dll",
     size: 13006392,
@@ -125,93 +134,109 @@ fn extract(stage: &Path) -> Result<()> {
     out.sync_all().map_err(err)
 }
 
-pub fn inspect(dir: &Path) -> Result<bool> {
-    let mut complete = true;
-    for asset in [&DLL, &MODEL] {
-        let path = dir.join(asset.name);
-        if path.try_exists().map_err(err)? {
-            verify(&path, asset)?;
-        } else {
-            complete = false;
+#[derive(Clone, Copy)]
+pub enum Package {
+    Layout,
+    Table,
+}
+impl Package {
+    fn assets(self) -> &'static [&'static Asset] {
+        match self {
+            Self::Layout => &[&DLL, &MODEL],
+            Self::Table => &[&TATR],
         }
     }
-    Ok(complete)
-}
-
-pub fn remove(dir: &Path) -> Result<()> {
-    for asset in [&MODEL, &DLL] {
-        let path = dir.join(asset.name);
-        if path.try_exists().map_err(err)? {
-            fs::remove_file(path)
-                .map_err(|e| format!("无法删除 {}，请关闭占用文件的程序。{e}", asset.name))?;
-        }
+    pub fn present(self, dir: &Path) -> bool {
+        self.assets().iter().any(|a| dir.join(a.name).exists())
     }
-    Ok(())
-}
-
-pub fn install(
-    dir: &Path,
-    cancel: &AtomicBool,
-    mut report: impl FnMut(&str, u64, u64),
-) -> Result<()> {
-    check(cancel)?;
-    fs::create_dir_all(dir).map_err(err)?;
-    let stage = tempfile::Builder::new()
-        .prefix(".layout-")
-        .tempdir_in(dir)
-        .map_err(err)?;
-    let stage = stage.path();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(err)?;
-    rt.block_on(async {
-        let client = easydict_http::asynchronous()
-            .https_only(true)
-            .timeout(Duration::from_secs(600))
-            .build()
-            .map_err(err)?;
-        let mut missing = Vec::new();
-        for asset in [&DLL, &MODEL] {
+    pub fn inspect(self, dir: &Path) -> Result<bool> {
+        let mut complete = true;
+        for &asset in self.assets() {
             let path = dir.join(asset.name);
             if path.try_exists().map_err(err)? {
                 verify(&path, asset)?;
             } else {
-                missing.push(asset);
+                complete = false;
             }
         }
-        for asset in &missing {
-            let runtime = asset.name == DLL.name;
-            let (filename, size) = if runtime {
-                (ARCHIVE.name, ARCHIVE.size)
-            } else {
-                (asset.name, asset.size)
-            };
-            let mut result = Err("没有可用下载源".into());
-            for url in asset.urls {
-                check(cancel)?;
-                report(asset.name, 0, size);
-                result = fetch(&client, url, &stage.join(filename), size, cancel, |n| {
-                    report(asset.name, n, size)
-                })
-                .await
-                .and_then(|_| if runtime { extract(stage) } else { Ok(()) })
-                .and_then(|_| verify(&stage.join(asset.name), asset));
-                if result.is_ok() {
-                    break;
-                }
+        Ok(complete)
+    }
+
+    pub fn remove(self, dir: &Path) -> Result<()> {
+        for asset in self.assets().iter().rev() {
+            let path = dir.join(asset.name);
+            if path.try_exists().map_err(err)? {
+                fs::remove_file(path)
+                    .map_err(|e| format!("无法删除 {}，请关闭占用文件的程序。{e}", asset.name))?;
             }
-            result?;
-        }
-        check(cancel)?;
-        // Publish only verified files. Never replace a concurrent WinUI installation.
-        for asset in missing {
-            fs::hard_link(stage.join(asset.name), dir.join(asset.name)).map_err(err)?;
         }
         Ok(())
-    })
-}
+    }
 
+    pub fn install(
+        self,
+        dir: &Path,
+        cancel: &AtomicBool,
+        mut report: impl FnMut(&str, u64, u64),
+    ) -> Result<()> {
+        check(cancel)?;
+        fs::create_dir_all(dir).map_err(err)?;
+        let stage = tempfile::Builder::new()
+            .prefix(".layout-")
+            .tempdir_in(dir)
+            .map_err(err)?;
+        let stage = stage.path();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(err)?;
+        rt.block_on(async {
+            let client = easydict_http::asynchronous()
+                .https_only(true)
+                .timeout(Duration::from_secs(600))
+                .build()
+                .map_err(err)?;
+            let mut missing = Vec::new();
+            for &asset in self.assets() {
+                let path = dir.join(asset.name);
+                if path.try_exists().map_err(err)? {
+                    verify(&path, asset)?;
+                } else {
+                    missing.push(asset);
+                }
+            }
+            for asset in &missing {
+                let runtime = asset.name == DLL.name;
+                let (filename, size) = if runtime {
+                    (ARCHIVE.name, ARCHIVE.size)
+                } else {
+                    (asset.name, asset.size)
+                };
+                let mut result = Err("没有可用下载源".into());
+                for url in asset.urls {
+                    check(cancel)?;
+                    report(asset.name, 0, size);
+                    result = fetch(&client, url, &stage.join(filename), size, cancel, |n| {
+                        report(asset.name, n, size)
+                    })
+                    .await
+                    .and_then(|_| if runtime { extract(stage) } else { Ok(()) })
+                    .and_then(|_| verify(&stage.join(asset.name), asset));
+                    if result.is_ok() {
+                        break;
+                    }
+                }
+                result?;
+            }
+            check(cancel)?;
+            // Publish only verified files. Never replace a concurrent WinUI installation.
+            for asset in missing {
+                fs::hard_link(stage.join(asset.name), dir.join(asset.name)).map_err(err)?;
+            }
+            Ok(())
+        })
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,12 +247,30 @@ mod tests {
         let dll = p.join(DLL.name);
         fs::write(&dll, b"custom").unwrap();
         fs::write(p.join("tatr_structure.onnx"), b"keep").unwrap();
-        assert!(install(p, &AtomicBool::new(false), |_, _, _| panic!()).is_err());
+        assert!(
+            Package::Layout
+                .install(p, &AtomicBool::new(false), |_, _, _| panic!())
+                .is_err()
+        );
         assert_eq!(fs::read(dll).unwrap(), b"custom");
         assert_eq!(fs::read_dir(p).unwrap().count(), 2);
-        remove(p).unwrap();
+        Package::Layout.remove(p).unwrap();
         assert_eq!(fs::read(p.join("tatr_structure.onnx")).unwrap(), b"keep");
-        assert!(!inspect(p).unwrap());
+        assert!(!Package::Layout.inspect(p).unwrap());
+    }
+    #[test]
+    #[ignore = "downloads TATR into a temporary directory"]
+    fn real_table_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(p.join(DLL.name), b"unchanged").unwrap();
+        Package::Table
+            .install(p, &AtomicBool::new(false), |_, _, _| {})
+            .unwrap();
+        assert!(Package::Table.inspect(p).unwrap());
+        Package::Table.remove(p).unwrap();
+        assert_eq!(fs::read(p.join(DLL.name)).unwrap(), b"unchanged");
+        assert!(!Package::Table.present(p));
     }
     #[test]
     fn same_size_corruption_fails_verification() {
@@ -247,7 +290,11 @@ mod tests {
     fn pre_cancelled_does_not_create_directory() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("models");
-        assert!(install(&p, &AtomicBool::new(true), |_, _, _| panic!()).is_err());
+        assert!(
+            Package::Layout
+                .install(&p, &AtomicBool::new(true), |_, _, _| panic!())
+                .is_err()
+        );
         assert!(!p.exists());
     }
     #[test]
@@ -256,15 +303,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path();
         let cancel = AtomicBool::new(false);
-        install(p, &cancel, |file, n, _| {
-            if n == 0 {
-                println!("{file}")
-            }
-        })
-        .unwrap();
-        assert!(inspect(p).unwrap());
-        install(p, &cancel, |_, _, _| panic!()).unwrap();
-        remove(p).unwrap();
+        Package::Layout
+            .install(p, &cancel, |file, n, _| {
+                if n == 0 {
+                    println!("{file}")
+                }
+            })
+            .unwrap();
+        assert!(Package::Layout.inspect(p).unwrap());
+        Package::Layout
+            .install(p, &cancel, |_, _, _| panic!())
+            .unwrap();
+        Package::Layout.remove(p).unwrap();
         assert_eq!(fs::read_dir(p).unwrap().count(), 0);
     }
 }

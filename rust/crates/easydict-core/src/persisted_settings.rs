@@ -158,6 +158,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub enable_translation_cache: bool,
     pub long_doc_max_concurrency: i32,
+    #[serde(default = "default_true")]
+    pub enable_tatr_table_structure: bool,
     pub layout_detection_mode: String,
     pub long_doc_enable_document_context_pass: bool,
     pub long_doc_custom_prompt: String,
@@ -315,6 +317,7 @@ impl Default for AppSettings {
             history_retention_days: default_history_days(),
             enable_translation_cache:true,
             long_doc_max_concurrency: 4,
+            enable_tatr_table_structure:true,
             layout_detection_mode:"Auto".into(),
             long_doc_enable_document_context_pass:true,
             long_doc_custom_prompt:String::new(),

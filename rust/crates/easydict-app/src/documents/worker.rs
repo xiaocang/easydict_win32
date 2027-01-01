@@ -35,6 +35,8 @@ struct Request {
     windows_language: Option<String>,
     #[serde(default)]
     layout_mode: String,
+    #[serde(default)]
+    tatr: bool,
 }
 #[derive(Serialize, Deserialize)]
 enum Event {
@@ -56,7 +58,7 @@ pub fn run() -> io::Result<()> {
     if !is_pdf(&req.path) {
         return Err(io::Error::other("expected PDF"));
     }
-    let mut layout = layout::Layout::new(&req.layout_mode);
+    let mut layout = layout::Layout::new(&req.layout_mode, req.tatr);
     let mut reader = None;
     let mut windows = None;
     let mut scans = document::pdf::ScanMap::default();
@@ -230,6 +232,7 @@ pub(super) fn import(
     let request = Request {
         path: path.to_owned(),
         pages: pages.to_owned(),
+        tatr: options.enable_tatr_table_structure,
         layout_mode: options.layout_detection_mode.clone(),
         windows_language: (options.ocr_engine != 3).then(|| options.ocr_language.clone()),
     };
@@ -303,6 +306,7 @@ mod tests {
         let mut request = Request {
             path: "sample.pdf".into(),
             pages: String::new(),
+            tatr: true,
             layout_mode: "Auto".into(),
             windows_language: None,
         };
@@ -365,6 +369,7 @@ mod tests {
         let request = Request {
             path: "中文.pdf".into(),
             pages: "2".into(),
+            tatr: true,
             layout_mode: "Auto".into(),
             windows_language: None,
         };

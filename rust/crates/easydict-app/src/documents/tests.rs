@@ -700,3 +700,67 @@ fn scanned_columns_keep_heading_order_and_figure() {
     assert!(!plain.text.is_empty());
     assert!(serde_json::to_value(plain.origin).unwrap()["scans"].is_null());
 }
+
+#[test]
+#[ignore = "requires local DocLayout-YOLO, TATR, English Windows OCR and EASYDICT_TEST_BINARY"]
+fn scanned_borderless_table() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/borderless.pdf");
+    let cancel = AtomicBool::new(false);
+    let mut options = easydict_core::AppSettings {
+        ocr_language: "en-US".into(),
+        ..Default::default()
+    };
+    let result = worker::import(&path, "", &options, &cancel, |_| {}).unwrap();
+    let origin = result.origin.unwrap();
+    let info = serde_json::to_value(&origin).unwrap();
+    let rows = info["scans"]["1"]["rows"]
+        .as_array()
+        .expect("missing table geometry");
+    assert_eq!(rows.len(), 73, "{}", result.text);
+    for row in rows[1..].chunks_exact(6) {
+        assert!(row.windows(2).all(|p| p[0][0].as_u64() < p[1][0].as_u64()));
+    }
+    // Installed OCR language packs differ (e.g. i vs 1). Check the
+    // actual first data row and final column in addition to geometry.
+    let values = result
+        .text
+        .lines()
+        .filter(|v| !v.trim().is_empty())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        &values[7..13],
+        &["Toronto", "214", "309", "482", "273", "351"]
+    );
+    assert_eq!(values.last(), Some(&"248"));
+    let out = std::env::temp_dir().join(format!("ed-borderless-{}.pdf", std::process::id()));
+    let translated = (0..73)
+        .map(|i| format!("Cell {i}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let (_, fallback) = worker::render::save(
+        &out,
+        &result.text,
+        &translated,
+        Mode::Monolingual,
+        &cancel,
+        Some((&path, &origin)),
+        true,
+    )
+    .unwrap();
+    assert!(fallback.is_empty());
+    let exported = document::import(&out, "", |_| true, |_| panic!())
+        .unwrap()
+        .text;
+    assert!(exported.contains("Cell 72"));
+    std::fs::remove_file(&out).unwrap();
+    options.enable_tatr_table_structure = false;
+    let plain = worker::import(&path, "", &options, &cancel, |_| {}).unwrap();
+    assert!(!plain.text.is_empty());
+    assert_ne!(
+        serde_json::to_value(plain.origin).unwrap()["scans"]["1"]["rows"]
+            .as_array()
+            .map(Vec::len),
+        Some(73)
+    );
+}

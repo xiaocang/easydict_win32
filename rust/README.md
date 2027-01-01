@@ -156,7 +156,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Microsoft x64 ONNX Runtime 1.21.0 ZIP and DocLayout-YOLO from Hugging
   Face (fallbacks hf-mirror and ModelScope). The installer verifies exact
   sizes and SHA-256 before publishing missing files, preserving other
-  versions. Confirmed deletion affects both apps and leaves TATR intact.
+  versions. The 表格结构 option separately manages the 116 MB Xenova
+  table-transformer-structure-recognition ONNX model (tatr_structure.onnx)
+  from Hugging Face or hf-mirror. Confirmed deletion affects both apps
+  and removes only the selected package. EnableTatrTableStructure defaults
+  to true. In Auto and OnnxLocal, a detected table can load this optional
+  model once per import, sharing the layout runtime. It partitions borderless
+  tables into cells in row order, including merged cells. Overlapping
+  detections, ambiguous ink, more than 400 grid positions per table or
+  more than eight tables on one page fall back to standard page OCR.
   The importer splits at clear gutters, reads columns left to right after
   spanning titles and leaves detected figures and standalone formulas
   in the background. Missing models, ambiguous cuts or inconsistent OCR

@@ -2,10 +2,11 @@
 //! so letterbox coordinates never determine the edges of a translated line.
 use super::{Line, Page, Range, ScanMap};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Region {
     pub bounds: [u32; 4],
     pub preserve: bool,
+    pub cells: Option<Vec<[u32; 4]>>,
 }
 
 impl Region {
@@ -41,7 +42,52 @@ impl Page<'_> {
                 return Some(());
             }
             let start = lines.len();
-            self.cell(x, y, lines)?;
+            if let Some(cells) = &boxes[0].cells {
+                // Clip the padded model envelope at page partitions. Extend
+                // outer cells to capture ink just outside a predicted edge.
+                if !(2..=400).contains(&cells.len()) {
+                    return None;
+                }
+                let left = cells.iter().map(|c| c[0]).min()?;
+                let top = cells.iter().map(|c| c[1]).min()?;
+                let right = cells.iter().map(|c| c[2]).max()?;
+                let bottom = cells.iter().map(|c| c[3]).max()?;
+                let mut area = 0;
+                for (i, &[l, t, r, b]) in cells.iter().enumerate() {
+                    if cells[..i]
+                        .iter()
+                        .any(|&[a, d, e, f]| l < e && r > a && t < f && b > d)
+                    {
+                        return None;
+                    }
+                    let col = if l == left { x.start } else { l as usize }..if r == right {
+                        x.end
+                    } else {
+                        r as usize
+                    };
+                    let row = if t == top { y.start } else { t as usize }..if b == bottom {
+                        y.end
+                    } else {
+                        b as usize
+                    };
+                    if col.start < x.start
+                        || col.end > x.end
+                        || row.start < y.start
+                        || row.end > y.end
+                        || col.len() < 4
+                        || row.len() < 4
+                    {
+                        return None;
+                    }
+                    area += col.len() * row.len();
+                    self.cell(col, row, lines)?;
+                }
+                if area != x.len() * y.len() || lines.len() < start + 2 {
+                    return None;
+                }
+            } else {
+                self.cell(x, y, lines)?;
+            }
             if start == lines.len() {
                 return None;
             }
@@ -123,7 +169,9 @@ impl ScanMap {
             || !(1..=3200).contains(&h)
             || pixels.len() != (w * h * 4) as usize
             || self.0.len() >= 1500
-            || !(2..=500).contains(&regions.len())
+            || regions.is_empty()
+            || regions.len() > 500
+            || (regions.len() == 1 && regions[0].cells.is_none())
             || regions.iter().any(|hit| {
                 let [l, t, r, b] = hit.bounds;
                 l >= r || t >= b || r > w || b > h
@@ -172,6 +220,7 @@ mod tests {
             boxes.push(Region {
                 bounds: [x as u32, y as u32, (x + width) as u32, (y + 16) as u32],
                 preserve,
+                cells: None,
             });
         }
         (pixels, boxes)
@@ -197,6 +246,47 @@ mod tests {
         assert_eq!(coords, [10, 65, 130, 60]);
     }
     #[test]
+    fn borderless_merged_header_and_invalid_partition() {
+        let mut pixels = vec![255; 200 * 200 * 4];
+        for (x, y) in [(72, 24), (20, 95), (120, 95), (20, 155), (120, 155)] {
+            for j in y..y + 16 {
+                for i in (x..x + 32).step_by(4) {
+                    let pos = (j * 200 + i) * 4;
+                    pixels[pos..pos + 3].fill(0);
+                }
+            }
+        }
+        let mut region = Region {
+            bounds: [10, 10, 190, 190],
+            preserve: false,
+            cells: Some(vec![
+                [10, 10, 190, 70],
+                [10, 70, 100, 130],
+                [100, 70, 190, 130],
+                [10, 130, 100, 190],
+                [100, 130, 190, 190],
+            ]),
+        };
+        let mut map = ScanMap::default();
+        let text = map
+            .recognize_regions(1, 200, 200, &pixels, vec![region.clone()], |_, _, _| {
+                Ok("Title\nA\nB\nC\nD".into())
+            })
+            .unwrap()
+            .unwrap();
+        let rows = &map.lookup(1, &text).unwrap().rows;
+        assert_eq!(
+            rows.iter().map(|r| r[0]).collect::<Vec<_>>(),
+            [72, 20, 120, 20, 120]
+        );
+        region.cells.as_mut().unwrap()[1][2] = 112;
+        assert!(
+            map.recognize_regions(2, 200, 200, &pixels, vec![region], |_, _, _| panic!())
+                .unwrap()
+                .is_none()
+        );
+    }
+    #[test]
     fn ambiguous_overlap_or_unassigned_text_falls_back() {
         let (mut pixels, mut boxes) = data();
         let mut map = ScanMap::default();
@@ -206,7 +296,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        boxes.push(boxes[1]);
+        boxes.push(boxes[1].clone());
         assert!(
             map.recognize_regions(1, 200, 200, &pixels, boxes, |_, _, _| panic!())
                 .unwrap()

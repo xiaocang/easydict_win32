@@ -14,7 +14,7 @@ use std::{
 pub const FLAG: &str = "--rust-ocr-worker";
 const HEADER: usize = 4096;
 const OUTPUT: usize = 16 * 1024 * 1024;
-const IDLE: Duration = Duration::from_secs(300);
+
 type Answer = Result<String, String>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,14 @@ enum Engine {
         threads: usize,
         gpu: bool,
     },
+}
+impl Engine {
+    fn idle_limit(&self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Windows { .. } => 60,
+            Self::Paddle { .. } => 300,
+        })
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct Header {
@@ -61,9 +69,23 @@ fn receive<T: serde::de::DeserializeOwned>(input: &mut impl Read, limit: usize) 
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn execute(engine: &Engine, image: &Capture) -> Answer {
+fn execute(
+    engine: &Engine,
+    image: &Capture,
+    session: &mut Option<(String, ocr::RecognitionSession)>,
+) -> Answer {
     match engine {
-        Engine::Windows { language } => ocr::recognize_image(image, language),
+        Engine::Windows { language } => {
+            if let Some((tag, recognizer)) = session
+                && tag == language
+            {
+                return recognizer.recognize(image);
+            }
+            let recognizer = ocr::RecognitionSession::new(language)?;
+            let answer = recognizer.recognize(image);
+            *session = Some((language.clone(), recognizer));
+            answer
+        }
         Engine::Paddle {
             model,
             threads,
@@ -80,6 +102,7 @@ fn execute(engine: &Engine, image: &Capture) -> Answer {
     }
 }
 fn serve(mut input: impl io::BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut session = None;
     while !input.fill_buf()?.is_empty() {
         let Header {
             width,
@@ -92,11 +115,11 @@ fn serve(mut input: impl io::BufRead, mut output: impl Write) -> io::Result<()> 
             bgra: vec![0; byte_count(width, height)?],
         };
         input.read_exact(&mut image.bgra)?;
-        let result = execute(&engine, &image);
+        let result = execute(&engine, &image, &mut session);
         drop(image);
         send(&mut output, &result, OUTPUT)?;
         output.flush()?;
-        if matches!(engine, Engine::Windows { .. }) {
+        if result.is_err() {
             break;
         }
     }
@@ -173,7 +196,7 @@ impl Worker {
     }
 }
 
-// Only successful Paddle requests leave a warm child. Closing the parent
+// Both backends share one idle slot. Closing the parent
 // also closes stdin, so the worker exits even after an abrupt app shutdown.
 // Hold across checkout, recognition and return so removal cannot race a live session.
 static PADDLE: Mutex<()> = Mutex::new(());
@@ -211,7 +234,7 @@ fn retain(engine: Engine, worker: Worker) {
                     let Ok(mut slot) = WARM.lock() else { return };
                     delay = slot
                         .as_ref()
-                        .map(|(_, _, since)| IDLE.saturating_sub(since.elapsed()));
+                        .map(|(key, _, since)| key.idle_limit().saturating_sub(since.elapsed()));
                     if delay == Some(Duration::ZERO) {
                         let old = slot.take();
                         drop(slot);
@@ -224,6 +247,27 @@ fn retain(engine: Engine, worker: Worker) {
             .clone()
         })
         .unpark();
+}
+
+fn checkout(engine: &Engine) -> Option<Worker> {
+    // Leave the Windows fallback available while an unavailable Paddle model
+    // is being tried. Replacing a model must release its old ONNX session first.
+    WARM.lock()
+        .ok()
+        .and_then(|mut slot| {
+            if matches!(slot.as_ref(), Some((Engine::Windows { .. }, _, _)))
+                && matches!(engine, Engine::Paddle { .. })
+            {
+                return None;
+            }
+            slot.take()
+        })
+        .and_then(|(key, mut worker, when)| {
+            (&key == engine
+                && when.elapsed() < key.idle_limit()
+                && matches!(worker.0.try_wait(), Ok(None)))
+            .then_some(worker)
+        })
 }
 
 fn isolated(engine: Engine, image: &Capture, cancelled: &impl Fn() -> bool) -> Answer {
@@ -239,17 +283,7 @@ fn isolated(engine: Engine, image: &Capture, cancelled: &impl Fn() -> bool) -> A
     if cancelled() {
         return Err("已取消识别".into());
     }
-    let cached = if paddle {
-        WARM.lock()
-            .ok()
-            .and_then(|mut slot| slot.take())
-            .and_then(|(key, mut worker, when)| {
-                (key == engine && when.elapsed() < IDLE && matches!(worker.0.try_wait(), Ok(None)))
-                    .then_some(worker)
-            })
-    } else {
-        None
-    };
+    let cached = checkout(&engine);
     let mut worker = match cached {
         Some(w) => w,
         None => Worker::spawn().map_err(|e| format!("无法启动本地 OCR 进程：{e}"))?,
@@ -265,7 +299,7 @@ fn isolated(engine: Engine, image: &Capture, cancelled: &impl Fn() -> bool) -> A
         Duration::from_secs(if paddle { 120 } else { 60 }),
         cancelled,
     )?;
-    if paddle && result.is_ok() && !cancelled() {
+    if result.is_ok() && !cancelled() {
         retain(header.engine, worker)
     }
     result
@@ -346,6 +380,59 @@ mod tests {
     fn blocked_reader_fixture() {
         if std::env::var_os("RUST_OCR_TEST_CHILD").is_some() {
             std::thread::sleep(Duration::from_secs(10))
+        }
+    }
+    #[test]
+    fn warm_worker_obeys_language_liveness_and_idle_limit() {
+        fn fixture() -> Worker {
+            Worker(
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "ocr_worker::tests::blocked_reader_fixture"])
+                    .env("RUST_OCR_TEST_CHILD", "1")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+        let en = Engine::Windows {
+            language: "en-US".into(),
+        };
+        let other = Engine::Windows {
+            language: "ja".into(),
+        };
+        let pp = Engine::Paddle {
+            model: "tiny".into(),
+            threads: 4,
+            gpu: false,
+        };
+        assert_eq!(en.idle_limit(), Duration::from_secs(60));
+        assert_eq!(pp.idle_limit(), Duration::from_secs(300));
+        let child = fixture();
+        let id = child.0.id();
+        retain(en.clone(), child);
+        assert!(checkout(&pp).is_none());
+        let child = checkout(&en).unwrap();
+        assert_eq!(child.0.id(), id);
+        retain(en.clone(), child);
+        assert!(checkout(&other).is_none());
+        assert!(checkout(&en).is_none());
+        let mut dead = fixture();
+        dead.0.kill().unwrap();
+        dead.0.wait().unwrap();
+        retain(en.clone(), dead);
+        assert!(checkout(&en).is_none());
+        retain(en.clone(), fixture());
+        // Advance the cached timestamp instead of sleeping for a minute.
+        WARM.lock().unwrap().as_mut().unwrap().2 = Instant::now() - en.idle_limit();
+        TIMER.get().unwrap().unpark();
+        let start = Instant::now();
+        while WARM.lock().unwrap().is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "idle worker still retained"
+            );
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
     #[test]

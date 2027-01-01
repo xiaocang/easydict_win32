@@ -219,7 +219,8 @@ fn pixels(r: Region, paint: impl FnOnce(HDC, HDC) -> bool) -> Result<Vec<u8>, St
     }
 }
 
-struct Runtime;
+// RoUninitialize must run on the thread that called RoInitialize.
+struct Runtime(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Runtime {
     fn start() -> Result<Self, String> {
         // Keep the MTA alive between short-lived workers. WinRT activation
@@ -232,7 +233,7 @@ impl Runtime {
         })
         .clone()?;
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.to_string())?;
-        Ok(Self)
+        Ok(Self(std::marker::PhantomData))
     }
 }
 impl Drop for Runtime {
@@ -444,24 +445,44 @@ pub struct Capture {
 
 /// Reuse the selected pixels when an alternative local model fails.
 pub fn recognize_image(image: &Capture, tag: &str) -> Result<String, String> {
-    let _runtime = Runtime::start()?;
-    let engine = engine(tag)?;
-    let max = OcrEngine::MaxImageDimension().map_err(|e| e.to_string())? as i32;
-    if image.width == 0
-        || image.height == 0
-        || image.width > max as u32
-        || image.height > max as u32
-        || image.bgra.len() != image.width as usize * image.height as usize * 4
-    {
-        return Err("图像尺寸不适用于 Windows OCR".into());
+    RecognitionSession::new(tag)?.recognize(image)
+}
+
+/// Single-threaded recognizer. Only the engine survives between frames.
+/// Field order releases the WinRT object before its apartment guard.
+pub struct RecognitionSession {
+    engine: OcrEngine,
+    max: u32,
+    _runtime: Runtime,
+}
+
+impl RecognitionSession {
+    pub fn new(tag: &str) -> Result<Self, String> {
+        let runtime = Runtime::start()?;
+        Ok(Self {
+            engine: engine(tag)?,
+            max: OcrEngine::MaxImageDimension().map_err(|e| e.to_string())?,
+            _runtime: runtime,
+        })
     }
-    let r = Region {
-        x: 0,
-        y: 0,
-        w: image.width as i32,
-        h: image.height as i32,
-    };
-    recognize(&engine, r, &image.bgra, max).map_err(|e| e.to_string())
+    pub fn recognize(&self, image: &Capture) -> Result<String, String> {
+        let max = self.max;
+        if image.width == 0
+            || image.height == 0
+            || image.width > max
+            || image.height > max
+            || image.bgra.len() != image.width as usize * image.height as usize * 4
+        {
+            return Err("图像尺寸不适用于 Windows OCR".into());
+        }
+        let r = Region {
+            x: 0,
+            y: 0,
+            w: image.width as i32,
+            h: image.height as i32,
+        };
+        recognize(&self.engine, r, &image.bgra, max as i32).map_err(|e| e.to_string())
+    }
 }
 
 fn capture_pixels(
@@ -615,8 +636,7 @@ mod tests {
     #[test]
     #[ignore = "requires Windows English OCR language pack and a desktop"]
     fn recognizes_generated_text() {
-        let _runtime = Runtime::start().unwrap();
-        let engine = engine("en-US").unwrap();
+        let session = RecognitionSession::new("en-US").unwrap();
         let r = Region {
             x: 0,
             y: 0,
@@ -649,13 +669,12 @@ mod tests {
             ok != 0
         })
         .unwrap();
-        let result = recognize(
-            &engine,
-            r,
-            &data,
-            OcrEngine::MaxImageDimension().unwrap() as i32,
-        )
-        .unwrap();
+        let mut image = Capture {
+            width: r.w as u32,
+            height: r.h as u32,
+            bgra: data,
+        };
+        let result = session.recognize(&image).unwrap();
         assert!(
             result
                 .to_uppercase()
@@ -663,5 +682,9 @@ mod tests {
                 .contains("HELLOWORLD"),
             "{result}"
         );
+        image.bgra.fill(255);
+        assert!(session.recognize(&image).unwrap().trim().is_empty());
+        image.bgra.pop();
+        assert!(session.recognize(&image).is_err());
     }
 }

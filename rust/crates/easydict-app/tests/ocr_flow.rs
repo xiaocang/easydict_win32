@@ -469,7 +469,9 @@ fn exercise(path: &str) {
     // Move the isolated ledger aside to observe a fresh save even within
     // the same clock second. The running app still holds the first record.
     let warm = workers(pid);
-    assert_eq!(warm.len(), usize::from(path == "ppocr"));
+    // Vision APIs run in-process. Windows, PP-OCR and the Windows fallback
+    // must each retain exactly one reusable local worker.
+    assert_eq!(warm.len(), usize::from(!path.starts_with('/')), "{path}");
     fs::rename(&history, dir.join("first.json")).unwrap();
     capture(pid, false, "HELLO WORLD");
     let cached = wait_for("cached OCR translation", || {

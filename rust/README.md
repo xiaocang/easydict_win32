@@ -389,13 +389,22 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   locally using the legacy OcrLanguage setting or Windows profile languages.
   Both local screenshot modes send bounded BGRA frames over private pipes to
   the same Rust executable in worker mode. The worker starts before any UI,
-  hotkey or single-instance initialization. Windows OCR uses one process per
-  capture with a 60-second deadline. PP-OCRv6 reuses one process for matching
-  model, thread count and GPU settings, with a 120-second deadline per capture.
+  hotkey or single-instance initialization. Windows OCR keeps its process and
+  WinRT recognizer for up to 60 seconds of inactivity for the same recognition
+  language. Each capture still has its own 60-second deadline. PP-OCRv6 reuses
+  one process for matching model, thread count and GPU settings, with a
+  120-second deadline per capture. The two backends share a single idle slot.
+  A failed Paddle startup leaves the previous Windows fallback available.
+  Each request sends fresh pixels and discards the frame after recognition.
   Stop waiting terminates an active local worker, including blocked pipe I/O.
   For Windows OCR diagnostics only, `EASYDICT_DISABLE_OCR_WORKER=1` opts out
   of isolation and its timeout. Stored `UseOcrWorker=false` is ignored.
   Hover lookup and PDF recognition do not use this screenshot worker.
+  Run `./scripts/Measure-WindowsOcr.ps1 -Executable <path> -Runs 21` with
+  English OCR installed, then repeat with `-Fresh` for a new process per
+  request. The script verifies alternating generated 600×120 text images
+  in memory, excludes the first sample and reports median and p95 time
+  through the worker pipes. Capture, UI and translation are excluded.
   In Settings, 截图与静默识别 also offers Ollama Generate and custom vision
   services using Chat Completions or Responses. Set the full endpoint, model,
   prompt and optional custom API key. Check the image permission and save

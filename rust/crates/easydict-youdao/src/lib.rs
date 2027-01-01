@@ -11,6 +11,7 @@ use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
 };
+use easydict_http::timing::TimedSend;
 use md5::{Digest as _, Md5};
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -105,7 +106,7 @@ impl YoudaoProvider {
             ])
             .header("Referer", "https://fanyi.youdao.com/")
             .header("Origin", "https://fanyi.youdao.com")
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         let body = response.text().map_err(network_error)?;
@@ -169,7 +170,7 @@ impl TranslationProvider for YoudaoProvider {
                 ("mysticTime", &mystic_time),
                 ("keyfrom", "fanyi.web"),
             ])
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         let body = response.text().map_err(network_error)?;

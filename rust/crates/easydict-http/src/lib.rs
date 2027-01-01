@@ -1,5 +1,6 @@
 //! HTTP routing is fixed before any provider connection pool is created.
 //! Keep system proxy discovery untouched when no explicit proxy is enabled.
+pub mod timing;
 use easydict_core::AppSettings;
 use reqwest::{Proxy, Url};
 use std::sync::OnceLock;

@@ -512,7 +512,14 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   disabled rows receive nothing. Unsupported services remain in the settings
   file. Up to two rows run concurrently with independent streaming results.
   Editing the input invalidates queued work and callbacks. A result row
-  supports copy, pronunciation, collapse and retry. The WinUI setting
+  supports copy, pronunciation, collapse and retry. Click 诊断… during a
+  request or click the elapsed time / cache label afterwards to inspect
+  per-service timings. The waterfall refreshes every 250 ms while active.
+  It covers routing, cache access, queue wait, provider execution, blocking
+  HTTP headers, response reading, streaming and dispatch when applicable.
+  Local dictionary lookups have their own timings. Copy exports only phase
+  names, status and times. Changing the query discards the previous report.
+  The WinUI setting
   `HideEmptyServiceResults` defaults to true. Unmatched local dictionary
   rows collapse in gray below other services in their configured order.
   Manual, pending and failed rows keep their place. Turn the setting off

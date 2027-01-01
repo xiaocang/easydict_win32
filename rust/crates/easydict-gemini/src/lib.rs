@@ -7,6 +7,7 @@
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
 };
+use easydict_http::timing::TimedSend;
 use serde_json::{Value, json};
 use std::io::BufRead;
 use std::time::Duration;
@@ -146,7 +147,7 @@ impl GeminiProvider {
             .query(&[("alt", "sse"), ("key", self.api_key.as_str())])
             .header("Content-Type", "application/json")
             .json(&body)
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         if !status.is_success() {

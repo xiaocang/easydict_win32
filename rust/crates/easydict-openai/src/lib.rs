@@ -7,6 +7,7 @@ pub mod magpie;
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
 };
+use easydict_http::timing::TimedSend;
 use serde::{Deserialize, Serialize};
 use std::io::BufRead;
 use std::time::Duration;
@@ -504,7 +505,7 @@ impl OpenAiCompatibleProvider {
             .header("Accept", "text/event-stream")
             .header("Content-Type", "application/json")
             .json(&body)
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         if !status.is_success() {
@@ -627,7 +628,7 @@ impl OpenAiCompatibleProvider {
             .header("Accept", "text/event-stream")
             .header("Content-Type", "application/json")
             .json(&body)
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         if !status.is_success() {
@@ -818,7 +819,7 @@ impl TranslationProvider for OpenAiCompatibleProvider {
             .chat_request()
             .header("Content-Type", "application/json")
             .json(&body)
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         let payload = response.text().map_err(network_error)?;

@@ -8,6 +8,7 @@
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
 };
+use easydict_http::timing::TimedSend;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
@@ -143,7 +144,7 @@ impl DeepLProvider {
             .post(format!("{}/v2/translate", self.api_base))
             .header("Authorization", format!("DeepL-Auth-Key {key}"))
             .form(&form)
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         let payload = response.text().map_err(network_error)?;
@@ -204,7 +205,7 @@ impl DeepLProvider {
             .header("x-app-instance-id", self.instance_id.as_str())
             .header("x-app-session-id", self.session_id.as_str())
             .json(&payload)
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         let payload = response.text().map_err(network_error)?;
@@ -471,7 +472,7 @@ fn fetch_latest_app_version() -> Option<String> {
         .connect_timeout(APP_VERSION_LOOKUP_TIMEOUT)
         .build()
         .ok()?;
-    let response = client.get(APP_VERSION_LOOKUP_URL).send().ok()?;
+    let response = client.get(APP_VERSION_LOOKUP_URL).send_timed().ok()?;
     if !response.status().is_success() {
         return None;
     }

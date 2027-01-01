@@ -4,6 +4,7 @@ pub mod web;
 use easydict_core::{
     Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
 };
+use easydict_http::timing::TimedSend;
 use std::time::Duration;
 
 const ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
@@ -82,7 +83,7 @@ impl TranslationProvider for GoogleProvider {
             ])
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         let body = response.text().map_err(network_error)?;
@@ -133,7 +134,7 @@ impl GoogleProvider {
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
             .body(payload)
-            .send()
+            .send_timed()
             .map_err(network_error)?;
         let status = response.status();
         let body = response.text().map_err(network_error)?;

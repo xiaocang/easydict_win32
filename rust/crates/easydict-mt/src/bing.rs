@@ -3,6 +3,7 @@ use super::{
     Client, Duration, Error, Language, OnceLock, Policy, Read, TranslationRequest,
     TranslationResult, Value,
 };
+use easydict_http::timing::TimedSend;
 use reqwest::{StatusCode, Url, blocking::Response};
 use std::{
     sync::{
@@ -113,7 +114,7 @@ impl Site {
         }
         let response = client
             .get(format!("{origin}/translator"))
-            .send()
+            .send_timed()
             .map_err(network)?;
         if !response.status().is_success() {
             return Err(error(&format!(
@@ -180,7 +181,7 @@ impl Site {
                     ("key", &form.key),
                     ("tryFetchingGenderDebiasedTranslations", "true"),
                 ])
-                .send()
+                .send_timed()
                 .map_err(network)?;
             let status = response.status();
             if status == StatusCode::UNAUTHORIZED {

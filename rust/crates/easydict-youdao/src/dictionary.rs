@@ -1,5 +1,6 @@
 use super::*;
 use easydict_core::dictionary::{Definition, Dictionary, is_word_query};
+use easydict_http::timing::TimedSend;
 use serde_json::Value;
 
 const ENDPOINT: &str = "https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4";
@@ -51,7 +52,7 @@ impl YoudaoProvider {
                 ("sign", sign.as_str()),
                 ("keyfrom", "webdict"),
             ])
-            .send()
+            .send_timed()
             .ok()?
             .error_for_status()
             .ok()?;

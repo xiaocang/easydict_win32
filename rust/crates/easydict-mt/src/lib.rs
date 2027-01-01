@@ -2,6 +2,7 @@
 pub mod bing;
 mod volcano;
 use easydict_core::{Language, ProviderError as Error, TranslationRequest, TranslationResult};
+use easydict_http::timing::TimedSend;
 use reqwest::{blocking::Client, header::HeaderValue, redirect::Policy};
 use serde_json::{Value, json};
 use std::{io::Read, sync::OnceLock, time::Duration};
@@ -144,7 +145,7 @@ impl Service {
                 post.json(&json!({"apikey":key,"src_text":&request.text,"from":from,"to":to,"source":"Easydict"}))
             }
         };
-        let response = post.send().map_err(|e| {
+        let response = post.send_timed().map_err(|e| {
             Error::Network(format!(
                 "{} · {}",
                 self.name(),

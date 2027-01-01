@@ -3,6 +3,7 @@
 mod accounts;
 mod actions;
 mod anki;
+mod diagnostics;
 mod documents;
 mod foundry;
 mod guide;
@@ -12,6 +13,7 @@ mod magpie;
 mod mdx;
 mod mouse;
 mod mt_settings;
+use diagnostics::{Stage, Trace};
 mod ocr_worker;
 mod panel;
 mod preferences;
@@ -49,6 +51,8 @@ use std::sync::{Arc, Mutex};
 slint::slint! {
     #[edition = "1.19"]
     import { HorizontalBox, VerticalBox, LineEdit, TextEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
+    import { TimingButton, TimingDialog, TimingRow } from "diagnostics.slint";
+    export { TimingRow }
     import { SourceEditor, ResultScroll } from "source.slint";
     import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker, ProviderIcons, ProviderIcon } from "chrome.slint";
     import { GuidePage } from "guide.slint";
@@ -137,6 +141,23 @@ slint::slint! {
         remote:bool, temperature:string, format:int, style:int, prompt:string
     }
     export component AppWindow inherits Window {
+        in-out property<bool> timing-open;
+        in property<bool> timing-live;
+        in property<[TimingRow]> timing-rows;
+        in property<string> timing-report;
+        in property<string> timing-summary;
+        in-out property<string> timing-feedback;
+        private property<int> timing-slot;
+        private property<string> timing-service;
+        callback refresh-timing(int);
+        callback copy-timing();
+        public function inspect-timing(slot:int,service:string) {
+            root.timing-slot=slot;
+            root.timing-service=service;
+            root.timing-feedback="";
+            root.timing-open=true;
+            root.refresh-timing(slot);
+        }
         title: "Easydict · Rust rewrite";
         preferred-width: 720px;
         in property<bool> start-with-guide;
@@ -544,7 +565,7 @@ slint::slint! {
                                     HorizontalLayout {
                                         if root.answer-provider!="": ProviderIcon {provider:root.answer-provider;}
                                         Text {text:root.answer-service!=""?root.answer-service:root.service-name;font-weight:600;font-size:12px * root.result-scale;horizontal-stretch:1;}
-                                        Text {text:root.working?"处理中…":root.duration;color:Ink.muted;font-size:12px;}
+                                        if root.working || root.duration!="": TimingButton {label:root.working?"诊断…":root.duration;inspect=>{root.inspect-timing(-1,root.answer-service);}}
                                     }
                                     DictionaryText {markdown:root.markdown-enabled && root.history-has-selection && !root.working && root.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:root.readings;body:root.details!=""?root.details:root.result-text;}
                                 }
@@ -575,9 +596,9 @@ slint::slint! {
                                                     clicked=>{root.toggle-result(result-card.slot);}
                                                 }
                                             }
-                                            Text {
-                                                text:result-card.demoted ? (result-card.item.duration==""?"无结果":"无结果 · "+result-card.item.duration) : result-card.item.duration;
-                                                color:Ink.muted;font-size:12px;vertical-alignment:center;
+                                            if result-card.item.busy || result-card.item.duration!="": TimingButton {
+                                                label:result-card.item.busy?"诊断…":result-card.demoted?"无结果 · "+result-card.item.duration:result-card.item.duration;
+                                                inspect=>{root.inspect-timing(result-card.slot,result-card.item.name);}
                                             }
                                             if result-card.item.success && result-card.item.answer!="": SaveTools {
                                                 anki:root.anki-enabled;prefer-anki:root.anki-first;starred:result-card.item.favorite;
@@ -635,6 +656,14 @@ slint::slint! {
                 }
                 touch:=TouchArea {clicked=>{root.accept-suggestion(i);}}
             }
+        }
+        if root.timing-open: TimingDialog {
+            width:parent.width;height:parent.height;
+            service:root.timing-service;summary:root.timing-summary;rows:root.timing-rows;
+            feedback:root.timing-feedback;live:root.timing-live;
+            refresh=>{root.refresh-timing(root.timing-slot);}
+            copy-report=>{root.copy-timing();}
+            dismiss=>{root.timing-open=false;}
         }
     }
 
@@ -1708,8 +1737,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
     let dictionary_cache = Arc::new(Mutex::new(mdx::Cache::default()));
+    let timings = diagnostics::Queries::default();
     mdx::install(
         &ui,
+        timings.clone(),
         dictionary_cache.clone(),
         speech_engine.clone(),
         settings_file.clone(),
@@ -1768,6 +1799,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_clipboard_monitoring(settings.clipboard_monitoring);
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
+    timings.install(&ui, clipboard_sequence.clone());
     let selection_capture_active = Arc::new(AtomicBool::new(false));
     let ocr_job = std::rc::Rc::new(std::cell::RefCell::new(None::<Arc<vision::Job>>));
     let restore_after_ocr = std::cell::Cell::new(false);
@@ -2723,6 +2755,7 @@ fn main() -> Result<(), slint::PlatformError> {
     >::new()));
     let queue = requests::Requests::default();
     ui.on_invalidate_translation({
+        let timings = timings.clone();
         let selected = history_selected.clone();
         let queue = queue.clone();
         let requests = requests.clone();
@@ -2737,6 +2770,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Ok(mut active) = selected.lock() {
                     active.clear();
                 }
+                timings.clear(&ui);
                 ui.invoke_stop_recording();
                 saved::reset_query(&ui);
                 clear_history_detail(&ui);
@@ -2799,6 +2833,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             ui.set_hide_on_blur(true);
+            let trace = Trace::start(Stage::Routing);
             let engine = engine_name(selected_engine);
             let first = source_language(source_index.load(Ordering::Relaxed));
             let second = target_language(target_index.load(Ordering::Relaxed));
@@ -2824,6 +2859,9 @@ fn main() -> Result<(), slint::PlatformError> {
             if !engine_supports_language(selected_engine, source_language)
                 || !engine_supports_language(selected_engine, target_language)
             {
+                timings.track(row, &trace);
+                trace.finish(false);
+                profiles::set_elapsed(&ui, row, "诊断");
                 profiles::display(&ui, row, "不支持当前语言组合".into(), false, false);
                 ui.set_status_text(
                     format!("{engine} 不支持当前语言组合，请切换源语言或目标语言").into(),
@@ -2832,6 +2870,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let source = source_language.code();
             let target = target_language.code();
+            trace.mark(Stage::Preparation);
             let translator = providers.snapshot(selected_engine);
             let cache_key = match grammar {
                 Some(why) => TranslationCache::cache_key(
@@ -2861,7 +2900,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let history_target = target.to_owned();
             let stream_requests = requests.clone();
             let stream_ticket = ticket.clone();
-            let started = std::time::Instant::now();
+            timings.track(row, &trace);
+            let completion = trace.clone();
             let completed_engine = engine.clone();
             let region_file = settings_file.clone();
             let region_keys = providers.provider_keys.clone();
@@ -2875,10 +2915,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(kind) = requests.finish(&ticket) else {
                     return;
                 };
+                let duration = completion.finish(result.is_ok());
                 let elapsed = if status == "已使用缓存" {
                     "缓存".to_owned()
                 } else {
-                    format!("{} ms", started.elapsed().as_millis())
+                    format!("{} ms", duration.as_millis())
                 };
                 profiles::set_elapsed(&ui, row, &elapsed);
                 match result {
@@ -2953,6 +2994,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_answer_provider(icons::provider(selected_engine));
                 ui.set_answer_service(engine.as_str().into());
             }
+            trace.mark(Stage::Memory);
             if let Some(result) = cache.get_hot(&cache_key) {
                 complete(ui, Ok(result), "已使用缓存");
                 return;
@@ -2964,11 +3006,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 "翻译"
             };
             ui.set_status_text(format!("正在通过 {engine} {action}…").into());
+            trace.mark(Stage::Queue);
             let work = move || {
                 if !stream_requests.current(&stream_ticket) {
                     return;
                 }
+                trace.mark(Stage::Cache);
                 if let Some(result) = cache.get(&cache_key) {
+                    trace.mark(Stage::Publish);
                     let _ = weak
                         .upgrade_in_event_loop(move |ui| complete(ui, Ok(result), "已使用缓存"));
                     return;
@@ -2985,9 +3030,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut last_paint = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(1))
                     .unwrap_or_else(std::time::Instant::now);
+                let output = trace.clone();
                 let paint_stream = move |delta: &str| {
                     if !stream_requests.current(&stream_ticket) {
                         return;
+                    }
+                    if streamed.is_empty() && !delta.is_empty() {
+                        output.mark(Stage::Streaming);
                     }
                     streamed.push_str(delta);
                     if last_paint.elapsed() >= std::time::Duration::from_millis(80) {
@@ -3006,9 +3055,17 @@ fn main() -> Result<(), slint::PlatformError> {
                         });
                     }
                 };
-                let result = translator.run(request, paint_stream, &|| !current.current(&id));
+                trace.mark(Stage::Provider);
+                let observer = trace.clone();
+                let result = easydict_http::timing::observe(
+                    move |e| observer.http(e),
+                    || translator.run(request, paint_stream, &|| !current.current(&id)),
+                );
                 if !current.current(&id) {
                     return;
+                }
+                if result.is_ok() {
+                    trace.mark(Stage::Store);
                 }
                 let status = match &result {
                     Ok(value) if cache.put(cache_key, value.clone()).is_err() => {
@@ -3017,6 +3074,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     _ if grammar.is_some() => "纠错完成",
                     _ => "翻译成功",
                 };
+                trace.mark(Stage::Publish);
                 let _ = weak.upgrade_in_event_loop(move |ui| complete(ui, result, status));
             };
             if row < 0 {
@@ -4419,6 +4477,7 @@ mod tests {
         profiles::tests::routing_and_controls(&config);
         verify_input_and_layout();
         let ui = AppWindow::new().unwrap();
+        diagnostics::verify(&ui);
         ui.set_source_text("original".into());
         let calls = Rc::new(Cell::new(0));
         let count = calls.clone();

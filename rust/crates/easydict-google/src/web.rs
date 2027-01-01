@@ -5,6 +5,7 @@ use super::{
     USER_AGENT, decode_from_translate_html, google_language, network_error, supports_language,
 };
 use easydict_core::dictionary::{Definition, Dictionary};
+use easydict_http::timing::TimedSend;
 use reqwest::{blocking::Client, redirect::Policy};
 use serde_json::Value;
 use std::{io::Read, time::Duration};
@@ -79,7 +80,7 @@ impl GoogleDictionary {
             ])
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .send()
+            .send_timed()
             .map_err(|err| network_error(err.without_url()))?;
         if !response.status().is_success() {
             return Err(ProviderError::Upstream(format!(

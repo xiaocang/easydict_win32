@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
-    time::{Instant, SystemTime},
+    time::SystemTime,
 };
 
 fn service_id(name: &str, path: &str) -> String {
@@ -150,6 +150,7 @@ fn locations(file: &Mutex<SettingsFile>, id: &str) -> Option<(PathBuf, Option<Ve
 }
 pub(super) fn install(
     ui: &AppWindow,
+    timings: super::diagnostics::Queries,
     cache: Arc<Mutex<Cache>>,
     speech: super::speech::Speech,
     file: Arc<Mutex<SettingsFile>>,
@@ -221,6 +222,9 @@ pub(super) fn install(
         let ticket = counter.get().wrapping_add(1);
         counter.set(ticket);
         row.illustrations = Default::default();
+        use super::diagnostics::{Stage, Trace};
+        let trace = Trace::start(Stage::Queue);
+        timings.track(idx, &trace);
         row.dictionary_ticket = ticket;
         model.set_row_data(idx as usize, row);
         profiles::display(&ui, idx, "查询中…".into(), true, false);
@@ -230,12 +234,12 @@ pub(super) fn install(
         let current = current.clone();
         let weak = weak.clone();
         std::thread::spawn(move || {
-            let now = Instant::now();
+            trace.mark(Stage::Dictionary);
             let result = cache
                 .lock()
                 .map_err(|_| "无法读取词典缓存")
                 .and_then(|mut c| c.lookup(&path, query.trim(), paths.as_deref()));
-            let elapsed = now.elapsed();
+            trace.mark(Stage::Publish);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 let Some(mut row) = ui.get_results().row_data(idx as usize) else {
                     return;
@@ -246,6 +250,7 @@ pub(super) fn install(
                 {
                     return;
                 }
+                let elapsed = trace.finish(result.is_ok());
                 match result {
                     Ok(Some((text, images, sounds))) => {
                         if !images.is_empty() || !sounds.is_empty() {

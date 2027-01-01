@@ -32,6 +32,7 @@ regex = "1"
 rusqlite = { version = "0.29", features = ["winsqlite3"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 uuid = { version = "1", features = ["v4"] }
+unicode-segmentation = "1"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Media_Speech",

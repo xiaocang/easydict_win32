@@ -10,3 +10,4 @@ serde_json.workspace = true
 rusqlite.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
+unicode-segmentation.workspace = true

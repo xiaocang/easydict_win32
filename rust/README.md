@@ -70,15 +70,24 @@ target while the migration is incomplete; none of its files are removed here.
   enabled and applies it before caching/display.
 - `easydict-history`: newest-first JSON history ledger with exact dedupe,
   capacity bound, age retention and atomic persistence. Successful/cached
-  results append to `rust-history.json` when `HistoryEnabled` is true. Importing
-  visible translation rows from legacy `saved_items.db` uses a strictly
-  read-only winsqlite3 connection with a one-time ledger marker. Favorites,
-  tags, notes and grammar/OCR rows are still pending. A basic history button
-  shows the live count and cycles through entries, refilling source and result.
-  A search box filters case-insensitively over source, translation, service and
-  language codes (button displays matched/total), and "删除当前" removes the
-  selected ledger entry and atomically persists the new order. Clear-all UI,
-  favorites, tags, notes and grammar/OCR history remain pending.
+  results append to `rust-history.json` when `HistoryEnabled` is true.
+  Favorites, tags, and notes live on each entry; old JSON without those fields
+  loads with defaults, refreshing an existing translation preserves metadata,
+  and favorites survive age and capacity pruning. The main window has a
+  favorite toggle, a "只看收藏" filter, comma-separated tags, a note field, and
+  an explicit save action. Search covers source, translation, service,
+  language codes, notes, and tags; the history button shows matched/total
+  counts, or favorite counts while favorites-only mode is active. Metadata
+  limits follow the legacy favorites UI: 2,000 grapheme clusters for notes and
+  20 tags of 40 grapheme clusters each. Legacy `saved_items.db` import (strictly
+  read-only winsqlite3 with a one-time ledger marker) also imports favorite
+  state, notes, and tags for translation queries, including hidden-but-
+  favorited queries. A query with both a query-level and preview-result
+  favorite uses the preview-result favorite. Existing Rust history ledgers are
+  not backfilled yet. The current UI is a combined history/favorites list:
+  removing a favorite deletes its entry, whereas legacy keeps the favorite
+  after hiding history; clear-all UI, pinned favorites, non-preview-result
+  favorites, grammar/OCR favorites, and grammar/OCR history remain pending.
 - `easydict-windows`: native Win32 platform services. Clipboard Unicode read
   and write are implemented directly through OpenClipboard/GlobalAlloc/
   SetClipboardData and wired to the app's Paste source / Copy result buttons.

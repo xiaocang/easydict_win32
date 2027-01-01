@@ -4,7 +4,9 @@ use easydict_deepl::DeepLProvider;
 use easydict_gemini::GeminiProvider;
 use easydict_glossary;
 use easydict_google::GoogleProvider;
-use easydict_history::{HistoryEntry, HistoryStore, import_legacy_history};
+use easydict_history::{
+    HistoryEntry, HistoryStore, MetadataError, import_legacy_history, parse_tag_list,
+};
 use easydict_openai::{
     ApiFormat, CUSTOM_OPENAI_DEFAULT_MODEL, OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL,
     OPENAI_DEFAULT_ENDPOINT, OPENAI_DEFAULT_MODEL, OpenAiCompatibleProvider, PromptStyle,
@@ -23,7 +25,7 @@ slint::slint! {
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
         width: 720px;
-        height: 660px;
+        height: 760px;
         in-out property <string> source-text;
         in-out property <string> result-text: "翻译结果";
         in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
@@ -35,6 +37,10 @@ slint::slint! {
         in-out property <string> history-label: "历史";
         in-out property <string> history-filter;
         in-out property <bool> history-has-selection;
+        in-out property <bool> history-favorite;
+        in-out property <string> history-tags;
+        in-out property <string> history-note;
+        in-out property <bool> history-favorites-only;
         in-out property <bool> clipboard-monitoring;
         in-out property <bool> auto-translate;
         in-out property <string> api-key-input;
@@ -52,6 +58,9 @@ slint::slint! {
         callback show-history();
         callback history-filter-changed();
         callback delete-history();
+        callback toggle-history-favorite();
+        callback save-history-metadata();
+        callback toggle-history-favorites-only();
         callback cycle-source();
         callback toggle-clipboard();
         callback toggle-auto-translate();
@@ -133,7 +142,7 @@ slint::slint! {
                     clicked => { root.toggle-auto-translate(); }
                 }
                 LineEdit {
-                    placeholder-text: "搜索历史（原文/译文/引擎）";
+                    placeholder-text: "搜索历史（原文/译文/引擎/标签/备注）";
                     text <=> root.history-filter;
                     edited => { root.history-filter-changed(); }
                     horizontal-stretch: 1;
@@ -142,6 +151,38 @@ slint::slint! {
                     text: "删除当前";
                     enabled: root.history-has-selection;
                     clicked => { root.delete-history(); }
+                }
+            }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
+                    text: root.history-favorite ? "已收藏" : "收藏";
+                    enabled: root.history-has-selection;
+                    clicked => { root.toggle-history-favorite(); }
+                }
+                Button {
+                    text: "只看收藏 · " + (root.history-favorites-only ? "开" : "关");
+                    clicked => { root.toggle-history-favorites-only(); }
+                }
+                LineEdit {
+                    placeholder-text: "标签（逗号分隔）";
+                    text <=> root.history-tags;
+                    enabled: root.history-has-selection && root.history-favorite;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "保存标签/备注";
+                    enabled: root.history-has-selection && root.history-favorite;
+                    clicked => { root.save-history-metadata(); }
+                }
+            }
+            HorizontalBox {
+                spacing: 10px;
+                LineEdit {
+                    placeholder-text: "收藏备注";
+                    text <=> root.history-note;
+                    enabled: root.history-has-selection && root.history-favorite;
+                    horizontal-stretch: 1;
                 }
             }
             GroupBox {
@@ -1282,16 +1323,21 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let filter = ui.get_history_filter().to_string();
+            let favorites_only = ui.get_history_favorites_only();
             let Ok(store) = history_store.lock() else {
                 return;
             };
-            let indices = store.matching_indices(&filter);
+            let indices = store.matching_indices_filtered(&filter, favorites_only);
             if indices.is_empty() {
                 history_selected.store(usize::MAX, Ordering::Release);
-                ui.set_history_has_selection(false);
+                clear_history_detail(&ui);
                 ui.set_status_text(
                     if store.is_empty() {
                         "暂无历史记录"
+                    } else if favorites_only && store.favorite_count() == 0 {
+                        "暂无收藏记录"
+                    } else if favorites_only {
+                        "没有匹配的收藏记录"
                     } else {
                         "没有匹配的历史记录"
                     }
@@ -1306,10 +1352,17 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_result_text(entry.translation.clone().into());
             history_selected.store(index, Ordering::Release);
             ui.set_history_has_selection(true);
-            ui.set_history_label(history_button_label(&store, &filter).into());
+            ui.set_history_favorite(entry.favorite);
+            ui.set_history_tags(entry.tags.join(", ").into());
+            ui.set_history_note(entry.note.clone().into());
+            ui.set_history_label(
+                history_button_label_with_view(&store, &filter, favorites_only).into(),
+            );
+            let view = if favorites_only { "收藏" } else { "历史" };
+            let favorite_suffix = if entry.favorite { " · 已收藏" } else { "" };
             ui.set_status_text(
                 format!(
-                    "历史 {}/{} · {} · {} → {}",
+                    "{view} {}/{} · {} · {} → {}{favorite_suffix}",
                     position + 1,
                     indices.len(),
                     entry.service,
@@ -1329,19 +1382,33 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             history_cursor.store(0, Ordering::Relaxed);
             history_selected.store(usize::MAX, Ordering::Release);
-            ui.set_history_has_selection(false);
+            clear_history_detail(&ui);
             let filter = ui.get_history_filter().to_string();
+            let favorites_only = ui.get_history_favorites_only();
             let (label, status) = match history_store.lock() {
                 Ok(store) => {
-                    let label = history_button_label(&store, &filter);
+                    let label = history_button_label_with_view(&store, &filter, favorites_only);
+                    let scope = if favorites_only { "收藏" } else { "历史" };
                     let status = if filter.trim().is_empty() {
-                        "已清除历史筛选".to_owned()
+                        format!("已清除{scope}筛选")
                     } else {
-                        format!("历史筛选：{} 条匹配", store.matching_indices(&filter).len())
+                        format!(
+                            "{scope}筛选：{} 条匹配",
+                            store
+                                .matching_indices_filtered(&filter, favorites_only)
+                                .len()
+                        )
                     };
                     (label, status)
                 }
-                Err(_) => ("历史".to_owned(), "无法读取历史存储".to_owned()),
+                Err(_) => (
+                    if favorites_only {
+                        "收藏".to_owned()
+                    } else {
+                        "历史".to_owned()
+                    },
+                    "无法读取历史存储".to_owned(),
+                ),
             };
             ui.set_history_label(label.into());
             ui.set_status_text(status.into());
@@ -1356,19 +1423,20 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             let selected_index = history_selected.swap(usize::MAX, Ordering::AcqRel);
             history_cursor.store(0, Ordering::Relaxed);
-            ui.set_history_has_selection(false);
+            clear_history_detail(&ui);
             if selected_index == usize::MAX {
                 ui.set_status_text("请先点击历史按钮选择要删除的记录".into());
                 return;
             }
             let filter = ui.get_history_filter().to_string();
+            let favorites_only = ui.get_history_favorites_only();
             let outcome = match history_store.lock() {
                 Ok(mut store) => match store.remove(selected_index) {
                     Some(removed) => {
-                        let label = history_button_label(&store, &filter);
+                        let label = history_button_label_with_view(&store, &filter, favorites_only);
                         if store.save().is_ok() {
                             let preview: String = removed.source.chars().take(24).collect();
-                            Ok((label, preview))
+                            Ok((label, preview, removed.favorite))
                         } else {
                             Err("历史已从当前列表移除，但写入磁盘失败".to_owned())
                         }
@@ -1378,12 +1446,143 @@ fn main() -> Result<(), slint::PlatformError> {
                 Err(_) => Err("无法读取历史存储".to_owned()),
             };
             match outcome {
-                Ok((label, preview)) => {
+                Ok((label, preview, was_favorite)) => {
                     ui.set_history_label(label.into());
-                    ui.set_status_text(format!("已删除历史记录：{preview}").into());
+                    ui.set_status_text(
+                        format!(
+                            "已删除{}：{preview}",
+                            if was_favorite {
+                                "收藏记录"
+                            } else {
+                                "历史记录"
+                            }
+                        )
+                        .into(),
+                    );
                 }
                 Err(message) => ui.set_status_text(message.into()),
             }
+        }
+    });
+    ui.on_toggle_history_favorite({
+        let weak = weak.clone();
+        let history_store = Arc::clone(&history_store);
+        let history_cursor = Arc::clone(&history_cursor);
+        let history_selected = Arc::clone(&history_selected);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let selected = history_selected.load(Ordering::Acquire);
+            if selected == usize::MAX {
+                ui.set_status_text("请先点击历史按钮选择记录".into());
+                return;
+            }
+            let filter = ui.get_history_filter().to_string();
+            let favorites_only = ui.get_history_favorites_only();
+            let outcome = match history_store.lock() {
+                Ok(mut store) => match store.toggle_favorite(selected) {
+                    Some(now_favorite) => {
+                        let saved = store.save().is_ok();
+                        let label = history_button_label_with_view(&store, &filter, favorites_only);
+                        let (tags, note) = store
+                            .entries()
+                            .get(selected)
+                            .map(|entry| (entry.tags.join(", "), entry.note.clone()))
+                            .unwrap_or_default();
+                        Ok((now_favorite, label, saved, tags, note))
+                    }
+                    None => Err("所选历史记录已不存在"),
+                },
+                Err(_) => Err("无法读取历史存储"),
+            };
+            match outcome {
+                Ok((now_favorite, label, saved, tags, note)) => {
+                    ui.set_history_label(label.into());
+                    let persist = if saved {
+                        "已保存"
+                    } else {
+                        "写入磁盘失败"
+                    };
+                    if favorites_only && !now_favorite {
+                        history_cursor.store(0, Ordering::Relaxed);
+                        history_selected.store(usize::MAX, Ordering::Release);
+                        clear_history_detail(&ui);
+                        ui.set_status_text(format!("已取消收藏 · {persist}").into());
+                    } else {
+                        ui.set_history_favorite(now_favorite);
+                        ui.set_history_tags(tags.into());
+                        ui.set_history_note(note.into());
+                        ui.set_status_text(
+                            format!(
+                                "{} · {persist}",
+                                if now_favorite {
+                                    "已收藏当前历史"
+                                } else {
+                                    "已取消收藏当前历史"
+                                }
+                            )
+                            .into(),
+                        );
+                    }
+                }
+                Err(message) => ui.set_status_text(message.into()),
+            }
+        }
+    });
+    ui.on_save_history_metadata({
+        let weak = weak.clone();
+        let history_store = Arc::clone(&history_store);
+        let history_selected = Arc::clone(&history_selected);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let selected = history_selected.load(Ordering::Acquire);
+            if selected == usize::MAX {
+                ui.set_status_text("请先点击历史按钮选择记录".into());
+                return;
+            }
+            let note = ui.get_history_note().to_string();
+            let tags = parse_tag_list(ui.get_history_tags().as_str());
+            let outcome = match history_store.lock() {
+                Ok(mut store) => match store.set_metadata(selected, &note, &tags) {
+                    Ok(()) => {
+                        let saved = store.save().is_ok();
+                        let (stored_tags, stored_note) = store
+                            .entries()
+                            .get(selected)
+                            .map(|entry| (entry.tags.join(", "), entry.note.clone()))
+                            .unwrap_or_default();
+                        Ok((stored_tags, stored_note, saved))
+                    }
+                    Err(error) => Err(history_metadata_error_message(error)),
+                },
+                Err(_) => Err("无法读取历史存储".to_owned()),
+            };
+            match outcome {
+                Ok((stored_tags, stored_note, saved)) => {
+                    ui.set_history_tags(stored_tags.into());
+                    ui.set_history_note(stored_note.into());
+                    ui.set_status_text(
+                        if saved {
+                            "收藏标签和备注已保存"
+                        } else {
+                            "标签和备注已更新，但写入磁盘失败"
+                        }
+                        .into(),
+                    );
+                }
+                Err(message) => {
+                    ui.set_status_text(format!("保存标签/备注失败：{message}").into());
+                }
+            }
+        }
+    });
+    ui.on_toggle_history_favorites_only({
+        let weak = weak.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let next = !ui.get_history_favorites_only();
+            ui.set_history_favorites_only(next);
+            ui.invoke_history_filter_changed();
+            ui.set_status_text(format!("只看收藏：{}", if next { "开" } else { "关" }).into());
         }
     });
     ui.on_translate({
@@ -1438,14 +1637,20 @@ fn main() -> Result<(), slint::PlatformError> {
                     target,
                 );
                 let history_filter = ui.get_history_filter();
+                let favorites_only = ui.get_history_favorites_only();
                 if let Ok(shared_history) = history_store.lock() {
                     ui.set_history_label(
-                        history_button_label(&shared_history, history_filter.as_str()).into(),
+                        history_button_label_with_view(
+                            &shared_history,
+                            history_filter.as_str(),
+                            favorites_only,
+                        )
+                        .into(),
                     );
                 }
                 history_cursor.store(0, Ordering::Relaxed);
                 history_selected.store(usize::MAX, Ordering::Release);
-                ui.set_history_has_selection(false);
+                clear_history_detail(&ui);
                 if auto_play_translation.load(Ordering::Relaxed) {
                     if let Some(engine) = speech_engine.as_ref() {
                         let language = Language::from_code(&result.to);
@@ -1588,18 +1793,20 @@ fn main() -> Result<(), slint::PlatformError> {
                             &history_target,
                         );
                         let history_filter = ui.get_history_filter();
+                        let favorites_only = ui.get_history_favorites_only();
                         if let Ok(shared_history) = history_store_for_request.lock() {
                             ui.set_history_label(
-                                history_button_label(
+                                history_button_label_with_view(
                                     &shared_history,
                                     history_filter.as_str(),
+                                    favorites_only,
                                 )
                                 .into(),
                             );
                         }
                         history_cursor_for_request.store(0, Ordering::Relaxed);
                         history_selected_for_request.store(usize::MAX, Ordering::Release);
-                        ui.set_history_has_selection(false);
+                        clear_history_detail(&ui);
                         if auto_play_for_request.load(Ordering::Relaxed) {
                             if let Some(engine) = speech_engine_for_request.as_ref() {
                                 let language = Language::from_code(&result.to);
@@ -1649,18 +1856,58 @@ fn record_history(
             translation: translation.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
+            favorite: false,
+            tags: Vec::new(),
+            note: String::new(),
         },
         retention_days,
     );
     store.save().is_ok()
 }
 
+fn clear_history_detail(ui: &AppWindow) {
+    ui.set_history_has_selection(false);
+    ui.set_history_favorite(false);
+    ui.set_history_tags("".into());
+    ui.set_history_note("".into());
+}
+
+#[cfg(test)]
 fn history_button_label(store: &HistoryStore, filter: &str) -> String {
-    let total = store.len();
-    if filter.trim().is_empty() {
-        format!("历史 · {total}")
+    history_button_label_with_view(store, filter, false)
+}
+
+fn history_button_label_with_view(
+    store: &HistoryStore,
+    filter: &str,
+    favorites_only: bool,
+) -> String {
+    let total = if favorites_only {
+        store.favorite_count()
     } else {
-        format!("历史 · {}/{}", store.matching_indices(filter).len(), total)
+        store.len()
+    };
+    let prefix = if favorites_only { "收藏" } else { "历史" };
+    if filter.trim().is_empty() {
+        format!("{prefix} · {total}")
+    } else {
+        format!(
+            "{prefix} · {}/{}",
+            store
+                .matching_indices_filtered(filter, favorites_only)
+                .len(),
+            total
+        )
+    }
+}
+
+fn history_metadata_error_message(error: MetadataError) -> String {
+    match error {
+        MetadataError::MissingEntry => "所选历史记录已不存在".to_owned(),
+        MetadataError::NotFavorited => "请先收藏当前历史再编辑标签/备注".to_owned(),
+        MetadataError::NoteTooLong => "备注最多 2000 个字符".to_owned(),
+        MetadataError::TooManyTags => "标签最多 20 个".to_owned(),
+        MetadataError::TagTooLong(tag) => format!("标签最多 40 个字符：{tag}"),
     }
 }
 
@@ -2511,6 +2758,9 @@ mod tests {
                 translation: "你好".into(),
                 from: "en".into(),
                 to: "zh".into(),
+                favorite: false,
+                tags: Vec::new(),
+                note: String::new(),
             },
             30,
         );
@@ -2522,6 +2772,9 @@ mod tests {
                 translation: "你好".into(),
                 from: "fr".into(),
                 to: "zh".into(),
+                favorite: false,
+                tags: Vec::new(),
+                note: String::new(),
             },
             30,
         );
@@ -2529,6 +2782,49 @@ mod tests {
         assert_eq!(history_button_label(&store, "deepl"), "历史 · 1/2");
         assert_eq!(history_button_label(&store, "你好"), "历史 · 2/2");
         assert_eq!(history_button_label(&store, "missing"), "历史 · 0/2");
+
+        assert_eq!(store.set_favorite(1, true), Some(true));
+        store
+            .set_metadata(1, "work note", &["Tech".to_owned(), "reading".to_owned()])
+            .unwrap();
+        assert_eq!(store.matching_indices_filtered("", true), vec![1]);
+        assert_eq!(history_button_label_with_view(&store, "", true), "收藏 · 1");
+        assert_eq!(
+            history_button_label_with_view(&store, "tech", true),
+            "收藏 · 1/1"
+        );
+        assert_eq!(
+            history_button_label_with_view(&store, "work note", false),
+            "历史 · 1/2"
+        );
+        assert_eq!(
+            history_button_label_with_view(&store, "missing", true),
+            "收藏 · 0/1"
+        );
+    }
+
+    #[test]
+    fn history_metadata_errors_are_localized() {
+        assert_eq!(
+            history_metadata_error_message(MetadataError::MissingEntry),
+            "所选历史记录已不存在"
+        );
+        assert_eq!(
+            history_metadata_error_message(MetadataError::NotFavorited),
+            "请先收藏当前历史再编辑标签/备注"
+        );
+        assert_eq!(
+            history_metadata_error_message(MetadataError::NoteTooLong),
+            "备注最多 2000 个字符"
+        );
+        assert_eq!(
+            history_metadata_error_message(MetadataError::TooManyTags),
+            "标签最多 20 个"
+        );
+        assert_eq!(
+            history_metadata_error_message(MetadataError::TagTooLong("tag".into())),
+            "标签最多 40 个字符：tag"
+        );
     }
 
     #[test]

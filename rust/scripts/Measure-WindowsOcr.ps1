@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [ValidateRange(3, 100)][int]$Runs = 15,
+    [switch]$WideStrip,
     [switch]$SmallText,
     [switch]$Fresh
 )
@@ -13,8 +14,14 @@ $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.RedirectStandardInput = $true
 $info.RedirectStandardOutput = $true
-# Exercise the small-line retry on a 720p capture as well as the ordinary first pass.
-$width, $height, $fontSize = if ($SmallText) { 1280, 720, 24 } else { 600, 120, 54 }
+if ($WideStrip -and $SmallText) { throw "Choose either WideStrip or SmallText" }
+$width, $height, $fontSize = if ($WideStrip) {
+    3840, 240, 54
+} elseif ($SmallText) {
+    1280, 720, 24
+} else {
+    600, 120, 54
+}
 $header = [Text.Encoding]::UTF8.GetBytes((@{
     width = $width
     height = $height
@@ -81,6 +88,7 @@ try {
 }
 $sorted = @($samples | Sort-Object)
 [pscustomobject]@{
+    WideStrip = [bool]$WideStrip
     SmallText = [bool]$SmallText
     Fresh = [bool]$Fresh
     Runs = $Runs

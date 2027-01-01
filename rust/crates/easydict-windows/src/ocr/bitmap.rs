@@ -99,14 +99,24 @@ pub(super) fn prepare(bytes: &[u8], src: Region, dst: Region) -> Result<Software
     {
         return Err(E_INVALIDARG.into());
     }
+    prepare_rows(bytes, src.w as usize * 4, src, dst)
+}
+
+// A trimmed screenshot still has the stride of the original desktop selection.
+pub(super) fn prepare_rows(
+    bytes: &[u8],
+    stride: usize,
+    src: Region,
+    dst: Region,
+) -> Result<SoftwareBitmap> {
+    let read = |y: usize| &bytes[y * stride..y * stride + src.w as usize * 4];
     render(dst, |put| {
         if src.w == dst.w && src.h == dst.h {
-            for (y, row) in bytes.chunks_exact(src.w as usize * 4).enumerate() {
-                put(y, row)
+            for y in 0..src.h as usize {
+                put(y, read(y))
             }
         } else {
-            let stride = src.w as usize * 4;
-            resample(src, dst, |y| &bytes[y * stride..(y + 1) * stride], put);
+            resample(src, dst, read, put);
         }
     })
 }
@@ -244,6 +254,7 @@ mod tests {
             let src = size(w, h);
             let data = pixels(src);
             for dst in [
+                size((w / 2).max(1), (h / 2).max(1)),
                 size(w + 1, h + 1),
                 size(w * 2, h * 2),
                 size(w * 4, h * 4),

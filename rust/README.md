@@ -706,6 +706,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   desktop is limited to 67,108,864 pixels and the crop to 16,777,216 pixels.
   By default a dedicated worker runs Windows.Media.Ocr
   locally using the legacy OcrLanguage setting or Windows profile languages.
+  Windows OCR skips uniform RGB margins on strips with aspect ratio at least
+  8:1 in either direction, retaining 24 pixels of padding where possible.
+  It reads the original row stride without making a cropped frame copy.
+  Captures exceeding the engine dimension limit are fitted proportionally.
   Both local screenshot modes send bounded BGRA frames over private pipes to
   the same Rust executable in worker mode. The worker starts before any UI,
   hotkey or single-instance initialization. Windows OCR keeps its process and
@@ -732,7 +736,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   English OCR installed, then repeat with `-Fresh` for a new process per
   request. The script verifies alternating generated 600×120 text images
   in memory, excludes the first sample and reports median and p95 time
-  through the worker pipes. Capture, UI and translation are excluded.
+  through the worker pipes. Use `-WideStrip` for a 3840×240 selection. Capture, UI and translation are excluded.
   In Settings, 截图与静默识别 also offers Ollama Generate and custom vision
   services using Chat Completions or Responses. Set the full endpoint, model,
   prompt and optional custom API key. Check the image permission and save

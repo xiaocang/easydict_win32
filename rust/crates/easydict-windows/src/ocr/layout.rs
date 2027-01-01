@@ -1,9 +1,9 @@
 //! Reading order and word boundaries for Windows OCR, matching WinUI OcrTextMerger.
-#[derive(Debug)]
-pub(super) struct Word {
-    pub text: String,
-    pub x: f64,
-    pub width: f64,
+struct Word<'a> {
+    text: &'a str,
+    units: usize,
+    x: f64,
+    width: f64,
 }
 
 pub(super) struct Line {
@@ -19,7 +19,7 @@ fn cjk(c: char) -> bool {
 }
 
 fn separates(previous: &Word, current: &Word, rotated: bool, index: usize) -> bool {
-    let (a, b) = (&previous.text, &current.text);
+    let (a, b) = (previous.text, current.text);
     let (Some(last), Some(first)) = (a.chars().next_back(), b.chars().next()) else {
         return false;
     };
@@ -28,11 +28,10 @@ fn separates(previous: &Word, current: &Word, rotated: bool, index: usize) -> bo
     }
     // For rotated lines the axis-aligned word boxes may overlap even across spaces.
     let tight = if rotated {
-        index > 1 && matches!(a.as_str(), "-" | "/" | "\\")
+        index > 1 && matches!(a, "-" | "/" | "\\")
     } else {
         let gap = current.x - (previous.x + previous.width);
-        let mean = (previous.width + current.width)
-            / (a.encode_utf16().count() + b.encode_utf16().count()) as f64;
+        let mean = (previous.width + current.width) / (previous.units + current.units) as f64;
         mean > 0. && gap <= 0.3 * mean
     };
     if !rotated && tight && last.is_ascii_alphabetic() && first.is_ascii_alphabetic() {
@@ -59,15 +58,47 @@ fn separates(previous: &Word, current: &Word, rotated: bool, index: usize) -> bo
     true
 }
 
-pub(super) fn merge_words(words: &[Word], rotated: bool) -> String {
-    let mut text = String::new();
-    for (i, word) in words.iter().enumerate() {
-        if i > 0 && separates(&words[i - 1], word, rotated, i) {
-            text.push(' ');
+// Decode each WinRT word directly into the line. Only the previous word's
+// byte offset and geometry are needed to decide whether to insert a space.
+#[derive(Default)]
+pub(super) struct Words {
+    text: String,
+    previous: Option<(usize, usize, f64, f64)>,
+    count: usize,
+}
+
+impl Words {
+    pub(super) fn push(&mut self, units: &[u16], x: f64, width: f64, rotated: bool) {
+        let mut start = self.text.len();
+        self.text.extend(
+            char::decode_utf16(units.iter().copied())
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+        );
+        if let Some((offset, length, left, span)) = self.previous {
+            let previous = Word {
+                text: &self.text[offset..start],
+                units: length,
+                x: left,
+                width: span,
+            };
+            let current = Word {
+                text: &self.text[start..],
+                units: units.len(),
+                x,
+                width,
+            };
+            if separates(&previous, &current, rotated, self.count) {
+                self.text.insert(start, ' ');
+                start += 1;
+            }
         }
-        text.push_str(&word.text);
+        self.previous = Some((start, units.len(), x, width));
+        self.count += 1;
     }
-    text
+
+    pub(super) fn finish(self) -> Option<String> {
+        self.previous.map(|_| self.text)
+    }
 }
 
 pub(super) fn merge_lines(mut lines: Vec<Line>) -> String {
@@ -92,11 +123,23 @@ pub(super) fn merge_lines(mut lines: Vec<Line>) -> String {
         lines[start..end].sort_by(|a, b| a.x.total_cmp(&b.x));
         start = end;
     }
-    lines
-        .into_iter()
-        .map(|line| line.text)
-        .collect::<Vec<_>>()
-        .join("\r\n")
+    let mut lines = lines.into_iter();
+    let Some(first) = lines.next() else {
+        return String::new();
+    };
+    let mut text = first.text;
+    text.reserve(
+        lines
+            .as_slice()
+            .iter()
+            .map(|line| line.text.len() + 2)
+            .sum(),
+    );
+    for line in lines {
+        text.push_str("\r\n");
+        text.push_str(&line.text);
+    }
+    text
 }
 
 #[cfg(test)]
@@ -104,20 +147,13 @@ mod tests {
     use super::*;
     fn words(parts: &[&str], gap: f64, rotated: bool) -> String {
         let mut x = 0.;
-        let words = parts
-            .iter()
-            .map(|part| {
-                let width = part.chars().count() as f64 * 10.;
-                let word = Word {
-                    text: part.to_string(),
-                    x,
-                    width,
-                };
-                x += width + gap;
-                word
-            })
-            .collect::<Vec<_>>();
-        merge_words(&words, rotated)
+        let mut words = Words::default();
+        for part in parts {
+            let width = part.chars().count() as f64 * 10.;
+            words.push(&part.encode_utf16().collect::<Vec<_>>(), x, width, rotated);
+            x += width + gap;
+        }
+        words.finish().unwrap_or_default()
     }
     #[test]
     fn mixed_scripts_and_punctuation() {
@@ -158,6 +194,15 @@ mod tests {
             assert_eq!(words(&parts, 3., false), joined);
             assert_eq!(words(&parts, 5., false), spaced);
         }
+    }
+    #[test]
+    fn utf16_word_boundaries_survive_multibyte_text_and_invalid_surrogates() {
+        let mut line = Words::default();
+        line.push(&[0xd83d, 0xde00], 0., 12., false);
+        line.push(&[0xd800], 20., 12., false);
+        line.push(&[0x4e2d], 40., 12., false);
+        line.push(&[0x6587], 60., 12., false);
+        assert_eq!(line.finish().unwrap(), "😀 � 中文");
     }
     #[test]
     fn rotated_lines_ignore_overlapping_boxes() {

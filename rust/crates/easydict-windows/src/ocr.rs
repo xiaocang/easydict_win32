@@ -220,16 +220,72 @@ fn prefer_retry(original: &str, retry: &str) -> bool {
     score(retry) > score(original)
 }
 
+// Extremely long strips can produce an empty WinRT result even below its
+// dimension limit. Keep a margin around all non-background pixels, ignoring
+// the unused alpha channel. Ordinary captures need no scan.
+fn trim_strip(r: Region, data: &[u8]) -> Option<(Region, &[u8])> {
+    if r.w.max(r.h) < 8 * r.w.min(r.h) {
+        return Some((r, data));
+    }
+    let stride = r.w as usize * 4;
+    let background = &data[..3];
+    let different = |p: &[u8]| &p[..3] != background;
+    let (mut left, mut top, mut right, mut bottom) = (r.w, r.h, 0, 0);
+    for (y, row) in data.chunks_exact(stride).enumerate() {
+        let mut pixels = row.chunks_exact(4);
+        if let Some(x) = pixels.position(different) {
+            left = left.min(x as i32);
+            let tail = row.chunks_exact(4).rev().position(different).unwrap();
+            right = right.max(r.w - tail as i32);
+            top = top.min(y as i32);
+            bottom = y as i32 + 1;
+        }
+    }
+    if right == 0 {
+        return None;
+    }
+    left = (left - 24).max(0);
+    top = (top - 24).max(0);
+    let w = (right + 24).min(r.w) - left;
+    let h = (bottom + 24).min(r.h) - top;
+    Some((
+        Region { w, h, ..r },
+        &data[top as usize * stride + left as usize * 4..],
+    ))
+}
+
+fn fit_to_engine(r: Region, max: i32) -> Region {
+    let longest = r.w.max(r.h);
+    if longest <= max {
+        return r;
+    }
+    let scale = max as f64 / longest as f64;
+    let fit = |n| ((n as f64 * scale).round_ties_even() as i32).max(1);
+    Region {
+        w: fit(r.w),
+        h: fit(r.h),
+        ..r
+    }
+}
+
 fn recognize(
     engine: &OcrEngine,
     r: Region,
     data: &[u8],
     max: i32,
 ) -> windows::core::Result<String> {
-    let first = recognize_pass(engine, &bitmap::prepare(data, r, r)?)?;
-    Ok(refine(engine, r, max, first, |larger| {
-        bitmap::prepare(data, r, larger)
-    }))
+    let stride = r.w as usize * 4;
+    let Some((r, data)) = trim_strip(r, data) else {
+        return Ok(String::new());
+    };
+    let prepare = |dst| bitmap::prepare_rows(data, stride, r, dst);
+    let target = fit_to_engine(r, max);
+    let first = recognize_pass(engine, &prepare(target)?)?;
+    // A fitted frame already touches the engine limit, so no larger retry fits.
+    if target != r {
+        return Ok(first.0);
+    }
+    Ok(refine(engine, r, max, first, prepare))
 }
 
 fn refine(
@@ -263,7 +319,7 @@ fn recognize_pass(
         > 0.5;
     let mut lines = Vec::new();
     for line in result.Lines()? {
-        let mut words = Vec::new();
+        let mut words = layout::Words::default();
         let mut left = f64::INFINITY;
         let mut top = f64::INFINITY;
         let mut bottom = f64::NEG_INFINITY;
@@ -272,19 +328,16 @@ fn recognize_pass(
             left = left.min(rect.X.into());
             top = top.min(rect.Y.into());
             bottom = bottom.max(f64::from(rect.Y) + f64::from(rect.Height));
-            words.push(layout::Word {
-                text: word.Text()?.to_string(),
-                x: rect.X.into(),
-                width: rect.Width.into(),
-            });
+            words.push(&word.Text()?, rect.X.into(), rect.Width.into(), rotated);
         }
-        if words.is_empty() {
+        let text = words.finish().unwrap_or_else(|| {
             left = 0.;
             top = 0.;
             bottom = 0.;
-        }
+            String::new()
+        });
         lines.push(layout::Line {
-            text: layout::merge_words(&words, rotated),
+            text,
             x: left,
             y: top,
             height: bottom - top,
@@ -303,7 +356,7 @@ fn capture_with(tag: &str, on_show: impl FnOnce(HWND)) -> Result<Option<String>,
     let _runtime = Runtime::start()?;
     let engine = engine(tag)?;
     let max = OcrEngine::MaxImageDimension().map_err(|e| e.to_string())? as i32;
-    let Some((r, data)) = capture_pixels(max, on_show)? else {
+    let Some((r, data)) = capture_pixels(8192, on_show)? else {
         return Ok(None);
     };
     let text = recognize(&engine, r, &data, max).map_err(|e| e.to_string())?;
@@ -362,8 +415,10 @@ impl RecognitionSession {
         let max = self.max;
         if image.width == 0
             || image.height == 0
-            || image.width > max
-            || image.height > max
+            || max == 0
+            || image.width > 8192
+            || image.height > 8192
+            || image.width * image.height > 16_777_216
             || image.bgra.len() != image.width as usize * image.height as usize * 4
         {
             return Err("图像尺寸不适用于 Windows OCR".into());
@@ -566,6 +621,48 @@ mod tests {
     }
 
     #[test]
+    fn strip_bounds_ignore_alpha_and_preserve_isolated_pixels() {
+        for (w, h) in [(1024, 100), (100, 1024)] {
+            let r = Region { x: 0, y: 0, w, h };
+            let mut bytes = vec![255; (w * h * 4) as usize];
+            bytes[3] = 0;
+            assert!(trim_strip(r, &bytes).is_none());
+            let index = |x: i32, y: i32| ((y * w + x) * 4) as usize;
+            bytes[index(50, 50)] = 254;
+            let (crop, data) = trim_strip(r, &bytes).unwrap();
+            assert_eq!((crop.w, crop.h), (49, 49));
+            assert_eq!(data[index(24, 24)], 254);
+            bytes[index(0, 1)] = 0;
+            bytes[index(w - 1, h - 1)] = 0;
+            assert_eq!(trim_strip(r, &bytes).unwrap(), (r, bytes.as_slice()));
+        }
+    }
+
+    #[test]
+    fn fits_wide_and_tall_frames_without_enlarging_or_cropping() {
+        let r = Region {
+            x: 0,
+            y: 0,
+            w: 8192,
+            h: 1920,
+        };
+        assert_eq!(
+            fit_to_engine(r, 4096),
+            Region {
+                w: 4096,
+                h: 960,
+                ..r
+            }
+        );
+        assert_eq!(
+            fit_to_engine(Region { w: 1, h: 8192, ..r }, 4096),
+            Region { w: 1, h: 4096, ..r }
+        );
+        assert_eq!(fit_to_engine(r, 8192), r);
+        assert_eq!(fit_to_engine(r, 9000), r);
+    }
+
+    #[test]
     fn resampling_clamps_edges_and_interpolates_channels() {
         let r = Region {
             x: 0,
@@ -644,6 +741,28 @@ mod tests {
             bgra: data,
         };
         let result = session.recognize(&image).unwrap();
+        assert!(
+            result
+                .to_uppercase()
+                .replace(' ', "")
+                .contains("HELLOWORLD"),
+            "{result}"
+        );
+        // Place text on the far right to catch any truncation to engine width.
+        let wide = 8192usize;
+        let mut frame = Capture {
+            width: wide as u32,
+            height: image.height,
+            bgra: vec![255; wide * r.h as usize * 4],
+        };
+        for (dst, src) in frame
+            .bgra
+            .chunks_exact_mut(wide * 4)
+            .zip(image.bgra.chunks_exact(r.w as usize * 4))
+        {
+            dst[(wide - r.w as usize) * 4..].copy_from_slice(src);
+        }
+        let result = session.recognize(&frame).unwrap();
         assert!(
             result
                 .to_uppercase()

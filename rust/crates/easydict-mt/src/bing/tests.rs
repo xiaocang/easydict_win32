@@ -37,6 +37,9 @@ fn server(replies: Vec<(u16, &'static str)>) -> (String, std::thread::JoinHandle
                 assert!(start.elapsed() < Duration::from_secs(6));
                 std::thread::sleep(Duration::from_millis(5));
             };
+            // On Windows an accepted socket inherits the listener's nonblocking
+            // mode. Wait for the request bytes even if accept wins the race.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();

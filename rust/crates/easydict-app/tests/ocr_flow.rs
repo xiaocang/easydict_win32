@@ -290,6 +290,9 @@ fn exercise(path: &str) {
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
+    if path == "/v1/responses" {
+        settings["RustAutoDirection"] = true.into();
+    }
     if doubao || grammar {
         // Use different preferences so the outbound request and grammar
         // routing verify that OCR honors the saved manual selectors.
@@ -714,6 +717,10 @@ fn exercise(path: &str) {
             serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
         rows.into_iter().next()
     });
+    if path == "/v1/responses" {
+        assert_eq!(record["source"], "HELLO WORLD means 你好世界 in Chinese.");
+        assert_eq!(record["to"], "zh");
+    }
     if path == "accounts" {
         assert_eq!(record["service"], "Shared label");
         assert_eq!(record["service_id"], "ai-profile:two");
@@ -997,7 +1004,7 @@ fn serve_vision(listener: &TcpListener, path: &str, first: bool, recognized: &st
             assert_eq!(body["max_output_tokens"], 512);
             (
                 &body["input"][0]["content"][1]["image_url"],
-                json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"HELLO WORLD"}]}]}),
+                json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"HELLO WORLD means 你好世界 in Chinese."}]}]}),
             )
         }
         _ => {

@@ -10,6 +10,8 @@ pub mod files;
 #[cfg(windows)]
 pub mod integration;
 #[cfg(windows)]
+pub mod language;
+#[cfg(windows)]
 pub mod ocr;
 #[cfg(windows)]
 pub mod panel_caption;

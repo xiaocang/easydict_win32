@@ -309,7 +309,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   The old `openvino-local-ai` ID is migrated to `windows-local-ai`, preserving
   enabled lists and manual query settings. OpenVINO is translation-only.
   The 43 language choices use the WinUI FLORES mappings. Automatic direction
-  uses a script hint. The input limit is 1,024 tokens including source
+  uses the local language detector. The input limit is 1,024 tokens including source
   language and EOS. Greedy decoding stops at EOS, padding or 256 tokens.
   The reusable encoder honors `OpenVinoDevice` (Auto/NPU/GPU/CPU) with
   a CPU fallback. The CPU decoder requests logits only. Inference sessions
@@ -1034,9 +1034,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   selects the reverse of the current direction, switches to manual direction
   and resubmits nonempty input.
   New profiles use the Chinese/English pair with 自动双向 enabled. The
-  script of interactive input selects the opposite preferred language,
-  while the provider detects the exact source. For languages sharing a
-  script, the first matching preference wins. Disable 自动双向 for a fixed
+  app checks up to 2,048 UTF-8 bytes using WinUI's script thresholds.
+  Ambiguous sentences use Windows Extended Linguistic Services locally.
+  No extra network request is made. Short fragments and unavailable
+  system detection fall back to the preferred script match. The UI
+  shares one detection across result cards and keeps only a keyed
+  fingerprint and language for the last query. Providers supporting
+  source detection still receive the original text. Disable 自动双向 for a fixed
   source and target. RustAutoDirection takes precedence over WinUI's
   AutoSelectTargetLanguage. Older Rust pairs without either flag keep
   their fixed direction when distinct. Legacy TargetLanguage becomes the

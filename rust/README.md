@@ -51,7 +51,9 @@ target while the migration is incomplete; none of its files are removed here.
   with background translation and UI switching between Youdao and Google plus
   DeepSeek. Target language cycles through Chinese, English, Japanese, Korean,
   French, German and Spanish and persists into the shared settings file;
-  provider preference is not persisted yet. `AppTheme`
+  source language independently cycles through Auto plus those seven languages
+  and persists as `FirstLanguage`. Cache keys and provider requests use both
+  selected codes. Provider preference is not persisted yet. `AppTheme`
   maps System/Light/Dark to Slint's native ColorScheme and the UI cycles and
   persists it at runtime.
   Clipboard paste/copy uses the native Rust Win32 module. Only the show-window

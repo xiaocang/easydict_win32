@@ -24,6 +24,7 @@ slint::slint! {
         in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
         in-out property <string> service-name: "Youdao";
         in-out property <string> target-language: "中文";
+        in-out property <string> source-language: "自动";
         in-out property <bool> pin-window;
         in-out property <string> theme-label: "System";
         in-out property <string> history-label: "历史";
@@ -37,6 +38,7 @@ slint::slint! {
         callback toggle-pin();
         callback cycle-theme();
         callback show-history();
+        callback cycle-source();
 
         VerticalBox {
             padding: 24px;
@@ -87,6 +89,10 @@ slint::slint! {
                 Button {
                     text: root.history-label;
                     clicked => { root.show-history(); }
+                }
+                Button {
+                    text: "源语言 · " + root.source-language;
+                    clicked => { root.cycle-source(); }
                 }
                 Text {
                     text: root.history-text;
@@ -220,6 +226,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let engine_index = Arc::new(AtomicU8::new(initial_engine));
     let target_index = Arc::new(AtomicU8::new(language_index(&settings.second_language)));
     ui.set_target_language(language_label(target_index.load(Ordering::Relaxed)).into());
+    let source_index = Arc::new(AtomicU8::new(source_language_index(
+        &settings.first_language,
+    )));
+    ui.set_source_language(source_language_label(source_index.load(Ordering::Relaxed)).into());
     ui.set_service_name(engine_name(engine_index.load(Ordering::Relaxed)).into());
     ui.set_status_text(
         format!(
@@ -315,6 +325,31 @@ fn main() -> Result<(), slint::PlatformError> {
                 })
                 .is_ok();
             ui.set_status_text(format!("目标语言已切换为：{next} · saved={saved}").into());
+        }
+    });
+    ui.on_cycle_source({
+        let weak = weak.clone();
+        let settings_file = Arc::clone(&settings_file);
+        let source_index = Arc::clone(&source_index);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let previous = source_index
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
+                    Some((index + 1) % SOURCE_LANGUAGE_COUNT)
+                })
+                .unwrap_or(0);
+            let index = (previous + 1) % SOURCE_LANGUAGE_COUNT;
+            let label = source_language_label(index);
+            ui.set_source_language(label.into());
+            let saved = settings_file
+                .lock()
+                .map_err(|_| ())
+                .and_then(|mut file| {
+                    file.settings_mut().first_language = source_language_code(index).into();
+                    file.save().map_err(|_| ())
+                })
+                .is_ok();
+            ui.set_status_text(format!("源语言已切换为：{label} · saved={saved}").into());
         }
     });
     ui.on_paste_source({
@@ -430,6 +465,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
         let target_index = Arc::clone(&target_index);
+        let source_index = Arc::clone(&source_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
@@ -438,9 +474,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let selected_engine = engine_index.load(Ordering::Relaxed);
+            let source = source_language_code(source_index.load(Ordering::Relaxed));
             let target = language_code(target_index.load(Ordering::Relaxed));
             let engine = engine_name(selected_engine);
-            let cache_key = TranslationCache::cache_key(engine, "auto", target, &input);
+            let cache_key = TranslationCache::cache_key(engine, source, target, &input);
             if let Some(result) = cache.get(&cache_key) {
                 record_history(
                     &history_store,
@@ -472,7 +509,7 @@ fn main() -> Result<(), slint::PlatformError> {
             // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
             // upgrade_in_event_loop schedules the completion back on the UI queue.
             std::thread::spawn(move || {
-                let request = TranslationRequest::new(input, "auto", target);
+                let request = TranslationRequest::new(input, source, target);
                 let result = match selected_engine {
                     0 => YoudaoProvider::new().translate(&request),
                     1 => GoogleProvider::new().translate(&request),
@@ -586,6 +623,39 @@ fn engine_index(service: &str) -> Option<u8> {
     }
 }
 
+const SOURCE_LANGUAGE_COUNT: u8 = 8;
+const SOURCE_LANGUAGE_LABELS: [&str; SOURCE_LANGUAGE_COUNT as usize] = [
+    "自动",
+    "中文",
+    "English",
+    "日本語",
+    "한국어",
+    "Français",
+    "Deutsch",
+    "Español",
+];
+const SOURCE_LANGUAGE_CODES: [&str; SOURCE_LANGUAGE_COUNT as usize] =
+    ["auto", "zh-CHS", "en", "ja", "ko", "fr", "de", "es"];
+
+fn source_language_label(index: u8) -> &'static str {
+    SOURCE_LANGUAGE_LABELS[index as usize % SOURCE_LANGUAGE_COUNT as usize]
+}
+
+fn source_language_code(index: u8) -> &'static str {
+    SOURCE_LANGUAGE_CODES[index as usize % SOURCE_LANGUAGE_COUNT as usize]
+}
+
+fn source_language_index(code: &str) -> u8 {
+    if matches!(
+        code.trim().to_ascii_lowercase().as_str(),
+        "" | "auto" | "automatic"
+    ) {
+        0
+    } else {
+        language_index(code) + 1
+    }
+}
+
 const LANGUAGE_COUNT: u8 = 7;
 const LANGUAGE_LABELS: [&str; LANGUAGE_COUNT as usize] = [
     "中文",
@@ -665,5 +735,15 @@ mod tests {
         assert_eq!(engine_index("google_web"), Some(1));
         assert_eq!(engine_index("DeepSeek"), Some(2));
         assert_eq!(engine_index("unknown"), None);
+    }
+
+    #[test]
+    fn source_language_cycle_includes_auto_and_all_seven_codes() {
+        for index in 0..SOURCE_LANGUAGE_COUNT {
+            assert_eq!(source_language_index(source_language_code(index)), index);
+        }
+        assert_eq!(source_language_index("zh"), 1);
+        assert_eq!(source_language_code(0), "auto");
+        assert_eq!(source_language_code(1), "zh-CHS");
     }
 }

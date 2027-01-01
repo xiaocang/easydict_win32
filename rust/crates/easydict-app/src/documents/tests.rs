@@ -233,6 +233,26 @@ fn document_window_import_translate_export() {
     assert!(!window.get_has_jobs());
     window.hide().unwrap();
     drop(window);
+    let old = dir.join("translation_cache.db");
+    legacy::fixture(&old);
+    let window = create();
+    assert!(window.get_has_legacy() && !window.get_legacy_reuse());
+    window.invoke_present();
+    window.set_source("hello".into());
+    window.set_legacy_reuse(true);
+    window.invoke_start(false);
+    drain(&window);
+    assert_eq!(window.get_translation(), "你好");
+    assert!(window.get_status().contains("原版缓存 1"));
+    window.set_legacy_reuse(false);
+    window.invoke_start(false);
+    drain(&window);
+    // The mock server is gone. A current-scope hit here would be a leak.
+    assert!(window.get_retryable());
+    assert_eq!(window.get_translation(), "hello");
+    window.hide().unwrap();
+    drop(window);
+    std::fs::remove_file(old).unwrap();
     std::fs::remove_file(dir.join("jobs.db")).unwrap();
     std::fs::remove_file(input).unwrap();
     std::fs::remove_file(output).unwrap();

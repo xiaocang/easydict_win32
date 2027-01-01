@@ -1252,6 +1252,7 @@ dependencies = [
  "png",
  "raw-window-handle",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
@@ -1264,8 +1265,10 @@ name = "easydict-cache"
 version = "0.1.0"
 dependencies = [
  "easydict-core",
+ "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.29",
 ]
 

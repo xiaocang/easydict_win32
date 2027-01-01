@@ -229,36 +229,29 @@ fn exercise(path: &str) {
             format!("http://{}/api/v3/responses", listener.local_addr().unwrap()).into();
     }
     fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
-    let app = App(Command::new(desktop_binary())
-        .env("LOCALAPPDATA", &profile)
-        .env(
-            "CUSTOM_OPENAI_ENDPOINT",
-            "http://127.0.0.1:1/v1/chat/completions",
-        )
-        .env_remove("DOUBAO_ENDPOINT")
-        .env_remove("DOUBAO_MODEL")
-        .env("DOUBAO_API_KEY", "test-doubao")
-        .env("OLLAMA_ENDPOINT", endpoint)
-        .env("NO_PROXY", "127.0.0.1")
-        .spawn()
-        .unwrap());
+    let spawn = || {
+        App(Command::new(desktop_binary())
+            .env("LOCALAPPDATA", &profile)
+            .env(
+                "CUSTOM_OPENAI_ENDPOINT",
+                "http://127.0.0.1:1/v1/chat/completions",
+            )
+            .env_remove("DOUBAO_ENDPOINT")
+            .env_remove("DOUBAO_MODEL")
+            .env("DOUBAO_API_KEY", "test-doubao")
+            .env("OLLAMA_ENDPOINT", &endpoint)
+            .env("NO_PROXY", "127.0.0.1")
+            .spawn()
+            .unwrap())
+    };
+    let app = spawn();
     let pid = app.0.id();
-    let wait_window = |parent, class, name| {
+    let wait_window = |pid, parent, class, name| {
         wait_for("app window", || {
             let hwnd = window(pid, parent, class, name);
             (!hwnd.is_null()).then_some(hwnd)
         })
     };
-    let listener_window = wait_window(
-        HWND_MESSAGE,
-        windows_sys::w!("STATIC"),
-        windows_sys::w!("EasydictRustHotkey"),
-    );
-    let main = wait_window(
-        null_mut(),
-        null(),
-        windows_sys::w!("Easydict · Rust rewrite"),
-    );
     let (fixture, font) = unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let fixture = CreateWindowExW(
@@ -297,9 +290,23 @@ fn exercise(path: &str) {
         DwmFlush();
         (fixture, font)
     };
-    let capture = |first, recognized: &str| unsafe {
+    let capture = |pid, first, recognized: &str| unsafe {
+        let listener_window = wait_window(
+            pid,
+            HWND_MESSAGE,
+            windows_sys::w!("STATIC"),
+            windows_sys::w!("EasydictRustHotkey"),
+        );
+        let main = wait_window(
+            pid,
+            null_mut(),
+            null(),
+            windows_sys::w!("Easydict · Rust rewrite"),
+        );
+
         assert_ne!(PostMessageW(listener_window, WM_HOTKEY, 3, 0), 0);
         let overlay = wait_window(
+            pid,
             null_mut(),
             windows_sys::w!("EasydictRustOcrSelector"),
             null(),
@@ -322,15 +329,15 @@ fn exercise(path: &str) {
     // Hold one response open, repeat the same screenshot, then submit
     // a new one. The duplicate must not consume the second worker slot.
     let stale = if path == "/api/generate" {
-        capture(true, "OLDER TEXT");
+        capture(pid, true, "OLDER TEXT");
         let (stream, req, _) = receive(&listener);
         assert!(req["messages"].to_string().contains("OLDER TEXT"));
-        capture(false, "OLDER TEXT");
+        capture(pid, false, "OLDER TEXT");
         Some(stream)
     } else {
         None
     };
-    capture(true, "HELLO WORLD");
+    capture(pid, true, "HELLO WORLD");
     let (mut stream, request, headers) = receive(&listener);
     let input = if doubao {
         assert!(headers.contains("/api/v3/responses"));
@@ -411,7 +418,7 @@ fn exercise(path: &str) {
     let warm = workers(pid);
     assert_eq!(warm.len(), usize::from(path == "ppocr"));
     fs::rename(&history, dir.join("first.json")).unwrap();
-    capture(false, "HELLO WORLD");
+    capture(pid, false, "HELLO WORLD");
     let cached = wait_for("cached OCR translation", || {
         assert!(listener.accept().is_err(), "duplicate provider request");
         let rows: Vec<serde_json::Value> =
@@ -422,10 +429,6 @@ fn exercise(path: &str) {
     assert_eq!(cached[0]["kind"], record["kind"]);
     assert_eq!(cached[0]["explanation"], record["explanation"]);
     assert_eq!(cached[0]["translation"], record["translation"]);
-    unsafe {
-        DestroyWindow(fixture);
-        DeleteObject(font);
-    }
     assert_eq!(
         workers(pid),
         warm,
@@ -433,6 +436,29 @@ fn exercise(path: &str) {
     );
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
+    if path.is_empty() || grammar {
+        assert!(dir.join("rust-translation-cache.db").is_file());
+        fs::rename(&history, dir.join("second.json")).unwrap();
+        let restarted = spawn();
+        capture(restarted.0.id(), false, "HELLO WORLD");
+        let restored = wait_for("cached OCR after process restart", || {
+            assert!(
+                listener.accept().is_err(),
+                "provider request on persistent hit"
+            );
+            let rows: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
+            rows.into_iter().next()
+        });
+        for field in ["kind", "translation", "explanation", "service"] {
+            assert_eq!(restored[field], record[field]);
+        }
+        drop(restarted);
+    }
+    unsafe {
+        DestroyWindow(fixture);
+        DeleteObject(font);
+    }
     fs::remove_dir_all(profile).unwrap();
 }
 

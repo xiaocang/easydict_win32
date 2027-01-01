@@ -1,32 +1,31 @@
-//! Small dependency-free translation cache for the Rust rewrite.
-//!
-//! It complements, rather than replaces, the legacy SQLite cache: the WinUI
-//! build remains runnable during migration. Entries are persisted as JSON with
-//! a unique temporary file + rename, bounded by capacity and age, and evicted
-//! least-recently-used first.
-
+//! Bounded translation cache. Disk access is confined to worker threads.
+mod disk;
 use easydict_core::TranslationResult;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_CAPACITY: usize = 500;
 pub const DEFAULT_TTL_SECONDS: u64 = 24 * 60 * 60;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CacheEntry {
-    result: Arc<TranslationResult>,
-    created_at: u64,
-    last_used: u64,
+type Key = [u8; 32];
+fn digest(key: &str) -> Key {
+    Sha256::digest(key.as_bytes()).into()
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct Persisted {
-    #[serde(skip)]
+struct Entry {
+    result: Option<TranslationResult>,
+    created: u64,
+    used: u64,
+}
+#[derive(Default)]
+struct State {
     clock: u64,
-    entries: HashMap<Arc<str>, CacheEntry>,
+    entries: HashMap<Key, Entry>,
+    db: Option<rusqlite::Connection>,
+    dirty: HashSet<Key>,
+    touched: HashSet<Key>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,14 +34,15 @@ pub enum CacheError {
     Io(#[from] std::io::Error),
     #[error("cache JSON failed: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("cache database failed: {0}")]
+    Database(#[from] rusqlite::Error),
 }
 
 pub struct TranslationCache {
     capacity: usize,
     ttl_seconds: u64,
     path: Option<PathBuf>,
-    state: Mutex<Persisted>,
-    writer: Mutex<()>,
+    state: Mutex<State>,
 }
 
 impl TranslationCache {
@@ -51,28 +51,15 @@ impl TranslationCache {
             capacity: capacity.max(1),
             ttl_seconds,
             path: None,
-            state: Mutex::new(Persisted::default()),
-            writer: Mutex::new(()),
+            state: Mutex::default(),
         }
     }
 
+    /// Opening and legacy import are lazy. The sibling .json is left intact.
     pub fn load_or_create(path: &Path, capacity: usize, ttl_seconds: u64) -> Self {
-        let mut persisted = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Persisted>(&text).ok())
-            .unwrap_or_default();
-        persisted.clock = persisted
-            .entries
-            .values()
-            .map(|e| e.last_used)
-            .max()
-            .unwrap_or_default();
         Self {
-            capacity: capacity.max(1),
-            ttl_seconds,
-            path: Some(path.to_owned()),
-            state: Mutex::new(persisted),
-            writer: Mutex::new(()),
+            path: Some(path.with_extension("db")),
+            ..Self::in_memory(capacity, ttl_seconds)
         }
     }
 
@@ -80,84 +67,108 @@ impl TranslationCache {
         format!("{service}\u{1f}{from}\u{1f}{to}\u{1f}{text}")
     }
 
-    pub fn len(&self) -> usize {
-        self.state.lock().expect("cache lock").entries.len()
+    fn cutoff(&self, now: u64) -> Option<u64> {
+        (self.ttl_seconds > 0)
+            .then(|| now.checked_sub(self.ttl_seconds))
+            .flatten()
     }
-
+    fn init(&self, state: &mut State, now: u64) -> Result<(), CacheError> {
+        if let Some(path) = &self.path {
+            state.open(path, self.capacity, self.cutoff(now))?;
+        }
+        Ok(())
+    }
+    pub fn len(&self) -> usize {
+        let mut state = self.state.lock().expect("cache lock");
+        let now = now_seconds();
+        let _ = self.init(&mut state, now);
+        state
+            .entries
+            .values()
+            .filter(|e| self.cutoff(now).is_none_or(|t| e.created > t))
+            .count()
+    }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Returns a cached result and marks it most-recently used.
+    /// Nonblocking UI fast path. Never opens a database or waits on SQLite.
+    pub fn get_hot(&self, key: &str) -> Option<TranslationResult> {
+        let mut state = self.state.try_lock().ok()?;
+        self.lookup(&mut state, digest(key), now_seconds(), false)
+    }
     pub fn get(&self, key: &str) -> Option<TranslationResult> {
         self.get_at(key, now_seconds())
     }
-
     fn get_at(&self, key: &str, now: u64) -> Option<TranslationResult> {
         let mut state = self.state.lock().expect("cache lock");
-        let expired = state.entries.get(key).is_some_and(|entry| {
-            self.ttl_seconds > 0 && now.saturating_sub(entry.created_at) >= self.ttl_seconds
-        });
-        if expired {
-            state.entries.remove(key);
+        self.init(&mut state, now).ok()?;
+        self.lookup(&mut state, digest(key), now, true)
+    }
+    fn lookup(
+        &self,
+        state: &mut State,
+        key: Key,
+        now: u64,
+        read: bool,
+    ) -> Option<TranslationResult> {
+        let entry = state.entries.get_mut(&key)?;
+        if self.cutoff(now).is_some_and(|t| entry.created <= t) {
+            state.entries.remove(&key);
             return None;
         }
+        if read && entry.result.is_none() {
+            let bytes = state
+                .db
+                .as_ref()?
+                .prepare_cached("SELECT result FROM translations WHERE digest=?")
+                .ok()?
+                .query_row([key], |row| row.get::<_, Vec<u8>>(0))
+                .ok()?;
+            entry.result = serde_json::from_slice(&bytes).ok();
+        }
+        let result = entry.result.as_ref()?.clone();
         state.clock = state.clock.max(now).saturating_add(1);
-        let stamp = state.clock;
-        let entry = state.entries.get_mut(key)?;
-        entry.last_used = stamp;
-        Some((*entry.result).clone())
+        entry.used = state.clock;
+        if state.db.is_some() {
+            state.touched.insert(key);
+        }
+        Some(result)
     }
-
-    /// Inserts a result and persists it when a path was configured.
     pub fn put(&self, key: String, result: TranslationResult) -> Result<(), CacheError> {
-        // Serialize writers so an older snapshot cannot overwrite a newer one.
-        let _writer = self.writer.lock().expect("cache writer");
-        let now = now_seconds();
         let mut state = self.state.lock().expect("cache lock");
-        state.entries.retain(|_, entry| {
-            !(self.ttl_seconds > 0 && now.saturating_sub(entry.created_at) >= self.ttl_seconds)
-        });
-        state.clock = state.clock.max(now).saturating_add(1);
-        let stamp = state.clock;
+        let now = now_seconds();
+        self.init(&mut state, now)?;
+        let cutoff = self.cutoff(now);
+        if let Some(t) = cutoff {
+            state.entries.retain(|_, e| e.created > t);
+        }
+        let key = digest(&key);
+        let used = state.clock.max(now).saturating_add(1);
+        state.clock = used;
         state.entries.insert(
-            key.into(),
-            CacheEntry {
-                result: Arc::new(result),
-                created_at: now,
-                last_used: stamp,
+            key,
+            Entry {
+                result: Some(result),
+                created: now,
+                used,
             },
         );
-        while state.entries.len() > self.capacity {
-            let Some(oldest) = state
+        if state.entries.len() > self.capacity {
+            let oldest = *state
                 .entries
                 .iter()
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
+                .min_by_key(|(k, e)| (e.used, **k))
+                .unwrap()
+                .0;
             state.entries.remove(&oldest);
+            state.dirty.remove(&oldest);
+            state.touched.remove(&oldest);
         }
-        if self.path.is_none() {
-            return Ok(());
+        if state.db.is_some() {
+            state.dirty.insert(key);
+            state.flush(self.capacity, cutoff)?;
         }
-        let snapshot = state.clone();
-        drop(state);
-        self.persist(&snapshot)
-    }
-
-    fn persist(&self, state: &Persisted) -> Result<(), CacheError> {
-        let Some(path) = self.path.as_ref() else {
-            return Ok(());
-        };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_vec(state)?;
-        let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-        std::fs::write(&temp, json)?;
-        std::fs::rename(&temp, path)?;
         Ok(())
     }
 }
@@ -193,6 +204,69 @@ mod tests {
             "easydict-cache-{name}-{}-{nonce}.json",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn lazy_migration_skips_expired_results_and_never_reimports_evictions() {
+        let path = temp_path("migration");
+        let db = path.with_extension("db");
+        let now = now_seconds();
+        let old = serde_json::json!({"entries":{
+            "old":{"result":result("expired"),"created_at":now-3601,"last_used":45},
+            "warm":{"result":result("kept"),"created_at":now,"last_used":44}
+        }})
+        .to_string();
+        std::fs::write(&path, &old).unwrap();
+        let cache = TranslationCache::load_or_create(&db, 1, 3600);
+        assert!(cache.get_hot("warm").is_none());
+        assert!(!db.exists());
+        assert_eq!(cache.len(), 1);
+        assert!(cache.get_hot("warm").is_none());
+        assert!(cache.get("old").is_none());
+        assert_eq!(cache.get("warm"), Some(result("kept")));
+        assert_eq!(cache.get_hot("warm"), Some(result("kept")));
+        cache.put("new".into(), result("fresh")).unwrap();
+        drop(cache);
+        let cache = TranslationCache::load_or_create(&db, 10, 3600);
+        assert_eq!(cache.len(), 1);
+        assert!(cache.get("warm").is_none());
+        assert_eq!(cache.get("new"), Some(result("fresh")));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        drop(cache);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(db).unwrap();
+    }
+
+    #[test]
+    fn only_modified_rows_are_written_and_hot_reads_never_wait() {
+        let path = temp_path("delta").with_extension("db");
+        let cache = TranslationCache::load_or_create(&path, 3, 3600);
+        for key in ["a", "b", "c"] {
+            cache.put(key.into(), result(key)).unwrap();
+        }
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE writes(n INTEGER);
+            CREATE TRIGGER trace AFTER INSERT ON translations BEGIN INSERT INTO writes VALUES(1); END;").unwrap();
+        assert_eq!(cache.get_hot("a"), Some(result("a")));
+        {
+            let _guard = cache.state.lock().unwrap();
+            assert!(cache.get_hot("a").is_none());
+        }
+        cache.put("d".into(), result("d")).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM writes", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        drop(cache);
+        drop(db);
+        let cache = TranslationCache::load_or_create(&path, 3, 3600);
+        assert!(cache.get("b").is_none());
+        for key in ["a", "c", "d"] {
+            assert_eq!(cache.get(key), Some(result(key)));
+        }
+        drop(cache);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -235,7 +309,12 @@ mod tests {
         cache.put(key.clone(), result("你好")).unwrap();
         let reloaded = TranslationCache::load_or_create(&path, 10, 3600);
         assert_eq!(reloaded.get(&key).unwrap().text, "你好");
-        std::fs::remove_file(path).unwrap();
+        drop(reloaded);
+        drop(cache);
+        std::fs::remove_file(path.with_extension("db")).unwrap();
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
@@ -256,7 +335,12 @@ mod tests {
         let reloaded = TranslationCache::load_or_create(&path, 10, 3600);
         assert_eq!(reloaded.get("rich"), Some(rich));
         assert_eq!(reloaded.get("old").unwrap().text, "旧");
-        std::fs::remove_file(path).unwrap();
+        drop(reloaded);
+        drop(cache);
+        std::fs::remove_file(path.with_extension("db")).unwrap();
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
@@ -266,12 +350,17 @@ mod tests {
         cache.put("a".into(), result("A")).unwrap();
         cache.get_at("a", now_seconds() + 1000).unwrap();
         cache.put("b".into(), result("B")).unwrap();
+        drop(cache);
         let cache = TranslationCache::load_or_create(&path, 2, 3600);
         cache.get("a").unwrap();
         cache.put("c".into(), result("C")).unwrap();
         assert!(cache.get("b").is_none());
         assert!(cache.get("a").is_some());
-        std::fs::remove_file(path).unwrap();
+        drop(cache);
+        std::fs::remove_file(path.with_extension("db")).unwrap();
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
@@ -281,6 +370,10 @@ mod tests {
         let cache = TranslationCache::load_or_create(&path, 10, 3600);
         assert!(cache.is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), b"not JSON");
-        std::fs::remove_file(path).unwrap();
+        drop(cache);
+        std::fs::remove_file(path.with_extension("db")).unwrap();
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 }

@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 easydict-core = { path = "../easydict-core" }
-serde = { workspace = true, features = ["rc"] }
+serde.workspace = true
+rusqlite.workspace = true
+sha2 = "0.11"
 serde_json.workspace = true
 thiserror.workspace = true

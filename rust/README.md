@@ -54,7 +54,13 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   looks in the other store. 清空缓存 clears the current index and keeps
   resumable drafts. Deleting or expiring a job removes its index entries.
   Earlier Rust journals upgrade on open. Their existing spans remain
-  available for resume only. The WinUI cache database is untouched.
+  available for resume only. When WinUI's `translation_cache.db` exists,
+  查询原版缓存 enables an optional read-only fallback for this window.
+  A match requires the WinUI service ID, both language enum names, uppercase
+  SHA-256 of the UTF-8 source and the exact source text. These translations
+  remain in the job for resume, outside the configuration-specific index.
+  Original rows lack the model, prompt and glossary. Clearing the Rust index
+  also switches this fallback off and leaves the WinUI database intact.
   The journal saves plaintext source, translated spans, file paths, provider
   label, languages, page range and progress. Each successful span commits
   independently. Cancellation stops further requests after in-flight work.
@@ -158,10 +164,17 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   OpenAI-compatible services share the legacy `OpenAILanguages` gate.
   Ollama uses its smaller legacy local-model language set and never sends an
   Authorization header.
-- `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
-  JSON. Interactive lookups include the effective model, endpoint, prompt,
-  DeepL options and glossary in a configuration fingerprint. Worker threads
-  serialize and write shared snapshots outside the lookup lock. Repeated
+- `easydict-cache` stores up to 500 results for 24 hours in
+  `%LOCALAPPDATA%\Easydict\rust-translation-cache.db`. Interactive lookups
+  include the effective model, endpoint, prompt, DeepL options and glossary
+  in a configuration fingerprint. A worker imports the sibling Rust JSON
+  ledger once on first use and leaves that file intact. It loads the digest
+  and timestamp index, fetching result payloads on demand. Results including
+  dictionary data and explanations are stored in plaintext. A transaction
+  writes changed results, pending LRU timestamps and evictions. This cache
+  uses SQLite WAL with NORMAL synchronization. A power failure may discard
+  recent cache writes. The history ledger and job journal are separate. The UI
+  attempts a nonblocking memory lookup before scheduling disk work. Repeated
   submissions share the active request. Two workers can run at once and
   only the newest waiting input is retained. Superseded HTTP requests may
   finish, but their callbacks cannot update the view, history or speech.
@@ -490,7 +503,8 @@ with a warm file cache and does not measure first paint or cold disk access.
    Youdao, Google, DeepL, Gemini, Doubao and ten OpenAI-compatible providers
    (including local Ollama, official OpenAI and custom endpoints) are
    connected, including Chat Completions/Responses SSE streaming; remaining
-   provider families and the legacy SQLite cache format are not migrated yet.
+   provider families still need to be migrated. The WinUI long-document
+   SQLite cache is supported as a read-only source.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

@@ -1,4 +1,5 @@
 mod history;
+mod legacy;
 use super::*;
 use document::export::Mode;
 use easydict_document::{self as document, Format};
@@ -32,6 +33,8 @@ slint::slint! {
         in-out property <int> pending-action;
         in-out property <bool> reuse:true;
         callback clear-cache();
+        in-out property <bool> has-legacy;
+        in-out property <bool> legacy-reuse;
         callback switch-store(bool);
         callback job-action(bool);
         callback start(bool);
@@ -60,11 +63,13 @@ slint::slint! {
             HorizontalBox {
                 Text {text:root.filename; overflow:elide; color:#64748b; horizontal-stretch:1;vertical-alignment:center;}
                 CheckBox {text:"复用已译片段";checked <=> root.reuse;enabled:!root.busy;}
+                if root.has-legacy && root.reuse: CheckBox {text:"查询原版缓存";checked <=> root.legacy-reuse;enabled:!root.busy;}
                 Button {text:"清空缓存";enabled:!root.busy;clicked=>{root.clear-cache();}}
             }
             HorizontalBox {
                 spacing:12px;
                 VerticalBox {
+                    if root.reuse && root.legacy-reuse: Text {text:"原版缓存仅核对服务、语言和原文，模型或术语表可能不同。";wrap:word-wrap;font-size:12px;}
                     Text {text:"原文";font-weight:600;}
                     TextEdit {text<=>root.source;read-only:root.busy;wrap:word-wrap;edited=>{root.changed();} horizontal-stretch:1;vertical-stretch:1;}
                 }
@@ -124,6 +129,8 @@ pub(super) fn install(
 
     let path = Arc::new(Mutex::new(None::<PathBuf>));
     let origin = Arc::new(Mutex::new(None::<document::pdf::Origin>));
+    let legacy_path = journal_path.with_file_name("translation_cache.db");
+    window.set_has_legacy(legacy_path.is_file());
     let history = history::install(&window, journal_path, path.clone(), origin.clone())?;
     window.on_clear_cache({
         let weak = window.as_weak();
@@ -133,6 +140,7 @@ pub(super) fn install(
             if ui.get_busy() {
                 return;
             }
+            ui.set_legacy_reuse(false);
             ui.set_busy(true);
             let weak = weak.clone();
             let history = history.clone();
@@ -319,6 +327,8 @@ pub(super) fn install(
                     }
                 }
             }
+            let legacy_path = (ui.get_reuse() && ui.get_legacy_reuse() && ui.get_has_legacy())
+                .then(|| legacy_path.clone());
             let translator = providers.snapshot(index);
             let scope = ui
                 .get_reuse()
@@ -373,6 +383,7 @@ pub(super) fn install(
                 let mut save_error = None;
                 let mut initial = true;
                 let hits = std::sync::atomic::AtomicUsize::new(0);
+                let legacy = legacy::Legacy::new(legacy_path.as_deref(), index, from, to);
                 let report = document::translate(
                     &source,
                     format,
@@ -391,6 +402,9 @@ pub(super) fn install(
                                 hits.fetch_add(1, Ordering::Relaxed);
                                 return Ok(text);
                             }
+                        }
+                        if let Some(text) = legacy.lookup(part) {
+                            return Ok(text);
                         }
                         let request = TranslationRequest::new(part, from.code(), to.code());
                         translator
@@ -411,7 +425,7 @@ pub(super) fn install(
                                 job_id,
                                 part,
                                 translation,
-                                scope.as_deref(),
+                                scope.as_deref().filter(|_| !legacy.contains(part)),
                             )
                         } else {
                             Ok(())
@@ -437,6 +451,8 @@ pub(super) fn install(
                         });
                     },
                 );
+                let legacy_summary = legacy.summary();
+                drop(legacy);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_busy(false);
                     if let Some(result) = report.filter(|_| !cancel.load(Ordering::Acquire)) {
@@ -459,7 +475,7 @@ pub(super) fn install(
                             status
                         };
                         ui.set_translation(result.text.into());
-                        ui.set_status(status.into());
+                        ui.set_status((status + &legacy_summary).into());
                     } else {
                         ui.set_retryable(true);
                         ui.set_status("已取消，可续译未完成的片段。".into());

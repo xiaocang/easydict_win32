@@ -1119,7 +1119,7 @@ fn main() -> Result<(), slint::PlatformError> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Easydict")
-        .join("rust-translation-cache.json");
+        .join("rust-translation-cache.db");
     let cache = Arc::new(TranslationCache::load_or_create(
         &cache_path,
         DEFAULT_CAPACITY,
@@ -2228,7 +2228,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if row < 0 {
                 ui.set_answer_service(engine.into());
             }
-            if let Some(result) = cache.get(&cache_key) {
+            if let Some(result) = cache.get_hot(&cache_key) {
                 complete(ui, Ok(result), "已使用缓存");
                 return;
             }
@@ -2240,6 +2240,14 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             ui.set_status_text(format!("正在通过 {engine} {action}…").into());
             let work = move || {
+                if !stream_requests.current(&stream_ticket) {
+                    return;
+                }
+                if let Some(result) = cache.get(&cache_key) {
+                    let _ = weak
+                        .upgrade_in_event_loop(move |ui| complete(ui, Ok(result), "已使用缓存"));
+                    return;
+                }
                 if !stream_requests.current(&stream_ticket) {
                     return;
                 }

@@ -87,6 +87,13 @@ target while the migration is incomplete; none of its files are removed here.
   enabled in migrated settings. WM_HOTKEY hides only a visible foreground
   window; a background or hidden window is shown, restored if minimized, and
   activated.
+  A second hotkey can trigger selection translation using the legacy
+  `TranslateSelectionHotkey`/`EnableTranslateSelectionHotkey` settings. A
+  dedicated UI Automation worker reads the focused element's TextPattern
+  selection ranges (first non-whitespace range), returns empty for unsupported
+  patterns, and enforces an 800 ms timeout from the UI worker. The clipboard
+  Ctrl+C fallback used by WinUI for some Electron/legacy apps is not migrated
+  yet, so UIA providers without a TextPattern are currently unsupported.
   System tray uses Shell_NotifyIconW with a subclassed Slint window procedure;
   left/double-click shows and activates the main window. Right-click builds a
   native Win32 popup menu with Show, Translate Clipboard, Settings and Exit commands;
@@ -133,7 +140,8 @@ target while the migration is incomplete; none of its files are removed here.
   maps System/Light/Dark to Slint's native ColorScheme and the UI cycles and
   persists it at runtime.
   Clipboard paste/copy uses the native Rust Win32 module. Only the show-window
-  shortcut is wired so far; the remaining hotkey actions are still pending.
+  and selection-translation shortcuts are wired so far; OCR/mini/fixed-window
+  and other hotkey actions are still pending.
   `AlwaysOnTop` maps to Slint's native window level with a runtime button that
   persists changes. Close requests honor `CloseToBackground` (hide window) or
   quit the Slint event loop.
@@ -169,6 +177,10 @@ target while the migration is incomplete; none of its files are removed here.
   and fresh-translation paths send text to the SAPI worker with the target
   language's BCP-47 tag; the setting persists and updates runtime state
   immediately.
+  The settings window also edits the show-window and selection-translation
+  hotkey enable flags and sequences. Hotkey changes are saved immediately and
+  applied on the next application start; the current run keeps its startup
+  registrations.
 
 ## Migration phases
 

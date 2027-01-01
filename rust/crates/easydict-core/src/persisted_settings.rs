@@ -286,6 +286,8 @@ mod tests {
         assert!(!file.settings().deep_l_use_quality_optimized);
         assert_eq!(file.settings().gemini_model, "gemini-2.5-flash");
         assert!(!file.settings().auto_play_translation);
+        assert!(!file.settings().enable_translate_selection_hotkey);
+        assert_eq!(file.settings().translate_selection_hotkey, "Ctrl+Alt+D");
         assert_eq!(
             file.settings().ollama_endpoint,
             "http://localhost:11434/v1/chat/completions"
@@ -316,7 +318,8 @@ mod tests {
               "OllamaModel":"qwen3:8b","OllamaPromptStyle":"Concise","OllamaCustomPrompt":"Custom",
               "CustomOpenAIEndpoint":"http://127.0.0.1:8080/v1/chat/completions","CustomOpenAIModel":"custom-model",
               "OpenAIEndpoint":"https://gateway.example/v1/responses","OpenAIModel":"gpt-5.1",
-              "AutoPlayTranslation":true
+              "AutoPlayTranslation":true,
+              "EnableTranslateSelectionHotkey":true,"TranslateSelectionHotkey":"Ctrl+Alt+Q"
             }"#,
         )
         .unwrap();
@@ -353,6 +356,8 @@ mod tests {
         );
         assert_eq!(file.settings().open_ai_model, "gpt-5.1");
         assert!(file.settings().auto_play_translation);
+        assert!(file.settings().enable_translate_selection_hotkey);
+        assert_eq!(file.settings().translate_selection_hotkey, "Ctrl+Alt+Q");
         std::fs::remove_file(path).unwrap();
     }
 
@@ -373,6 +378,8 @@ mod tests {
         file.settings_mut().custom_openai_model = "custom-model".into();
         file.settings_mut().open_ai_model = "gpt-5.1".into();
         file.settings_mut().auto_play_translation = true;
+        file.settings_mut().enable_translate_selection_hotkey = true;
+        file.settings_mut().translate_selection_hotkey = "Ctrl+Alt+Q".into();
         file.save().unwrap();
 
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -384,6 +391,8 @@ mod tests {
         assert_eq!(raw["CustomOpenAIModel"], "custom-model");
         assert_eq!(raw["OpenAIModel"], "gpt-5.1");
         assert_eq!(raw["AutoPlayTranslation"], true);
+        assert_eq!(raw["EnableTranslateSelectionHotkey"], true);
+        assert_eq!(raw["TranslateSelectionHotkey"], "Ctrl+Alt+Q");
         assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();

@@ -9,7 +9,7 @@ use easydict_openai::{
     ApiFormat, CUSTOM_OPENAI_DEFAULT_MODEL, OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL,
     OPENAI_DEFAULT_ENDPOINT, OPENAI_DEFAULT_MODEL, OpenAiCompatibleProvider, PromptStyle,
 };
-use easydict_windows::{clipboard, credentials, hotkey, tray, tts};
+use easydict_windows::{clipboard, credentials, hotkey, selection, tray, tts};
 use easydict_youdao::YoudaoProvider;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
@@ -215,6 +215,10 @@ slint::slint! {
         in-out property <bool> deep-l-use-free-api: true;
         in-out property <bool> deep-l-use-quality-optimized;
         in-out property <bool> auto-play-translation;
+        in-out property <bool> show-hotkey-enabled;
+        in-out property <string> show-hotkey: "Ctrl+Alt+T";
+        in-out property <bool> selection-hotkey-enabled;
+        in-out property <string> selection-hotkey: "Ctrl+Alt+D";
         in-out property <string> custom-openai-endpoint;
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
         in-out property <string> openai-endpoint: "https://api.openai.com/v1/responses";
@@ -234,6 +238,36 @@ slint::slint! {
                 font-weight: 700;
                 color: #155e75;
                 horizontal-alignment: left;
+            }
+            GroupBox {
+                title: "全局热键（重启生效）";
+                VerticalBox {
+                    spacing: 10px;
+                    HorizontalBox {
+                        spacing: 10px;
+                        Button {
+                            text: "显示窗口 · " + (root.show-hotkey-enabled ? "开" : "关");
+                            clicked => { root.show-hotkey-enabled = !root.show-hotkey-enabled; }
+                        }
+                        LineEdit {
+                            placeholder-text: "Ctrl+Alt+T";
+                            text <=> root.show-hotkey;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalBox {
+                        spacing: 10px;
+                        Button {
+                            text: "选区翻译 · " + (root.selection-hotkey-enabled ? "开" : "关");
+                            clicked => { root.selection-hotkey-enabled = !root.selection-hotkey-enabled; }
+                        }
+                        LineEdit {
+                            placeholder-text: "Ctrl+Alt+D";
+                            text <=> root.selection-hotkey;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
             }
             GroupBox {
                 title: "OpenAI（Responses / Chat Completions）";
@@ -484,16 +518,45 @@ fn main() -> Result<(), slint::PlatformError> {
             None
         }
     };
+    let mut hotkey_warnings = Vec::new();
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
-        hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
+        match hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey) {
+            Ok(registration) => Some(registration),
+            Err(error) => {
+                eprintln!("[rust-hotkey] show shortcut not registered: {error}");
+                hotkey_warnings.push("显示热键注册失败".to_owned());
+                None
+            }
+        }
     } else {
         None
     };
-    let hotkey_state = if show_hotkey_registration.is_some() {
-        format!(" · 热键 {}", settings.show_window_hotkey)
+    let selection_hotkey_registration = if settings.enable_translate_selection_hotkey {
+        match hotkey::HotkeyRegistration::register(2, &settings.translate_selection_hotkey) {
+            Ok(registration) => Some(registration),
+            Err(error) => {
+                eprintln!("[rust-hotkey] selection shortcut not registered: {error}");
+                hotkey_warnings.push("选区热键注册失败".to_owned());
+                None
+            }
+        }
     } else {
-        String::new()
+        None
     };
+    let mut hotkey_labels = Vec::new();
+    if show_hotkey_registration.is_some() {
+        hotkey_labels.push(format!("显示 {}", settings.show_window_hotkey));
+    }
+    if selection_hotkey_registration.is_some() {
+        hotkey_labels.push(format!("选区 {}", settings.translate_selection_hotkey));
+    }
+    let mut hotkey_state = String::new();
+    if !hotkey_labels.is_empty() {
+        hotkey_state.push_str(&format!(" · 热键 {}", hotkey_labels.join(" / ")));
+    }
+    if !hotkey_warnings.is_empty() {
+        hotkey_state.push_str(&format!(" · {}", hotkey_warnings.join(" / ")));
+    }
     let initial_engine = initial_engine(
         settings_file.raw_string("RustSelectedService"),
         &settings.main_window_enabled_services,
@@ -552,6 +615,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let openai_endpoint = window.get_openai_endpoint().to_string();
             let openai_model = window.get_openai_model().to_string();
             let auto_play = window.get_auto_play_translation();
+            let show_hotkey_enabled = window.get_show_hotkey_enabled();
+            let show_hotkey = window.get_show_hotkey().to_string();
+            let selection_hotkey_enabled = window.get_selection_hotkey_enabled();
+            let selection_hotkey = window.get_selection_hotkey().to_string();
             let custom_prompt = window.get_ollama_custom_prompt().to_string();
             let custom_prompt = custom_prompt.trim().to_owned();
             let prompt_style = match window.get_ollama_prompt_label().as_str() {
@@ -583,6 +650,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
                     settings.auto_play_translation = auto_play;
+                    settings.enable_show_window_hotkey = show_hotkey_enabled;
+                    settings.show_window_hotkey = nonempty_or(&show_hotkey, "Ctrl+Alt+T");
+                    settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
+                    settings.translate_selection_hotkey =
+                        nonempty_or(&selection_hotkey, "Ctrl+Alt+D");
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
@@ -620,7 +692,13 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_openai_endpoint(snapshot.open_ai_endpoint.clone().into());
             window.set_openai_model(snapshot.open_ai_model.clone().into());
             window.set_auto_play_translation(snapshot.auto_play_translation);
-            window.set_settings_status("设置已保存并应用到后续翻译；环境变量覆盖仍优先".into());
+            window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
+            window.set_show_hotkey(snapshot.show_window_hotkey.clone().into());
+            window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
+            window.set_selection_hotkey(snapshot.translate_selection_hotkey.clone().into());
+            window.set_settings_status(
+                "设置已保存；热键修改在下次启动生效；环境变量覆盖仍优先".into(),
+            );
         }
     });
     let cache_path = std::env::var_os("LOCALAPPDATA")
@@ -651,6 +729,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
     let _event_timer = if show_hotkey_registration.is_some()
+        || selection_hotkey_registration.is_some()
         || _tray.is_some()
         || clipboard_monitoring.load(Ordering::Relaxed)
     {
@@ -664,9 +743,9 @@ fn main() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(60),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
-                let hotkey_pressed = hotkey::poll_pressed() == Some(1);
+                let hotkey_id = hotkey::poll_pressed();
                 let tray_clicks = tray::take_clicks();
-                if hotkey_pressed {
+                if hotkey_id == Some(1) {
                     let window = ui.window();
                     if should_hide_on_hotkey(
                         window.is_visible(),
@@ -679,6 +758,35 @@ fn main() -> Result<(), slint::PlatformError> {
                             tray::activate_window(hwnd);
                         }
                     }
+                    return;
+                }
+                if hotkey_id == Some(2) {
+                    let weak = weak.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        let selected =
+                            selection::capture_selected_text(std::time::Duration::from_millis(800));
+                        let _ = weak.upgrade_in_event_loop(move |ui| {
+                            let _ = ui.window().show();
+                            if let Some(hwnd) = hwnd {
+                                tray::activate_window(hwnd);
+                            }
+                            match selected {
+                                Ok(Some(text)) if !text.trim().is_empty() => {
+                                    let count = text.chars().count();
+                                    ui.set_source_text(text.into());
+                                    ui.set_status_text(format!("选区翻译 · {count} 个字符").into());
+                                    ui.invoke_translate();
+                                }
+                                Ok(_) => {
+                                    ui.set_status_text("未检测到选中文本".into());
+                                }
+                                Err(error) => {
+                                    ui.set_status_text(format!("选区读取失败：{error}").into());
+                                }
+                            }
+                        });
+                    });
                     return;
                 }
                 if tray::left_clicked(tray_clicks) {
@@ -914,6 +1022,10 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_openai_endpoint(snapshot.open_ai_endpoint.into());
             window.set_openai_model(snapshot.open_ai_model.into());
             window.set_auto_play_translation(snapshot.auto_play_translation);
+            window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
+            window.set_show_hotkey(snapshot.show_window_hotkey.into());
+            window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
+            window.set_selection_hotkey(snapshot.translate_selection_hotkey.into());
             window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
             let _ = window.show();
         }

@@ -786,3 +786,6 @@ pub mod credentials {
 
 #[cfg(windows)]
 pub mod tts;
+
+#[cfg(windows)]
+pub mod selection;

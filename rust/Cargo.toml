@@ -37,6 +37,7 @@ windows = { version = "0.62", features = [
     "Win32_Media_Speech",
     "Win32_Security",
     "Win32_System_Com",
+    "Win32_UI_Accessibility",
 ] }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = [

@@ -208,7 +208,7 @@ impl Account {
     pub fn scope(&self) -> &str {
         &self.scope
     }
-    fn value<'a>(&'a self, name: &str, default: &'a str) -> &'a str {
+    pub(super) fn value<'a>(&'a self, name: &str, default: &'a str) -> &'a str {
         self.profile
             .configuration
             .get(name)

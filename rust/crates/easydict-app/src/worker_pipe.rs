@@ -42,7 +42,25 @@ impl Worker {
         let exe = std::env::var_os("EASYDICT_TEST_BINARY")
             .map(std::path::PathBuf::from)
             .unwrap_or(exe);
-        Command::new(exe)
+        let mut command = Command::new(exe);
+        // Provider requests run in the parent. Do not propagate credentials
+        // or service URLs supplied through the environment to local workers.
+        for name in [
+            "GEMINI_API_KEY",
+            "OPENAI_API_KEY",
+            "CUSTOM_OPENAI_API_KEY",
+            "OPENAI_ENDPOINT",
+            "OPENAI_BASE_URL",
+            "CUSTOM_OPENAI_ENDPOINT",
+            "CUSTOM_OPENAI_BASE_URL",
+            "CUSTOM_OPENAI_API_BASE",
+            "OLLAMA_ENDPOINT",
+            "OLLAMA_BASE_URL",
+            "OLLAMA_HOST",
+        ] {
+            command.env_remove(name);
+        }
+        command
             .arg(flag)
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .stdin(Stdio::piped())

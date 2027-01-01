@@ -1,5 +1,6 @@
 //! Isolate PDF parsing, layout analysis and WinRT rasterization from the UI.
 //! The parent keeps ownership of the shared warm PP-OCR model.
+use super::vision;
 use crate::{
     ocr_worker,
     worker_pipe::{Worker, receive, send},
@@ -42,6 +43,7 @@ struct Request {
 enum Event {
     Page(u32),
     Capture { width: u32, height: u32 },
+    Vision { width: u32, height: u32 },
     Finished { origin: Origin, bytes: u64 },
     Error(String),
 }
@@ -58,6 +60,7 @@ pub fn run() -> io::Result<()> {
     if !is_pdf(&req.path) {
         return Err(io::Error::other("expected PDF"));
     }
+    let input = RefCell::new(input);
     let layout = RefCell::new(layout::Layout::new(&req.layout_mode, req.tatr));
     let reader = RefCell::new(None);
     let capture = |page, native| -> Result<Capture, String> {
@@ -88,7 +91,7 @@ pub fn run() -> io::Result<()> {
                 windows = Some(easydict_windows::ocr::RecognitionSession::new(language)?);
             }
             let image = capture(page, false)?;
-            let mut recognize = |image: &Capture| -> Result<String, String> {
+            let recognize = |image: &Capture| -> Result<String, String> {
                 if let Some(engine) = &windows {
                     return engine.recognize(image);
                 }
@@ -102,7 +105,7 @@ pub fn run() -> io::Result<()> {
                     .and_then(|_| out.write_all(bgra))
                     .and_then(|_| out.flush())
                     .map_err(|e| e.to_string())?;
-                receive::<Result<String, String>>(&mut input, PAGE_TEXT)
+                receive::<Result<String, String>>(&mut *input.borrow_mut(), PAGE_TEXT)
                     .map_err(|e| e.to_string())?
             };
             if let Some(text) = scans.recognize_table(
@@ -143,6 +146,26 @@ pub fn run() -> io::Result<()> {
             Ok(text)
         },
         |page, multi| {
+            if req.layout_mode == "VisionLLM" {
+                let image = capture(page, true).ok()?;
+                let (width, height) = (image.width, image.height);
+                let mut out = output.borrow_mut();
+                send(&mut *out, &Event::Vision { width, height }, CONTROL).ok()?;
+                out.write_all(&image.bgra).and_then(|_| out.flush()).ok()?;
+                let boxes: vision::Boxes = receive(&mut *input.borrow_mut(), CONTROL).ok()?;
+                return Some(document::pdf::TextLayout {
+                    width,
+                    height,
+                    regions: boxes
+                        .into_iter()
+                        .map(|(preserve, bounds)| document::pdf::Region {
+                            bounds,
+                            preserve,
+                            cells: None,
+                        })
+                        .collect(),
+                });
+            }
             if !local
                 || (!multi && req.layout_mode != "OnnxLocal")
                 || matches!(*layout.borrow(), layout::Layout::Off)
@@ -199,6 +222,7 @@ fn exchange(
     request: &Request,
     mut progress: impl FnMut(u32),
     mut recognize: impl FnMut(&Capture) -> Result<String, String>,
+    vision: Option<(&vision::Client, &AtomicBool)>,
 ) -> io::Result<Result<Imported, String>> {
     send(&mut input, request, CONTROL)?;
     input.flush()?;
@@ -206,6 +230,25 @@ fn exchange(
         match receive(&mut output, CONTROL)? {
             Event::Page(n) => progress(n),
             Event::Error(e) => return Ok(Err(e)),
+            Event::Vision { width, height } => {
+                let Some((client, cancel)) = vision.filter(|_| {
+                    request.layout_mode == "VisionLLM" && width <= 1024 && height <= 1024
+                }) else {
+                    return Err(io::Error::other("unexpected vision frame"));
+                };
+                let mut bgra = vec![0; pixels(width, height)?];
+                output.read_exact(&mut bgra)?;
+                let boxes = client.detect(
+                    Capture {
+                        width,
+                        height,
+                        bgra,
+                    },
+                    cancel,
+                );
+                send(&mut input, &boxes, CONTROL)?;
+                input.flush()?;
+            }
             Event::Capture { width, height } => {
                 if request.windows_language.is_some() {
                     return Err(io::Error::other("unexpected PDF pixels"));
@@ -238,10 +281,22 @@ fn exchange(
     }
 }
 
+#[cfg(test)]
 pub(super) fn import(
     path: &Path,
     pages: &str,
     options: &AppSettings,
+    cancel: &AtomicBool,
+    progress: impl FnMut(u32),
+) -> Result<Imported, String> {
+    import_with_vision(path, pages, options, None, cancel, progress)
+}
+
+pub(super) fn import_with_vision(
+    path: &Path,
+    pages: &str,
+    options: &AppSettings,
+    vision: Option<&vision::Client>,
     cancel: &AtomicBool,
     mut progress: impl FnMut(u32),
 ) -> Result<Imported, String> {
@@ -256,6 +311,9 @@ pub(super) fn import(
             |_| !cancelled(),
             |_| Err("仅 PDF 支持 OCR".into()),
         );
+    }
+    if options.layout_detection_mode == "VisionLLM" && vision.is_none() {
+        return Err("未授权发送 PDF 预览".into());
     }
     let request = Request {
         path: path.to_owned(),
@@ -274,6 +332,7 @@ pub(super) fn import(
                 progress(page);
             },
             |image| ocr_worker::recognize_page(options, image, cancelled),
+            vision.map(|v| (v, cancel)),
         )
         .map_err(|e| format!("PDF 读取进程通信失败：{e}"))?
     })
@@ -347,11 +406,19 @@ mod tests {
                     data.as_slice(),
                     req,
                     |_| {},
-                    |_| panic!("invalid frame sent to OCR")
+                    |_| panic!("invalid frame sent to OCR"),
+                    None
                 )
                 .is_err()
             );
         };
+        check(
+            &request,
+            Event::Vision {
+                width: 1,
+                height: 1,
+            },
+        );
         check(
             &request,
             Event::Capture {
@@ -425,6 +492,7 @@ mod tests {
                 assert_eq!(image.bgra, [0, 10, 13, 255]);
                 Ok("hello".into())
             },
+            None,
         )
         .unwrap();
         assert_eq!(result.err().unwrap(), "已停止");

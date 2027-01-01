@@ -3,6 +3,7 @@ use super::{SettingsFile, SettingsWindow, credentials, ocr};
 mod image;
 use easydict_core::AppSettings;
 use futures_util::future::{Either, select};
+pub(crate) use image::encode_png;
 use reqwest::{Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::time::Duration;

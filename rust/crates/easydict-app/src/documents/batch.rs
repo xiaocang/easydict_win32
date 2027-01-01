@@ -57,6 +57,7 @@ struct Batch {
     run: Run,
     service: String,
     options: easydict_core::AppSettings,
+    vision: Option<vision::Client>,
     mode: Mode,
     folder: PathBuf,
     pages: String,
@@ -69,6 +70,7 @@ pub(super) fn start(
     run: Run,
     service: String,
     options: easydict_core::AppSettings,
+    vision: Option<vision::Client>,
     mode: Mode,
 ) {
     let folder = PathBuf::from(ui.get_folder().trim());
@@ -81,6 +83,7 @@ pub(super) fn start(
         run,
         service,
         options,
+        vision,
         mode,
         folder,
         pages: ui.get_pages().to_string(),
@@ -161,8 +164,17 @@ impl Batch {
         } else {
             "批量处理结束"
         };
+        let warning = if self
+            .vision
+            .as_ref()
+            .is_some_and(|v| v.failed.load(Ordering::Relaxed))
+        {
+            "视觉分析失败，已改用规则。"
+        } else {
+            ""
+        };
         format!(
-            "{state} · 完成 {done} · 跳过 {skipped} · 失败 {failed} · 未处理 {}。退出批量后可恢复已记录的任务。",
+            "{warning}{state} · 完成 {done} · 跳过 {skipped} · 失败 {failed} · 未处理 {}。退出批量后可恢复已记录的任务。",
             files.len() - done - skipped - failed
         )
     }
@@ -172,7 +184,12 @@ impl Batch {
         let options = &self.options;
         hash.update(
             serde_json::to_vec(&(
-                "batch-v1",
+                "batch-v2",
+                (
+                    &options.layout_detection_mode,
+                    options.enable_tatr_table_structure,
+                    self.vision.as_ref().map(|v| v.target()),
+                ),
                 path,
                 &self.folder,
                 &self.pages,
@@ -245,7 +262,14 @@ impl Batch {
             text,
             format,
             origin,
-        } = worker::import(path, &self.pages, &self.options, &self.run.cancel, |_| {})?;
+        } = worker::import_with_vision(
+            path,
+            &self.pages,
+            &self.options,
+            self.vision.as_ref(),
+            &self.run.cancel,
+            |_| {},
+        )?;
         if self.cancelled() {
             return Err("已取消".into());
         }
@@ -293,7 +317,13 @@ impl Batch {
         )?;
         let mut history = run.history.lock().unwrap();
         let store = history.store();
-        let saved = if let Some(key) = digest.filter(|_| outcome.guide.failed == 0) {
+        let saved = if let Some(key) = digest.filter(|_| {
+            outcome.guide.failed == 0
+                && !self
+                    .vision
+                    .as_ref()
+                    .is_some_and(|v| v.failed.load(Ordering::Relaxed))
+        }) {
             store.record_batch(id, &key, &out)
         } else {
             store.exported(id, &out)

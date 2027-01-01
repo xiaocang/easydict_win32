@@ -3,6 +3,7 @@ mod context;
 mod history;
 mod legacy;
 mod models;
+mod vision;
 pub(super) mod worker;
 use super::*;
 use document::export::Mode;
@@ -46,6 +47,11 @@ slint::slint! {
         in-out property <int> concurrency: 4;
         in-out property <int> pdf-mode;
         in-out property <int> layout-mode;
+        in-out property <int> vision-index;
+        in-out property <[string]> vision-labels;
+        in-out property <string> vision-target;
+        in-out property <bool> vision-consent;
+        callback choose-vision(int);
         callback choose-layout(int);
         in-out property <bool> has-layout;
         in-out property <bool> keep-layout;
@@ -74,9 +80,14 @@ slint::slint! {
             padding: 18px; spacing: 12px;
             HorizontalBox {
                 Text { text: "长文档翻译"; font-size: 23px; font-weight: 700; color:#155e75; horizontal-stretch:1; }
-                ComboBox { model:["PDF 版面 · 自动","PDF 版面 · 规则","PDF 版面 · 本地模型"];current-index <=> root.layout-mode;enabled:!root.busy; selected(v)=>{root.choose-layout(self.current-index);} }
+                ComboBox { model:["PDF 版面 · 自动","PDF 版面 · 规则","PDF 版面 · 本地模型","PDF 版面 · 视觉服务"];current-index <=> root.layout-mode;enabled:!root.busy; selected(v)=>{root.choose-layout(self.current-index);} }
                 Button {text:"版面模型"; clicked=>{root.model-panel=!root.model-panel; root.model-confirm=false; if(root.model-panel && !root.model-working){root.manage-model(0);}}}
                 Text { text: root.service; vertical-alignment:center; }
+            }
+            if root.layout-mode==3: HorizontalBox {
+                ComboBox {model:root.vision-labels;current-index <=> root.vision-index;enabled:!root.busy;selected(v)=>{root.choose-vision(self.current-index);}}
+                Text {text:root.vision-target;horizontal-stretch:1;vertical-alignment:center;wrap:word-wrap;}
+                CheckBox {text:"允许本次发送 PDF 文字页预览";checked <=> root.vision-consent;enabled:!root.busy && root.vision-index>=0;}
             }
             if root.model-panel: HorizontalBox {
                 ComboBox {model:["版面定位","表格结构"];current-index <=> root.model-kind;enabled:!root.model-working;selected(v)=>{root.model-confirm=false;root.manage-model(0);}}
@@ -187,13 +198,15 @@ pub(super) fn install(
 ) -> Result<DocumentWindow, slint::PlatformError> {
     let window = DocumentWindow::new()?;
     if let Ok(file) = settings.lock() {
+        vision::refresh(&window, &file);
         window.set_reuse(file.settings().enable_translation_cache);
         window.set_context_enabled(file.settings().long_doc_enable_document_context_pass);
         window.set_custom_prompt(file.settings().long_doc_custom_prompt.clone().into());
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
         window.set_tatr_enabled(file.settings().enable_tatr_table_structure);
         window.set_layout_mode(match file.settings().layout_detection_mode.as_str() {
-            "Heuristic" | "VisionLLM" => 1,
+            "Heuristic" => 1,
+            "VisionLLM" => 3,
             "OnnxLocal" => 2,
             _ => 0,
         });
@@ -204,6 +217,7 @@ pub(super) fn install(
         });
     }
 
+    vision::bind(&window, settings.clone());
     models::bind(&window);
     window.on_toggle_tatr({
         let weak = window.as_weak();
@@ -232,14 +246,18 @@ pub(super) fn install(
             let Ok(mut file) = settings.lock() else {
                 return;
             };
+            vision::refresh(&ui, &file);
             file.settings_mut().layout_detection_mode = match index {
                 1 => "Heuristic",
                 2 => "OnnxLocal",
+                3 => "VisionLLM",
                 _ => "Auto",
             }
             .into();
             let notice = if file.save().is_err() {
                 "仅本次生效，设置未保存"
+            } else if index == 3 {
+                "导入时会将支持的文字页图片发送给所选视觉服务，可能计费。扫描页仍使用本地 OCR。"
             } else if index == 2
                 && !easydict_ppocr::layout::directory()
                     .is_some_and(|p| p.join("doclayout_yolo.onnx").is_file())
@@ -303,6 +321,9 @@ pub(super) fn install(
         move || {
             if let Some(ui) = weak.upgrade() {
                 if !ui.get_busy() {
+                    if let Ok(file) = settings.lock() {
+                        vision::refresh(&ui, &file);
+                    }
                     let choice = current();
                     ui.set_can_prompt(
                         context::supported(choice.0)
@@ -369,10 +390,24 @@ pub(super) fn install(
             ui.invoke_remove_file(-1);
             let file = files.pop().unwrap();
             let pages = ui.get_pages().to_string();
-            let options = settings
-                .lock()
-                .map(|f| f.settings().clone())
-                .unwrap_or_default();
+            let (options, vision) = {
+                let Ok(f) = settings.lock() else { return };
+                let selected = if file
+                    .extension()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("pdf"))
+                {
+                    match vision::take(&ui, &f) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            ui.set_status(e.into());
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                (f.settings().clone(), selected)
+            };
             ui.set_busy(true);
             ui.set_status("正在读取文档…".into());
             cancel.store(false, Ordering::Release);
@@ -384,14 +419,21 @@ pub(super) fn install(
 
             std::thread::spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    worker::import(&file, &pages, &options, &cancel, |page| {
-                        let _ = weak.upgrade_in_event_loop(move |ui| {
-                            ui.set_status(
-                                format!("正在读取 PDF 第 {page} 页，无文字层时使用本地 OCR…")
-                                    .into(),
-                            )
-                        });
-                    })
+                    worker::import_with_vision(
+                        &file,
+                        &pages,
+                        &options,
+                        vision.as_ref(),
+                        &cancel,
+                        |page| {
+                            let _ = weak.upgrade_in_event_loop(move |ui| {
+                                ui.set_status(
+                                    format!("正在读取 PDF 第 {page} 页，无文字层时使用本地 OCR…")
+                                        .into(),
+                                )
+                            });
+                        },
+                    )
                 }))
                 .unwrap_or_else(|_| Err("无法解析文档".into()));
                 let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -414,7 +456,15 @@ pub(super) fn install(
                             ui.set_keep_layout(metadata.is_some());
                             *origin.lock().unwrap() = metadata;
                             ui.set_status(
-                                "请检查原文及主窗口所选引擎，开始后将向该引擎发送文字。".into(),
+                                if vision
+                                    .as_ref()
+                                    .is_some_and(|c| c.failed.load(Ordering::Relaxed))
+                                {
+                                    "视觉分析失败，已改用规则。请检查原文后再翻译。"
+                                } else {
+                                    "请检查原文及主窗口所选引擎，开始后将向该引擎发送文字。"
+                                }
+                                .into(),
                             );
                             *source_path.lock().unwrap() = Some(file);
                         }
@@ -530,8 +580,25 @@ pub(super) fn install(
                 weak: weak.clone(),
             };
             if !files.is_empty() {
-                let options = settings.lock().unwrap().settings().clone();
-                batch::start(&ui, files, run, service, options, mode);
+                let (options, vision) = {
+                    let Ok(f) = settings.lock() else { return };
+                    let selected = if files
+                        .iter()
+                        .any(|p| p.extension().is_some_and(|v| v.eq_ignore_ascii_case("pdf")))
+                    {
+                        match vision::take(&ui, &f) {
+                            Ok(c) => c,
+                            Err(e) => {
+                                ui.set_status(e.into());
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    (f.settings().clone(), selected)
+                };
+                batch::start(&ui, files, run, service, options, vision, mode);
                 return;
             }
             let pass = &run.pass;
@@ -660,6 +727,7 @@ pub(super) fn install(
         move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_model_confirm(false);
+                ui.set_vision_consent(false);
                 ui.invoke_stop_download();
                 if ui.get_busy() {
                     ui.invoke_cancel();

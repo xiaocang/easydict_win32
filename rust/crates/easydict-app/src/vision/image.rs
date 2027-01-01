@@ -12,6 +12,14 @@ pub(super) fn encode(
     protocol: Protocol,
     cancelled: impl Fn() -> bool,
 ) -> Result<String, String> {
+    encode_png(image, protocol != Protocol::Ollama, cancelled)
+}
+
+pub(crate) fn encode_png(
+    image: ocr::Capture,
+    data_url: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<String, String> {
     let ocr::Capture {
         width,
         height,
@@ -37,11 +45,7 @@ pub(super) fn encode(
             break;
         }
     }
-    let prefix = if protocol == Protocol::Ollama {
-        ""
-    } else {
-        DATA_URL
-    };
+    let prefix = if !data_url { "" } else { DATA_URL };
     let mut encoded = EncoderStringWriter::from_consumer(prefix.to_owned(), &STANDARD);
     let mut encoder = png::Encoder::new(&mut encoded, width, height);
     encoder.set_color(if gray {

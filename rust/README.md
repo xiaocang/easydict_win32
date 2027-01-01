@@ -155,6 +155,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   including after a restart. Ambiguous or incomplete assignments retain
   baseline order. The worker limits reordered text to 16,000 runs across
   1,500 pages per job. Older jobs keep their original order.
+  视觉服务 (VisionLLM) asks the selected Gemini, OpenAI, Ollama or
+  custom OpenAI-compatible service for text-page regions. VisionLayoutServiceId
+  selects a service or AI profile. Each single import or batch needs fresh
+  confirmation next to the destination and model. Supported text-layer PDF
+  pages are sent as PNG previews up to 1024 px, including visible graphics.
+  Scanned pages continue through local OCR only. The parent keeps credentials,
+  disables redirects, accepts HTTPS or loopback HTTP and bounds responses
+  to 1 MiB and 500 regions. Request errors disable further uploads for the
+  task and revert to baseline order. No other layout mode sends previews.
   For scans, 自动 samples for likely columns or graphics, 规则 skips model inference
   and 本地模型 tries DocLayout-YOLO even on simple scans. An exact ruled
   table match takes priority. The PDF worker reuses the installed WinUI

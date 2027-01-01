@@ -9,6 +9,8 @@ name = "easydict-rust"
 path = "src/main.rs"
 
 [dependencies]
+regex.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
 easydict-http = { path = "../easydict-http" }
 easydict-nllb = { path = "../easydict-nllb" }
 uuid.workspace = true

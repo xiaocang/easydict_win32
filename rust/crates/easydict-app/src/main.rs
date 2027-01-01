@@ -17,6 +17,7 @@ mod presets;
 mod profiles;
 use easydict_mt::Service as MachineTranslation;
 use presets::DOUBAO;
+mod markdown;
 mod requests;
 mod saved;
 mod speech;
@@ -80,14 +81,45 @@ slint::slint! {
             }
         }
     }
+    export struct MarkdownBlock { cells:[styled-text], heading:int, code:bool, quote:bool, table:bool }
+    export global ResultFormatting {
+        pure callback format(string) -> [MarkdownBlock];
+    }
     component DictionaryText inherits VerticalLayout {
+        in property<bool> markdown;
+        private property<bool> raw;
+        private property<[MarkdownBlock]> blocks:root.markdown ? ResultFormatting.format(root.body) : [];
+        changed body => {root.raw=false;}
         in property <string> readings;
         in property <string> body;
         in property <float> scale;
         in property <float> phonetic;
         spacing: 6px;
         if root.readings!="": Text {text:root.readings; color:#0891b2; font-size:10px * root.scale * root.phonetic;wrap:word-wrap;}
-        Text {text:root.body;font-size:14px * root.scale;wrap:word-wrap;vertical-alignment:top;}
+        if root.blocks.length>0: HorizontalLayout {
+            Rectangle {horizontal-stretch:1;}
+            Button {text:root.raw?"显示排版":"查看源码";clicked=>{root.raw=!root.raw;}}
+        }
+        if !root.raw && root.blocks.length>0: VerticalLayout {
+            spacing:6px;
+            for block in root.blocks: Rectangle {
+                background:block.code || block.quote || block.table ? Ink.surface : transparent;
+                border-radius:4px;
+                HorizontalLayout {
+                    padding:block.code || block.quote || block.table ? 6px : 0px;
+                    spacing:6px;
+                    if block.quote: Rectangle {width:3px;background:Ink.accent;}
+                    for cell in block.cells: StyledText {
+                        text:cell;selectable:true;default-color:Ink.text;
+                        default-font-family:block.code?"Consolas":"";
+                        default-font-size:(block.heading==1?21px:block.heading==2?18px:block.heading>0?16px:14px) * root.scale;
+                        vertical-alignment:top;
+                        horizontal-stretch:1;min-width:0px;preferred-width:0px;
+                    }
+                }
+            }
+        }
+        if root.raw || root.blocks.length==0: Text {text:root.body;font-size:14px * root.scale;wrap:word-wrap;vertical-alignment:top;}
     }
     export struct AccountDraft {
         id:string, provider:string, label:string, active:bool, deleted:bool, fresh:bool,
@@ -119,6 +151,7 @@ slint::slint! {
         in property <bool> show-ocr:true;
         in property <bool> show-swap:true;
         in property <bool> show-play:true;
+        in property<bool> markdown-enabled;
         in property <float> result-scale:1;
         in property <float> phonetic-scale:1.4;
         callback swap-languages();
@@ -475,7 +508,7 @@ slint::slint! {
                                         Text {text:root.answer-service!=""?root.answer-service:root.service-name;font-weight:600;font-size:12px * root.result-scale;horizontal-stretch:1;}
                                         Text {text:root.working?"处理中…":root.duration;color:Ink.muted;font-size:12px;}
                                     }
-                                    DictionaryText {scale:root.result-scale;phonetic:root.phonetic-scale;readings:root.readings;body:root.details!=""?root.details:root.result-text;}
+                                    DictionaryText {markdown:root.markdown-enabled && root.history-has-selection && !root.working && root.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:root.readings;body:root.details!=""?root.details:root.result-text;}
                                 }
                             }
                         }
@@ -500,7 +533,7 @@ slint::slint! {
                                             if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
                                             if row.engine>=0: Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
                                         }
-                                        if row.answer!="": DictionaryText {scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
+                                        if row.answer!="": DictionaryText {markdown:root.markdown-enabled && row.success && !row.busy && row.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
                                     }
                                 }
                             }
@@ -593,6 +626,7 @@ slint::slint! {
         in-out property <bool> show-ocr;
         in-out property <bool> show-play;
         in-out property <bool> show-swap;
+        in-out property<bool> markdown-enabled;
         in-out property <int> result-percent;
         in-out property <int> phonetic-percent;
         in-out property <bool> auto-play-translation;
@@ -1202,6 +1236,7 @@ slint::slint! {
             GroupBox {
                 title:"外观";
                 VerticalBox {
+                    CheckBox {text:"使用 Markdown 排版译文";checked <=> root.markdown-enabled;}
                     HorizontalBox {
                         Text {text:"译文字号 (%)";vertical-alignment:center;}
                         SpinBox {minimum:85;maximum:140;value <=> root.result-percent;}
@@ -1394,6 +1429,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     let ui = AppWindow::new()?;
+    markdown::install(&ui);
     install_input(&ui);
     ui.on_quit_app({
         let weak = ui.as_weak();

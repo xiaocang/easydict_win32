@@ -97,6 +97,7 @@ pub struct AppSettings {
     pub show_pin_button: bool,
     pub show_source_play_button: bool,
     pub show_swap_button: bool,
+    pub markdown_result_rendering_enabled: bool,
     pub result_font_scale: f64,
     pub phonetic_font_scale: f64,
     #[serde(default = "default_true")]
@@ -229,6 +230,7 @@ impl Default for AppSettings {
             show_pin_button:true,
             show_source_play_button:true,
             show_swap_button:true,
+            markdown_result_rendering_enabled:false,
             result_font_scale:1.0,
             phonetic_font_scale:1.4,
             close_to_background: true,

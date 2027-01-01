@@ -243,6 +243,7 @@ fn exercise(path: &str) {
         "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"nllb"|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
+        "MarkdownResultRenderingEnabled":doubao,
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
         "OcrTranslateHotkey":"Ctrl+Alt+Shift+F23","OcrLanguage":"en-US",
         "FirstLanguage":"en","SecondLanguage":(if grammar{"en"}else{"zh"}),"RustAutoDirection":false,"RustSelectedService":"custom-openai",
@@ -586,7 +587,7 @@ fn exercise(path: &str) {
                 .contains("HELLOWORLD")
         );
         let response = if doubao {
-            "event: response.output_text.delta\ndata: {\"delta\":\"你好，\"}\n\nevent: response.output_text.delta\ndata: {\"delta\":\"世界\"}\n\ndata: [DONE]\n\n"
+            "event: response.output_text.delta\ndata: {\"delta\":\"## 译文\\n\\n**你好，\"}\n\nevent: response.output_text.delta\ndata: {\"delta\":\"世界**\\n\\n| A | B |\\n|---|---|\\n| 一 | 二 |\"}\n\ndata: [DONE]\n\n"
         } else if grammar {
             assert!(
                 request["messages"][0]["content"]
@@ -644,6 +645,11 @@ fn exercise(path: &str) {
                 "{record}"
             );
             assert!(listener.accept().is_err());
+        } else if doubao {
+            assert_eq!(
+                record["translation"],
+                "## 译文\n\n**你好，世界**\n\n| A | B |\n|---|---|\n| 一 | 二 |"
+            );
         } else {
             assert_eq!(record["translation"], "你好，世界");
         }

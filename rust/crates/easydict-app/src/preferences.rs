@@ -104,6 +104,7 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     ui.set_show_pin(!s.compact_mode && s.show_pin_button);
     ui.set_show_play(!s.compact_mode && s.show_source_play_button);
     ui.set_show_swap(!s.compact_mode && s.show_swap_button);
+    ui.set_markdown_enabled(s.markdown_result_rendering_enabled);
     ui.set_result_scale(s.result_font_scale.clamp(0.85, 1.4) as f32);
     ui.set_phonetic_scale(s.phonetic_font_scale.clamp(1., 2.4) as f32);
 }
@@ -119,6 +120,7 @@ fn populate_appearance(window: &SettingsWindow, s: &AppSettings) {
     window.set_show_play(s.show_source_play_button);
     window.set_show_swap(s.show_swap_button);
     window.set_show_ocr(s.show_ocr_button);
+    window.set_markdown_enabled(s.markdown_result_rendering_enabled);
     window.set_result_percent((100. * s.result_font_scale.clamp(0.85, 1.4)).round() as i32);
     window.set_phonetic_percent((100. * s.phonetic_font_scale.clamp(1., 2.4)).round() as i32);
 }
@@ -134,6 +136,7 @@ fn save_appearance(window: &SettingsWindow, s: &mut AppSettings) {
     s.show_ocr_button = window.get_show_ocr();
     s.show_source_play_button = window.get_show_play();
     s.show_swap_button = window.get_show_swap();
+    s.markdown_result_rendering_enabled = window.get_markdown_enabled();
     s.result_font_scale = window.get_result_percent() as f64 / 100.;
     s.phonetic_font_scale = window.get_phonetic_percent() as f64 / 100.;
 }
@@ -546,6 +549,8 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     assert_eq!(config.get_result_percent(), 140);
     assert_eq!(config.get_phonetic_percent(), 100);
     assert!(!ui.get_show_play() && !ui.get_show_pin() && !ui.get_show_ocr() && !ui.get_show_swap());
+    assert!(!config.get_markdown_enabled() && !ui.get_markdown_enabled());
+    config.set_markdown_enabled(true);
     config.set_tray_style(3);
     config.set_close_to_background(false);
     config.set_minimize_to_tray(true);
@@ -558,6 +563,11 @@ pub(super) fn verify_appearance(config: &SettingsWindow) {
     assert_eq!(settings.tray_icon_id, "wen");
     assert!(ui.get_minimize_to_tray());
     assert!(settings.minimize_to_tray_on_startup && !ui.get_close_to_background());
+    assert!(ui.get_markdown_enabled());
+    assert_eq!(
+        serde_json::to_value(&settings).unwrap()["MarkdownResultRenderingEnabled"],
+        true
+    );
     assert_eq!(ui.get_result_scale(), 1.4);
     assert_eq!(ui.get_phonetic_scale(), 2.4);
 }

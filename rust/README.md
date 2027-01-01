@@ -558,6 +558,15 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   .cn and the WinUI service domains on complete label boundaries.
   Run `cargo test -p easydict-http` for offline routing checks.
 
+  外观 → 使用 Markdown 排版译文 enables native formatting for completed
+  translations (off by default, MarkdownResultRenderingEnabled). Switch
+  individual cards back to source with 查看源码. Headings, lists, quotes,
+  emphasis, fenced code and pipe tables render locally. Links and images
+  never initiate network requests. Math remains literal. Large responses
+  (over 256 KiB, excessive nesting, blocks or table cells), streaming text
+  and dictionary details use plain text. Copy, history and Anki keep the
+  original response.
+
   Anki 制卡与字段模板 in settings opens the AnkiConnect v6 setup window.
   Enable it and click 连接 with Anki and the add-on running. Choose a deck
   and note type, map the fields, then save in that window. The default

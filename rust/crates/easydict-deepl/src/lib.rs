@@ -5,7 +5,9 @@
 //! unofficial web protocol can change independently; its app version is
 //! refreshed from the same validated App Store lookup as the .NET service.
 
-use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
+use easydict_core::{
+    Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
@@ -55,6 +57,12 @@ pub struct DeepLProvider {
     fixed_app_version: Option<String>,
     instance_id: String,
     session_id: String,
+}
+
+/// DeepL covers the legacy catalog except Classical Chinese; auto is accepted
+/// for source detection.
+pub fn supports_language(language: Language) -> bool {
+    language != Language::ClassicalChinese
 }
 
 impl DeepLProvider {
@@ -555,6 +563,20 @@ mod tests {
             .with_quality_optimized(true);
         assert!(quality.use_quality_optimized);
         assert!(!quality.use_web_first);
+    }
+
+    #[test]
+    fn language_support_matches_deepl_capabilities_except_classical_chinese() {
+        assert!(supports_language(Language::Auto));
+        assert!(supports_language(Language::Thai));
+        assert!(supports_language(Language::Filipino));
+        assert!(!supports_language(Language::ClassicalChinese));
+        for language in Language::ALL {
+            assert_eq!(
+                supports_language(language),
+                language != Language::ClassicalChinese
+            );
+        }
     }
 
     #[test]

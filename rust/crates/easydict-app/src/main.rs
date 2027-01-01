@@ -1,5 +1,5 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
-use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
+use easydict_core::{Language, SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_deepl::DeepLProvider;
 use easydict_gemini::GeminiProvider;
 use easydict_glossary;
@@ -52,8 +52,8 @@ slint::slint! {
         callback clear-api-key();
 
         VerticalBox {
-            padding: 24px;
-            spacing: 14px;
+            padding: 20px;
+            spacing: 10px;
 
             Text {
                 text: "Easydict";
@@ -79,6 +79,13 @@ slint::slint! {
                     clicked => { root.switch-target(); }
                 }
                 Button {
+                    text: "源语言 · " + root.source-language;
+                    clicked => { root.cycle-source(); }
+                }
+            }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
                     text: "粘贴原文";
                     clicked => { root.paste-source(); }
                 }
@@ -94,17 +101,13 @@ slint::slint! {
                     text: "主题 · " + root.theme-label;
                     clicked => { root.cycle-theme(); }
                 }
-            }
-            HorizontalBox {
-                spacing: 10px;
                 Button {
                     text: root.history-label;
                     clicked => { root.show-history(); }
                 }
-                Button {
-                    text: "源语言 · " + root.source-language;
-                    clicked => { root.cycle-source(); }
-                }
+            }
+            HorizontalBox {
+                spacing: 10px;
                 Button {
                     text: "剪贴板监听 · " + (root.clipboard-monitoring ? "开" : "关");
                     clicked => { root.toggle-clipboard(); }
@@ -527,14 +530,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = weak.clone();
         let settings_file = Arc::clone(&settings_file);
         let target_index = Arc::clone(&target_index);
+        let engine_state = Arc::clone(&engine_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            let previous = target_index
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
-                    Some((index + 1) % LANGUAGE_COUNT)
-                })
-                .unwrap_or(0);
-            let index = (previous + 1) % LANGUAGE_COUNT;
+            let index = next_supported_target(
+                engine_state.load(Ordering::Relaxed),
+                target_index.load(Ordering::Relaxed),
+            );
+            target_index.store(index, Ordering::Relaxed);
             let next = language_label(index);
             ui.set_target_language(next.into());
             let saved = settings_file
@@ -552,14 +555,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = weak.clone();
         let settings_file = Arc::clone(&settings_file);
         let source_index = Arc::clone(&source_index);
+        let engine_state = Arc::clone(&engine_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            let previous = source_index
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
-                    Some((index + 1) % SOURCE_LANGUAGE_COUNT)
-                })
-                .unwrap_or(0);
-            let index = (previous + 1) % SOURCE_LANGUAGE_COUNT;
+            let index = next_supported_source(
+                engine_state.load(Ordering::Relaxed),
+                source_index.load(Ordering::Relaxed),
+            );
+            source_index.store(index, Ordering::Relaxed);
             let label = source_language_label(index);
             ui.set_source_language(label.into());
             let saved = settings_file
@@ -700,9 +703,19 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let selected_engine = engine_index.load(Ordering::Relaxed);
-            let source = source_language_code(source_index.load(Ordering::Relaxed));
-            let target = language_code(target_index.load(Ordering::Relaxed));
             let engine = engine_name(selected_engine);
+            let source_language = source_language(source_index.load(Ordering::Relaxed));
+            let target_language = target_language(target_index.load(Ordering::Relaxed));
+            if !engine_supports_language(selected_engine, source_language)
+                || !engine_supports_language(selected_engine, target_language)
+            {
+                ui.set_status_text(
+                    format!("{engine} 不支持当前语言组合，请切换源语言或目标语言").into(),
+                );
+                return;
+            }
+            let source = source_language.code();
+            let target = target_language.code();
             let cache_key = TranslationCache::cache_key(engine, source, target, &input);
             if let Some(result) = cache.get(&cache_key) {
                 record_history(
@@ -1082,71 +1095,75 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
     }
 }
 
-const SOURCE_LANGUAGE_COUNT: u8 = 8;
-const SOURCE_LANGUAGE_LABELS: [&str; SOURCE_LANGUAGE_COUNT as usize] = [
-    "自动",
-    "中文",
-    "English",
-    "日本語",
-    "한국어",
-    "Français",
-    "Deutsch",
-    "Español",
-];
-const SOURCE_LANGUAGE_CODES: [&str; SOURCE_LANGUAGE_COUNT as usize] =
-    ["auto", "zh-CHS", "en", "ja", "ko", "fr", "de", "es"];
+const LANGUAGE_COUNT: u8 = (Language::ALL.len() - 1) as u8;
+const SOURCE_LANGUAGE_COUNT: u8 = Language::ALL.len() as u8;
 
-fn source_language_label(index: u8) -> &'static str {
-    SOURCE_LANGUAGE_LABELS[index as usize % SOURCE_LANGUAGE_COUNT as usize]
+fn target_language(index: u8) -> Language {
+    Language::ALL[1 + index as usize % LANGUAGE_COUNT as usize]
 }
-
-fn source_language_code(index: u8) -> &'static str {
-    SOURCE_LANGUAGE_CODES[index as usize % SOURCE_LANGUAGE_COUNT as usize]
-}
-
-fn source_language_index(code: &str) -> u8 {
-    if matches!(
-        code.trim().to_ascii_lowercase().as_str(),
-        "" | "auto" | "automatic"
-    ) {
-        0
-    } else {
-        language_index(code) + 1
-    }
-}
-
-const LANGUAGE_COUNT: u8 = 7;
-const LANGUAGE_LABELS: [&str; LANGUAGE_COUNT as usize] = [
-    "中文",
-    "English",
-    "日本語",
-    "한국어",
-    "Français",
-    "Deutsch",
-    "Español",
-];
-const LANGUAGE_CODES: [&str; LANGUAGE_COUNT as usize] =
-    ["zh-CHS", "en", "ja", "ko", "fr", "de", "es"];
 
 fn language_label(index: u8) -> &'static str {
-    LANGUAGE_LABELS[index as usize % LANGUAGE_COUNT as usize]
+    target_language(index).compact_label()
 }
 
 fn language_code(index: u8) -> &'static str {
-    LANGUAGE_CODES[index as usize % LANGUAGE_COUNT as usize]
+    target_language(index).code()
 }
 
 fn language_index(code: &str) -> u8 {
-    match code.trim().to_ascii_lowercase().as_str() {
-        "zh" | "zh-cn" | "zh-chs" | "simplifiedchinese" | "chinese" => 0,
-        "en" | "english" => 1,
-        "ja" | "jp" | "japanese" => 2,
-        "ko" | "kr" | "korean" => 3,
-        "fr" | "french" => 4,
-        "de" | "german" => 5,
-        "es" | "spanish" => 6,
-        _ => 0,
+    let language = Language::from_code(code);
+    if language.is_auto() {
+        0
+    } else {
+        (language.index() - 1) as u8
     }
+}
+
+fn source_language(index: u8) -> Language {
+    Language::ALL[index as usize % SOURCE_LANGUAGE_COUNT as usize]
+}
+
+fn source_language_label(index: u8) -> &'static str {
+    source_language(index).compact_label()
+}
+
+fn source_language_code(index: u8) -> &'static str {
+    source_language(index).code()
+}
+
+fn source_language_index(code: &str) -> u8 {
+    Language::from_code(code).index() as u8
+}
+
+fn engine_supports_language(engine: u8, language: Language) -> bool {
+    match engine {
+        0 => easydict_youdao::supports_language(language),
+        1 => easydict_google::supports_language(language),
+        2..=7 => easydict_openai::supports_language(language),
+        8 => easydict_deepl::supports_language(language),
+        9 => easydict_gemini::supports_language(language),
+        _ => false,
+    }
+}
+
+fn next_supported_target(engine: u8, current: u8) -> u8 {
+    for offset in 1..=LANGUAGE_COUNT {
+        let candidate = (current + offset) % LANGUAGE_COUNT;
+        if engine_supports_language(engine, target_language(candidate)) {
+            return candidate;
+        }
+    }
+    current
+}
+
+fn next_supported_source(engine: u8, current: u8) -> u8 {
+    for offset in 1..=SOURCE_LANGUAGE_COUNT {
+        let candidate = (current + offset) % SOURCE_LANGUAGE_COUNT;
+        if engine_supports_language(engine, source_language(candidate)) {
+            return candidate;
+        }
+    }
+    current
 }
 
 fn theme_code(theme: &str) -> u8 {
@@ -1185,7 +1202,10 @@ mod tests {
         }
         assert_eq!(language_index("SimplifiedChinese"), 0);
         assert_eq!(language_index("jp"), 2);
+        assert_eq!(language_index("zh-classical"), 42);
         assert_eq!(language_index("unknown"), 0);
+        assert_eq!(language_code(0), "zh");
+        assert_eq!(language_label(0), "简体中文");
     }
 
     #[test]
@@ -1212,13 +1232,15 @@ mod tests {
     }
 
     #[test]
-    fn source_language_cycle_includes_auto_and_all_seven_codes() {
+    fn source_language_cycle_includes_auto_and_all_legacy_codes() {
         for index in 0..SOURCE_LANGUAGE_COUNT {
             assert_eq!(source_language_index(source_language_code(index)), index);
         }
         assert_eq!(source_language_index("zh"), 1);
         assert_eq!(source_language_code(0), "auto");
-        assert_eq!(source_language_code(1), "zh-CHS");
+        assert_eq!(source_language_code(1), "zh");
+        assert_eq!(source_language_label(0), "自动");
+        assert_eq!(source_language_index("zh-classical"), 43);
     }
 
     #[test]
@@ -1267,6 +1289,40 @@ mod tests {
         assert_eq!(initial_engine(None, &["deepl".to_owned()]), 8);
         assert_eq!(initial_engine(None, &legacy), 0);
         assert_eq!(initial_engine(None, &[]), 0);
+    }
+
+    #[test]
+    fn language_cycles_only_choose_languages_supported_by_current_engine() {
+        assert!(engine_supports_language(0, Language::Hindi));
+        assert!(!engine_supports_language(0, Language::Romanian));
+        assert!(engine_supports_language(1, Language::Romanian));
+        assert!(!engine_supports_language(1, Language::ClassicalChinese));
+        assert!(engine_supports_language(2, Language::Persian));
+        assert!(!engine_supports_language(2, Language::Malay));
+        assert!(engine_supports_language(8, Language::Filipino));
+        assert!(!engine_supports_language(8, Language::ClassicalChinese));
+        assert!(engine_supports_language(9, Language::Persian));
+
+        for engine in 0..ENGINE_COUNT {
+            for current in 0..LANGUAGE_COUNT {
+                let next = next_supported_target(engine, current);
+                assert!(engine_supports_language(engine, target_language(next)));
+            }
+            let next_source = next_supported_source(engine, 0);
+            assert!(engine_supports_language(
+                engine,
+                source_language(next_source)
+            ));
+        }
+        assert_eq!(
+            next_supported_target(0, language_index("it")),
+            language_index("ru")
+        );
+        assert_eq!(next_supported_target(1, language_index("zh-classical")), 0);
+        assert_eq!(
+            next_supported_source(0, source_language_index("it")),
+            source_language_index("ru")
+        );
     }
 
     #[test]

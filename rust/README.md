@@ -10,11 +10,14 @@ target while the migration is incomplete; none of its files are removed here.
   lossless WinUI `settings.json` compatibility: known PascalCase fields are
   loaded/migrated, unknown fields are retained on save, writes are atomic.
   A raw-string writer preserves protected credential envelopes across
-  unrelated settings saves.
+  unrelated settings saves. The shared `Language` catalog mirrors all 44 legacy
+  states (auto plus 43 languages), their settings/ISO codes, aliases and
+  display names.
 - `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
-  key, MD5 signature, native TLS request, AES-128-CBC response decoding).
+  key, MD5 signature, native TLS request, AES-128-CBC response decoding) and
+  the legacy Youdao supported-language gate.
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
-  used when gtx returns HTTP 429.
+  used when gtx returns HTTP 429, with the legacy Google web language gate.
 - `easydict-deepl`: ports the WinUI DeepL modes: the keyless iOS one-shot
   protocol and the official `/v2/translate` API with free (`:fx`) or pro host
   selection, DeepL source/target language variants, UTF-16 web length limit
@@ -40,6 +43,7 @@ target while the migration is incomplete; none of its files are removed here.
   environment key (`DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `ZHIPU_API_KEY`,
   `KIMI_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_MODELS_TOKEN`), then decrypts
   the legacy `*ApiKey` / `GitHubModelsToken` setting from in-memory settings.
+  OpenAI-compatible services share the legacy `OpenAILanguages` gate.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
   JSON; the app checks it on the UI thread before scheduling network work.
 - `easydict-glossary`: parses custom `source => target` rules (also `=` and
@@ -81,11 +85,13 @@ target while the migration is incomplete; none of its files are removed here.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and runtime cycling across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL and Gemini.
-  Target language cycles through Chinese, English, Japanese, Korean,
-  French, German and Spanish and persists into the shared settings file;
-  source language independently cycles through Auto plus those seven languages
-  and persists as `FirstLanguage`. Cache keys and provider requests use both
-  selected codes. Engine selection is persisted in the Rust-only
+  Target language cycles through all 43 legacy languages in the shared catalog
+  and persists into the
+  shared settings file; source language independently cycles through Auto plus
+  all 43 languages and persists as `FirstLanguage`. Each cycle skips languages
+  unsupported by the active engine, and translation rejects an unsupported
+  initial pair with a clear message. Cache keys and provider requests use the
+  legacy language codes. Engine selection is persisted in the Rust-only
   `RustSelectedService` compatibility key, leaving the legacy
   `MainWindowEnabledServices` list untouched; when absent or unknown it falls
   back to the first recognized legacy service. `AppTheme`

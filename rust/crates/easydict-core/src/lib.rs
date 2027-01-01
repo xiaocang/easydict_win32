@@ -7,7 +7,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+mod language;
 mod persisted_settings;
+pub use language::Language;
 pub use persisted_settings::{AppSettings, SettingsFile};
 
 pub const DEFAULT_SOURCE_LANGUAGE: &str = "auto";

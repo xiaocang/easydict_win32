@@ -1,13 +1,55 @@
 //! OpenAI-compatible chat-completions provider for DeepSeek, Groq, Zhipu, Kimi,
 //! OpenRouter and GitHub Models. Supports complete responses and SSE streaming.
 
-use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
+use easydict_core::{
+    Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
+};
 use serde::{Deserialize, Serialize};
 use std::io::BufRead;
 use std::time::Duration;
 
 pub const DEEPSEEK_DEFAULT_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/completions";
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
+
+/// Common OpenAI-compatible language set from WinUI `BaseOpenAIService`.
+pub fn supports_language(language: Language) -> bool {
+    matches!(
+        language,
+        Language::Auto
+            | Language::SimplifiedChinese
+            | Language::TraditionalChinese
+            | Language::English
+            | Language::Japanese
+            | Language::Korean
+            | Language::French
+            | Language::Spanish
+            | Language::Portuguese
+            | Language::Italian
+            | Language::German
+            | Language::Russian
+            | Language::Arabic
+            | Language::Dutch
+            | Language::Polish
+            | Language::Vietnamese
+            | Language::Thai
+            | Language::Indonesian
+            | Language::Turkish
+            | Language::Swedish
+            | Language::Danish
+            | Language::Norwegian
+            | Language::Finnish
+            | Language::Greek
+            | Language::Czech
+            | Language::Romanian
+            | Language::Hungarian
+            | Language::Ukrainian
+            | Language::Hebrew
+            | Language::Hindi
+            | Language::Bengali
+            | Language::Tamil
+            | Language::Persian
+    )
+}
 
 pub struct OpenAiCompatibleProvider {
     client: reqwest::blocking::Client,
@@ -453,6 +495,16 @@ mod tests {
         let provider = OpenAiCompatibleProvider::deepseek("");
         let error = provider.translate_text("hello", "en", "zh").unwrap_err();
         assert!(error.to_string().contains("API key is not configured"));
+    }
+
+    #[test]
+    fn language_support_matches_common_legacy_llm_set() {
+        assert!(supports_language(Language::Auto));
+        assert!(supports_language(Language::Persian));
+        assert!(supports_language(Language::Bengali));
+        assert!(!supports_language(Language::Malay));
+        assert!(!supports_language(Language::Bulgarian));
+        assert!(!supports_language(Language::ClassicalChinese));
     }
 
     #[test]

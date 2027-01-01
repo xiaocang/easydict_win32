@@ -2,7 +2,9 @@
 //! build. The simple `dj=1` response is parsed locally; the more elaborate
 //! retry/cooldown web endpoint from the .NET client is not ported yet.
 
-use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
+use easydict_core::{
+    Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
+};
 use std::time::Duration;
 
 const ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
@@ -256,6 +258,51 @@ pub fn google_language(language: &str) -> String {
     .to_owned()
 }
 
+/// Legacy Google gtx/web language set. `Auto` is accepted for source detection.
+pub fn supports_language(language: Language) -> bool {
+    matches!(
+        language,
+        Language::Auto
+            | Language::SimplifiedChinese
+            | Language::TraditionalChinese
+            | Language::English
+            | Language::Japanese
+            | Language::Korean
+            | Language::French
+            | Language::Spanish
+            | Language::Portuguese
+            | Language::Italian
+            | Language::German
+            | Language::Russian
+            | Language::Arabic
+            | Language::Swedish
+            | Language::Romanian
+            | Language::Thai
+            | Language::Dutch
+            | Language::Hungarian
+            | Language::Greek
+            | Language::Danish
+            | Language::Finnish
+            | Language::Polish
+            | Language::Czech
+            | Language::Turkish
+            | Language::Ukrainian
+            | Language::Bulgarian
+            | Language::Indonesian
+            | Language::Malay
+            | Language::Vietnamese
+            | Language::Persian
+            | Language::Hindi
+            | Language::Telugu
+            | Language::Tamil
+            | Language::Urdu
+            | Language::Filipino
+            | Language::Bengali
+            | Language::Norwegian
+            | Language::Hebrew
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +312,15 @@ mod tests {
         assert_eq!(google_language("SimplifiedChinese"), "zh-CN");
         assert_eq!(google_language("zh-CHT"), "zh-TW");
         assert_eq!(google_language("auto"), "auto");
+    }
+
+    #[test]
+    fn language_support_matches_legacy_google_web_set() {
+        assert!(supports_language(Language::Auto));
+        assert!(supports_language(Language::Romanian));
+        assert!(supports_language(Language::Filipino));
+        assert!(!supports_language(Language::Slovak));
+        assert!(!supports_language(Language::ClassicalChinese));
     }
 
     #[test]

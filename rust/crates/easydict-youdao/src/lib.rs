@@ -7,7 +7,9 @@
 use aes::Aes128;
 use base64::Engine as _;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
-use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
+use easydict_core::{
+    Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
+};
 use md5::{Digest as _, Md5};
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -298,6 +300,32 @@ pub fn youdao_language(language: &str) -> String {
     .to_owned()
 }
 
+/// Legacy Youdao free-web language set. `Auto` is accepted for source detection.
+pub fn supports_language(language: Language) -> bool {
+    matches!(
+        language,
+        Language::Auto
+            | Language::SimplifiedChinese
+            | Language::TraditionalChinese
+            | Language::English
+            | Language::Japanese
+            | Language::Korean
+            | Language::French
+            | Language::Spanish
+            | Language::Portuguese
+            | Language::Italian
+            | Language::German
+            | Language::Russian
+            | Language::Arabic
+            | Language::Swedish
+            | Language::Thai
+            | Language::Dutch
+            | Language::Indonesian
+            | Language::Vietnamese
+            | Language::Hindi
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +336,15 @@ mod tests {
         assert_eq!(youdao_language("SimplifiedChinese"), "zh-CHS");
         assert_eq!(youdao_language("English"), "en");
         assert_eq!(youdao_language("fr"), "fr");
+    }
+
+    #[test]
+    fn language_support_matches_legacy_youdao_set() {
+        assert!(supports_language(Language::Auto));
+        assert!(supports_language(Language::Hindi));
+        assert!(supports_language(Language::TraditionalChinese));
+        assert!(!supports_language(Language::Romanian));
+        assert!(!supports_language(Language::ClassicalChinese));
     }
 
     #[test]

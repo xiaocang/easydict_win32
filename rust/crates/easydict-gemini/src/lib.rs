@@ -4,7 +4,9 @@
 //! non-streaming API. This port keeps the same protocol, system prompt and
 //! final-result quote cleanup while exposing streamed text to the Rust UI.
 
-use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
+use easydict_core::{
+    Language, ProviderError, TranslationProvider, TranslationRequest, TranslationResult,
+};
 use serde_json::{Value, json};
 use std::io::BufRead;
 use std::time::Duration;
@@ -12,6 +14,46 @@ use std::time::Duration;
 pub const DEFAULT_MODEL: &str = "gemini-2.5-flash";
 const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const TRANSLATION_SYSTEM_PROMPT: &str = "You are a translation expert proficient in various languages, focusing solely on translating text without interpretation. You accurately understand the meanings of proper nouns, idioms, metaphors, allusions, and other obscure words in sentences, translating them appropriately based on the context and language environment. The translation should be natural and fluent. Only return the translated text, without including redundant quotes or additional notes.";
+
+/// Gemini follows the same WinUI `OpenAILanguages` set as other LLM services.
+pub fn supports_language(language: Language) -> bool {
+    matches!(
+        language,
+        Language::Auto
+            | Language::SimplifiedChinese
+            | Language::TraditionalChinese
+            | Language::English
+            | Language::Japanese
+            | Language::Korean
+            | Language::French
+            | Language::Spanish
+            | Language::Portuguese
+            | Language::Italian
+            | Language::German
+            | Language::Russian
+            | Language::Arabic
+            | Language::Dutch
+            | Language::Polish
+            | Language::Vietnamese
+            | Language::Thai
+            | Language::Indonesian
+            | Language::Turkish
+            | Language::Swedish
+            | Language::Danish
+            | Language::Norwegian
+            | Language::Finnish
+            | Language::Greek
+            | Language::Czech
+            | Language::Romanian
+            | Language::Hungarian
+            | Language::Ukrainian
+            | Language::Hebrew
+            | Language::Hindi
+            | Language::Bengali
+            | Language::Tamil
+            | Language::Persian
+    )
+}
 
 pub struct GeminiProvider {
     client: reqwest::blocking::Client,
@@ -248,6 +290,16 @@ mod tests {
             .translate(&TranslationRequest::new("hello", "en", "zh-CHS"))
             .unwrap_err();
         assert!(error.to_string().contains("API key is not configured"));
+    }
+
+    #[test]
+    fn language_support_matches_common_legacy_llm_set() {
+        assert!(supports_language(Language::Auto));
+        assert!(supports_language(Language::Persian));
+        assert!(supports_language(Language::Bengali));
+        assert!(!supports_language(Language::Malay));
+        assert!(!supports_language(Language::Bulgarian));
+        assert!(!supports_language(Language::ClassicalChinese));
     }
 
     #[test]

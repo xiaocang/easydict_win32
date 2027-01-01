@@ -195,6 +195,14 @@ target while the migration is incomplete; none of its files are removed here.
   to query the word with the Mini service list. The preview displays
   two distinct readings at most, six definition lines with four meanings
   each, and up to three alternative translations.
+  Below 960 logical pixels, the input, language bar and services stack in
+  one column. Expand an idle service to check its query mode without sending
+  any text. The cube menu includes history, documents, quick start, grammar
+  and automatic direction. Wider windows put results next to the input and
+  move documents and quick start into the Easydict menu. Enter submits text.
+  Shift+Enter and Ctrl+Enter insert a line break at the selection. Cancel
+  drops queued work and ignores late replies. A request already sent to a
+  provider can still finish.
   As in the current WinUI app, Main, Mini and Fixed share a window. Enable
   Ctrl+Alt+M or Ctrl+Alt+F to translate a selection with the Mini or Fixed
   list. With no selection the shortcut focuses input for one routed query.
@@ -206,7 +214,7 @@ target while the migration is incomplete; none of its files are removed here.
   file. Up to two rows run concurrently with independent streaming results.
   Editing the input invalidates queued work and callbacks. A result row
   supports copy, pronunciation and retry. The toolbar follows the first
-  successful row in profile order. Cycling the engine explicitly selects
+  successful row in profile order. Choosing an engine under 更多操作 selects
   one Main provider until the Main service choices are edited again.
   A second hotkey can trigger selection translation using the legacy
   `TranslateSelectionHotkey`/`EnableTranslateSelectionHotkey` settings. A
@@ -353,12 +361,10 @@ target while the migration is incomplete; none of its files are removed here.
   source and target. Profiles with distinct saved languages and no prior
   RustAutoDirection setting keep their fixed direction. 朗读原文 uses local
   SAPI with the selected or inferred source language.
-  Target language cycles through all 43 legacy languages in the shared catalog
-  and persists into the
-  shared settings file; source language independently cycles through Auto plus
-  all 43 languages and persists as `FirstLanguage`. Each cycle skips languages
-  unsupported by the active engine, and translation rejects an unsupported
-  initial pair with a clear message. Cache keys and provider requests use the
+  Both language menus offer all 43 legacy languages. The source also
+  supports automatic detection. Picking a language switches to manual
+  direction and saves the preference in FirstLanguage or SecondLanguage.
+  Each provider rejects unsupported pairs with a message. Cache keys and provider requests use the
   legacy language codes. Engine selection is persisted in the Rust-only
   `RustSelectedService` compatibility key, leaving the legacy
   `MainWindowEnabledServices` list untouched; when absent or unknown it falls

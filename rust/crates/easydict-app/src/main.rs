@@ -29,12 +29,14 @@ use std::sync::{Arc, Mutex};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
+    import { HorizontalBox, VerticalBox, LineEdit, TextEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
+    import { Ink, Tool, Shapes, Symbol, Card, LanguagePicker } from "chrome.slint";
     import { GuidePage } from "guide.slint";
     export { Palette }
 
-    export struct ServiceRow {name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
-    component DictionaryText inherits VerticalBox {
+    export struct IdleService {initial:string,name:string, automatic:bool}
+    export struct ServiceRow {duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    component DictionaryText inherits VerticalLayout {
         in property <string> readings;
         in property <string> body;
         in property <float> scale;
@@ -46,13 +48,16 @@ slint::slint! {
     export struct ServiceOption {name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
-        width: 720px;
-        height: 760px;
+        preferred-width: 720px;
+        in property<bool> start-with-guide;
+        preferred-height:start-with-guide?760px:600px;
+        min-width:480px;
+        min-height:520px;
         in-out property <string> source-text;
         in-out property <string> readings;
         in-out property <string> details;
-        in-out property <string> result-text: "翻译结果";
-        in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
+        in-out property <string> result-text: "";
+        in-out property <string> status-text: "就绪";
         in-out property <string> service-name: "Youdao";
         in-out property <string> target-language: "中文";
         in-out property <string> source-language: "自动";
@@ -82,6 +87,7 @@ slint::slint! {
         in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
         callback translate(bool);
+        callback insert-newline();
         public function focus-input(){source-edit.focus();}
         callback open-profile(int,string);
         callback submit-profile(int,bool,bool);
@@ -101,8 +107,8 @@ slint::slint! {
         callback ocr-translate(bool);
         callback stop-ocr();
         in-out property <bool> ocr-active;
-        callback switch-service();
-        callback switch-target();
+        callback switch-service(int);
+        callback switch-target(int);
         callback paste-source();
         callback copy-result();
         callback speak-result();
@@ -115,7 +121,7 @@ slint::slint! {
         callback toggle-history-favorite();
         callback save-history-metadata();
         callback toggle-history-favorites-only();
-        callback cycle-source();
+        callback cycle-source(int);
         callback toggle-clipboard();
         callback toggle-auto-translate();
         callback save-api-key();
@@ -143,217 +149,320 @@ slint::slint! {
             leave=>{root.leave-guide();}
         }
 
-        VerticalBox {
+        in property <[string]> sources;
+        in property <[string]> targets;
+        in property <[string]> engines;
+        in-out property <int> source-index;
+        in-out property <int> target-index;
+        in-out property <int> engine-index;
+        in-out property <bool> working;
+        in-out property <string> duration;
+        in-out property <string> answer-service;
+        in property <bool> compact;
+        in property <[IdleService]> main-services;
+        in property <[IdleService]> mini-services;
+        in property <[IdleService]> fixed-services;
+        private property <[IdleService]> idle-services: root.profile-index==1?root.mini-services:root.profile-index==2?root.fixed-services:root.main-services;
+        private property <bool> idle: root.results.length==0 && root.result-text=="" && !root.working;
+        out property <bool> wide: root.width >= 960px;
+        private property <length> gap: root.compact ? 8px : root.wide?16px:10px;
+        private property <length> margin: root.wide ? 24px : 16px;
+        private property <int> pane;
+        background: Ink.page;
+        function open-saved(favorites:bool) {
+            if root.pane==1 && root.history-favorites-only==favorites {
+                root.pane=0;
+                return;
+            }
+            root.pane=1;
+            if root.history-favorites-only!=favorites {root.toggle-history-favorites-only();}
+            root.show-history();
+        }
+        function submit() {
+            root.pane=0;
+            if root.working {root.invalidate-translation();}
+            else {root.submit-profile(root.next-profile,false,false);}
+        }
+        Rectangle {
+            width:100%; height:100%;
             visible:!root.guide-open;
-            width:parent.width;height:parent.height;
-            padding: 20px;
-            spacing: 10px;
-
-            HorizontalBox {
-            Text {
-                horizontal-stretch: 1;
-                text: "Easydict";
-                font-size: 28px;
-                font-weight: 700;
-                color: #155e75;
-                horizontal-alignment: left;
+        VerticalLayout {
+            x:0px; y:0px;
+            width:min(parent.width,1280px);
+            height:parent.height;
+            padding-left:root.margin;
+            padding-right:root.margin;
+            padding-top:12px;
+            padding-bottom:root.margin;
+            spacing:root.gap;
+            HorizontalLayout {
+                height:34px;
+                spacing:4px;
+                if !root.wide && root.show-pin: Tool {header:!root.wide;label:"置顶";shape:Shapes.pin;checked:root.pin-window;clicked=>{root.toggle-pin();}}
+                if root.wide: Rectangle {
+                    width:166px;
+                    border-radius:6px;
+                    background:mode.has-hover ? Ink.edge : transparent;
+                    Symbol {x:4px; y:2px;width:30px;height:30px;shape:Shapes.globe;tint:Ink.accent;}
+                    Text {x:42px;text:"Easydict";font-size:24px;font-weight:600;color:Ink.text;vertical-alignment:center;height:100%;}
+                    Symbol {x:146px;y:9px;width:16px;height:16px;shape:Shapes.arrow;tint:Ink.muted;}
+                    mode := TouchArea {mouse-cursor:pointer;clicked=>{root.pane=root.pane==3?0:3;}}
+                    accessible-role:button;
+                    accessible-label:"切换翻译模式";
+                    accessible-action-default=>{root.pane=3;}
+                }
+                Rectangle {horizontal-stretch:1;}
+                if root.wide: Rectangle {
+                    width:74px;
+                    height:34px;
+                    border-radius:17px;
+                    background:root.ocr-active || root.working ? #0067c0 : #107c10;
+                    Rectangle {x:10px;y:13px;width:8px;height:8px;border-radius:4px;background:#fff;}
+                    Text {x:23px;text:root.ocr-active?"识别中":root.working?"翻译中":"就绪";color:#fff;font-size:13px;vertical-alignment:center;height:100%;}
+                }
+                if !root.wide: Tool {header:!root.wide;label:"收藏";shape:Shapes.star;checked:root.pane==1 && root.history-favorites-only;clicked=>{root.open-saved(true);}}
+                if root.wide && root.show-pin: Tool {header:!root.wide;label:root.pin-window?"取消置顶":"置顶";shape:Shapes.pin;checked:root.pin-window;clicked=>{root.toggle-pin();}}
+                if root.show-ocr || root.ocr-active: Tool {header:!root.wide;
+                    label:root.ocr-active?"停止等待":"截图翻译";shape:root.ocr-active?Shapes.close:root.wide?Shapes.scan:Shapes.scissors;
+                    captions:root.wide;
+                    clicked=>{if root.ocr-active {root.stop-ocr();}else{root.pane=0;root.ocr-translate(false);}}
+                }
+                Tool {header:!root.wide;label:"更多操作";shape:root.wide?Shapes.more:Shapes.cube;checked:root.pane==2;clicked=>{root.pane=root.pane==2?0:2;}}
+                if root.wide: Tool {header:!root.wide;label:"历史";shape:Shapes.history;checked:root.pane==1 && !root.history-favorites-only;clicked=>{root.open-saved(false);}}
+                if root.wide: Tool {header:!root.wide;label:"收藏";shape:Shapes.star;checked:root.pane==1 && root.history-favorites-only;clicked=>{root.open-saved(true);}}
+                Tool {header:!root.wide;label:"设置";shape:root.wide?Shapes.settings:Shapes.sliders;clicked=>{root.open-settings();}}
             }
-            Button {text:"快速上手";enabled:!root.ocr-active;clicked=>{root.open-guide();}}
-            Button {text: "长文档翻译"; clicked => { root.open-documents(); }}
-            }
-            Text {
-                text: root.profile-index == 1 ? "迷你窗口 · 翻译服务" : root.profile-index == 2 ? "固定窗口 · 翻译服务" : "Rust 原生窗口 — 多引擎、密钥与系统集成";
-                font-size: 14px;
-                color: #64748b;
-                horizontal-alignment: left;
-            }
-            HorizontalBox {
-                spacing: 10px;
-                Button {
-                    text: "翻译引擎 · " + root.service-name;
-                    clicked => { root.switch-service(); }
-                }
-                Button {
-                    text: (root.auto-direction?"第二语言 · ":"目标语言 · ") + root.target-language;
-                    clicked => { root.switch-target(); }
-                }
-                if root.show-swap && !root.grammar-mode: Button {
-                    text:"交换"; enabled:!root.ocr-active; clicked=>{root.swap-languages();}
-                }
-                Button {
-                    text: (root.auto-direction?"第一语言 · ":"源语言 · ") + root.source-language;
-                    clicked => { root.cycle-source(); }
-                }
-                CheckBox {text:"自动双向";checked <=> root.auto-direction;toggled=>{root.change-direction(self.checked);}}
-            }
-            HorizontalBox {
-                spacing: 10px;
-                Button {
-                    text: "粘贴原文";
-                    clicked => { root.paste-source(); }
-                }
-                Button {
-                    text: "复制结果";
-                    clicked => { root.copy-result(); }
-                }
-                Button {
-                    text: "朗读";
-                    clicked => { root.speak-result(); }
-                }
-                if root.show-pin: Button {
-                    text: root.pin-window ? "取消置顶" : "窗口置顶";
-                    clicked => { root.toggle-pin(); }
-                }
-                Button {
-                    text: "主题 · " + root.theme-label;
-                    clicked => { root.cycle-theme(); }
-                }
-                Button {
-                    text: root.history-label;
-                    clicked => { root.show-history(); }
-                }
-                Button {
-                    text: "设置";
-                    clicked => { root.open-settings(); }
+            if root.pane==3: Card {
+                height:60px;
+                HorizontalLayout {
+                    padding:12px;spacing:8px;
+                    Button {text:"文本翻译";primary:true;clicked=>{root.pane=0;source-edit.focus();}}
+                    Button {text:"长文档翻译";clicked=>{root.pane=0;root.open-documents();}}
+                    Button {text:"快速上手";enabled:!root.ocr-active;clicked=>{root.pane=0;root.open-guide();}}
                 }
             }
-            HorizontalBox {
-                spacing: 10px;
-                Button {
-                    text: "剪贴板监听 · " + (root.clipboard-monitoring ? "开" : "关");
-                    clicked => { root.toggle-clipboard(); }
-                }
-                Button {
-                    text: "自动翻译 · " + (root.auto-translate ? "开" : "关");
-                    clicked => { root.toggle-auto-translate(); }
-                }
-                LineEdit {
-                    placeholder-text: "搜索历史（原文/译文/引擎/标签/备注）";
-                    text <=> root.history-filter;
-                    edited => { root.history-filter-changed(); }
-                    horizontal-stretch: 1;
-                }
-                Button {
-                    text: "删除当前";
-                    enabled: root.history-has-selection;
-                    clicked => { root.delete-history(); }
-                }
-            }
-            HorizontalBox {
-                spacing: 10px;
-                Button {
-                    text: root.history-favorite ? "已收藏" : "收藏";
-                    enabled: root.history-has-selection;
-                    clicked => { root.toggle-history-favorite(); }
-                }
-                Button {
-                    text: "只看收藏 · " + (root.history-favorites-only ? "开" : "关");
-                    clicked => { root.toggle-history-favorites-only(); }
-                }
-                LineEdit {
-                    placeholder-text: "标签（逗号分隔）";
-                    text <=> root.history-tags;
-                    enabled: root.history-has-selection && root.history-favorite;
-                    horizontal-stretch: 1;
-                }
-                Button {
-                    text: "保存标签/备注";
-                    enabled: root.history-has-selection && root.history-favorite;
-                    clicked => { root.save-history-metadata(); }
-                }
-            }
-            HorizontalBox {
-                spacing: 10px;
-                LineEdit {
-                    placeholder-text: "收藏备注";
-                    text <=> root.history-note;
-                    enabled: root.history-has-selection && root.history-favorite;
-                    horizontal-stretch: 1;
-                }
-            }
-            GroupBox {
-                title: "引擎凭据 · " + root.service-name;
-                HorizontalBox {
-                    spacing: 10px;
-                    LineEdit {
-                        placeholder-text: root.api-key-placeholder;
-                        input-type: password;
-                        text <=> root.api-key-input;
-                        enabled: root.api-key-enabled;
-                        horizontal-stretch: 1;
+            if root.pane==2: Card {
+                height:root.wide?146px:186px;
+                VerticalLayout {
+                    spacing:8px;padding:10px;
+                    if !root.wide: HorizontalLayout {
+                        spacing:6px;
+                        CheckBox {text:"自动双向";checked <=> root.auto-direction;toggled=>{root.change-direction(self.checked);}}
+                        Button {text:"历史";clicked=>{root.open-saved(false);}}
+                        Button {text:"长文档翻译";clicked=>{root.pane=0;root.open-documents();}}
+                        Button {text:"快速上手";clicked=>{root.pane=0;root.open-guide();}}
+                        Button {text:"语法纠错";enabled:!root.ocr-active && !root.working && root.source-text!="";clicked=>{root.pane=0;root.submit-profile(root.next-profile,false,true);}}
                     }
-                    Button {
-                        text: "保存密钥";
-                        enabled: root.api-key-enabled;
-                        clicked => { root.save-api-key(); }
+                    HorizontalLayout {
+                        spacing:8px;
+                        CheckBox { text:"剪贴板监听";checked:root.clipboard-monitoring;toggled=>{root.toggle-clipboard();}}
+                        CheckBox { text:"自动翻译";checked:root.auto-translate;toggled=>{root.toggle-auto-translate();}}
+                        Button { text:"主题 · "+root.theme-label;clicked=>{root.cycle-theme();}}
+                        Tool {label:"关闭";shape:Shapes.close;clicked=>{root.pane=0;}}
                     }
-                    Button {
-                        text: "清除密钥";
-                        enabled: root.api-key-enabled;
-                        clicked => { root.clear-api-key(); }
+                    HorizontalLayout {
+                        spacing:8px;
+                        Text {text:"翻译引擎";vertical-alignment:center;}
+                        ComboBox {model:root.engines;current-index <=> root.engine-index;horizontal-stretch:1;selected(v)=>{root.switch-service(self.current-index);}}
+                        Button {text:"翻译服务设置";clicked=>{root.open-settings();}}
+                    }
+                    HorizontalLayout {
+                        spacing:8px;
+                        LineEdit {placeholder-text:root.api-key-placeholder;input-type:password;text <=> root.api-key-input;enabled:root.api-key-enabled;horizontal-stretch:1;}
+                        Button {text:"保存密钥";enabled:root.api-key-enabled;clicked=>{root.save-api-key();}}
+                        Button {text:"清除密钥";enabled:root.api-key-enabled;clicked=>{root.clear-api-key();}}
                     }
                 }
             }
-            GroupBox {
-                title: "原文";
-                HorizontalBox {
-                    spacing: 10px;
-                    source-edit := LineEdit {
-                        placeholder-text: "输入或粘贴要翻译的文本…";
-                        text <=> root.source-text;
-                        accepted => {root.submit-profile(root.next-profile,false,false);}
-                        edited => {root.invalidate-translation();root.profile-index=root.next-profile;}
-                        enabled:!root.ocr-active;
-                        horizontal-stretch: 1;
+            if root.pane==1: Card {
+                height:root.history-favorite?146px:104px;
+                VerticalLayout {
+                    spacing:8px;padding:10px;
+                    HorizontalLayout {
+                        spacing:8px;
+                        LineEdit {placeholder-text:"搜索原文、译文、标签或备注";text <=> root.history-filter;edited=>{root.history-filter-changed();}accepted=>{root.show-history();}horizontal-stretch:1;}
+                        Text {text:root.history-label;vertical-alignment:center;color:Ink.muted;}
+                        Tool {label:"关闭";shape:Shapes.close;clicked=>{root.pane=0;}}
                     }
-                    if root.show-play: Button { text:"朗读原文"; enabled:root.source-text!="" && !root.ocr-active; clicked=>{root.speak-source();}}
-                    if root.show-ocr || root.ocr-active: Button {
-                        text: root.ocr-active ? "停止等待" : "截图翻译";
-                        clicked => { if root.ocr-active {root.stop-ocr();} else {root.ocr-translate(false);} }
+                    HorizontalLayout {
+                        spacing:8px;
+                        Button {text:"下一条";clicked=>{root.show-history();}}
+                        Button {text:root.history-favorite?"取消收藏":"收藏";enabled:root.history-has-selection;clicked=>{root.toggle-history-favorite();}}
+                        Button {text:"删除当前";enabled:root.history-has-selection;clicked=>{root.delete-history();}}
                     }
-                    Button {
-                        text:"纠错";
-                        enabled:!root.ocr-active && root.source-text!="";
-                        clicked=>{root.submit-profile(root.next-profile,false,true);}
-                    }
-                    Button {
-                        text: "翻译";
-                        enabled:!root.ocr-active;
-                        primary: true;
-                        clicked => { root.submit-profile(root.next-profile,false,false); }
+                    if root.history-favorite: HorizontalLayout {
+                        spacing:8px;
+                        LineEdit {placeholder-text:"标签（逗号分隔）";text <=> root.history-tags;}
+                        LineEdit {placeholder-text:"收藏备注";text <=> root.history-note;}
+                        Button {text:"保存";clicked=>{root.save-history-metadata();}}
                     }
                 }
             }
-            GroupBox {
-                title: root.grammar-mode ? "语法纠错" : root.grammar-fallback ? "没有可用的纠错服务，已切换到其他语言翻译" : "翻译结果";
-                if root.results.length == 0: ScrollView {
-                    vertical-stretch:1;
-                    DictionaryText { scale:root.result-scale;phonetic:root.phonetic-scale; readings:root.readings;body:root.details!=""?root.details:root.result-text; }
-                }
-                if root.results.length > 0: ScrollView {
-                    vertical-stretch:1;
-                    VerticalBox {
-                        for row[i] in root.results: VerticalBox {
-                            spacing:4px;
-                            HorizontalBox {
-                                Text {text:row.name; font-size:12px * root.result-scale; font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
-                                if row.success: Button {text:"复制"; clicked=>{root.use-answer(i,false);}}
-                                if row.success: Button {text:"朗读"; clicked=>{root.use-answer(i,true);}}
-                                Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active; clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
+            content := Rectangle {
+                vertical-stretch:1;
+                property <length> left-width: root.wide ? 360px : self.width;
+                property <length> left-height: root.wide ? self.height : max(158px,min(222px,self.height * 0.46));
+                VerticalLayout {
+                    x:0px;y:0px;
+                    width:content.left-width;
+                    height:content.left-height;
+                    spacing:root.gap;
+                    Card {
+                        background:root.wide?Ink.surface:Ink.inset;
+                        border-width:root.wide?1px:0px;
+                        vertical-stretch:1;
+                        VerticalLayout {
+                            padding:root.wide?12px:6px;spacing:2px;
+                            if root.wide: HorizontalLayout {
+                                height:32px;
+                                Text {text:"原文";font-size:16px;font-weight:600;color:Ink.muted;vertical-alignment:center;}
+                                Tool {label:"快速上手";shape:Shapes.help;enabled:!root.ocr-active;clicked=>{root.open-guide();}}
+                                Rectangle {horizontal-stretch:1;}
+                                Tool {label:"粘贴";shape:Shapes.copy;captions:true;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
+                                if root.show-play: Tool {label:"朗读原文";shape:Shapes.play;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
+                                if root.source-text!="": Tool {label:"清空原文";shape:Shapes.close;enabled:!root.ocr-active;clicked=>{root.source-text="";root.invalidate-translation();root.result-text="";source-edit.focus();}}
                             }
-                            if row.answer!="": DictionaryText { scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
-                            Rectangle {height:1px;background:#94a3b844;}
+                            source-edit := TextEdit {
+                                text <=> root.source-text;
+                                placeholder-text:root.wide?"输入或粘贴要翻译的文本…":"";
+                                wrap:word-wrap;
+                                enabled:!root.ocr-active;
+                                font-size:16px;
+                                vertical-stretch:1;
+                                key-pressed(e)=>{
+                                    if e.text==Key.Return && e.modifiers.control {root.insert-newline();return accept;}
+                                    if e.text==Key.Return && !e.modifiers.shift && !e.modifiers.control {
+                                        if !root.working {root.submit();}
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                                edited(t)=>{root.invalidate-translation();root.profile-index=root.next-profile;}
+                            }
+                            if !root.wide: HorizontalLayout {
+                                height:34px;
+                                if root.show-play: Tool {label:"朗读原文";shape:Shapes.sound;enabled:root.source-text!="" && !root.ocr-active;clicked=>{root.speak-source();}}
+                                Tool {label:"粘贴";shape:Shapes.copy;enabled:!root.ocr-active;clicked=>{root.paste-source();}}
+                                Rectangle {horizontal-stretch:1;}
+                                if root.source-text!="": Tool {label:"清空原文";shape:Shapes.close;enabled:!root.ocr-active;clicked=>{root.source-text="";root.invalidate-translation();source-edit.focus();}}
+                                if root.source-text!="" || root.working: Button {text:root.working?"取消":"翻译";primary:true;enabled:!root.ocr-active;clicked=>{root.submit();}}
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height:38px;
+                        border-radius:10px;background:root.wide?transparent:Ink.inset;
+                        HorizontalLayout {
+                            spacing:6px;
+                            LanguagePicker {flat:!root.wide;choices:root.sources;index <=> root.source-index;display:root.auto-direction || root.source-language=="自动"?"自动检测":"";picked(i)=>{root.cycle-source(i);}}
+                            if root.show-swap && !root.grammar-mode: Tool {shape:Shapes.swap;label:"交换语言";enabled:!root.ocr-active;clicked=>{root.swap-languages();}}
+                            LanguagePicker {flat:!root.wide;choices:root.targets;index <=> root.target-index;display:root.auto-direction?"自动选择":"";picked(i)=>{root.switch-target(i);}}
+                            if root.wide: Button {text:root.working?"取消":"翻译";enabled:!root.ocr-active;primary:true;clicked=>{root.submit();}}
+                        }
+                    }
+                    if root.wide: HorizontalLayout {
+                        height:32px;
+                        spacing:6px;
+                        CheckBox {text:"自动双向";checked <=> root.auto-direction;toggled=>{root.change-direction(self.checked);}}
+                        Rectangle {horizontal-stretch:1;}
+                        Button {text:"语法纠错";enabled:!root.ocr-active && !root.working && root.source-text!="";clicked=>{root.submit-profile(root.next-profile,false,true);}}
+                    }
+                }
+                if !root.wide && root.idle: ScrollView {
+                    y:content.left-height + root.gap;
+                    width:parent.width;height:parent.height - self.y;
+                    VerticalLayout {
+                        spacing:10px;alignment:start;
+                        if root.idle-services.length==0: Button {text:"选择翻译服务";clicked=>{root.open-settings();}}
+                        for service in root.idle-services: idle-card := Rectangle {
+                            private property<bool> expanded;
+                            accessible-role:button;
+                            accessible-label:service.name;
+                            accessible-expanded:self.expanded;
+                            accessible-action-default=>{self.expanded=!self.expanded;}
+                            height:self.expanded?78px:40px;
+                            background:Ink.inset;border-radius:10px;
+                            HorizontalLayout {
+                                y:0px;height:40px;padding-left:12px;padding-right:12px;spacing:12px;
+                                Rectangle {
+                                    y:9px;width:22px;height:22px;border-radius:6px;background:Ink.surface;
+                                    Text {text:service.initial;font-size:15px;font-weight:700;color:Ink.accent;horizontal-alignment:center;vertical-alignment:center;}
+                                }
+                                Text {text:service.name;font-size:15px;font-weight:600;vertical-alignment:center;color:Ink.text;horizontal-stretch:1;}
+                                Symbol {y:12px;shape:idle-card.expanded?Shapes.arrow:Shapes.left;width:16px;height:16px;}
+                            }
+                            TouchArea {y:0px;height:40px;mouse-cursor:pointer;clicked=>{parent.expanded=!parent.expanded;}}
+                            if idle-card.expanded: HorizontalLayout {
+                                y:40px;height:34px;padding-left:46px;padding-right:12px;
+                                Text {text:service.automatic?"提交后自动翻译":"提交后点击查询";color:Ink.muted;vertical-alignment:center;horizontal-stretch:1;}
+                                Button {text:"服务设置";clicked=>{root.open-settings();}}
+                            }
+                        }
+                    }
+                }
+                if root.wide || !root.idle: Card {
+                    x:root.wide ? content.left-width + 16px : 0px;
+                    y:root.wide ? 0px : content.left-height + root.gap;
+                    width:parent.width - self.x;
+                    height:parent.height - self.y;
+                    VerticalLayout {
+                        padding:root.compact?8px:12px;
+                        spacing:6px;
+                        HorizontalLayout {
+                            height:34px;
+                            Text {text:root.grammar-mode?"语法纠错":"翻译结果";font-size:16px;font-weight:600;color:Ink.muted;vertical-alignment:center;}
+                            if root.profile-index!=0: Text {text:root.profile-index==1?"  /  Mini":"  /  固定窗口";vertical-alignment:center;color:Ink.muted;}
+                            Rectangle {horizontal-stretch:1;}
+                            if root.history-has-selection && !root.working: Tool {shape:Shapes.star;label:root.history-favorite?"取消收藏":"收藏";checked:root.history-favorite;clicked=>{root.toggle-history-favorite();}}
+                            if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.copy;label:"复制译文";clicked=>{root.copy-result();}}
+                            if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.play;label:"朗读译文";clicked=>{root.speak-result();}}
+                        }
+                        if root.grammar-fallback: Text {text:"没有可用的纠错服务，已切换到其他语言翻译";wrap:word-wrap;color:Ink.muted;}
+                        if root.results.length==0 && root.result-text=="" && !root.working: Text {
+                            text:"译文将在这里显示";font-size:14px;color:Ink.muted;
+                            horizontal-alignment:center;vertical-alignment:center;vertical-stretch:1;
+                        }
+                        if root.results.length==0 && (root.result-text!="" || root.working): ScrollView {
+                            vertical-stretch:1;
+                            Rectangle {
+                                background:Ink.inset;border-radius:7px;
+                                height:single.preferred-height;
+                                single := VerticalLayout {
+                                    padding:12px;spacing:8px;
+                                    HorizontalLayout {
+                                        Text {text:root.answer-service!=""?root.answer-service:root.service-name;font-weight:600;font-size:12px * root.result-scale;horizontal-stretch:1;}
+                                        Text {text:root.working?"处理中…":root.duration;color:Ink.muted;font-size:12px;}
+                                    }
+                                    DictionaryText {scale:root.result-scale;phonetic:root.phonetic-scale;readings:root.readings;body:root.details!=""?root.details:root.result-text;}
+                                }
+                            }
+                        }
+                        if root.results.length>0: ScrollView {
+                            vertical-stretch:1;
+                            VerticalLayout {
+                                spacing:8px;alignment:start;
+                                for row[i] in root.results: Rectangle {
+                                    background:Ink.inset;border-radius:7px;
+                                    height:service-content.preferred-height;
+                                    service-content := VerticalLayout {
+                                        padding:10px;spacing:6px;
+                                        HorizontalLayout {
+                                            Text {text:row.name;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
+                                            Text {text:row.duration;color:Ink.muted;font-size:12px;vertical-alignment:center;}
+                                            if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
+                                            if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
+                                            Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
+                                        }
+                                        if row.answer!="": DictionaryText {scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            Text {
-                text: root.status-text;
-                font-size: 10px * root.result-scale;
-                color: #64748b;
-                wrap: word-wrap;
-                horizontal-alignment: left;
-            }
+            if root.status-text!="": Text {text:root.status-text;font-size:12px * root.result-scale;color:Ink.muted;wrap:word-wrap;max-height:42px;overflow:elide;}
+        }
         }
     }
 
@@ -823,6 +932,19 @@ fn main_handle(ui: &AppWindow) -> Option<isize> {
     }
 }
 
+fn install_input(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    ui.on_insert_newline(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        // TextEdit consumes Ctrl shortcuts. Commit through its editor to preserve selection and undo.
+        let mut event = i_slint_core::input::InternalKeyEvent::default();
+        event.event_type = i_slint_core::input::KeyEventType::CommitComposition;
+        event.key_event.text = "\n".into();
+        ui.window()
+            .dispatch_event(slint::platform::WindowEvent::internal(event));
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if std::env::args_os()
         .nth(1)
@@ -849,6 +971,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     let ui = AppWindow::new()?;
+    install_input(&ui);
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
@@ -942,22 +1065,33 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     let engine_index = Arc::new(AtomicU8::new(initial_engine));
     let target_index = Arc::new(AtomicU8::new(language_index(&settings.second_language)));
+    ui.set_sources(slint::ModelRc::new(slint::VecModel::from(
+        (0..SOURCE_LANGUAGE_COUNT)
+            .map(|i| slint::SharedString::from(source_language_label(i)))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_targets(slint::ModelRc::new(slint::VecModel::from(
+        (0..LANGUAGE_COUNT)
+            .map(|i| slint::SharedString::from(language_label(i)))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_engines(slint::ModelRc::new(slint::VecModel::from(
+        (0..ENGINE_COUNT)
+            .map(|i| slint::SharedString::from(engine_name(i)))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_engine_index(initial_engine.into());
+    ui.set_target_index(target_index.load(Ordering::Relaxed).into());
     ui.set_target_language(language_label(target_index.load(Ordering::Relaxed)).into());
     let source_index = Arc::new(AtomicU8::new(source_language_index(
         &settings.first_language,
     )));
+    ui.set_source_index(source_index.load(Ordering::Relaxed).into());
     ui.set_source_language(source_language_label(source_index.load(Ordering::Relaxed)).into());
     ui.set_auto_direction(settings.rust_auto_direction);
     ui.set_service_name(engine_name(engine_index.load(Ordering::Relaxed)).into());
     sync_credential_ui(&ui, initial_engine, &provider_keys);
-    ui.set_status_text(
-        format!(
-            "Rust bootstrap · 默认服务: {}{}",
-            settings.main_window_enabled_services.join(", "),
-            hotkey_state
-        )
-        .into(),
-    );
+    ui.set_status_text(hotkey_state.trim_start_matches(" · ").into());
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
     let cache_path = std::env::var_os("LOCALAPPDATA")
@@ -1286,17 +1420,19 @@ fn main() -> Result<(), slint::PlatformError> {
         let engine_state = Arc::clone(&engine_index);
         let settings_file = Arc::clone(&settings_file);
         let provider_keys = Arc::clone(&provider_keys);
-        move || {
+        move |choice| {
             let Some(ui) = weak.upgrade() else { return };
             ui.invoke_invalidate_translation();
             ui.set_profile_index(0);
             ui.set_next_profile(0);
-            let previous = engine_state
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
-                    Some((index + 1) % ENGINE_COUNT)
-                })
-                .unwrap_or(0);
-            let next = (previous + 1) % ENGINE_COUNT;
+            let Ok(next) = u8::try_from(choice) else {
+                return;
+            };
+            if next >= ENGINE_COUNT {
+                return;
+            }
+            engine_state.store(next, Ordering::Relaxed);
+            ui.set_engine_index(choice);
             let name = engine_name(next);
             ui.set_service_name(name.into());
             sync_credential_ui(&ui, next, provider_keys.as_ref());
@@ -1308,7 +1444,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
-            ui.set_status_text(format!("当前 Rust 翻译引擎：{name} · saved={saved}").into());
+            ui.invoke_refresh_services();
+            ui.set_status_text(
+                format!(
+                    "翻译引擎 · {name}{}",
+                    if saved { "" } else { " · 设置未保存" }
+                )
+                .into(),
+            );
         }
     });
     ui.on_save_api_key({
@@ -1433,7 +1576,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
-            ui.set_status_text(format!("剪贴板监听：{next} · saved={saved}").into());
+            ui.set_status_text(
+                format!(
+                    "剪贴板监听已{}{}",
+                    if next { "开启" } else { "关闭" },
+                    if saved { "" } else { " · 设置未保存" }
+                )
+                .into(),
+            );
         }
     });
     ui.on_toggle_auto_translate({
@@ -1453,7 +1603,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
-            ui.set_status_text(format!("自动翻译：{next} · saved={saved}").into());
+            ui.set_status_text(
+                format!(
+                    "自动翻译已{}{}",
+                    if next { "开启" } else { "关闭" },
+                    if saved { "" } else { " · 设置未保存" }
+                )
+                .into(),
+            );
         }
     });
     ui.on_change_direction({
@@ -1511,6 +1668,8 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.invoke_invalidate_translation();
             source.store(source_language_index(from.code()), Ordering::Relaxed);
             target.store(language_index(to.code()), Ordering::Relaxed);
+            ui.set_source_index(source.load(Ordering::Relaxed).into());
+            ui.set_target_index(target.load(Ordering::Relaxed).into());
             ui.set_source_language(from.compact_label().into());
             ui.set_target_language(to.compact_label().into());
             ui.set_auto_direction(false);
@@ -1525,13 +1684,19 @@ fn main() -> Result<(), slint::PlatformError> {
         let settings_file = Arc::clone(&settings_file);
         let target_index = Arc::clone(&target_index);
         let engine_state = Arc::clone(&engine_index);
-        move || {
+        move |choice| {
             let Some(ui) = weak.upgrade() else { return };
             ui.invoke_invalidate_translation();
-            let index = next_supported_target(
-                engine_state.load(Ordering::Relaxed),
-                target_index.load(Ordering::Relaxed),
-            );
+            let index = if (0..i32::from(LANGUAGE_COUNT)).contains(&choice) {
+                choice as u8
+            } else {
+                next_supported_target(
+                    engine_state.load(Ordering::Relaxed),
+                    target_index.load(Ordering::Relaxed),
+                )
+            };
+            ui.set_target_index(index.into());
+            ui.set_auto_direction(false);
             target_index.store(index, Ordering::Relaxed);
             let next = language_label(index);
             ui.set_target_language(next.into());
@@ -1539,11 +1704,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
+                    file.settings_mut().rust_auto_direction = false;
                     file.settings_mut().second_language = language_code(index).into();
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
-            ui.set_status_text(format!("目标语言已切换为：{next} · saved={saved}").into());
+            ui.set_status_text(
+                format!(
+                    "目标语言已切换为：{next}{}",
+                    if saved { "" } else { " · 设置未保存" }
+                )
+                .into(),
+            );
         }
     });
     ui.on_cycle_source({
@@ -1551,13 +1723,19 @@ fn main() -> Result<(), slint::PlatformError> {
         let settings_file = Arc::clone(&settings_file);
         let source_index = Arc::clone(&source_index);
         let engine_state = Arc::clone(&engine_index);
-        move || {
+        move |choice| {
             let Some(ui) = weak.upgrade() else { return };
             ui.invoke_invalidate_translation();
-            let index = next_supported_source(
-                engine_state.load(Ordering::Relaxed),
-                source_index.load(Ordering::Relaxed),
-            );
+            let index = if (0..i32::from(SOURCE_LANGUAGE_COUNT)).contains(&choice) {
+                choice as u8
+            } else {
+                next_supported_source(
+                    engine_state.load(Ordering::Relaxed),
+                    source_index.load(Ordering::Relaxed),
+                )
+            };
+            ui.set_source_index(index.into());
+            ui.set_auto_direction(false);
             source_index.store(index, Ordering::Relaxed);
             let label = source_language_label(index);
             ui.set_source_language(label.into());
@@ -1565,11 +1743,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
+                    file.settings_mut().rust_auto_direction = false;
                     file.settings_mut().first_language = source_language_code(index).into();
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
-            ui.set_status_text(format!("源语言已切换为：{label} · saved={saved}").into());
+            ui.set_status_text(
+                format!(
+                    "源语言已切换为：{label}{}",
+                    if saved { "" } else { " · 设置未保存" }
+                )
+                .into(),
+            );
         }
     });
     ui.on_paste_source({
@@ -1678,7 +1863,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
-            ui.set_status_text(format!("窗口置顶：{next} · saved={saved}").into());
+            ui.set_status_text(
+                format!(
+                    "窗口置顶已{}{}",
+                    if next { "开启" } else { "关闭" },
+                    if saved { "" } else { " · 设置未保存" }
+                )
+                .into(),
+            );
         }
     });
     ui.on_cycle_theme({
@@ -1704,7 +1896,13 @@ fn main() -> Result<(), slint::PlatformError> {
                     file.save().map_err(|_| ())
                 })
                 .is_ok();
-            ui.set_status_text(format!("主题已切换为：{label} · saved={saved}").into());
+            ui.set_status_text(
+                format!(
+                    "主题已切换为：{label}{}",
+                    if saved { "" } else { " · 设置未保存" }
+                )
+                .into(),
+            );
         }
     });
     ui.on_show_history({
@@ -1742,6 +1940,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let entry = &store.entries()[index];
             ui.invoke_invalidate_translation();
             ui.set_source_text(entry.source.clone().into());
+            ui.set_answer_service(entry.service.clone().into());
             ui.set_result_text(entry.translation.clone().into());
             ui.set_query_language(entry.to.clone().into());
             if entry.kind == HistoryKind::Grammar {
@@ -1756,10 +1955,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 );
             }
             history_selected.store(index, Ordering::Release);
-            ui.set_history_has_selection(true);
-            ui.set_history_favorite(entry.favorite);
-            ui.set_history_tags(entry.tags.join(", ").into());
-            ui.set_history_note(entry.note.clone().into());
+            show_history_detail(&ui, entry);
             ui.set_history_label(
                 history_button_label_with_view(&store, &filter, favorites_only).into(),
             );
@@ -2052,11 +2248,14 @@ fn main() -> Result<(), slint::PlatformError> {
         engine_index.clone(),
         providers.provider_keys.clone(),
     );
+    ui.invoke_refresh_services();
+    ui.invoke_focus_input();
     let requests = Arc::new(std::array::from_fn::<_, { ENGINE_COUNT as usize }, _>(
         |_| requests::Requests::default(),
     ));
     let queue = requests::Requests::default();
     ui.on_invalidate_translation({
+        let selected = history_selected.clone();
         let queue = queue.clone();
         let requests = requests.clone();
         let weak = weak.clone();
@@ -2067,9 +2266,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 cancelled |= request.invalidate();
             }
             if let Some(ui) = weak.upgrade() {
-                if slint::Model::row_count(&ui.get_results()) > 0 {
-                    ui.set_result_text("".into());
-                }
+                selected.store(usize::MAX, Ordering::Release);
+                clear_history_detail(&ui);
+                ui.set_result_text("".into());
+                ui.set_working(false);
+                ui.set_duration(Default::default());
+                ui.set_answer_service(Default::default());
                 ui.set_grammar_mode(false);
                 ui.set_grammar_fallback(false);
                 ui.set_query_language(Default::default());
@@ -2170,6 +2372,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let history_target = target.to_owned();
             let stream_requests = requests.clone();
             let stream_ticket = ticket.clone();
+            let started = std::time::Instant::now();
             let complete = move |ui: AppWindow,
                                  result: Result<
                 easydict_core::TranslationResult,
@@ -2179,6 +2382,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(kind) = requests.finish(&ticket) else {
                     return;
                 };
+                let elapsed = if status == "已使用缓存" {
+                    "缓存".to_owned()
+                } else {
+                    format!("{} ms", started.elapsed().as_millis())
+                };
+                profiles::set_elapsed(&ui, row, &elapsed);
                 match result {
                     Ok(result) => {
                         let saved = record_history(
@@ -2193,9 +2402,36 @@ fn main() -> Result<(), slint::PlatformError> {
                             &result.from,
                             &history_target,
                         );
+                        if row <= 0 && auto_play_for_request.load(Ordering::Relaxed) {
+                            speech_engine_for_request.play(
+                                &ui,
+                                &result.text,
+                                Language::from_code(&result.to),
+                            );
+                        }
+                        profiles::display_translation(&ui, row, result);
+                        history_cursor_for_request.store(0, Ordering::Relaxed);
+                        history_selected_for_request.store(usize::MAX, Ordering::Release);
+                        clear_history_detail(&ui);
                         let history_filter = ui.get_history_filter();
                         let favorites_only = ui.get_history_favorites_only();
                         if let Ok(shared_history) = history_store_for_request.lock() {
+                            if history_enabled {
+                                let answer = ui.get_result_text();
+                                let provider = ui.get_answer_service();
+                                if let Some((index, entry)) =
+                                    shared_history.entries().iter().enumerate().find(|(_, e)| {
+                                        e.kind == kind
+                                            && e.service == provider.as_str()
+                                            && e.source == history_source
+                                            && e.translation == answer.as_str()
+                                            && e.to == history_target
+                                    })
+                                {
+                                    history_selected_for_request.store(index, Ordering::Release);
+                                    show_history_detail(&ui, entry);
+                                }
+                            }
                             ui.set_history_label(
                                 history_button_label_with_view(
                                     &shared_history,
@@ -2205,17 +2441,6 @@ fn main() -> Result<(), slint::PlatformError> {
                                 .into(),
                             );
                         }
-                        history_cursor_for_request.store(0, Ordering::Relaxed);
-                        history_selected_for_request.store(usize::MAX, Ordering::Release);
-                        clear_history_detail(&ui);
-                        if row <= 0 && auto_play_for_request.load(Ordering::Relaxed) {
-                            speech_engine_for_request.play(
-                                &ui,
-                                &result.text,
-                                Language::from_code(&result.to),
-                            );
-                        }
-                        profiles::display_translation(&ui, row, result);
                         ui.set_status_text(
                             format!(
                                 "{engine} · {status}{}",
@@ -2244,12 +2469,13 @@ fn main() -> Result<(), slint::PlatformError> {
                             false,
                             false,
                         );
-                        ui.set_status_text(
-                            "请检查 API 密钥或网络连接后重试 · Rust provider".into(),
-                        );
+                        ui.set_status_text("请检查 API 密钥或网络连接后重试".into());
                     }
                 }
             };
+            if row < 0 {
+                ui.set_answer_service(engine.into());
+            }
             if let Some(result) = cache.get(&cache_key) {
                 complete(ui, Ok(result), "已使用缓存");
                 return;
@@ -2315,6 +2541,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
+    ui.set_start_with_guide(show_guide);
     if !hidden {
         ui.show()?;
     }
@@ -2586,6 +2813,13 @@ fn record_history(
         retention_days,
     );
     store.save().is_ok()
+}
+
+fn show_history_detail(ui: &AppWindow, entry: &HistoryEntry) {
+    ui.set_history_has_selection(true);
+    ui.set_history_favorite(entry.favorite);
+    ui.set_history_tags(entry.tags.join(", ").into());
+    ui.set_history_note(entry.note.clone().into());
 }
 
 fn clear_history_detail(ui: &AppWindow) {
@@ -3317,6 +3551,60 @@ mod tests {
             Some(&42)
         );
     }
+    fn verify_input_and_layout() {
+        use slint::platform::{Key, WindowEvent};
+        use std::{cell::Cell, rc::Rc};
+        let ui = AppWindow::new().unwrap();
+        install_input(&ui);
+        let count = Rc::new(Cell::new(0));
+        ui.on_submit_profile({
+            let called = count.clone();
+            move |profile, ocr, grammar| {
+                assert_eq!((profile, ocr, grammar), (0, false, false));
+                called.set(called.get() + 1);
+            }
+        });
+        let window = ui.window();
+        for (width, wide) in [
+            (480., false),
+            (959., false),
+            (960., true),
+            (1200., true),
+            (720., false),
+        ] {
+            window.dispatch_event(WindowEvent::Resized {
+                size: slint::LogicalSize::new(width, 760.),
+            });
+            assert_eq!(ui.get_wide(), wide);
+        }
+        ui.invoke_focus_input();
+        let down = |text| window.dispatch_event(WindowEvent::KeyPressed { text });
+        let up = |text| window.dispatch_event(WindowEvent::KeyReleased { text });
+        let press = |key: slint::SharedString| {
+            down(key.clone());
+            up(key);
+        };
+        press("a".into());
+        for modifier in [Key::Shift, Key::Control] {
+            down(modifier.into());
+            press(Key::Return.into());
+            up(modifier.into());
+            press("b".into());
+        }
+        assert_eq!(count.get(), 0);
+        assert_eq!(ui.get_source_text(), "a\nb\nb");
+        press(Key::Return.into());
+        assert_eq!(count.get(), 1);
+        assert_eq!(ui.get_source_text(), "a\nb\nb");
+        press("文".into());
+        down(Key::Control.into());
+        press("a".into());
+        press(Key::Return.into());
+        up(Key::Control.into());
+        assert_eq!(ui.get_source_text(), "\n");
+        assert_eq!(count.get(), 1);
+    }
+
     #[test]
     fn ocr_only_translates_recognized_text() {
         use slint::platform::{
@@ -3372,6 +3660,7 @@ mod tests {
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
         preferences::verify_appearance(&config);
         profiles::tests::routing_and_controls(&config);
+        verify_input_and_layout();
         let ui = AppWindow::new().unwrap();
         ui.set_source_text("original".into());
         let calls = Rc::new(Cell::new(0));

@@ -194,6 +194,15 @@ pub fn display_translation(ui: &AppWindow, row: i32, result: easydict_core::Tran
             .dictionary
             .map(|entry| (entry.phonetics(4), entry.body(&result.text, false)))
     };
+    if row < 0 {
+        ui.set_answer_service(result.service.into());
+    } else {
+        let model = ui.get_results();
+        if let Some(mut item) = model.row_data(row as usize) {
+            item.name = result.service.into();
+            model.set_row_data(row as usize, item);
+        }
+    }
     display(ui, row, result.text.into(), false, true);
     if let Some((readings, body)) = detail {
         if row < 0 {
@@ -210,8 +219,24 @@ pub fn display_translation(ui: &AppWindow, row: i32, result: easydict_core::Tran
     }
 }
 
+pub fn set_elapsed(ui: &AppWindow, row: i32, elapsed: &str) {
+    if row < 0 {
+        ui.set_duration(elapsed.into());
+        return;
+    }
+    let model = ui.get_results();
+    if let Some(mut item) = model.row_data(row as usize) {
+        item.duration = elapsed.into();
+        model.set_row_data(row as usize, item);
+    }
+}
+
 pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, success: bool) {
     if row < 0 {
+        ui.set_working(busy);
+        if busy {
+            ui.set_duration(Default::default());
+        }
         ui.set_details(Default::default());
         ui.set_readings(Default::default());
         ui.set_result_text(text);
@@ -221,21 +246,28 @@ pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, 
     let Some(mut item) = model.row_data(row as usize) else {
         return;
     };
+    // Streaming snapshots only change the pending row. Recompute the primary
+    // result and busy state when a request starts or finishes.
+    if busy && item.busy && !success {
+        item.answer = text;
+        model.set_row_data(row as usize, item);
+        return;
+    }
     item.readings = Default::default();
     item.details = Default::default();
     item.answer = text;
+    if busy {
+        item.duration = Default::default();
+    }
     item.busy = busy;
     item.success = success;
     model.set_row_data(row as usize, item);
+    ui.set_working(model.iter().any(|r| r.busy));
     // Copy and speech in the main toolbar follow the first successful
     // service in configured order, independent of completion order.
-    ui.set_result_text(
-        model
-            .iter()
-            .find(|r| r.success)
-            .map(|r| r.answer)
-            .unwrap_or_default(),
-    );
+    let primary = model.iter().find(|r| r.success).unwrap_or_default();
+    ui.set_answer_service(primary.name);
+    ui.set_result_text(primary.answer);
 }
 
 pub fn install(
@@ -257,8 +289,31 @@ pub fn install(
                 file.raw_string("RustSelectedService"),
                 &file.settings().main_window_enabled_services,
             );
+            for profile in 0..3 {
+                let plan = if profile == 0 && single_override(&file).is_some() {
+                    vec![(index, true)]
+                } else {
+                    rows(file.settings(), profile)
+                };
+                let model = Rc::new(VecModel::from(
+                    plan.into_iter()
+                        .map(|(id, auto)| IdleService {
+                            initial: engine_name(id).chars().take(1).collect::<String>().into(),
+                            name: engine_name(id).into(),
+                            automatic: auto,
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+                .into();
+                match profile {
+                    1 => ui.set_mini_services(model),
+                    2 => ui.set_fixed_services(model),
+                    _ => ui.set_main_services(model),
+                }
+            }
             drop(file);
             if engine.swap(index, Ordering::Relaxed) != index {
+                ui.set_engine_index(index.into());
                 ui.set_service_name(engine_name(index).into());
                 sync_credential_ui(&ui, index, keys.as_ref());
             }
@@ -470,6 +525,11 @@ pub(super) mod tests {
             let seen = seen.clone();
             move |engine, row, ocr| seen.borrow_mut().push((engine, row, ocr))
         });
+        ui.invoke_refresh_services();
+        assert_eq!(ui.get_main_services().row_count(), 2);
+        assert!(!ui.get_main_services().row_data(0).unwrap().automatic);
+        assert_eq!(ui.get_fixed_services().row_count(), 3);
+        assert!(seen.borrow().is_empty());
         ui.set_next_profile(2);
         ui.invoke_submit_profile(ui.get_next_profile(), false, false);
         assert_eq!(ui.get_next_profile(), 0);
@@ -479,8 +539,16 @@ pub(super) mod tests {
         display(&ui, 0, "".into(), true, false);
         ui.invoke_submit_profile(2, false, false);
         assert!(seen.borrow().is_empty());
+        assert!(ui.get_working());
+        display(&ui, 0, "partial".into(), true, false);
+        assert_eq!(ui.get_results().row_data(0).unwrap().answer, "partial");
+        assert!(ui.get_working());
         display(&ui, 2, "last".into(), false, true);
+        assert!(ui.get_working());
         display(&ui, 0, "first".into(), false, true);
+        assert!(!ui.get_working());
+        set_elapsed(&ui, 0, "48 ms");
+        assert_eq!(ui.get_results().row_data(0).unwrap().duration, "48 ms");
         assert_eq!(ui.get_result_text(), "first");
         assert_eq!(ui.get_results().row_data(2).unwrap().answer, "last");
         ui.invoke_translate(true);

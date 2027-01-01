@@ -5,6 +5,7 @@ pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     let keys = shortcuts(s);
     tray::configure(&s.tray_icon_id, [keys[2], keys[4], keys[5]]);
     ui.set_close_to_background(s.close_to_background);
+    ui.set_compact(s.compact_mode);
     ui.set_show_ocr(!s.compact_mode && s.show_ocr_button);
     ui.set_show_pin(!s.compact_mode && s.show_pin_button);
     ui.set_show_play(!s.compact_mode && s.show_source_play_button);

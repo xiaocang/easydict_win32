@@ -105,7 +105,7 @@ impl Reader {
             .trim_matches('\0')
             .to_owned()
     }
-    pub(super) fn parse(f: &mut File) -> Result<Self> {
+    pub(super) fn parse(f: &mut File, resource: bool) -> Result<Self> {
         f.rewind().map_err(|_| IO)?;
         let size = f.metadata().map_err(|_| IO)?.len();
         let len = num(&mut read(f, 4)?.as_slice(), 4)?;
@@ -137,10 +137,14 @@ impl Reader {
             _ => return Err("暂不支持此 MDX 版本"),
         };
         let v2 = w == 8;
-        let encoding = match attr("Encoding").to_ascii_lowercase().as_str() {
-            "" | "utf-16" | "utf16" => UTF_16LE,
-            "gbk" | "gb2312" => encoding_rs::GB18030,
-            label => Encoding::for_label(label.as_bytes()).ok_or("不支持该词典编码")?,
+        let encoding = if resource {
+            UTF_16LE
+        } else {
+            match attr("Encoding").to_ascii_lowercase().as_str() {
+                "" | "utf-16" | "utf16" => UTF_16LE,
+                "gbk" | "gb2312" => encoding_rs::GB18030,
+                label => Encoding::for_label(label.as_bytes()).ok_or("不支持该词典编码")?,
+            }
         };
         let unit = if encoding == UTF_16LE || encoding == encoding_rs::UTF_16BE {
             2
@@ -155,7 +159,7 @@ impl Reader {
             width: w,
             unit,
             case: attr("KeyCaseSensitive").eq_ignore_ascii_case("yes"),
-            strip: !attr("StripKey").eq_ignore_ascii_case("no"),
+            strip: !resource && !attr("StripKey").eq_ignore_ascii_case("no"),
         };
         let header = read(f, if v2 { 40 } else { 16 })?;
         let mut h = header.as_slice();
@@ -285,8 +289,9 @@ impl Reader {
             .map(|start| (start, self.end))
             .ok_or("词典中没有匹配的词条")
     }
-    fn record(&self, f: &mut File, start: usize, end: usize) -> Result<String> {
-        check(end - start <= 2 * 1024 * 1024)?;
+    pub(super) fn bytes(&self, f: &mut File, key: &str, limit: usize) -> Result<Vec<u8>> {
+        let (start, end) = self.locate(f, key)?;
+        check(end - start <= limit)?;
         let mut bytes = vec![];
         let idx = self.records.partition_point(|(at, b)| at + b.len <= start);
         for (at, b) in &self.records[idx..] {
@@ -296,17 +301,16 @@ impl Reader {
             let data = b.load(f)?;
             bytes.extend_from_slice(&data[start.saturating_sub(*at)..(end - at).min(b.len)]);
         }
-        Ok(self.decode(&bytes))
+        Ok(bytes)
     }
-    pub(super) fn lookup(&self, f: &mut File, query: &str) -> Result<String> {
+    pub(super) fn lookup(&self, f: &mut File, query: &str) -> Result<(String, String)> {
         let mut query = query.trim().to_owned();
         let mut visited = Vec::new();
         for _ in 0..=5 {
             if visited.contains(&query) {
                 break;
             }
-            let (start, end) = self.locate(f, &query)?;
-            let raw = self.record(f, start, end)?;
+            let raw = self.decode(&self.bytes(f, &query, 2 * 1024 * 1024)?);
             if let Some(link) = raw.trim().strip_prefix("@@@LINK=") {
                 visited.push(query);
                 query = link.lines().next().unwrap_or("").trim().to_owned();
@@ -315,7 +319,7 @@ impl Reader {
                 if text.is_empty() {
                     return Err("词条没有文本释义");
                 }
-                return Ok(text);
+                return Ok((text, raw));
             }
         }
         Err("词条重定向循环或层数过多")
@@ -354,14 +358,14 @@ fn readable(input: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-pub(super) fn open(path: &Path) -> Result<File> {
+pub(super) fn open(path: &Path, resource: bool) -> Result<File> {
     let text = path.to_string_lossy();
     if !path.is_absolute()
         || text.starts_with(r"\\")
         || text.starts_with("//")
         || !path
             .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("mdx"))
+            .is_some_and(|s| s.eq_ignore_ascii_case(if resource { "mdd" } else { "mdx" }))
     {
         return Err("请选择本地 MDX 文件");
     }

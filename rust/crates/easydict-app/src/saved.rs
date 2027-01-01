@@ -278,6 +278,8 @@ pub(super) fn visible(ui: &AppWindow, row: i32, entry: &HistoryEntry) -> bool {
     row >= 0
         && ui.get_results().row_data(row as usize).is_some_and(|item| {
             item.success
+                && (item.dictionary_id.is_empty()
+                    || item.dictionary_id == entry.service_id.as_str())
                 && !item.busy
                 && item.name == entry.service.as_str()
                 && item.answer == entry.translation.as_str()
@@ -1027,6 +1029,43 @@ pub fn verify(mut store: HistoryStore, pump: impl Fn()) {
     ui.invoke_toggle_history_favorite(-1);
     assert_eq!(ledger.lock().unwrap().len(), 2);
     verify_row_stars(&ui, &ledger, &current, fresh.clone());
+    // Same labels and definitions are common across editions. A favorite
+    // must stay on the correct row even with automatic history disabled.
+    reset_query(&ui);
+    let mut local = fresh.clone();
+    local.service = "Local".into();
+    local.translation = "fruit".into();
+    local.source = "apple".into();
+    local.favorite = false;
+    ui.set_results(model(
+        ["mdx::a", "mdx::b"]
+            .into_iter()
+            .map(|id| ServiceRow {
+                name: "Local".into(),
+                dictionary_id: id.into(),
+                success: true,
+                answer: "fruit".into(),
+                engine: -2,
+                ..Default::default()
+            })
+            .collect(),
+    ));
+    for (i, id) in ["mdx::a", "mdx::b"].into_iter().enumerate() {
+        local.service_id = id.into();
+        assert!(record(&ui, &ledger, &current, i as i32, local.clone()));
+    }
+    assert!(!visible(&ui, 0, &local));
+    ui.invoke_toggle_history_favorite(1);
+    assert!(ui.get_results().row_data(1).unwrap().favorite);
+    assert!(!ui.get_results().row_data(0).unwrap().favorite);
+    assert!(
+        ledger
+            .lock()
+            .unwrap()
+            .entries()
+            .iter()
+            .any(|e| e.service_id == "mdx::b" && e.hidden && e.favorite)
+    );
     let mut db = ledger.lock().unwrap();
     db.clear();
     for i in 0..1000 {

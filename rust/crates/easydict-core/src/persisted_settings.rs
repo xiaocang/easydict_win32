@@ -410,7 +410,22 @@ impl SettingsFile {
         self.save()
     }
 
-    pub fn import_dictionary(&mut self, id: &str, name: &str, path: &str) {
+    pub fn dictionary_resources(&self, id: &str) -> Vec<std::path::PathBuf> {
+        self.values
+            .get("ImportedMdxDictionaries")
+            .and_then(Value::as_array)
+            .and_then(|items| items.iter().find(|item| item["ServiceId"] == id))
+            .and_then(|d| d.get("MddFilePaths"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .take(100)
+            .map(Into::into)
+            .collect()
+    }
+
+    pub fn import_dictionary(&mut self, id: &str, name: &str, path: &str, resources: &[String]) {
         let items = self
             .values
             .entry("ImportedMdxDictionaries")
@@ -418,7 +433,7 @@ impl SettingsFile {
         if let Some(items) = items.as_array_mut()
             && !items.iter().any(|d| d["ServiceId"] == id)
         {
-            items.push(serde_json::json!({"ServiceId":id,"DisplayName":name,"FilePath":path,"MddFilePaths":[],"IsEncrypted":false}));
+            items.push(serde_json::json!({"ServiceId":id,"DisplayName":name,"FilePath":path,"MddFilePaths":resources,"IsEncrypted":false}));
         }
     }
     /// Only expose the non-secret fields needed to locate a WinUI index.

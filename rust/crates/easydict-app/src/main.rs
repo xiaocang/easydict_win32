@@ -59,9 +59,9 @@ slint::slint! {
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct Suggestion {word:string,dictionary:string}
-    export struct DictionaryChoice {path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
+    export struct DictionaryChoice {resources:[string],path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
-    export struct ServiceRow {dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export struct ServiceRow {illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component SaveTools inherits HorizontalLayout {
         in property<bool> anki;
         in property<bool> prefer-anki;
@@ -552,7 +552,7 @@ slint::slint! {
                                             if row.provider!="": ProviderIcon {provider:row.provider;}
                                             Text {text:row.name;overflow:elide;min-width:0px;font-size:12px * root.result-scale;font-weight:600;horizontal-stretch:1;vertical-alignment:center;}
                                             Text {text:row.duration;color:Ink.muted;font-size:12px;vertical-alignment:center;}
-                                            if row.success && row.answer!="" && row.dictionary-id=="": SaveTools {
+                                            if row.success && row.answer!="": SaveTools {
                                                 anki:root.anki-enabled;prefer-anki:root.anki-first;starred:row.favorite;
                                                 favorite=>{root.toggle-history-favorite(i);}
                                                 add-note=>{root.anki(i);}
@@ -560,6 +560,12 @@ slint::slint! {
                                             if row.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(i,false);}}
                                             if row.success: Tool {label:"朗读";shape:Shapes.play;clicked=>{root.use-answer(i,true);}}
                                             if row.engine>=0 || row.dictionary-id!="": Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active;clicked=>{if row.dictionary-id!="" {root.query-dictionary(i);}else{root.query-service(row.engine,i,root.screenshot-query);}}}
+                                        }
+                                        for picture in row.illustrations: Image {
+                                            source:picture;
+                                            height:min(220px,picture.height * 1px);
+                                            image-fit:contain;
+                                            horizontal-stretch:1;
                                         }
                                         if row.answer!="": DictionaryText {markdown:root.markdown-enabled && row.dictionary-id=="" && row.success && !row.busy && row.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:row.readings;body:row.details!=""?row.details:row.answer;}
                                     }
@@ -1623,7 +1629,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_status_text(hotkey_state.trim_start_matches(" · ").into());
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
-    mdx::install(&ui, settings_file.clone());
+    mdx::install(
+        &ui,
+        settings_file.clone(),
+        history_store.clone(),
+        history_selected.clone(),
+    );
     suggestions::install(
         &ui,
         settings_file.clone(),

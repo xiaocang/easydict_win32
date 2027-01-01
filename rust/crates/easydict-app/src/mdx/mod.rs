@@ -1,5 +1,9 @@
 mod reader;
-use super::{AppWindow, DictionaryChoice, SettingsFile, SettingsWindow, profiles};
+mod resources;
+use super::{
+    AppWindow, DictionaryChoice, HistoryEntry, HistoryKind, HistoryStore, Language, SettingsFile,
+    SettingsWindow, profiles, saved,
+};
 use reader::Reader;
 use slint::{ComponentHandle, Model, VecModel};
 use std::{
@@ -60,15 +64,19 @@ pub(super) fn importer(ui: &SettingsWindow) {
         ui.set_dictionary_status("正在检查词典…".into());
         ui.set_importing(true);
         std::thread::spawn(move || {
-            let result = reader::open(&path)
-                .and_then(|mut f| Reader::parse(&mut f))
-                .map(|_| ());
+            let result = reader::open(&path, false)
+                .and_then(|mut f| Reader::parse(&mut f, false))
+                .map(|_| resources::discover(&path));
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_importing(false);
-                if let Err(e) = result {
-                    ui.set_dictionary_status(e.into());
-                    return;
-                }
+                let paths = match result {
+                    Ok(paths) => paths,
+                    Err(e) => {
+                        ui.set_dictionary_status(e.into());
+                        return;
+                    }
+                };
+                let count = paths.len();
                 let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
                     ui.set_dictionary_status("文件名无效".into());
                     return;
@@ -83,9 +91,18 @@ pub(super) fn importer(ui: &SettingsWindow) {
                     mini: true,
                     fixed: true,
                     pending: true,
+                    resources: Rc::new(VecModel::from(
+                        paths
+                            .into_iter()
+                            .map(|p| slint::SharedString::from(p.to_string_lossy().as_ref()))
+                            .collect::<Vec<_>>(),
+                    ))
+                    .into(),
                 });
                 ui.set_dictionaries(Rc::new(VecModel::from(items)).into());
-                ui.set_dictionary_status("已检查词典，保存设置后生效。".into());
+                ui.set_dictionary_status(
+                    format!("已检查词典，找到 {count} 个 MDD 资源包。保存设置后生效。").into(),
+                );
             });
         });
     });
@@ -99,9 +116,20 @@ struct Cached {
 #[derive(Default)]
 pub(super) struct Cache(Vec<Cached>);
 impl Cache {
+    #[cfg(test)]
     fn query(&mut self, path: &Path, query: &str) -> Result<String, &'static str> {
-        let (reader, mut file) = self.get(path)?;
-        reader.lookup(&mut file, query)
+        self.lookup(path, query, &[]).map(|r| r.0)
+    }
+    fn lookup(
+        &mut self,
+        path: &Path,
+        query: &str,
+        paths: &[PathBuf],
+    ) -> Result<(String, Vec<image::RgbaImage>), &'static str> {
+        let (reader, mut file) = self.get(path, false)?;
+        let (text, raw) = reader.lookup(&mut file, query)?;
+        let images = resources::images(self, path, paths, &raw);
+        Ok((text, images))
     }
     pub(super) fn suggest(
         &mut self,
@@ -110,11 +138,15 @@ impl Cache {
         stop: &impl Fn() -> bool,
         visit: impl FnMut(String) -> bool,
     ) -> Result<(), &'static str> {
-        let (reader, mut file) = self.get(path)?;
+        let (reader, mut file) = self.get(path, false)?;
         reader.visit(&mut file, prefix, stop, visit)
     }
-    fn get(&mut self, path: &Path) -> Result<(&Reader, std::fs::File), &'static str> {
-        let mut file = reader::open(path)?;
+    fn get(
+        &mut self,
+        path: &Path,
+        resource: bool,
+    ) -> Result<(&Reader, std::fs::File), &'static str> {
+        let mut file = reader::open(path, resource)?;
         let meta = file.metadata().map_err(|_| "无法读取词典信息")?;
         let stamp = (meta.len(), meta.modified().map_err(|_| "无法读取词典时间")?);
         if let Some(i) = self
@@ -125,7 +157,7 @@ impl Cache {
             return Ok((&self.0[i].reader, file));
         }
         self.0.retain(|c| c.path != path);
-        let reader = Reader::parse(&mut file)?;
+        let reader = Reader::parse(&mut file, resource)?;
         if self.0.len() >= 4 {
             self.0.remove(0);
         }
@@ -138,7 +170,51 @@ impl Cache {
     }
 }
 
-pub(super) fn install(ui: &AppWindow, file: Arc<Mutex<SettingsFile>>) {
+fn entry(
+    ui: &AppWindow,
+    row: &super::ServiceRow,
+    source: String,
+    translation: String,
+) -> HistoryEntry {
+    let first = super::source_language(ui.get_source_index() as u8);
+    let second = super::target_language(ui.get_target_index() as u8);
+    let (from, to) = if ui.get_grammar_fallback() {
+        (first, Language::from_code(&ui.get_query_language()))
+    } else if ui.get_auto_direction() {
+        super::languages::direction(&source, first, second)
+    } else {
+        (first, second)
+    };
+    HistoryEntry {
+        query: None,
+        kind: if ui.get_screenshot_query() {
+            HistoryKind::ScreenshotTranslation
+        } else {
+            HistoryKind::Translation
+        },
+        created_at: 0,
+        service: row.name.to_string(),
+        service_id: row.dictionary_id.to_string(),
+        source,
+        translation,
+        from: from.code().into(),
+        to: to.code().into(),
+        dictionary: None,
+        explanation: None,
+        favorite: false,
+        hidden: false,
+        pinned: false,
+        tags: vec![],
+        note: String::new(),
+    }
+}
+
+pub(super) fn install(
+    ui: &AppWindow,
+    file: Arc<Mutex<SettingsFile>>,
+    ledger: Arc<Mutex<HistoryStore>>,
+    current: Arc<saved::Current>,
+) {
     let weak = ui.as_weak();
     let cache = Arc::new(Mutex::new(Cache::default()));
     let counter = std::cell::Cell::new(0i32);
@@ -154,41 +230,56 @@ pub(super) fn install(ui: &AppWindow, file: Arc<Mutex<SettingsFile>>) {
         let path = file.lock().ok().and_then(|f| {
             f.dictionary_sources()
                 .find(|(id, _, _)| *id == row.dictionary_id.as_str())
-                .map(|(_, _, p)| PathBuf::from(p))
+                .map(|(id, _, p)| (PathBuf::from(p), f.dictionary_resources(id)))
         });
-        let Some(path) = path else { return };
+        let Some((path, paths)) = path else { return };
         let ticket = counter.get().wrapping_add(1);
         counter.set(ticket);
+        row.illustrations = Default::default();
         row.dictionary_ticket = ticket;
         model.set_row_data(idx as usize, row);
         profiles::display(&ui, idx, "查询中…".into(), true, false);
         let query = ui.get_source_text().to_string();
         let cache = cache.clone();
+        let ledger = ledger.clone();
+        let current = current.clone();
         let weak = weak.clone();
         std::thread::spawn(move || {
             let now = Instant::now();
             let result = cache
                 .lock()
                 .map_err(|_| "无法读取词典缓存")
-                .and_then(|mut c| c.query(&path, query.trim()));
+                .and_then(|mut c| c.lookup(&path, query.trim(), &paths));
             let elapsed = now.elapsed();
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                let Some(mut row) = ui.get_results().row_data(idx as usize) else {
+                    return;
+                };
                 if ui.get_source_text().as_str() != query
-                    || !ui
-                        .get_results()
-                        .row_data(idx as usize)
-                        .is_some_and(|r| r.dictionary_ticket == ticket)
+                    || row.dictionary_ticket != ticket
+                    || !row.busy
                 {
                     return;
                 }
-                let ok = result.is_ok();
-                profiles::display(
-                    &ui,
-                    idx,
-                    result.unwrap_or_else(str::to_owned).into(),
-                    false,
-                    ok,
-                );
+                match result {
+                    Ok((text, images)) => {
+                        if !images.is_empty() {
+                            row.illustrations = resources::model(images);
+                            ui.get_results().set_row_data(idx as usize, row.clone());
+                        }
+                        profiles::display(&ui, idx, text.as_str().into(), false, true);
+                        if !saved::record(
+                            &ui,
+                            &ledger,
+                            &current,
+                            idx,
+                            entry(&ui, &row, query, text),
+                        ) {
+                            ui.set_status_text("词典查询成功，历史记录保存失败".into());
+                        }
+                    }
+                    Err(message) => profiles::display(&ui, idx, message.into(), false, false),
+                }
                 profiles::set_elapsed(&ui, idx, &format!("{} ms", elapsed.as_millis()));
             });
         });
@@ -202,6 +293,22 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/mdx")
             .join(name)
+    }
+    #[test]
+    fn illustrations_follow_redirects_but_are_optional() {
+        let mut cache = Cache::default();
+        let path = fixture("fruit.mdx");
+        let (text, images) = cache.lookup(&path, "alias", &[]).unwrap();
+        assert_eq!(images.len(), 1);
+        let (plain, missing) = cache
+            .lookup(&path, "alias", &[fixture("absent.mdd")])
+            .unwrap();
+        assert_eq!(plain, text);
+        assert!(missing.is_empty());
+        let (_, explicit) = cache
+            .lookup(&fixture("split.mdx"), "Apple", &[fixture("fruit.mdd")])
+            .unwrap();
+        assert_eq!(explicit.len(), 1);
     }
     #[test]
     fn reads_plain_and_zlib_records_across_block_boundaries() {

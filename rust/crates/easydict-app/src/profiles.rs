@@ -990,9 +990,16 @@ pub(super) mod tests {
     }
     #[test]
     fn imported_dictionary_order_and_manual_mode() {
-        let path = std::env::temp_dir().join(format!("mdx-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("mdx-{}.json", uuid::Uuid::new_v4()));
         let mut file = SettingsFile::load_or_default(&path).unwrap();
-        file.import_dictionary("mdx::x", "Local", "local.mdx");
+        file.import_dictionary("mdx::x", "Local", "local.mdx", &["配图.mdd".into()]);
+        file.save().unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            file.dictionary_resources("mdx::x"),
+            [std::path::PathBuf::from("配图.mdd")]
+        );
         let s = file.settings_mut();
         s.main_window_enabled_services = vec!["mdx::x".into(), "google".into()];
         s.main_window_service_enabled_query

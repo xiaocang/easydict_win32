@@ -133,6 +133,12 @@ fn screenshot_to_local_translation_and_history() {
     }
 }
 #[test]
+#[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
+fn screenshot_to_local_mdx_and_history() {
+    exercise("mdx");
+}
+
+#[test]
 #[ignore = "requires an installed Medium PP-OCRv6 model, interactive desktop and ONNX Runtime"]
 fn local_ppocr_translation_without_windows_fallback() {
     exercise("ppocr");
@@ -257,7 +263,7 @@ fn exercise(path: &str) {
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
         "RustUseWindowsSnipping":path=="native",
         "EnableSilentOcrHotkey":path=="native","SilentOcrHotkey":"Ctrl+Alt+Shift+F24",
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"nllb"|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"mdx"|"nllb"|"native"|"grammar"|"doubao"|"magpie"|"foundry"|"accounts"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "MarkdownResultRenderingEnabled":doubao,
@@ -267,6 +273,18 @@ fn exercise(path: &str) {
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
+    if path == "mdx" {
+        let dict = dir.join("fruit.mdx");
+        fs::write(&dict, include_bytes!("../src/mdx/fruit.mdx")).unwrap();
+        fs::write(
+            dir.join("fruit.mdd"),
+            include_bytes!("../src/mdx/fruit.mdd"),
+        )
+        .unwrap();
+        settings["MiniWindowEnabledServices"] = serde_json::json!(["mdx::fruit"]);
+        settings["ImportedMdxDictionaries"] =
+            serde_json::json!([{"ServiceId":"mdx::fruit","DisplayName":"Fruit","FilePath":dict}]);
+    }
     if path == "accounts" {
         settings["AiServiceProfilesSchemaVersion"] = 1.into();
         settings["AiServiceProfiles"] = serde_json::json!([]);
@@ -359,7 +377,11 @@ fn exercise(path: &str) {
         let fixture = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             windows_sys::w!("STATIC"),
-            windows_sys::w!("HELLO WORLD"),
+            if path == "mdx" {
+                windows_sys::w!("APPLE")
+            } else {
+                windows_sys::w!("HELLO WORLD")
+            },
             WS_POPUP | WS_VISIBLE | 0x201, // SS_CENTER | SS_CENTERIMAGE
             60,
             if path == "native" { 300 } else { 60 },
@@ -544,6 +566,35 @@ fn exercise(path: &str) {
     } else {
         None
     };
+    if path == "mdx" {
+        capture(pid, true, "APPLE");
+        let history = dir.join("rust-history.json");
+        let rows = wait_for("local MDX screenshot history", || {
+            serde_json::from_slice::<Vec<serde_json::Value>>(&fs::read(&history).ok()?)
+                .ok()
+                .filter(|r| !r.is_empty())
+        });
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["source"].as_str().unwrap().trim(), "APPLE");
+        assert_eq!(row["kind"], "screenshot_translation");
+        assert_eq!(row["service_id"], "mdx::fruit");
+        assert_eq!(row["service"], "Fruit");
+        assert_eq!(row["translation"], "苹果 & pear\nfruit!");
+        assert_eq!(row["from"], "en");
+        assert_eq!(row["to"], "zh");
+        for forbidden in ["fruit.mdx", "fruit.mdd", "<img", "<script", "%20pear"] {
+            assert!(!row.to_string().contains(forbidden));
+        }
+        assert!(listener.accept().is_err() && vision.accept().is_err());
+        drop(app);
+        unsafe {
+            DestroyWindow(fixture);
+            DeleteObject(font);
+        }
+        fs::remove_dir_all(profile).unwrap();
+        return;
+    }
     capture(pid, true, "HELLO WORLD");
     if path == "foundry" {
         let (mut stream, _) = wait_for("Foundry model list", || listener.accept().ok());

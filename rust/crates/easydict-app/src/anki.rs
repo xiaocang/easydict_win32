@@ -113,6 +113,10 @@ impl Values {
                 );
             }
         }
+        // MDX stores the complete plain definition once, as the translation.
+        if defs.is_empty() && entry.service_id.starts_with("mdx::") {
+            defs.push(entry.translation.clone());
+        }
         Self([
             escape(&entry.source),
             escape(&entry.translation),

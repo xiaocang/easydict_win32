@@ -1293,6 +1293,8 @@ dependencies = [
  "flate2",
  "futures-util",
  "i-slint-core",
+ "image",
+ "percent-encoding",
  "png",
  "pulldown-cmark",
  "raw-window-handle",

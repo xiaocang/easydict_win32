@@ -54,6 +54,7 @@ pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
             DictionaryChoice {
                 path: path.into(),
                 pending: false,
+                resources: Default::default(),
                 id: id.into(),
                 name: name.into(),
                 main: selected(&s.main_window_enabled_services),
@@ -66,7 +67,15 @@ pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
 }
 pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
     for row in window.get_dictionaries().iter().filter(|r| r.pending) {
-        file.import_dictionary(&row.id, &row.name, &row.path);
+        file.import_dictionary(
+            &row.id,
+            &row.name,
+            &row.path,
+            &row.resources
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>(),
+        );
     }
     let s = file.settings_mut();
     s.enable_local_dictionary_suggestions = window.get_suggestions_enabled();

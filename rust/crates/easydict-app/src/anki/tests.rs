@@ -47,6 +47,18 @@ fn expansion_is_single_pass_and_escapes_only_dynamic_values() {
 }
 
 #[test]
+fn local_definition_is_available_in_both_anki_fields() {
+    let mut e = fixture();
+    e.dictionary = None;
+    e.translation = "苹果 & pear\nfruit!".into();
+    assert_eq!(Values::new(&e).expand("{Definition}"), "");
+    e.service_id = "mdx::fruit".into();
+    let v = Values::new(&e);
+    assert_eq!(v.expand("{Definition}"), "苹果 &amp; pear<br>fruit!");
+    assert_eq!(v.expand("{Definition}"), v.expand("{Translation}"));
+}
+
+#[test]
 fn remembered_deck_and_note_type_are_a_pair() {
     let s = AppSettings {
         anki_remember_last: true,

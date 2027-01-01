@@ -62,6 +62,14 @@ fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 #[test]
 #[ignore = "needs interactive Windows desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_to_local_translation_and_history() {
+    for path in ["", "/api/generate", "/v1/chat/completions", "/v1/responses"] {
+        exercise(path);
+    }
+}
+fn exercise(path: &str) {
+    let vision = TcpListener::bind("127.0.0.1:0").unwrap();
+    vision.set_nonblocking(true).unwrap();
+    let target = format!("http://{}{path}", vision.local_addr().unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let endpoint = format!(
@@ -80,6 +88,9 @@ fn screenshot_to_local_translation_and_history() {
     let dir = profile.join("Easydict");
     fs::create_dir(&dir).unwrap();
     let settings = serde_json::json!({
+        "OcrEngine":(match path {""=>0,"/api/generate"=>1,_=>2}),
+        "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
+        "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
         "OcrTranslateHotkey":"Ctrl+Alt+Shift+F23","OcrLanguage":"en-US",
         "FirstLanguage":"en","SecondLanguage":"zh","RustSelectedService":"ollama",
@@ -147,7 +158,7 @@ fn screenshot_to_local_translation_and_history() {
         DwmFlush();
         (fixture, font)
     };
-    let capture = || unsafe {
+    let capture = |first| unsafe {
         assert_ne!(PostMessageW(listener_window, WM_HOTKEY, 3, 0), 0);
         let overlay = wait_window(
             null_mut(),
@@ -162,28 +173,14 @@ fn screenshot_to_local_translation_and_history() {
         PostMessageW(overlay, WM_LBUTTONDOWN, 1, point(62, 62));
         PostMessageW(overlay, WM_MOUSEMOVE, 1, point(658, 178));
         PostMessageW(overlay, WM_LBUTTONUP, 0, point(658, 178));
+        if !path.is_empty() {
+            serve_vision(&vision, path, first);
+        }
     };
-    capture();
-    let (mut stream, _) = wait_for("Ollama request", || listener.accept().ok());
-    stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .unwrap();
-    let mut reader = BufReader::new(&stream);
-    let mut size = 0;
-    for line in reader.by_ref().lines() {
-        let line = line.unwrap();
-        if line.is_empty() {
-            break;
-        }
-        if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
-            size = n.trim().parse().unwrap();
-        }
-    }
-    assert!((1..=65536).contains(&size));
-    let mut body = vec![0; size];
-    reader.read_exact(&mut body).unwrap();
-    let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    capture(true);
+    let (mut stream, request, headers) = receive(&listener);
+    assert!(headers.contains("/v1/chat/completions"));
+    assert!(!request.to_string().contains("base64"));
     assert!(
         request["messages"]
             .to_string()
@@ -214,7 +211,7 @@ fn screenshot_to_local_translation_and_history() {
     // Move the isolated ledger aside to observe a fresh save even within
     // the same clock second. The running app still holds the first record.
     fs::rename(&history, dir.join("first.json")).unwrap();
-    capture();
+    capture(false);
     let cached = wait_for("cached OCR translation", || {
         assert!(listener.accept().is_err(), "duplicate provider request");
         let rows: Vec<serde_json::Value> =
@@ -230,4 +227,113 @@ fn screenshot_to_local_translation_and_history() {
     }
     drop(app);
     fs::remove_dir_all(profile).unwrap();
+}
+
+fn receive(listener: &TcpListener) -> (std::net::TcpStream, serde_json::Value, String) {
+    let (stream, _) = wait_for("Ollama request", || listener.accept().ok());
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut reader = BufReader::new(&stream);
+    let mut size = 0;
+    let mut headers = String::new();
+    for line in reader.by_ref().lines() {
+        let line = line.unwrap();
+        headers.push_str(&line.to_lowercase());
+        if line.is_empty() {
+            break;
+        }
+        if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+            size = n.trim().parse().unwrap();
+        }
+    }
+    assert!((1..=2_000_000).contains(&size));
+    let mut body = vec![0; size];
+    reader.read_exact(&mut body).unwrap();
+    let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    (stream, request, headers)
+}
+
+fn serve_vision(listener: &TcpListener, path: &str, first: bool) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    let (mut stream, body, headers) = receive(listener);
+    assert!(headers.starts_with(&format!("post {path} ")));
+    assert_eq!(body["model"], "glm-ocr");
+    assert_eq!(
+        headers.contains("authorization: bearer test-secret"),
+        path != "/api/generate"
+    );
+    let (image, reply) = match path {
+        "/api/generate" => {
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["think"], false);
+            (&body["images"][0], json!({"response":"HELLO WORLD"}))
+        }
+        "/v1/responses" => {
+            assert_eq!(body["store"], false);
+            assert_eq!(body["max_output_tokens"], 512);
+            (
+                &body["input"][0]["content"][1]["image_url"],
+                json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"HELLO WORLD"}]}]}),
+            )
+        }
+        _ => {
+            assert_eq!(body["max_tokens"], 512);
+            if first {
+                assert_eq!(body["thinking"]["type"], "disabled");
+                let error = json!({"error":{"param":"thinking"}}).to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    error.len(),
+                    error
+                )
+                .unwrap();
+                let (retry, next, _) = receive(listener);
+                stream = retry;
+                assert_eq!(next["max_tokens"], 512);
+                assert!(next.get("thinking").is_none());
+            } else {
+                assert!(body.get("thinking").is_none())
+            }
+            let partial =
+                json!({"choices":[{"finish_reason":"length","message":{"content":"cut"}}]})
+                    .to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                partial.len(),
+                partial
+            )
+            .unwrap();
+            let (retry, next, _) = receive(listener);
+            stream = retry;
+            assert_eq!(next["max_tokens"], 1024);
+            assert!(next.get("thinking").is_none());
+            assert_eq!(next["messages"], body["messages"]);
+            (
+                &body["messages"][1]["content"][0]["image_url"]["url"],
+                json!({"choices":[{"message":{"content":"HELLO WORLD"},"finish_reason":"stop"}]}),
+            )
+        }
+    };
+    let data = image.as_str().unwrap();
+    let b64 = if path == "/api/generate" {
+        data
+    } else {
+        data.strip_prefix("data:image/png;base64,").unwrap()
+    };
+    let bytes = STANDARD.decode(b64).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height), (596, 116));
+    assert!(pixels.chunks_exact(4).any(|px| px[0] < 64));
+    assert!(pixels.chunks_exact(4).any(|px| px[0] > 190));
+    let response = reply.to_string();
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
 }

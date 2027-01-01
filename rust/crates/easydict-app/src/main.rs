@@ -1,4 +1,5 @@
 mod documents;
+mod vision;
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{Language, SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_deepl::DeepLProvider;
@@ -20,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette } from "std-widgets.slint";
+    import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox } from "std-widgets.slint";
     export { Palette }
 
     export component AppWindow inherits Window {
@@ -50,6 +51,7 @@ slint::slint! {
         always-on-top: root.pin-window;
         callback translate(bool);
         callback ocr-translate(bool);
+        callback stop-ocr();
         in-out property <bool> ocr-active;
         callback switch-service();
         callback switch-target();
@@ -223,15 +225,16 @@ slint::slint! {
                     LineEdit {
                         placeholder-text: "输入或粘贴要翻译的文本…";
                         text <=> root.source-text;
+                        enabled:!root.ocr-active;
                         horizontal-stretch: 1;
                     }
                     Button {
-                        text: "截图翻译";
-                        enabled: !root.ocr-active;
-                        clicked => { root.ocr-translate(false); }
+                        text: root.ocr-active ? "停止等待" : "截图翻译";
+                        clicked => { if root.ocr-active {root.stop-ocr();} else {root.ocr-translate(false);} }
                     }
                     Button {
                         text: "翻译";
+                        enabled:!root.ocr-active;
                         primary: true;
                         clicked => { root.translate(false); }
                     }
@@ -278,6 +281,14 @@ slint::slint! {
         in-out property <string> silent-ocr-hotkey;
         in-out property <string> ocr-language;
         in-out property <string> installed-ocr;
+        in-out property <int> vision-engine;
+        in-out property <string> vision-endpoint;
+        in-out property <string> vision-model;
+        in-out property <string> vision-key;
+        in-out property <string> vision-prompt;
+        in-out property <bool> forget-key;
+        in-out property <bool> vision-think;
+        in-out property <bool> allow-image;
         in-out property <string> selection-hotkey: "Ctrl+Alt+D";
         in-out property <string> custom-openai-endpoint;
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
@@ -361,6 +372,37 @@ slint::slint! {
                         font-size: 12px;
                         color: #64748b;
                         wrap: word-wrap;
+                    }
+                }
+            }
+            GroupBox {
+                title: "截图与静默识别";
+                VerticalBox {
+                    ComboBox {
+                        model: ["Windows 本地 OCR","Ollama · Generate","自定义视觉 API","PP-OCRv6（暂用 Windows）"];
+                        current-index <=> root.vision-engine;
+                        selected(value) => {
+                            root.allow-image=false;
+                            root.vision-key="";
+                            if (root.vision-engine == 1 && root.vision-endpoint == "https://api.openai.com/v1/responses") {
+                                root.vision-endpoint="http://localhost:11434/api/generate";
+                                root.vision-model="glm-ocr";
+                            }
+                            if (root.vision-engine == 2 && root.vision-endpoint == "http://localhost:11434/api/generate") {
+                                root.vision-endpoint="https://api.openai.com/v1/responses";
+                                root.vision-model="gpt-6-luna";
+                            }
+                        }
+                    }
+                    if root.vision-engine == 1 || root.vision-engine == 2: VerticalBox {
+                        LineEdit {placeholder-text:"OCR 端点";text <=> root.vision-endpoint;edited=>{root.allow-image=false;root.vision-key="";}}
+                        LineEdit {placeholder-text:"视觉模型";text <=> root.vision-model;}
+                        LineEdit {placeholder-text:"识别提示词";text <=> root.vision-prompt;}
+                        if root.vision-engine == 2: LineEdit {placeholder-text:"OCR 密钥 · 留空沿用，变更端点需重新填写";input-type:password;text <=> root.vision-key;}
+                        if root.vision-engine == 2: CheckBox {text:"删除已保存的 OCR 密钥";checked <=> root.forget-key;}
+                        CheckBox {text:"允许模型思考";checked <=> root.vision-think;}
+                        CheckBox {text:"允许将框选图像发送到上述端点（含静默识别）";checked <=> root.allow-image;}
+                        Text {text:"未勾选时使用 Windows 本地识别。文档 OCR 始终在本机运行。";wrap:word-wrap;font-size:12px;}
                     }
                 }
             }
@@ -712,7 +754,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let saved = settings_file
                 .lock()
                 .map_err(|_| ())
-                .and_then(|mut file| {
+                .and_then(|mut guard| {
+                    let mut file = guard.clone();
+                    if let Err(e) = vision::apply(&window, &mut file) {
+                        window.set_settings_status(e.into());
+                        return Err(());
+                    }
                     let settings = file.settings_mut();
                     settings.gemini_model =
                         nonempty_or(&gemini_input, easydict_gemini::DEFAULT_MODEL);
@@ -742,11 +789,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
                     settings.translate_selection_hotkey =
                         nonempty_or(&selection_hotkey, "Ctrl+Alt+D");
-                    file.save().map_err(|_| ())
+                    file.save().map_err(|_| {
+                        window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
+                    })?;
+                    *guard = file;
+                    Ok(())
                 })
                 .is_ok();
             if !saved {
-                window.set_settings_status("设置保存失败 · 未修改正在使用的配置".into());
                 return;
             }
             let Some(snapshot) = settings_file
@@ -780,6 +830,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 &deepl_use_quality_optimized,
             );
             auto_play_translation.store(snapshot.auto_play_translation, Ordering::Relaxed);
+            vision::populate(&window, &snapshot);
             window.set_gemini_model(snapshot.gemini_model.clone().into());
             window.set_ollama_endpoint(snapshot.ollama_endpoint.clone().into());
             window.set_ollama_model(snapshot.ollama_model.clone().into());
@@ -850,6 +901,18 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_auto_translate(settings.auto_translate);
     let clipboard_sequence = Arc::new(AtomicU32::new(clipboard::sequence_number()));
     let selection_capture_active = Arc::new(AtomicBool::new(false));
+    let ocr_generation = Arc::new(AtomicUsize::new(0));
+    ui.on_stop_ocr({
+        let generation = ocr_generation.clone();
+        let weak = weak.clone();
+        move || {
+            generation.fetch_add(1, Ordering::SeqCst);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_ocr_active(false);
+                ui.set_status_text("已停止等待，已发送的请求可能仍在运行，结果将被忽略。".into());
+            }
+        }
+    });
     ui.on_ocr_translate({
         let weak = weak.clone();
         let selection_capture_active = Arc::clone(&selection_capture_active);
@@ -860,18 +923,40 @@ fn main() -> Result<(), slint::PlatformError> {
             if ui.get_ocr_active() || selection_capture_active.load(Ordering::SeqCst) {
                 return;
             }
+            let generation = ocr_generation.clone();
+            let id = generation.fetch_add(1, Ordering::SeqCst) + 1;
             ui.set_ocr_active(true);
             let visible = ui.window().is_visible();
             let _ = ui.window().hide();
             let weak = weak.clone();
-            let tag = settings_file
+            let config = settings_file
                 .lock()
-                .map(|file| file.settings().ocr_language.clone())
-                .unwrap_or_default();
+                .map(|file| file.clone())
+                .map_err(|_| "读取 OCR 配置失败".to_owned());
             let clipboard_sequence = Arc::clone(&clipboard_sequence);
             std::thread::spawn(move || {
-                let result = ocr::capture_and_recognize(&tag);
+                let progress = weak.clone();
+                let pending = generation.clone();
+                let result = config.and_then(|file| {
+                    vision::capture(
+                        &file,
+                        move || {
+                            if visible || !silent {
+                                let _ = progress.upgrade_in_event_loop(move |ui| {
+                                    if pending.load(Ordering::SeqCst) == id {
+                                        let _ = ui.window().show();
+                                        ui.set_status_text("正在使用视觉模型识别选区…".into());
+                                    }
+                                });
+                            }
+                        },
+                        || generation.load(Ordering::SeqCst) != id,
+                    )
+                });
                 let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if generation.load(Ordering::SeqCst) != id {
+                        return;
+                    }
                     ui.set_ocr_active(false);
                     if visible || (!silent && !matches!(result, Ok(None))) {
                         let _ = ui.window().show();
@@ -1192,6 +1277,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Ok(snapshot) = settings_file.lock().map(|file| file.settings().clone()) else {
                 return;
             };
+            vision::populate(&window, &snapshot);
             window.set_gemini_model(snapshot.gemini_model.into());
             window.set_ollama_endpoint(snapshot.ollama_endpoint.into());
             window.set_ollama_model(snapshot.ollama_model.into());
@@ -2789,6 +2875,28 @@ mod tests {
             }
         }
         platform::set_platform(Box::new(TestPlatform)).unwrap();
+        let config = SettingsWindow::new().unwrap();
+        let mut file = SettingsFile::defaults(std::path::Path::new("test"));
+        vision::populate(&config, file.settings());
+        config.set_vision_engine(2);
+        config.set_vision_endpoint("https://example.org/v1/responses".into());
+        config.set_allow_image(true);
+        config.set_vision_key("test-only".into());
+        vision::apply(&config, &mut file).unwrap();
+        let protected = file.raw_string("OcrApiKey").unwrap();
+        assert!(protected.starts_with("edcred1:"));
+        assert_eq!(
+            credentials::unprotect_or_plaintext(protected).unwrap(),
+            "test-only"
+        );
+        vision::populate(&config, file.settings());
+        assert!(config.get_vision_key().is_empty());
+        assert!(config.get_allow_image());
+        config.set_vision_endpoint("https://example.net/ocr".into());
+        config.set_allow_image(false);
+        vision::apply(&config, &mut file).unwrap();
+        assert_eq!(file.raw_string("OcrApiKey"), Some(""));
+        assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
         let ui = AppWindow::new().unwrap();
         ui.set_source_text("original".into());
         let calls = Rc::new(Cell::new(0));

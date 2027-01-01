@@ -762,7 +762,7 @@ fn language_display_name(code: &str) -> String {
     }
 }
 
-fn responses_reasoning_effort(model: &str) -> Option<&'static str> {
+pub fn responses_reasoning_effort(model: &str) -> Option<&'static str> {
     if supports_none_reasoning_effort(model) {
         Some("none")
     } else if is_legacy_gpt5_reasoning_model(model) {

@@ -24,6 +24,10 @@ raw-window-handle.workspace = true
 slint = { version = "1.8", features = ["raw-window-handle-06"] }
 i-slint-core = "1.19.1"
 
+serde_json.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+png = "0.18"
+
 [dev-dependencies]
 windows-sys.workspace = true
-serde_json.workspace = true

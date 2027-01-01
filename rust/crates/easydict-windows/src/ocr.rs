@@ -409,6 +409,34 @@ fn capture_with(tag: &str, on_show: impl FnOnce(HWND)) -> Result<Option<String>,
     let _runtime = Runtime::start()?;
     let engine = engine(tag)?;
     let max = OcrEngine::MaxImageDimension().map_err(|e| e.to_string())? as i32;
+    let Some((r, data)) = capture_pixels(max, on_show)? else {
+        return Ok(None);
+    };
+    let text = recognize(&engine, r, &data, max).map_err(|e| e.to_string())?;
+    if text.trim().is_empty() {
+        return Err("未识别到文字，请重新框选".into());
+    }
+    Ok(Some(text))
+}
+
+/// Capture a selected region as opaque, top-down BGRA without requiring a Windows OCR language.
+pub fn capture_image() -> Result<Option<Capture>, String> {
+    Ok(capture_pixels(8192, |_| {})?.map(|(r, bgra)| Capture {
+        width: r.w as u32,
+        height: r.h as u32,
+        bgra,
+    }))
+}
+pub struct Capture {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+fn capture_pixels(
+    max: i32,
+    on_show: impl FnOnce(HWND),
+) -> Result<Option<(Region, Vec<u8>)>, String> {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -418,14 +446,13 @@ fn capture_with(tag: &str, on_show: impl FnOnce(HWND)) -> Result<Option<String>,
     if r.w > max || r.h > max {
         return Err(format!("选区过大，请将宽高限制在 {max} 像素内"));
     }
+    if i64::from(r.w) * i64::from(r.h) > 16_777_216 {
+        return Err("选区超过 1600 万像素，请缩小选区".into());
+    }
     let data = pixels(r, |dc, screen| unsafe {
         BitBlt(dc, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT) != 0
     })?;
-    let text = recognize(&engine, r, &data, max).map_err(|e| e.to_string())?;
-    if text.trim().is_empty() {
-        return Err("未识别到文字，请重新框选".into());
-    }
-    Ok(Some(text))
+    Ok(Some((r, data)))
 }
 
 #[cfg(test)]

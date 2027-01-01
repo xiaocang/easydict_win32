@@ -1235,6 +1235,7 @@ checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 name = "easydict-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "easydict-cache",
  "easydict-core",
  "easydict-deepl",
@@ -1247,7 +1248,9 @@ dependencies = [
  "easydict-windows",
  "easydict-youdao",
  "i-slint-core",
+ "png",
  "raw-window-handle",
+ "reqwest",
  "serde_json",
  "slint",
  "windows-sys 0.59.0",

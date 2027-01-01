@@ -128,6 +128,12 @@ pub struct AppSettings {
     #[serde(default = "default_hotkey_ocr")]
     pub ocr_translate_hotkey: String,
     pub ocr_language: String,
+    pub ocr_engine: i32,
+    pub ocr_endpoint: String,
+    pub ocr_model: String,
+    pub ocr_system_prompt: String,
+    pub ocr_enable_thinking: bool,
+    pub rust_ocr_allowed_endpoint: String,
     #[serde(default = "default_hotkey_silent_ocr")]
     pub silent_ocr_hotkey: String,
 }
@@ -175,6 +181,12 @@ impl Default for AppSettings {
             translate_selection_hotkey: default_hotkey_selection(),
             ocr_translate_hotkey: default_hotkey_ocr(),
             ocr_language: "auto".into(),
+            ocr_engine:0,
+            ocr_endpoint:"http://localhost:11434/api/generate".into(),
+            ocr_model:"glm-ocr".into(),
+            ocr_system_prompt:"Extract all the text from this image perfectly. Output ONLY the extracted text, without any conversational filler, markdown formatting, or introductory words.".into(),
+            ocr_enable_thinking:false,
+            rust_ocr_allowed_endpoint:String::new(),
             silent_ocr_hotkey: default_hotkey_silent_ocr(),
         }
     }

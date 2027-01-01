@@ -174,8 +174,20 @@ target while the migration is incomplete; none of its files are removed here.
 
   The main window and tray offer 截图翻译. Drag across the dimmed virtual
   desktop to select a region. Escape or right-click cancels. A dedicated
-  worker captures the region after the overlay closes and runs Windows.Media.Ocr
+  worker captures the region after the overlay closes. By default it runs Windows.Media.Ocr
   locally using the legacy OcrLanguage setting or Windows profile languages.
+  In Settings, 截图与静默识别 also offers Ollama Generate and custom vision
+  services using Chat Completions or Responses. Set the full endpoint, model,
+  prompt and optional custom API key. Check the image permission and save
+  to send selected regions as PNG to that endpoint for both screenshot and
+  silent OCR. Old profiles without this endpoint-specific permission continue
+  using Windows OCR. PP-OCRv6 is pending and currently uses Windows OCR.
+  PDF recognition always uses Windows OCR. Only HTTPS and loopback HTTP
+  are accepted. Changing endpoints clears the stored OCR key unless replaced.
+  New keys are protected using per-user DPAPI. Requests do not follow redirects.
+  Custom services retry truncated output up to 4096 tokens. Stop waiting
+  discards late responses and prevents further retries, but an in-flight request
+  may still finish on the service.
   Only recognized text enters the normal translation pipeline, which may send
   it to the selected provider. No screenshot is saved or copied to the clipboard.
   Install Windows OCR language features for the desired languages. Oversized
@@ -195,7 +207,9 @@ target while the migration is incomplete; none of its files are removed here.
   Run `cargo test -p easydict-app --test ocr_flow -- --ignored` to launch
   the real application with an isolated profile, send a screenshot hotkey
   message, recognize a controlled window, and verify the request and saved
-  translation using a loopback Ollama-compatible streaming response.
+  translation using a loopback Ollama-compatible streaming response. This
+  exercises native OCR plus three loopback vision API fixtures, including PNG
+  decoding, control-field fallback, token escalation and translation cache hits.
 
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
   CryptUnprotectData with the original scope-specific optional entropy. Rust

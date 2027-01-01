@@ -153,3 +153,191 @@ pub mod clipboard {
         }
     }
 }
+
+#[cfg(windows)]
+pub mod hotkey {
+    use std::ptr::null_mut;
+    use thiserror::Error;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_HOTKEY};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct HotkeySpec {
+        pub modifiers: u32,
+        pub virtual_key: u32,
+    }
+
+    #[derive(Debug, Error, PartialEq, Eq)]
+    pub enum HotkeyError {
+        #[error("hotkey needs at least one modifier (Ctrl, Alt, Shift or Win)")]
+        MissingModifier,
+        #[error("hotkey needs exactly one key other than modifiers")]
+        InvalidKey,
+        #[error("unsupported hotkey key: {0}")]
+        UnsupportedKey(String),
+        #[error("Windows could not register the hotkey (error {0}); it may be in use")]
+        RegistrationFailed(u32),
+    }
+
+    impl HotkeySpec {
+        /// Parses the WinUI settings format, for example `Ctrl+Alt+T` or
+        /// `Ctrl+Shift+F9`. Matching is case-insensitive and modifiers may be
+        /// placed in any order.
+        pub fn parse(sequence: &str) -> Result<Self, HotkeyError> {
+            let mut modifiers = 0u32;
+            let mut key: Option<u32> = None;
+            for raw in sequence
+                .split('+')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+            {
+                let lower = raw.to_ascii_lowercase();
+                let modifier = match lower.as_str() {
+                    "ctrl" | "control" => Some(MOD_CONTROL),
+                    "alt" => Some(MOD_ALT),
+                    "shift" => Some(MOD_SHIFT),
+                    "win" | "windows" | "super" => Some(MOD_WIN),
+                    _ => None,
+                };
+                if let Some(bit) = modifier {
+                    modifiers |= bit;
+                    continue;
+                }
+                let vk = virtual_key(raw).ok_or_else(|| HotkeyError::UnsupportedKey(raw.into()))?;
+                if key.replace(vk).is_some() {
+                    return Err(HotkeyError::InvalidKey);
+                }
+            }
+            if modifiers == 0 {
+                return Err(HotkeyError::MissingModifier);
+            }
+            Ok(Self {
+                modifiers,
+                virtual_key: key.ok_or(HotkeyError::InvalidKey)?,
+            })
+        }
+    }
+
+    fn virtual_key(raw: &str) -> Option<u32> {
+        let upper = raw.to_ascii_uppercase();
+        let bytes = upper.as_bytes();
+        if bytes.len() == 1 && (bytes[0].is_ascii_alphanumeric()) {
+            return Some(bytes[0] as u32);
+        }
+        if let Some(number) = upper.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
+            if (1..=24).contains(&number) {
+                return Some(0x6F + number);
+            }
+        }
+        match upper.as_str() {
+            "SPACE" => Some(0x20),
+            "TAB" => Some(0x09),
+            "ENTER" | "RETURN" => Some(0x0D),
+            "ESC" | "ESCAPE" => Some(0x1B),
+            "BACKSPACE" => Some(0x08),
+            "INSERT" | "INS" => Some(0x2D),
+            "DELETE" | "DEL" => Some(0x2E),
+            "HOME" => Some(0x24),
+            "END" => Some(0x23),
+            "PAGEUP" | "PGUP" => Some(0x21),
+            "PAGEDOWN" | "PGDN" => Some(0x22),
+            "UP" => Some(0x26),
+            "DOWN" => Some(0x28),
+            "LEFT" => Some(0x25),
+            "RIGHT" => Some(0x27),
+            _ => None,
+        }
+    }
+
+    /// Owns a thread-level Win32 hotkey registration and releases it on drop.
+    pub struct HotkeyRegistration {
+        id: i32,
+    }
+
+    impl HotkeyRegistration {
+        pub fn register(id: i32, sequence: &str) -> Result<Self, HotkeyError> {
+            let spec = HotkeySpec::parse(sequence)?;
+            // hWnd = NULL posts WM_HOTKEY to the registering thread queue,
+            // which the app polls on its Slint event loop.
+            let ok = unsafe {
+                RegisterHotKey(
+                    null_mut(),
+                    id,
+                    spec.modifiers | MOD_NOREPEAT,
+                    spec.virtual_key,
+                )
+            };
+            if ok == 0 {
+                return Err(HotkeyError::RegistrationFailed(
+                    std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+                ));
+            }
+            Ok(Self { id })
+        }
+
+        pub fn id(&self) -> i32 {
+            self.id
+        }
+    }
+
+    impl Drop for HotkeyRegistration {
+        fn drop(&mut self) {
+            unsafe {
+                UnregisterHotKey(null_mut(), self.id);
+            }
+        }
+    }
+
+    /// Drains pending hotkey presses from the current thread's message queue.
+    /// Returns the application-defined registration id.
+    pub fn poll_pressed() -> Option<i32> {
+        let mut message: MSG = unsafe { std::mem::zeroed() };
+        loop {
+            let available =
+                unsafe { PeekMessageW(&mut message, null_mut(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE) };
+            if available == 0 {
+                return None;
+            }
+            if message.message == WM_HOTKEY {
+                return Some(message.wParam as i32);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn parses_default_show_and_selection_sequences() {
+            let show = HotkeySpec::parse("Ctrl+Alt+T").unwrap();
+            assert_eq!(show.modifiers, MOD_CONTROL | MOD_ALT);
+            assert_eq!(show.virtual_key, b'T' as u32);
+            let selection = HotkeySpec::parse("ctrl + shift + D").unwrap();
+            assert_eq!(selection.modifiers, MOD_CONTROL | MOD_SHIFT);
+            assert_eq!(selection.virtual_key, b'D' as u32);
+        }
+
+        #[test]
+        fn parses_function_and_special_keys() {
+            assert_eq!(HotkeySpec::parse("Ctrl+F9").unwrap().virtual_key, 0x78);
+            assert_eq!(HotkeySpec::parse("Alt+Space").unwrap().virtual_key, 0x20);
+            assert_eq!(
+                HotkeySpec::parse("Win+PageDown").unwrap().modifiers,
+                MOD_WIN
+            );
+        }
+
+        #[test]
+        fn rejects_missing_modifier_conflicts_and_unknown_keys() {
+            assert_eq!(HotkeySpec::parse("T"), Err(HotkeyError::MissingModifier));
+            assert_eq!(HotkeySpec::parse("Ctrl+A+B"), Err(HotkeyError::InvalidKey));
+            assert_eq!(
+                HotkeySpec::parse("Ctrl+Nope"),
+                Err(HotkeyError::UnsupportedKey("Nope".into()))
+            );
+        }
+    }
+}

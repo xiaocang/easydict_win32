@@ -1,7 +1,7 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_google::GoogleProvider;
-use easydict_windows::clipboard;
+use easydict_windows::{clipboard, hotkey};
 use easydict_youdao::YoudaoProvider;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -107,6 +107,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
     let settings = settings_file.settings().clone();
+    let show_hotkey_registration = if settings.enable_show_window_hotkey {
+        hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
+    } else {
+        None
+    };
+    let hotkey_state = if show_hotkey_registration.is_some() {
+        format!(" · 热键 {}", settings.show_window_hotkey)
+    } else {
+        String::new()
+    };
     let use_youdao = Arc::new(AtomicBool::new(
         settings
             .main_window_enabled_services
@@ -133,8 +143,9 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     ui.set_status_text(
         format!(
-            "Rust bootstrap · 默认服务: {} · 全局热键默认关闭",
-            settings.main_window_enabled_services.join(", ")
+            "Rust bootstrap · 默认服务: {}{}",
+            settings.main_window_enabled_services.join(", "),
+            hotkey_state
         )
         .into(),
     );
@@ -150,6 +161,29 @@ fn main() -> Result<(), slint::PlatformError> {
         DEFAULT_TTL_SECONDS,
     ));
     let weak = ui.as_weak();
+    let _hotkey_timer = if show_hotkey_registration.is_some() {
+        let timer = slint::Timer::default();
+        let weak = weak.clone();
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(60),
+            move || {
+                if hotkey::poll_pressed() != Some(1) {
+                    return;
+                }
+                let Some(ui) = weak.upgrade() else { return };
+                let window = ui.window();
+                if window.is_visible() {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.show();
+                }
+            },
+        );
+        Some(timer)
+    } else {
+        None
+    };
     ui.on_switch_service({
         let weak = weak.clone();
         let use_youdao = Arc::clone(&use_youdao);

@@ -17,6 +17,9 @@ pub struct Mouse {
     worker: Arc<AtomicBool>,
 }
 impl Mouse {
+    pub fn active(&self) -> bool {
+        self.pending.is_some() || self.reading.is_some() || self.visible.is_some()
+    }
     pub fn poll(
         &mut self,
         ui: &AppWindow,
@@ -86,7 +89,9 @@ impl Mouse {
                     Ok(Some(text)) => {
                         let actions = actions::enabled(&file, true);
                         let labels = actions.iter().map(|a| a.label.to_string()).collect();
-                        if let Some(popup) = Popup::selection(gesture.point, &text, labels) {
+                        if let Some(popup) =
+                            Popup::selection(gesture.point, &text, labels, ui.get_popup_dark())
+                        {
                             self.visible = Some((gesture, popup, Instant::now(), actions));
                         }
                     }

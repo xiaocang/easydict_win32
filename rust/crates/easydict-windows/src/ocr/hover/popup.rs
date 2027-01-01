@@ -1,6 +1,7 @@
 //! A topmost, non-activating preview on the UI thread.
 use super::*;
 struct Content {
+    dark: bool,
     selection: bool,
     actions: Vec<String>,
     clicked: Cell<usize>,
@@ -13,6 +14,7 @@ struct Content {
 }
 
 fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
+    let color = |light, dark| if content.dark { dark } else { light };
     let px = |n: i32| n * content.dpi / 96;
     let mut y = px(12);
     unsafe {
@@ -54,7 +56,7 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
                     &mut rect,
                     DT_SINGLELINE | DT_CENTER | DT_VCENTER,
                 );
-                SetTextColor(dc, 0x473729);
+                SetTextColor(dc, color(0x473729, 0xf0e9e3));
                 for (index, title) in content.actions.iter().enumerate() {
                     let start = 36 + index as i32 * 80;
                     let mut bounds = RECT {
@@ -78,10 +80,10 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
             return px(36);
         }
         for (line, size, weight, color, limit) in [
-            (&content.word, 20, 600, 0x37271b, 1),
-            (&content.readings, 14, 400, 0x755e15, 2),
-            (&content.body, 16, 400, 0x473729, 6),
-            (&content.service, 13, 400, 0x856c58, 1),
+            (&content.word, 20, 600, color(0x37271b, 0xffffff), 1),
+            (&content.readings, 14, 400, color(0x755e15, 0xffdc85), 2),
+            (&content.body, 16, 400, color(0x473729, 0xf0e9e3), 6),
+            (&content.service, 13, 400, color(0x856c58, 0xd5c7bc), 1),
         ] {
             if line.is_empty() {
                 continue;
@@ -142,10 +144,10 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
                     top: px(8),
                     bottom: px(43),
                 };
-                let bg = CreateSolidBrush(0xf5f4dc);
+                let bg = CreateSolidBrush(if content.dark { 0x59462a } else { 0xf5f4dc });
                 FillRect(dc, &button, bg);
                 DeleteObject(bg);
-                SetTextColor(dc, 0x755e15);
+                SetTextColor(dc, if content.dark { 0xffdc85 } else { 0x755e15 });
                 let mut label: Vec<_> = "打开 ↗".encode_utf16().collect();
                 DrawTextW(
                     dc,
@@ -195,7 +197,8 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             if !content.is_null() {
                 let mut rect = zeroed();
                 GetClientRect(hwnd, &mut rect);
-                FillRect(dc, &rect, GetStockObject(WHITE_BRUSH) as _);
+                SetDCBrushColor(dc, if (*content).dark { 0x282522 } else { 0xffffff });
+                FillRect(dc, &rect, GetStockObject(DC_BRUSH) as _);
                 draw(dc, &*content, false);
             }
             EndPaint(hwnd, &ps);
@@ -205,33 +208,74 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
     }
 }
 
+enum Anchor {
+    Selection(Position),
+    Word(WordBounds),
+}
+fn place(b: WordBounds, width: i32, height: i32, work: RECT, gap: i32) -> Position {
+    let x = b.left.min(work.right - width).max(work.left);
+    let below = b.bottom + gap;
+    let above = b.top - gap - height;
+    let y = if below + height <= work.bottom {
+        below
+    } else if above >= work.top {
+        above
+    } else {
+        work.bottom - height
+    };
+    Position(x, y.max(work.top))
+}
+fn safe_zone(b: WordBounds, r: RECT, margin: i32) -> WordBounds {
+    WordBounds {
+        left: b.left.min(r.left) - margin,
+        top: b.top.min(r.top) - margin,
+        right: b.right.max(r.right) + margin,
+        bottom: b.bottom.max(r.bottom) + margin,
+    }
+}
+
 pub struct Popup {
+    zone: WordBounds,
     hwnd: HWND,
     content: Box<Content>,
 }
 impl Popup {
     pub fn show(
-        p: Position,
+        bounds: WordBounds,
         word: &str,
         readings: &str,
         body: &str,
         service: &str,
+        dark: bool,
     ) -> Option<Self> {
-        Self::create(p, word, readings, body, service, false, vec![])
+        Self::create(
+            Anchor::Word(bounds),
+            word,
+            readings,
+            body,
+            service,
+            dark,
+            vec![],
+        )
     }
-    pub fn selection(p: Position, word: &str, actions: Vec<String>) -> Option<Self> {
-        Self::create(p, word, "", "", "", true, actions)
+    pub fn selection(p: Position, word: &str, actions: Vec<String>, dark: bool) -> Option<Self> {
+        Self::create(Anchor::Selection(p), word, "", "", "", dark, actions)
     }
     fn create(
-        p: Position,
+        anchor: Anchor,
         word: &str,
         readings: &str,
         body: &str,
         service: &str,
-        selection: bool,
+        dark: bool,
         actions: Vec<String>,
     ) -> Option<Self> {
         unsafe {
+            let selection = matches!(anchor, Anchor::Selection(_));
+            let p = match anchor {
+                Anchor::Selection(p) => p,
+                Anchor::Word(b) => Position(b.left.midpoint(b.right), b.top.midpoint(b.bottom)),
+            };
             let class = if selection {
                 windows_sys::w!("EasydictRustSelection")
             } else {
@@ -274,6 +318,7 @@ impl Popup {
             }
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
             let content = Box::new(Content {
+                dark,
                 selection,
                 actions,
                 clicked: Cell::new(0),
@@ -296,17 +341,41 @@ impl Popup {
             };
             let gap = 20 * dpi / 96;
             let work = monitor.rcWork;
-            let x = (p.0 - gap).min(work.right - width).max(work.left);
-            let y = if p.1 + gap + height <= work.bottom {
-                p.1 + gap
-            } else {
-                (p.1 - height - gap).max(work.top)
+            let bounds = match anchor {
+                Anchor::Selection(_) => WordBounds {
+                    left: p.0 - gap,
+                    top: p.1,
+                    right: p.0,
+                    bottom: p.1,
+                },
+                Anchor::Word(b) => b,
             };
+            let Position(x, y) = place(
+                bounds,
+                width,
+                height,
+                work,
+                if selection { gap } else { 8 * dpi / 96 },
+            );
+            let zone = safe_zone(
+                bounds,
+                RECT {
+                    left: x,
+                    top: y,
+                    right: x + width,
+                    bottom: y + height,
+                },
+                12 * dpi / 96,
+            );
             let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, gap, gap);
             if SetWindowRgn(hwnd, region, 0) == 0 {
                 DeleteObject(region);
             }
-            let popup = Self { hwnd, content };
+            let popup = Self {
+                hwnd,
+                content,
+                zone,
+            };
             if SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -332,15 +401,8 @@ impl Popup {
             .then(|| self.content.word.clone())
     }
     pub fn contains(&self, p: Position) -> bool {
-        unsafe {
-            let mut r = zeroed();
-            if GetWindowRect(self.hwnd, &mut r) == 0 {
-                return false;
-            }
-            let gap = 20 * self.content.dpi / 96;
-            (r.left - gap..=r.right + gap).contains(&p.0)
-                && (r.top - gap..=r.bottom + gap).contains(&p.1)
-        }
+        (self.zone.left..=self.zone.right).contains(&p.0)
+            && (self.zone.top..=self.zone.bottom).contains(&p.1)
     }
 }
 impl Drop for Popup {
@@ -356,13 +418,48 @@ impl Drop for Popup {
 mod tests {
     use super::*;
     #[test]
+    fn placement_respects_negative_monitors_edges_and_long_words() {
+        let work = RECT {
+            left: -1920,
+            top: -100,
+            right: 0,
+            bottom: 980,
+        };
+        let word = WordBounds::new(-510.3, 150.7, 480., 39.);
+        assert_eq!(place(word, 320, 175, work, 8), Position(-511, 198));
+        let popup = RECT {
+            left: -511,
+            top: 198,
+            right: -191,
+            bottom: 373,
+        };
+        assert_eq!(
+            safe_zone(word, popup, 12),
+            WordBounds {
+                left: -523,
+                top: 138,
+                right: -18,
+                bottom: 385
+            }
+        );
+        let bottom = WordBounds::new(-128., 930., 50., 26.);
+        assert_eq!(place(bottom, 320, 175, work, 8), Position(-320, 747));
+        assert_eq!(place(bottom, 2000, 1100, work, 8), Position(-1920, -100));
+        let top = WordBounds::new(-1930., -150., 200., 12.);
+        assert_eq!(place(top, 300, 250, work, 8), Position(-1920, -100));
+    }
+    #[test]
     #[ignore = "requires an interactive desktop"]
     fn selection_button_opens_once_without_activating() {
         unsafe {
             let before = GetForegroundWindow();
-            let button =
-                Popup::selection(Position(200, 200), "sample", vec!["A".into(), "B".into()])
-                    .unwrap();
+            let button = Popup::selection(
+                Position(200, 200),
+                "sample",
+                vec!["A".into(), "B".into()],
+                true,
+            )
+            .unwrap();
             UpdateWindow(button.hwnd);
             assert!(button.take_open().is_none());
             SendMessageW(button.hwnd, WM_LBUTTONDOWN, 1, 0x00100010);
@@ -386,11 +483,12 @@ mod tests {
         unsafe {
             let before = GetForegroundWindow();
             let popup = Popup::show(
-                Position(100, 100),
+                WordBounds::new(100., 100., 110., 25.),
                 "hello",
                 "英 /həˈləʊ/  美 /həˈloʊ/",
                 "你好",
                 "Test",
+                true,
             )
             .unwrap();
             UpdateWindow(popup.hwnd);
@@ -398,6 +496,9 @@ mod tests {
             let mut r = zeroed();
             assert_ne!(GetWindowRect(popup.hwnd, &mut r), 0);
             assert!(popup.contains(Position(r.left + 30, r.top + 20)));
+            assert!(popup.contains(Position(200, 110)));
+            assert!(popup.contains(Position(160, 127)));
+            assert!(!popup.contains(Position(r.right + 100, r.bottom + 100)));
             let hwnd = popup.hwnd;
             drop(popup);
             assert_eq!(IsWindow(hwnd), 0);

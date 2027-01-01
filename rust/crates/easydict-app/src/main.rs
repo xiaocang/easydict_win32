@@ -217,6 +217,8 @@ slint::slint! {
         callback ocr-translate(bool);
         callback stop-ocr();
         in-out property <bool> ocr-active;
+        in-out property <bool> selection-active;
+        out property <bool> popup-dark: Ink.dark;
         callback switch-service(int);
         callback switch-target(int);
         in property <[string]> action-names;
@@ -1878,6 +1880,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.invoke_open_profile(1, text.into());
                     }
                 }
+                ui.set_selection_active(mouse.active());
                 if let Err(e) = tray_icon.poll() {
                     eprintln!("[rust-tray] {e}");
                     if !ui.window().is_visible() && !ui.get_ocr_active() {

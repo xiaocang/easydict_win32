@@ -163,11 +163,12 @@ fn target(word: &str, first: Language, second: Language) -> Language {
 }
 
 enum Update {
-    Found(String),
+    Found(String, native::WordBounds),
     Ready(String, String, String, String),
 }
 struct Session {
     anchor: Position,
+    bounds: Option<native::WordBounds>,
     since: Instant,
     started: Option<Instant>,
     inbox: Option<mpsc::Receiver<Update>>,
@@ -183,6 +184,7 @@ impl Session {
     fn new(anchor: Position, now: Instant) -> Self {
         Self {
             anchor,
+            bounds: None,
             since: now,
             started: None,
             inbox: None,
@@ -191,21 +193,22 @@ impl Session {
         }
     }
     fn contains(&self, p: Position) -> bool {
+        if let Some(popup) = &self.popup {
+            return popup.contains(p);
+        }
         let tolerance = if self.started.is_none() {
             3
-        } else if self.popup.is_some() {
-            8
         } else if self.inbox.is_some() {
             16
         } else {
             24
         };
-        self.anchor.near(p, tolerance) || self.popup.as_ref().is_some_and(|w| w.contains(p))
+        self.anchor.near(p, tolerance)
     }
     fn ready(&self, now: Instant, delay: Duration) -> bool {
         self.started.is_none() && now.duration_since(self.since) >= delay
     }
-    fn poll(&mut self, now: Instant) {
+    fn poll(&mut self, now: Instant, dark: bool) {
         let Some(rx) = &self.inbox else { return };
         if self
             .started
@@ -217,12 +220,15 @@ impl Session {
             return;
         }
         match rx.try_recv() {
-            Ok(Update::Found(word)) => {
-                self.popup = Popup::show(self.anchor, &word, "", "正在查询…", "Easydict")
+            Ok(Update::Found(word, bounds)) => {
+                self.bounds = Some(bounds);
+                self.popup = Popup::show(bounds, &word, "", "正在查询…", "Easydict", dark)
             }
             Ok(Update::Ready(word, readings, body, name)) => {
                 self.inbox = None;
-                self.popup = Popup::show(self.anchor, &word, &readings, &body, &name);
+                self.popup = self
+                    .bounds
+                    .and_then(|bounds| Popup::show(bounds, &word, &readings, &body, &name, dark));
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.inbox = None;
@@ -271,6 +277,13 @@ pub fn install(
             Duration::from_millis(50),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
+                if ui.get_selection_active()
+                    || ui.get_ocr_active()
+                    || selecting.load(Ordering::Acquire)
+                {
+                    current = None;
+                    return;
+                }
                 if let Some(word) = current
                     .as_ref()
                     .and_then(|s| s.popup.as_ref())
@@ -281,14 +294,10 @@ pub fn install(
                         state.inbox = None;
                         state.popup = None;
                     }
-                    if !ui.get_ocr_active() {
-                        ui.invoke_open_profile(1, word.into());
-                    }
+                    ui.invoke_open_profile(1, word.into());
                     return;
                 }
-                let p = trigger
-                    .pointer(&modifier)
-                    .filter(|_| !ui.get_ocr_active() && !selecting.load(Ordering::Acquire));
+                let p = trigger.pointer(&modifier);
                 let Some(p) = p else {
                     current = None;
                     return;
@@ -298,7 +307,7 @@ pub fn install(
                     current = Some(Session::new(p, now));
                 }
                 let state = current.as_mut().unwrap();
-                state.poll(now);
+                state.poll(now, ui.get_popup_dark());
                 if !state.ready(now, delay) {
                     return;
                 }
@@ -327,10 +336,12 @@ pub fn install(
                         return;
                     }
 
-                    let Some(word) = native::lookup(p, fallback, &tag, &active) else {
+                    let Some(native::WordHit { text: word, bounds }) =
+                        native::lookup(p, fallback, &tag, &active)
+                    else {
                         return;
                     };
-                    if !active() || tx.send(Update::Found(word.clone())).is_err() {
+                    if !active() || tx.send(Update::Found(word.clone(), bounds)).is_err() {
                         return;
                     }
 
@@ -421,7 +432,7 @@ mod tests {
         session.started = Some(now);
         session.inbox = Some(mpsc::channel().1);
         assert!(!session.contains(Position(-10, 20)));
-        session.poll(now);
+        session.poll(now, false);
         assert!(session.contains(Position(-10, 20)));
         assert!(!session.ready(now + delay, delay));
         let token = session.cancelled.clone();
@@ -435,9 +446,17 @@ mod tests {
         let (send, rx) = mpsc::channel();
         state.started = Some(now);
         state.inbox = Some(rx);
-        state.poll(now + Duration::from_secs(7));
+        state.poll(now + Duration::from_secs(7), false);
         assert!(state.cancelled.load(Ordering::Acquire));
-        assert!(send.send(Update::Found("late".into())).is_err());
+        assert!(
+            send.send(Update::Ready(
+                "late".into(),
+                String::new(),
+                String::new(),
+                String::new()
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn local_hover_preserves_order_and_never_falls_back_when_explicit() {

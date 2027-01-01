@@ -464,7 +464,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   goes to a translation service. Identified password fields are skipped,
   but applications with inaccessible custom controls may not flag them.
   Disable OCR fallback to require accessible text. A nonactivating preview
-  shows the word, translation and provider. Releasing the trigger or moving
+  shows the word, translation and provider. It follows the word bounds from
+  UI Automation or OCR, moving above the word at the bottom of the screen.
+  The area between the word and preview keeps the query active. Selection
+  actions take priority over hover, and both popups use the application
+  color scheme. Releasing the trigger or moving
   away dismisses it. In-flight calls can finish after dismissal. Click 打开 ↗
   to query the word with the Mini service list. The preview displays
   two distinct readings at most, six definition lines with four meanings

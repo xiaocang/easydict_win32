@@ -98,14 +98,39 @@ fn normalized(text: &str) -> Option<String> {
     Some(word.to_owned())
 }
 
+/// Physical desktop coordinates, shared by accessibility and pixel lookup.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WordBounds {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+impl WordBounds {
+    fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self {
+            left: x.floor() as i32,
+            top: y.floor() as i32,
+            right: (x + width).ceil() as i32,
+            bottom: (y + height).ceil() as i32,
+        }
+    }
+}
+#[derive(Debug, PartialEq)]
+pub struct WordHit {
+    pub text: String,
+    pub bounds: WordBounds,
+}
+
 // UIA returns an owned SAFEARRAY of x,y,width,height tuples, in screen pixels.
-fn hit(range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange, p: Position) -> bool {
+fn hit(
+    range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange,
+    p: Position,
+) -> Option<WordBounds> {
     unsafe {
-        let Ok(a) = range.GetBoundingRectangles() else {
-            return false;
-        };
+        let a = range.GetBoundingRectangles().ok()?;
         if a.is_null() {
-            return false;
+            return None;
         }
         let found = (|| {
             if SafeArrayGetDim(a) != 1 || SafeArrayGetElemsize(a) != 8 {
@@ -118,26 +143,27 @@ fn hit(range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange, p: Pos
                 SafeArrayGetElement(a, &i, (&mut rect[n % 4] as *mut f64).cast()).ok()?;
                 if n % 4 == 3 {
                     let [x, y, w, h] = rect;
-                    if w > 0.
+                    if w.is_finite()
+                        && w > 0.
                         && h > 0.
                         && h <= 120.
                         && (x - 4. ..=x + w + 4.).contains(&f64::from(p.0))
                         && (y - 4. ..=y + h + 4.).contains(&f64::from(p.1))
                     {
-                        return Some(());
+                        return Some(WordBounds::new(x, y, w, h));
                     }
                 }
             }
             None
         })();
         let _ = SafeArrayDestroy(a);
-        found.is_some()
+        found
     }
 }
 
 enum Accessible {
     Private,
-    Word(String),
+    Word(WordHit),
     Missing,
 }
 fn accessible(p: Position) -> windows::core::Result<Accessible> {
@@ -154,10 +180,11 @@ fn accessible(p: Position) -> windows::core::Result<Accessible> {
                 element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
             {
                 if let Ok(range) = pattern.RangeFromPoint(pt) {
-                    if range.ExpandToEnclosingUnit(TextUnit_Word).is_ok() && hit(&range, p) {
-                        if let Some(text) = normalized(&range.GetText(64)?.to_string()) {
-                            return Ok(Accessible::Word(text));
-                        }
+                    if range.ExpandToEnclosingUnit(TextUnit_Word).is_ok()
+                        && let Some(bounds) = hit(&range, p)
+                        && let Some(text) = normalized(&range.GetText(64)?.to_string())
+                    {
+                        return Ok(Accessible::Word(WordHit { text, bounds }));
                     }
                 }
             }
@@ -186,7 +213,12 @@ fn protected_edit(hwnd: HWND) -> bool {
 }
 
 /// Run on a worker. Screen pixels never leave this module.
-pub fn lookup(p: Position, fallback: bool, tag: &str, active: &dyn Fn() -> bool) -> Option<String> {
+pub fn lookup(
+    p: Position,
+    fallback: bool,
+    tag: &str,
+    active: &dyn Fn() -> bool,
+) -> Option<WordHit> {
     let _runtime = Runtime::start().ok()?;
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -323,7 +355,12 @@ mod tests {
                 assert_eq!(
                     word_at(&engine, r, &bytes, (x, 54), scale, &|| true)
                         .unwrap()
-                        .as_deref(),
+                        .as_ref()
+                        .map(|hit| {
+                            assert!((hit.bounds.left..=hit.bounds.right).contains(&x));
+                            assert!((hit.bounds.top..=hit.bounds.bottom).contains(&54));
+                            hit.text.as_str()
+                        }),
                     expected,
                     "{scale} {x}"
                 );
@@ -334,7 +371,8 @@ mod tests {
             assert_eq!(
                 word_at(&engine, r, &tiny, (x, 43), 2., &|| true)
                     .unwrap()
-                    .as_deref(),
+                    .as_ref()
+                    .map(|hit| hit.text.as_str()),
                 Some(expected)
             );
         }

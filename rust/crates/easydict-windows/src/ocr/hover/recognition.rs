@@ -40,7 +40,7 @@ fn rank(x: f64, y: f64, w: f64, h: f64) -> Option<(f64, f64)> {
 }
 
 struct Reading {
-    word: Option<String>,
+    word: Option<WordHit>,
     heights: Vec<f64>,
 }
 fn pass(
@@ -71,15 +71,22 @@ fn pass(
             ) && best.is_none_or(|previous| score < previous)
             {
                 best = Some(score);
-                selected = Some(word);
+                let bounds = WordBounds::new(
+                    src.x as f64 + b.X as f64 * sx,
+                    src.y as f64 + b.Y as f64 * sy,
+                    b.Width as f64 * sx,
+                    b.Height as f64 * sy,
+                );
+                selected = Some((word, bounds));
             }
         }
         heights.push(bottom - top);
     }
-    let word = selected
-        .map(|w| w.Text())
-        .transpose()?
-        .and_then(|s| normalized(&s.to_string()));
+    let word = if let Some((w, bounds)) = selected {
+        normalized(&w.Text()?.to_string()).map(|text| WordHit { text, bounds })
+    } else {
+        None
+    };
     Ok(Reading { word, heights })
 }
 
@@ -90,7 +97,7 @@ pub(super) fn word_at(
     point: Point,
     scale: f64,
     active: &dyn Fn() -> bool,
-) -> windows::core::Result<Option<String>> {
+) -> windows::core::Result<Option<WordHit>> {
     if !active() {
         return Ok(None);
     }
@@ -111,11 +118,21 @@ pub(super) fn word_at(
         && let Ok(Reading {
             word: Some(next), ..
         }) = pass(engine, r, larger, bytes, point)
-        && prefer_retry(word.as_deref().unwrap_or_default(), &next)
+        && prefer_retry(
+            word.as_ref().map_or("", |hit| hit.text.as_str()),
+            &next.text,
+        )
     {
         word = Some(next);
     }
-    Ok(if active() { word.map(correct_il) } else { None })
+    Ok(if active() {
+        word.map(|mut hit| {
+            hit.text = correct_il(hit.text);
+            hit
+        })
+    } else {
+        None
+    })
 }
 
 // Only OCR guesses need this correction. Never rewrite accessible text.

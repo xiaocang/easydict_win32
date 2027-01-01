@@ -1700,6 +1700,9 @@ fn mouse_selection_to_mini() {
             "TextActions":[{"Id":"service:ollama","Title":"Ollama","Type":"RunService","ServiceId":"ollama","ShowOnPopButton":true}],
             "MiniWindowServiceEnabledQuery":{"ollama":!service_action,"custom-openai":service_action},
             "MouseSelectionTranslate":true,"MouseSelectionPopDelayMs":220,
+            "HoverWordLookupEnabled":true,"HoverWordLookupModifier":"None",
+            "HoverWordLookupServiceId":"mdx::fixture","HoverWordLookupUseOcrFallback":false,
+            "HoverWordLookupDelayMs":350,"AppTheme":"Dark",
             "MainWindowEnabledServices":[],"MiniWindowEnabledServices":["ollama","custom-openai"],"HistoryEnabled":true,
             "FirstLanguage":"en","SecondLanguage":"zh","OllamaEndpoint":endpoint,
             "ClipboardMonitoring":false,"QuickStartHasBeenShown":true
@@ -1793,6 +1796,20 @@ fn mouse_selection_to_mini() {
                 null(),
             );
             (!h.is_null() && IsWindowVisible(h) != 0).then_some(h)
+        });
+        // Pump the fixture's UIA messages past the hover dwell time. The selection
+        // toolbar must retain priority even without a hover modifier.
+        let start = Instant::now();
+        wait_for("selection retains priority", || {
+            let preview = window(
+                app.0.id(),
+                null_mut(),
+                windows_sys::w!("EasydictRustHover"),
+                null(),
+            );
+            assert!(preview.is_null() || IsWindowVisible(preview) == 0);
+            assert_ne!(IsWindowVisible(popup), 0);
+            (start.elapsed() > Duration::from_millis(750)).then_some(())
         });
         assert_eq!(GetForegroundWindow(), host);
         assert_eq!(

@@ -236,7 +236,7 @@ target while the migration is incomplete; none of its files are removed here.
   The native tray uses Shell_NotifyIconW with its own callback window.
   Left/double-click shows and activates the main window. Right-click builds a
   native Win32 popup menu with Show, Translate Clipboard, OCR Translate,
-  Mini, Fixed, Settings and Exit commands. Like WinUI, the Mini and Fixed
+  Mini, Fixed, Quick Start, Settings and Exit commands. Like WinUI, the Mini and Fixed
   tray toggles show or hide the shared window. OCR, Mini and Fixed labels
   show the current shortcut or disabled state. The tray embeds the original
   Default, E, AJP and 文 artwork for light and dark taskbars. It refreshes
@@ -244,8 +244,15 @@ target while the migration is incomplete; none of its files are removed here.
   Command IDs are queued atomically and executed on the Slint timer thread.
   Show activates the window, Translate Clipboard fills the source box and
   invokes the selected engine, Settings opens the engine settings window, and
-  Exit quits the Slint event loop. Quick start and browser
-  menu actions remain pending.
+  Exit quits the Slint event loop. Browser integration actions remain pending.
+  快速上手 opens from the main window or tray. It also appears once for a
+  new profile on ordinary startup, respecting legacy QuickStart progress.
+  Launch arguments bypass it. Selection and screenshot walkthroughs play
+  offline inside the guide without capturing the desktop. Practice submits
+  the selected part of the sample to enabled automatic Mini services, with
+  at most two concurrent workers and a 60-second UI deadline. The first
+  nonempty result wins. Leaving the page ignores late results. The support
+  invitation provides a selectable project address after successful practice.
 
   The main window and tray offer 截图翻译. Drag across the dimmed virtual
   desktop to select a region. Escape or right-click cancels. A dedicated

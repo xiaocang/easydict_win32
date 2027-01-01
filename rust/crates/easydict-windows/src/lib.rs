@@ -519,6 +519,7 @@ pub mod tray {
     const MENU_TRANSLATE_CLIPBOARD: u32 = 2;
     const MENU_SETTINGS: u32 = 3;
     const MENU_OCR: u32 = 5;
+    const MENU_GUIDE: u32 = 8;
     const MENU_MINI: u32 = 6;
     const MENU_FIXED: u32 = 7;
     const MENU_EXIT: u32 = 4;
@@ -530,6 +531,7 @@ pub mod tray {
         ShowWindow,
         TranslateClipboard,
         OcrTranslate,
+        QuickStart,
         MiniWindow,
         FixedWindow,
         OpenSettings,
@@ -541,6 +543,7 @@ pub mod tray {
             match self {
                 Self::ShowWindow => MENU_SHOW,
                 Self::OcrTranslate => MENU_OCR,
+                Self::QuickStart => MENU_GUIDE,
                 Self::MiniWindow => MENU_MINI,
                 Self::FixedWindow => MENU_FIXED,
                 Self::TranslateClipboard => MENU_TRANSLATE_CLIPBOARD,
@@ -553,6 +556,7 @@ pub mod tray {
             match id {
                 MENU_SHOW => Some(Self::ShowWindow),
                 MENU_OCR => Some(Self::OcrTranslate),
+                MENU_GUIDE => Some(Self::QuickStart),
                 MENU_MINI => Some(Self::MiniWindow),
                 MENU_FIXED => Some(Self::FixedWindow),
                 MENU_TRANSLATE_CLIPBOARD => Some(Self::TranslateClipboard),
@@ -759,6 +763,7 @@ pub mod tray {
                 }
             });
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            append_menu_item(menu, MENU_GUIDE, "快速上手");
             append_menu_item(menu, MENU_SETTINGS, "设置");
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             append_menu_item(menu, MENU_EXIT, "退出");
@@ -864,6 +869,7 @@ pub mod tray {
                 TrayCommand::ShowWindow,
                 TrayCommand::TranslateClipboard,
                 TrayCommand::OcrTranslate,
+                TrayCommand::QuickStart,
                 TrayCommand::MiniWindow,
                 TrayCommand::FixedWindow,
                 TrayCommand::OpenSettings,

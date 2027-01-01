@@ -1,4 +1,5 @@
 mod documents;
+mod guide;
 mod hover;
 mod languages;
 mod ocr_worker;
@@ -29,6 +30,7 @@ use std::sync::{Arc, Mutex};
 slint::slint! {
     #[edition = "1.19"]
     import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
+    import { GuidePage } from "guide.slint";
     export { Palette }
 
     export struct ServiceRow {name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
@@ -120,8 +122,30 @@ slint::slint! {
         callback clear-api-key();
         callback open-settings();
         callback open-documents();
+        callback open-guide();
+        callback leave-guide();
+        callback practice(string,int,int);
+        callback dismiss-support();
+        in-out property<bool> guide-open;
+        in-out property<bool> guide-busy;
+        in-out property<bool> guide-done;
+        in-out property<bool> guide-invite;
+        in-out property<string> guide-answer;
+        in-out property<string> guide-service;
+        in-out property<string> guide-status;
+        if root.guide-open: GuidePage {
+            width:parent.width;height:parent.height;
+            busy:root.guide-busy;completed:root.guide-done;invite:root.guide-invite;
+            answer:root.guide-answer;status:root.guide-status;service:root.guide-service;
+            translate(t,a,b)=>{root.practice(t,a,b);}
+            dismiss=>{root.dismiss-support();}
+            settings=>{root.open-settings();}
+            leave=>{root.leave-guide();}
+        }
 
         VerticalBox {
+            visible:!root.guide-open;
+            width:parent.width;height:parent.height;
             padding: 20px;
             spacing: 10px;
 
@@ -134,6 +158,7 @@ slint::slint! {
                 color: #155e75;
                 horizontal-alignment: left;
             }
+            Button {text:"快速上手";enabled:!root.ocr-active;clicked=>{root.open-guide();}}
             Button {text: "长文档翻译"; clicked => { root.open-documents(); }}
             }
             Text {
@@ -153,7 +178,7 @@ slint::slint! {
                     clicked => { root.switch-target(); }
                 }
                 if root.show-swap && !root.grammar-mode: Button {
-                    text:"⇄"; enabled:!root.ocr-active; clicked=>{root.swap-languages();}
+                    text:"交换"; enabled:!root.ocr-active; clicked=>{root.swap-languages();}
                 }
                 Button {
                     text: (root.auto-direction?"第一语言 · ":"源语言 · ") + root.source-language;
@@ -828,6 +853,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
     let settings = settings_file.settings().clone();
+    let show_guide = guide::should_show(
+        &settings,
+        !settings_path.exists(),
+        std::env::args_os().len() == 1,
+    );
     let initial_theme = theme_code(&settings.app_theme);
     let theme_index = Arc::new(AtomicU8::new(initial_theme));
     ui.set_theme_label(theme_name(initial_theme).into());
@@ -979,6 +1009,9 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let generation = ocr_generation.clone();
             let id = generation.fetch_add(1, Ordering::SeqCst) + 1;
+            if !silent && ui.get_guide_open() {
+                ui.invoke_leave_guide();
+            }
             ui.set_ocr_active(true);
             let visible = ui.window().is_visible();
             let _ = ui.window().hide();
@@ -1211,6 +1244,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 }
                             }
                         }
+                        tray::TrayCommand::QuickStart => ui.invoke_open_guide(),
                         tray::TrayCommand::OpenSettings => {
                             ui.invoke_open_settings();
                         }
@@ -1972,6 +2006,7 @@ fn main() -> Result<(), slint::PlatformError> {
         openai_config,
         glossary_terms,
     };
+    guide::install(&ui, settings_file.clone(), providers.clone(), cache.clone());
     hover::install(
         &ui,
         providers.clone(),
@@ -2282,6 +2317,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     if !hidden {
         ui.show()?;
+    }
+    if show_guide {
+        ui.invoke_open_guide();
     }
     if launch == Launch::Ocr {
         let weak = ui.as_weak();

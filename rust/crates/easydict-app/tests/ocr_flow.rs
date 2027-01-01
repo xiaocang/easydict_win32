@@ -742,3 +742,126 @@ fn hover_word_to_nonactivating_preview() {
     drop(fixture);
     fs::remove_dir_all(profile).unwrap();
 }
+
+#[test]
+#[ignore = "needs an interactive Windows desktop for the Slint practice selection"]
+fn quick_start_offline_then_selected_text_practice() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let profile = std::env::temp_dir().join(format!(
+        "easydict-practice-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let dir = profile.join("Easydict");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    fs::write(
+        &path,
+        serde_json::json!({
+            "QuickStartAutoShowPending":true,
+            "MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint,
+            "FirstLanguage":"en","SecondLanguage":"zh"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let launch = || {
+        App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
+            .env("LOCALAPPDATA", &profile)
+            .env("OLLAMA_ENDPOINT", &endpoint)
+            .env("SLINT_BACKEND", "winit-software")
+            .env("NO_PROXY", "127.0.0.1")
+            .spawn()
+            .unwrap())
+    };
+    let flag = |key: &str| -> Option<bool> {
+        let settings: serde_json::Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+        settings[key].as_bool()
+    };
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let main = |app: &App| {
+        wait_for("quick start window", || {
+            let h = window(
+                app.0.id(),
+                null_mut(),
+                null(),
+                windows_sys::w!("Easydict · Rust rewrite"),
+            );
+            (!h.is_null() && unsafe { IsWindowVisible(h) } != 0).then_some(h)
+        })
+    };
+    let app = launch();
+    let hwnd = main(&app);
+    wait_for("first launch saved", || {
+        flag("QuickStartHasBeenShown").filter(|f| *f)
+    });
+    assert_eq!(flag("QuickStartAutoShowPending"), Some(false));
+    let mut rect = unsafe { std::mem::zeroed() };
+    unsafe {
+        assert_ne!(GetClientRect(hwnd, &mut rect), 0);
+    }
+    let post = |msg, down: bool, x: i32, y: i32| unsafe {
+        let point = (x * rect.right / 900) | ((y * rect.bottom / 950) << 16);
+        assert_ne!(PostMessageW(hwnd, msg, down as usize, point as isize), 0);
+        thread::sleep(Duration::from_millis(45));
+    };
+    let click = |x, y| {
+        post(WM_MOUSEMOVE, false, x, y);
+        post(WM_LBUTTONDOWN, true, x, y);
+        post(WM_LBUTTONUP, false, x, y);
+        thread::sleep(Duration::from_millis(150));
+    };
+    thread::sleep(Duration::from_millis(500));
+    click(650, 205);
+    click(140, 835);
+    click(730, 835);
+    assert!(listener.accept().is_err(), "offline preview sent a request");
+    // Start within the text, past the inset at the left edge of the card.
+    post(WM_MOUSEMOVE, false, 76, 270);
+    post(WM_LBUTTONDOWN, true, 76, 270);
+    for x in (85..=220).step_by(15) {
+        post(WM_MOUSEMOVE, true, x, 270);
+    }
+    post(WM_LBUTTONUP, false, 220, 270);
+    click(420, 365);
+    let (mut stream, body, _) = receive(&listener);
+    let content = body["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        content.contains("small") && !content.contains("difference"),
+        "{content}"
+    );
+    let response = "data: {\"choices\":[{\"delta\":{\"content\":\"小改变\"}}]}\n\ndata: [DONE]\n\n";
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+    drop(stream);
+    wait_for("successful selection practice", || {
+        flag("QuickStartPracticeSucceeded").filter(|f| *f)
+    });
+    assert_eq!(flag("SupportInvitationWasShown"), Some(true));
+    drop(app);
+    let saved = fs::metadata(&path).unwrap().modified().unwrap();
+    let app = launch();
+    main(&app);
+    thread::sleep(Duration::from_millis(500));
+    // Re-opening the guide writes progress. Ordinary second launch must leave it alone.
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), saved);
+    assert!(
+        !dir.join("rust-history.json").is_file()
+            || !fs::read_to_string(dir.join("rust-history.json"))
+                .unwrap()
+                .contains("小改变")
+    );
+    assert!(listener.accept().is_err());
+    drop(app);
+    fs::remove_dir_all(profile).unwrap();
+}

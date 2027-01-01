@@ -21,7 +21,7 @@ fn services(s: &AppSettings, profile: i32) -> (&[String], &Modes) {
         ),
     }
 }
-fn rows(s: &AppSettings, profile: i32) -> Vec<(u8, bool)> {
+pub(super) fn rows(s: &AppSettings, profile: i32) -> Vec<(u8, bool)> {
     let (list, flags) = services(s, profile);
     let mut out = Vec::new();
     for id in list {
@@ -268,6 +268,9 @@ pub fn install(
         let weak = weak.clone();
         move |profile, text| {
             let Some(ui) = weak.upgrade() else { return };
+            if ui.get_guide_open() {
+                ui.invoke_leave_guide();
+            }
             ui.invoke_invalidate_translation();
             ui.set_profile_index(profile);
             ui.set_next_profile(profile);
@@ -309,6 +312,9 @@ pub fn install(
         let weak = weak.clone();
         move |screenshot| {
             if let Some(ui) = weak.upgrade() {
+                if ui.get_guide_open() {
+                    ui.invoke_leave_guide();
+                }
                 ui.invoke_submit_profile(i32::from(screenshot), screenshot, false);
             }
         }

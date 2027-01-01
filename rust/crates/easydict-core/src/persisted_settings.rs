@@ -97,6 +97,7 @@ pub struct AppSettings {
     pub show_pin_button: bool,
     pub show_source_play_button: bool,
     pub show_swap_button: bool,
+    pub enable_local_dictionary_suggestions: bool,
     pub markdown_result_rendering_enabled: bool,
     pub result_font_scale: f64,
     pub phonetic_font_scale: f64,
@@ -230,6 +231,7 @@ impl Default for AppSettings {
             show_pin_button:true,
             show_source_play_button:true,
             show_swap_button:true,
+            enable_local_dictionary_suggestions:false,
             markdown_result_rendering_enabled:false,
             result_font_scale:1.0,
             phonetic_font_scale:1.4,
@@ -408,6 +410,21 @@ impl SettingsFile {
         self.save()
     }
 
+    /// Only expose the non-secret fields needed to locate a WinUI index.
+    pub fn dictionary_sources(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.values
+            .get("ImportedMdxDictionaries")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let id = item["ServiceId"].as_str()?;
+                let name = item["DisplayName"].as_str()?;
+                let path = item["FilePath"].as_str()?;
+                (id.starts_with("mdx::") && !name.trim().is_empty() && !path.is_empty())
+                    .then_some((id, name, path))
+            })
+    }
     pub fn settings(&self) -> &AppSettings {
         &self.settings
     }

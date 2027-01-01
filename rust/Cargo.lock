@@ -1272,6 +1272,7 @@ name = "easydict-app"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "easydict-cache",
  "easydict-core",
  "easydict-deepl",
@@ -1300,6 +1301,7 @@ dependencies = [
  "sha2",
  "slint",
  "tokio",
+ "unicode-normalization",
  "uuid",
  "windows-sys 0.59.0",
 ]

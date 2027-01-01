@@ -482,6 +482,7 @@ pub fn install(
     ui.on_submit_profile(move |profile, screenshot, explicit| {
         let Some(ui) = weak.upgrade() else { return };
         let Ok(file) = file.lock() else { return };
+        ui.invoke_dismiss_suggestions();
         let mut plan = active_plan(&file, profile, engine.load(Ordering::Relaxed));
         let settings = file.settings();
         let explain = settings.grammar_include_explanations;

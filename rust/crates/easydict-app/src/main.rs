@@ -23,6 +23,7 @@ mod markdown;
 mod requests;
 mod saved;
 mod speech;
+mod suggestions;
 mod vision;
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{Language, SettingsFile, TranslationProvider, TranslationRequest};
@@ -56,6 +57,8 @@ slint::slint! {
     export struct ActionDraft {key:string, label:string, service:bool, target:string, active:bool, strip:bool, choice:int}
     export struct MtKey {pair:bool, access-id:string,label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
+    export struct Suggestion {word:string,dictionary:string}
+    export struct DictionaryChoice {id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
     export struct ServiceRow {provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component SaveTools inherits HorizontalLayout {
@@ -175,6 +178,17 @@ slint::slint! {
         always-on-top: root.pin-window;
         callback translate(bool);
         callback insert-newline();
+        in property<bool> suggestions-enabled;
+        in-out property<[Suggestion]> suggestions;
+        in-out property<int> suggestion-index:-1;
+        out property<int> caret:source-edit.caret;
+        out property<bool> source-focused:source-edit.focused;
+        callback suggest(bool)->bool;
+        callback accept-suggestion(int);
+        callback dismiss-suggestions();
+        public function position-source(pos:int){source-edit.position-source(pos);}
+        changed source-focused=>{if !root.source-focused {root.dismiss-suggestions();}}
+        changed caret=>{if root.suggestions.length>0 {root.dismiss-suggestions();}}
         public function focus-input(){source-edit.focus();}
         callback open-profile(int,string);
         callback submit-profile(int,bool,bool);
@@ -401,13 +415,17 @@ slint::slint! {
                                 if root.source-text!="": Tool {label:"清空原文";shape:Shapes.close;enabled:!root.ocr-active;clicked=>{root.source-text="";root.invalidate-translation();root.result-text="";source-edit.focus();}}
                             }
                             source-edit := SourceEditor {
+                                suggestion-count:root.suggestions.length;
+                                selected <=> root.suggestion-index;
+                                accept-suggestion(i)=>{root.accept-suggestion(i);}
+                                dismiss-suggestions=>{root.dismiss-suggestions();}
                                 text <=> root.source-text;
                                 placeholder-text:root.wide?"输入或粘贴要翻译的文本…":"";
                                 enabled:!root.ocr-active;
                                 newline=>{root.insert-newline();}
-                                submit=>{if !root.working {root.submit();}}
+                                submit=>{if !root.working && !root.suggest(true) {root.submit();}}
                                 page(direction)=>{root.page-command=direction * (abs(root.page-command) + 1);}
-                                edited=>{root.invalidate-translation();root.profile-index=root.next-profile;}
+                                edited=>{root.invalidate-translation();root.profile-index=root.next-profile;root.suggest(false);}
                             }
                             if !root.wide: HorizontalLayout {
                                 height:34px;
@@ -552,9 +570,30 @@ slint::slint! {
             if root.status-text!="": Text {text:root.status-text;font-size:12px * root.result-scale;color:Ink.muted;wrap:word-wrap;max-height:42px;overflow:elide;}
         }
         }
+        if root.suggestions.length>0 && root.source-focused && !Saved.opened && !root.guide-open && !root.ocr-active: Rectangle {
+            x:source-edit.absolute-position.x;
+            y:max(0px,min(source-edit.absolute-position.y + source-edit.caret-bottom,root.height - self.height - 8px));
+            width:min(source-edit.width,420px);
+            height:root.suggestions.length * 32px + 8px;
+            background:Ink.surface;border-color:Ink.edge;border-radius:8px;border-width:1px;
+            for row[i] in root.suggestions: Rectangle {
+                x:4px;y:4px + i * 32px;width:parent.width - 8px;height:32px;border-radius:5px;
+                background:i==root.suggestion-index?Ink.accent:touch.has-hover?Ink.inset:transparent;
+                accessible-role:button;accessible-label:row.word+" "+row.dictionary;
+                accessible-action-default=>{root.accept-suggestion(i);}
+                HorizontalLayout {
+                    padding-left:8px;padding-right:8px;spacing:8px;
+                    Text {text:row.word;horizontal-stretch:1;overflow:elide;color:i==root.suggestion-index?Ink.page:Ink.text;}
+                    Text {text:row.dictionary;max-width:parent.width * 0.38;overflow:elide;font-size:12px;color:i==root.suggestion-index?Ink.page:Ink.muted;}
+                }
+                touch:=TouchArea {clicked=>{root.accept-suggestion(i);}}
+            }
+        }
     }
 
     export component SettingsWindow inherits Window {
+        in-out property<bool> suggestions-enabled;
+        in-out property<[DictionaryChoice]> dictionaries;
         title: "Easydict · 设置";
         width: 640px;
         height: 640px;
@@ -898,6 +937,17 @@ slint::slint! {
                         }
                         Text {text:"测试会使用输入或已配置的密钥翻译 hello。勾选清除后，保存设置才会删除本机密钥。";wrap:word-wrap;font-size:12px;}
                         Text {text:"自动查询会将原文发送给该服务。手动查询仅在点击查询后发送。";wrap:word-wrap;}
+                        CheckBox {text:"本地词典输入联想";checked <=> root.suggestions-enabled;}
+                        if root.suggestions-enabled: Text {
+                            text:root.dictionaries.length==0?"请先在原版中导入 MDX 词典并建立索引。":"输入前缀可查看候选词，输入含 * 或 ? 的词后按回车可匹配通配符。";
+                            wrap:word-wrap;font-size:12px;
+                        }
+                        for item in root.dictionaries: HorizontalLayout {
+                            Text {text:item.name;horizontal-stretch:1;overflow:elide;}
+                            CheckBox {text:"主窗口";checked:item.main;toggled=>{item.main=self.checked;}}
+                            CheckBox {text:"迷你";checked:item.mini;toggled=>{item.mini=self.checked;}}
+                            CheckBox {text:"固定";checked:item.fixed;toggled=>{item.fixed=self.checked;}}
+                        }
                         WindowServices {
                             heading: "主窗口";
                             options <=> root.main-options;
@@ -1564,6 +1614,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_status_text(hotkey_state.trim_start_matches(" · ").into());
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
+    suggestions::install(
+        &ui,
+        settings_file.clone(),
+        local_app_data.join("Easydict").join("mdx_index"),
+    );
     let cache_path = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -2582,6 +2637,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_result_text("".into());
                 ui.set_working(false);
                 ui.set_duration(Default::default());
+                ui.invoke_dismiss_suggestions();
                 ui.set_answer_provider(Default::default());
                 ui.set_answer_service(Default::default());
                 ui.set_grammar_mode(false);
@@ -4136,6 +4192,24 @@ mod tests {
         press(Key::Return.into());
         up(Key::Control.into());
         assert_eq!(ui.get_source_text(), "\n");
+        assert_eq!(count.get(), 1);
+        ui.set_source_text("有 ap".into());
+        ui.invoke_position_source(6);
+        assert_eq!(ui.get_caret(), 6);
+        let chosen = Rc::new(Cell::new(-1));
+        ui.on_accept_suggestion({
+            let chosen = chosen.clone();
+            move |i| chosen.set(i)
+        });
+        ui.set_suggestions(Rc::new(slint::VecModel::from(vec![Suggestion::default(); 2])).into());
+        press(Key::Tab.into());
+        assert_eq!(ui.get_suggestion_index(), 0);
+        press(Key::DownArrow.into());
+        press(Key::DownArrow.into());
+        assert_eq!(ui.get_suggestion_index(), 1);
+        press(Key::UpArrow.into());
+        press(Key::Return.into());
+        assert_eq!(chosen.get(), 0);
         assert_eq!(count.get(), 1);
     }
 

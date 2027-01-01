@@ -92,6 +92,8 @@ fn sync_integration(window: &SettingsWindow, save: Option<Arc<Mutex<SettingsFile
 }
 
 pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
+    ui.set_suggestions_enabled(s.enable_local_dictionary_suggestions);
+    ui.invoke_dismiss_suggestions();
     let keys = shortcuts(s);
     tray::configure(&s.tray_icon_id, [keys[2], keys[4], keys[5]]);
     ui.global::<Saved>().set_disabled(!s.history_enabled);
@@ -175,6 +177,7 @@ pub(super) fn install(
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 accounts::populate(window, &file);
                 profiles::populate(window, &file);
+                super::suggestions::populate(window, &file);
                 mt_settings::populate(window, &file);
                 foundry::populate(window, &file);
                 magpie::populate(window, &file);
@@ -357,6 +360,7 @@ fn create(
                         return Err(());
                     }
                     profiles::save(&window, &mut file);
+                    super::suggestions::save(&window, &mut file);
                     if let Err(error) = easydict_http::validate(file.settings()) {
                         window.set_settings_status(error.into());
                         return Err(());
@@ -423,6 +427,7 @@ fn create(
                     *provider_keys.lock().unwrap_or_else(|e| e.into_inner()) =
                         ProviderKeys::load(&file);
                     profiles::populate(&window, &file);
+                    super::suggestions::populate(&window, &file);
                     hover::load(&window, file.settings());
                 }
                 accounts::populate(&window, &file);

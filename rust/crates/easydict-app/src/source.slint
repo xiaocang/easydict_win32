@@ -7,6 +7,14 @@ export component SourceEditor inherits Rectangle {
     in-out property<string> text <=> field.text;
     in property<bool> enabled: true;
     in property<string> placeholder-text;
+    out property<int> caret: min(field.cursor-position-byte-offset,field.anchor-position-byte-offset);
+    out property<bool> focused: field.has-focus && field.preedit-text=="";
+    out property<length> caret-bottom: 28px;
+    public function position-source(pos:int){field.focus();field.set-selection-offsets(pos,pos);}
+    in property<int> suggestion-count;
+    in-out property<int> selected:-1;
+    callback accept-suggestion(int);
+    callback dismiss-suggestions();
     callback edited();
     callback submit();
     callback newline();
@@ -50,6 +58,16 @@ export component SourceEditor inherits Rectangle {
                 edited=>{root.edited();}
                 key-pressed(e)=>{
                     if self.preedit-text!="" {return reject;}
+                    if root.suggestion-count>0 && !e.modifiers.control && !e.modifiers.alt {
+                        if e.text==Key.Escape {root.dismiss-suggestions();return accept;}
+                        if e.text==Key.Tab && root.selected>=0 {root.selected=-1;return accept;}
+                        if !e.modifiers.shift {
+                            if e.text==Key.Tab {root.selected=0;return accept;}
+                            if e.text==Key.DownArrow {root.selected=min(root.selected + 1,root.suggestion-count - 1);return accept;}
+                            if e.text==Key.UpArrow && root.selected>=0 {root.selected=max(root.selected - 1,0);return accept;}
+                            if e.text==Key.Return && root.selected>=0 {root.accept-suggestion(root.selected);return accept;}
+                        }
+                    }
                     if !e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt {
                         if e.text==Key.PageDown {root.page(1);return accept;}
                         if e.text==Key.PageUp {root.page(-1);return accept;}
@@ -59,6 +77,7 @@ export component SourceEditor inherits Rectangle {
                     return reject;
                 }
                 cursor-position-changed(point)=>{
+                    root.caret-bottom=point.y + 28px;
                     // Bound both ends after word wrapping or deleting a selection.
                     let top = -view.content-y;
                     let bottom = point.y + max(20px,self.font-metrics.ascent - self.font-metrics.descent);

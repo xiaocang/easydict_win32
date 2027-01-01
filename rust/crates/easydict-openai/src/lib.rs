@@ -10,6 +10,8 @@ use std::time::Duration;
 
 pub const DEEPSEEK_DEFAULT_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/completions";
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
+pub const DOUBAO_DEFAULT_ENDPOINT: &str = "https://ark.cn-beijing.volces.com/api/v3/responses";
+pub const DOUBAO_DEFAULT_MODEL: &str = "doubao-seed-translation-250915";
 pub const OPENAI_DEFAULT_ENDPOINT: &str = "https://api.openai.com/v1/responses";
 pub const OPENAI_DEFAULT_MODEL: &str = "gpt-6-luna";
 pub const OLLAMA_DEFAULT_ENDPOINT: &str = "http://localhost:11434/v1/chat/completions";
@@ -49,6 +51,55 @@ impl ApiFormat {
             Self::ChatCompletions
         }
     }
+}
+
+/// Seed Translation supports a narrower set than chat models.
+pub fn doubao_supports_language(language: Language) -> bool {
+    use Language::*;
+    matches!(
+        language,
+        Auto | SimplifiedChinese
+            | TraditionalChinese
+            | English
+            | Japanese
+            | Korean
+            | French
+            | Spanish
+            | Portuguese
+            | Italian
+            | German
+            | Russian
+            | Arabic
+            | Dutch
+            | Polish
+            | Turkish
+            | Swedish
+            | Indonesian
+            | Vietnamese
+            | Thai
+            | Hindi
+    )
+}
+
+fn doubao_code(code: &str, source: bool) -> Result<&'static str, ProviderError> {
+    let language = Language::from_code(code);
+    if !doubao_supports_language(language)
+        || (language.is_auto()
+            && (!source
+                || !matches!(
+                    code.trim().to_ascii_lowercase().as_str(),
+                    "" | "auto" | "automatic"
+                )))
+    {
+        return Err(ProviderError::Upstream(
+            "Doubao does not support this language".into(),
+        ));
+    }
+    Ok(if language == Language::TraditionalChinese {
+        "zh-Hant"
+    } else {
+        language.code()
+    })
 }
 
 /// Common OpenAI-compatible language set from WinUI `BaseOpenAIService`.
@@ -141,11 +192,18 @@ impl OpenAiCompatibleProvider {
         api_key: impl Into<String>,
         model: impl Into<String>,
     ) -> Self {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .expect("static HTTP client configuration");
+        // The desktop constructs providers per query. Share the transport and its
+        // connection pool, keeping authorization and custom headers on each request.
+        static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(60))
+                    .connect_timeout(Duration::from_secs(10))
+                    .build()
+                    .expect("static HTTP client configuration")
+            })
+            .clone();
         Self {
             client,
             service_id: service_id.into(),
@@ -197,6 +255,17 @@ impl OpenAiCompatibleProvider {
         provider.api_format = ApiFormat::Responses;
         provider.official_openai = true;
         provider
+    }
+
+    pub fn doubao(api_key: impl Into<String>) -> Self {
+        Self::new(
+            "doubao",
+            "Doubao",
+            DOUBAO_DEFAULT_ENDPOINT,
+            api_key,
+            DOUBAO_DEFAULT_MODEL,
+        )
+        .with_api_format(ApiFormat::Responses)
     }
 
     pub fn groq(api_key: impl Into<String>) -> Self {
@@ -374,7 +443,7 @@ impl OpenAiCompatibleProvider {
     fn translate_responses_stream(
         &self,
         request: &TranslationRequest,
-        mut on_delta: impl FnMut(&str),
+        on_delta: impl FnMut(&str),
     ) -> Result<TranslationResult, ProviderError> {
         if self.requires_api_key && self.api_key.trim().is_empty() {
             return Err(ProviderError::Upstream(format!(
@@ -384,6 +453,22 @@ impl OpenAiCompatibleProvider {
         }
         if request.text.trim().is_empty() {
             return Err(ProviderError::Upstream("empty source text".into()));
+        }
+        // Seed Translation takes the unmodified source and language codes instead of prompts.
+        if self.service_id == "doubao" {
+            if request.grammar.is_some() {
+                return Err(ProviderError::Upstream(
+                    "Doubao translation does not support grammar correction".into(),
+                ));
+            }
+            let from = doubao_code(&request.from, true)?;
+            let to = doubao_code(&request.to, false)?;
+            let body = serde_json::json!({
+                "model":self.model, "stream":true,
+                "input":[{"role":"user","content":[{"type":"input_text","text":request.text,
+                "translation_options":{"source_language":from,"target_language":to}}]}]
+            });
+            return self.send_responses(request, &body, on_delta);
         }
         let system_prompt = self.system_prompt(request);
         let user_prompt = self.user_prompt(request);
@@ -402,6 +487,15 @@ impl OpenAiCompatibleProvider {
             max_output_tokens: self.max_output_tokens(request),
             reasoning,
         };
+        self.send_responses(request, &body, on_delta)
+    }
+
+    fn send_responses(
+        &self,
+        request: &TranslationRequest,
+        body: &impl Serialize,
+        mut on_delta: impl FnMut(&str),
+    ) -> Result<TranslationResult, ProviderError> {
         let response = self
             .chat_request()
             .header("Accept", "text/event-stream")
@@ -442,7 +536,10 @@ impl OpenAiCompatibleProvider {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
                 continue;
             };
-            let event_type = value.get("type").and_then(serde_json::Value::as_str);
+            let event_type = value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .or(current_event.as_deref());
             if event_type == Some("error") || event_type == Some("response.failed") {
                 let message = value
                     .get("message")
@@ -458,8 +555,7 @@ impl OpenAiCompatibleProvider {
                     self.display_name
                 )));
             }
-            let is_delta = current_event.as_deref() == Some("response.output_text.delta")
-                || event_type == Some("response.output_text.delta");
+            let is_delta = event_type == Some("response.output_text.delta");
             if !is_delta {
                 continue;
             }
@@ -470,7 +566,15 @@ impl OpenAiCompatibleProvider {
                 }
             }
         }
-        let text = accumulated.trim().to_owned();
+        let mut text = accumulated.trim();
+        if self.service_id == "doubao" {
+            for quote in ['"', '\''] {
+                if let Some(inner) = text.strip_prefix(quote).and_then(|s| s.strip_suffix(quote)) {
+                    text = inner.trim();
+                }
+            }
+        }
+        let text = text.to_owned();
         if text.is_empty() {
             return Err(ProviderError::Upstream(format!(
                 "{} Responses API returned no content",
@@ -870,6 +974,108 @@ mod tests {
             request
         });
         (endpoint, handle)
+    }
+
+    #[test]
+    fn pool_reuses_connection_without_reusing_authorization() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = std::io::BufReader::new(socket);
+            for expected in ["first-key", "second-key"] {
+                let mut length = 0;
+                let mut keys = Vec::new();
+                for line in reader.by_ref().lines() {
+                    let line = line.unwrap().to_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.strip_prefix("content-length: ") {
+                        length = n.parse::<usize>().unwrap();
+                    }
+                    if let Some(value) = line.strip_prefix("authorization: bearer ") {
+                        keys.push(value.to_owned());
+                    }
+                }
+                assert_eq!(keys, [expected]);
+                assert!(length > 0);
+                reader.read_exact(&mut vec![0; length]).unwrap();
+                let body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n";
+                write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: text/event-stream\r\n\r\n{}",body.len(),body).unwrap();
+            }
+        });
+        for key in ["first-key", "second-key"] {
+            let p = OpenAiCompatibleProvider::doubao(key).with_endpoint(&url);
+            assert_eq!(
+                p.translate(&TranslationRequest::new("hello", "auto", "zh"))
+                    .unwrap()
+                    .text,
+                "ok"
+            );
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn doubao_sends_translation_options_and_combines_only_text_deltas() {
+        let (url, server) = one_shot_server(
+            "200 OK",
+            "event: response.output_text.delta\ndata: {\"delta\":\"'測\"}\n\nevent: response.completed\ndata: {\"delta\":\"ignore\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"試'\"}\n\n",
+        );
+        let provider = OpenAiCompatibleProvider::doubao("local-test")
+            .with_model("seed-test")
+            .with_endpoint(url);
+        let mut partial = String::new();
+        let result = provider
+            .translate_stream(
+                &TranslationRequest::new("first\nsecond", "auto", "zh-tw"),
+                |s| partial.push_str(s),
+            )
+            .unwrap();
+        assert_eq!(partial, "'測試'");
+        assert_eq!(result.text, "測試");
+        assert_eq!(result.to, "zh-tw");
+        let raw = server.join().unwrap();
+        assert!(
+            raw.to_lowercase()
+                .contains("authorization: bearer local-test")
+        );
+        let payload: serde_json::Value =
+            serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(
+            payload,
+            serde_json::json!({"model":"seed-test","stream":true,"input":[{"role":"user","content":[{"type":"input_text","text":"first\nsecond","translation_options":{"source_language":"auto","target_language":"zh-Hant"}}]}]})
+        );
+    }
+
+    #[test]
+    fn doubao_validates_language_and_query_before_connecting() {
+        assert_eq!(
+            Language::ALL
+                .iter()
+                .filter(|l| doubao_supports_language(**l))
+                .count(),
+            21
+        );
+        assert_eq!(doubao_code("zh-tw", true).unwrap(), "zh-Hant");
+        assert_eq!(doubao_code("zh", false).unwrap(), "zh");
+        let provider = OpenAiCompatibleProvider::doubao("test").with_endpoint("http://127.0.0.1:1");
+        for (from, to, grammar) in [
+            ("auto", "auto", None),
+            ("fa", "en", None),
+            ("en", "en", Some(false)),
+        ] {
+            let mut request = TranslationRequest::new("sample", from, to);
+            request.grammar = grammar;
+            assert!(matches!(
+                provider.translate(&request),
+                Err(ProviderError::Upstream(_))
+            ));
+        }
     }
 
     #[test]

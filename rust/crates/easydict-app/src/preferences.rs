@@ -66,6 +66,7 @@ pub(super) fn install(
             };
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 profiles::populate(window, &file);
+                presets::populate(window, &file);
                 file.settings().clone()
             }) else {
                 return;
@@ -115,6 +116,7 @@ fn create(
     hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
 ) -> Result<SettingsWindow, slint::PlatformError> {
     let Providers {
+        presets,
         gemini_model,
         ollama_config,
         custom_openai_config,
@@ -195,6 +197,7 @@ fn create(
                         return Err(());
                     }
                     profiles::save(&window, &mut file);
+                    presets::save(&window, &mut file);
                     let settings = file.settings_mut();
                     settings.gemini_model =
                         nonempty_or(&gemini_input, easydict_gemini::DEFAULT_MODEL);
@@ -237,11 +240,11 @@ fn create(
             if !saved {
                 return;
             }
-            let Some(snapshot) = settings_file
-                .lock()
-                .ok()
-                .map(|file| file.settings().clone())
-            else {
+            let Some(snapshot) = settings_file.lock().ok().map(|file| {
+                *presets.lock().unwrap_or_else(|e| e.into_inner()) = presets::load(&file);
+                presets::populate(&window, &file);
+                file.settings().clone()
+            }) else {
                 window.set_settings_status("设置已写入，但无法刷新运行时配置".into());
                 return;
             };

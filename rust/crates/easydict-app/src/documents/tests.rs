@@ -46,6 +46,7 @@ fn document_window_import_translate_export() {
         server.local_addr().unwrap()
     );
     let providers = Providers {
+        presets: Default::default(),
         provider_keys: Default::default(),
         deepl_use_free_api: Default::default(),
         deepl_use_quality_optimized: Default::default(),

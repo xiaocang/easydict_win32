@@ -4,7 +4,9 @@ mod hover;
 mod languages;
 mod ocr_worker;
 mod preferences;
+mod presets;
 mod profiles;
+use presets::DOUBAO;
 mod requests;
 mod speech;
 mod vision;
@@ -34,6 +36,7 @@ slint::slint! {
     import { GuidePage } from "guide.slint";
     export { Palette }
 
+    export struct PresetRow {label:string, value:string, hint:string}
     export struct IdleService {initial:string,name:string, automatic:bool}
     export struct ServiceRow {duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
     component DictionaryText inherits VerticalLayout {
@@ -524,6 +527,8 @@ slint::slint! {
         in-out property <string> custom-openai-endpoint;
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
         in-out property <string> openai-endpoint: "https://api.openai.com/v1/responses";
+        in-out property <[PresetRow]> preset-rows;
+        in-out property <string> doubao-endpoint;
         in-out property <string> openai-model: "gpt-6-luna";
         in-out property <string> settings-status: "修改后点击保存，立即应用到后续翻译。";
         callback save-settings();
@@ -701,6 +706,21 @@ slint::slint! {
                         CheckBox {text:"允许将框选图像发送到上述端点（含静默识别）";checked <=> root.allow-image;}
                         Text {text:"未勾选时使用 Windows 本地识别。文档 OCR 始终在本机运行。";wrap:word-wrap;font-size:12px;}
                     }
+                }
+            }
+            GroupBox {
+                title:"翻译模型";
+                VerticalBox {
+                    spacing:8px;
+                    for preset in root.preset-rows: HorizontalBox {
+                        Text {width:144px;text:preset.label;vertical-alignment:center;}
+                        LineEdit {text:preset.value;placeholder-text:preset.hint;horizontal-stretch:1;edited(v)=>{preset.value=v;}}
+                    }
+                    HorizontalBox {
+                        Text {width:144px;text:"Doubao 端点";vertical-alignment:center;}
+                        LineEdit {text <=> root.doubao-endpoint;horizontal-stretch:1;}
+                    }
+                    Text {text:"豆包仅用于翻译。请确认端点可信，翻译时将发送原文和 API 密钥。环境变量优先于这里的设置。";wrap:word-wrap;font-size:12px;}
                 }
             }
             GroupBox {
@@ -2193,6 +2213,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let providers = Providers {
+        presets: Arc::new(Mutex::new(presets::load(&settings_file.lock().unwrap()))),
         provider_keys,
         deepl_use_free_api,
         deepl_use_quality_optimized,
@@ -2561,6 +2582,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
 #[derive(Clone)]
 struct Providers {
+    presets: Arc<Mutex<presets::Catalog>>,
     provider_keys: Arc<Mutex<ProviderKeys>>,
     deepl_use_free_api: Arc<AtomicBool>,
     deepl_use_quality_optimized: Arc<AtomicBool>,
@@ -2572,6 +2594,7 @@ struct Providers {
 }
 
 struct Translator {
+    preset: Option<Arc<presets::Preset>>,
     selected_engine: u8,
     keys: ProviderKeys,
     deepl_use_free_api: bool,
@@ -2613,6 +2636,13 @@ impl Providers {
             .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
 
         Translator {
+            preset: self
+                .presets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(selected_engine as usize)
+                .cloned()
+                .flatten(),
             selected_engine,
             keys,
             deepl_use_free_api,
@@ -2655,6 +2685,7 @@ impl Translator {
         mut paint_stream: impl FnMut(&str),
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
         let Self {
+            preset,
             selected_engine,
             keys,
             deepl_use_free_api,
@@ -2725,7 +2756,12 @@ impl Translator {
                     .translate_stream(&request, |delta| paint_stream(delta))
             }
             engine => {
-                let provider = openai_provider(engine, &keys.openai);
+                let mut provider = openai_provider(engine, &keys.openai);
+                if let Some(config) = preset {
+                    provider = provider
+                        .with_model(config.model.as_str())
+                        .with_endpoint(config.endpoint.as_str());
+                }
                 provider.translate_stream(&request, |delta| paint_stream(delta))
             }
         };
@@ -2884,11 +2920,12 @@ fn engine_name(index: u8) -> &'static str {
         11 => "OrcaRouter",
         12 => "Custom OpenAI",
         13 => "OpenAI",
+        DOUBAO => "Doubao",
         _ => "DeepSeek",
     }
 }
 
-const ENGINE_COUNT: u8 = 14;
+const ENGINE_COUNT: u8 = 15;
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
     "google_web",
@@ -2904,6 +2941,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "orcarouter",
     "custom-openai",
     "openai",
+    "doubao",
 ];
 
 fn engine_id(index: u8) -> &'static str {
@@ -2921,7 +2959,7 @@ fn initial_engine(preferred: Option<&str>, legacy_services: &[String]) -> u8 {
         .unwrap_or(0)
 }
 
-const OPENAI_API_KEY_COUNT: usize = 9;
+const OPENAI_API_KEY_COUNT: usize = 10;
 
 #[derive(Clone, Copy)]
 enum CredentialSlot {
@@ -2969,6 +3007,7 @@ fn engine_credential(engine: u8) -> Option<EngineCredential> {
             "CUSTOM_OPENAI_API_KEY",
             CredentialSlot::OpenAi(7),
         ),
+        DOUBAO => ("DoubaoApiKey", "DOUBAO_API_KEY", CredentialSlot::OpenAi(9)),
         13 => ("OpenAIApiKey", "OPENAI_API_KEY", CredentialSlot::OpenAi(8)),
         _ => return None,
     };
@@ -3037,6 +3076,7 @@ fn openai_provider(
     api_keys: &[String; OPENAI_API_KEY_COUNT],
 ) -> OpenAiCompatibleProvider {
     match engine {
+        DOUBAO => OpenAiCompatibleProvider::doubao(api_keys[9].clone()),
         3 => OpenAiCompatibleProvider::groq(api_keys[1].clone()),
         4 => OpenAiCompatibleProvider::zhipu(api_keys[2].clone()),
         5 => OpenAiCompatibleProvider::kimi(api_keys[3].clone()),
@@ -3265,6 +3305,7 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
         "orcarouter" => Some(11),
         "custom-openai" | "custom_openai" => Some(12),
         "openai" => Some(13),
+        "doubao" => Some(DOUBAO),
         _ => None,
     }
 }
@@ -3313,6 +3354,7 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
     match engine {
         0 => easydict_youdao::supports_language(language),
         1 => easydict_google::supports_language(language),
+        DOUBAO => easydict_openai::doubao_supports_language(language),
         2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
         9 => easydict_gemini::supports_language(language),
@@ -3622,6 +3664,7 @@ mod tests {
         }
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
+        presets::verify(&config);
         let mut file = SettingsFile::defaults(std::path::Path::new("test"));
         let mut hover_settings = easydict_core::AppSettings::default();
         hover_settings.hover_word_lookup_service_id = "mdx::local".into();
@@ -3744,7 +3787,14 @@ mod tests {
             assert!(!engine_name(index).is_empty());
         }
         assert_eq!(engine_index_for_service("custom_openai"), Some(12));
-        assert_eq!(engine_index_for_service("doubao"), None);
+        assert_eq!(engine_index_for_service("doubao"), Some(DOUBAO));
+        assert_eq!(engine_index_for_service("Doubao"), Some(DOUBAO));
+        assert_eq!(engine_name(DOUBAO), "Doubao");
+        assert!(engine_supports_language(
+            DOUBAO,
+            Language::TraditionalChinese
+        ));
+        assert!(!engine_supports_language(DOUBAO, Language::Persian));
         assert_eq!(engine_index_for_service("unknown"), None);
     }
 

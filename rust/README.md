@@ -96,6 +96,14 @@ target while the migration is incomplete; none of its files are removed here.
   as the legacy query parameter, but reqwest URLs are stripped from surfaced
   network errors so the key cannot leak. `GeminiApiKey` (DPAPI) and
   `GEMINI_API_KEY` are honored.
+- Doubao Seed Translation uses the original `doubao` service ID, the
+  `doubao-seed-translation-250915` model and the Ark Responses endpoint.
+  It sends source text and translation options for 20 supported languages,
+  including `zh-Hant` for Traditional Chinese. Only the source can be automatic.
+  The service handles streamed text and skips grammar correction. Select Doubao
+  in Mini to translate recognized screenshot text. Only the OCR engine receives
+  the image. `DoubaoApiKey`, `DoubaoEndpoint` and `DoubaoModel` have corresponding
+  `DOUBAO_API_KEY`, `DOUBAO_ENDPOINT` and `DOUBAO_MODEL` environment overrides.
 - `easydict-openai`: OpenAI-compatible adapter with Chat Completions and
   Responses API support and presets
   for DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, OrcaRouter and
@@ -108,11 +116,12 @@ target while the migration is incomplete; none of its files are removed here.
   Official OpenAI also ports legacy reasoning-effort selection and the
   GPT-5-family temperature compatibility override. It now uses the legacy
   translation system prompt and
-  language-aware user prompt for every preset. Ollama adds `Standard`,
+  language-aware user prompt for chat models. Ollama adds `Standard`,
   `Concise` and `Custom` prompt styles with `{from}`/`{to}` substitution and
   clamps `max_tokens` to 2048..16384 based on UTF-16 input length. Both
   non-streaming and SSE `delta.content` streaming are ported; the Rust UI
-  paints streamed deltas incrementally. Each keyed engine first reads its
+  paints streamed deltas incrementally. Providers share a connection pool,
+  with credentials attached separately to each request. Each keyed engine first reads its
   environment key (`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `ZHIPU_API_KEY`,
   `KIMI_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_MODELS_TOKEN`,
   `ORCAROUTER_API_KEY`, `CUSTOM_OPENAI_API_KEY`), then decrypts the legacy
@@ -345,9 +354,9 @@ target while the migration is incomplete; none of its files are removed here.
   before `CoUninitialize`. WinRT neural voices, voice/rate selection UI, and
   the legacy WinRT media pipeline remain pending.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
-  with background translation and runtime cycling across Youdao, Google,
+  with background translation and service selection across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
-  Ollama, OrcaRouter, Custom OpenAI and official OpenAI.
+  Ollama, OrcaRouter, Custom OpenAI, official OpenAI and Doubao.
   In 外观, adjust result text (85–140%) and phonetics (100–240% on top of
   the result scale). Compact mode hides the pin, source speech, screenshot
   and swap controls without changing their individual preferences. During
@@ -394,6 +403,12 @@ target while the migration is incomplete; none of its files are removed here.
   `OPENAI_API_KEY` overrides are honored. Its endpoint is auto-detected as
   Responses or Chat Completions, and GPT-5-family compatibility rules select
   reasoning effort and temperature.
+  Under 翻译模型, edit the model for DeepSeek, Groq, Zhipu, Kimi,
+  OpenRouter, GitHub Models, OrcaRouter and Doubao. The app also reads
+  `DEEPSEEK_MODEL`, `GROQ_MODEL`, `ZHIPU_MODEL`, `KIMI_MODEL`, `OPENROUTER_MODEL`,
+  `GITHUB_MODELS_MODEL` and `ORCAROUTER_MODEL`. Overrides take precedence at
+  runtime without replacing the saved values. Changing the effective model or
+  endpoint selects a separate translation cache.
   Settings, installed OCR languages and the document window load on first use.
   A second native Slint window ("设置") is reachable from the main toolbar and
   tray menu. It edits the Gemini model, Ollama endpoint/model/prompt style and
@@ -433,7 +448,7 @@ with a warm file cache and does not measure first paint or cold disk access.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL, Gemini and ten OpenAI-compatible providers
+   Youdao, Google, DeepL, Gemini, Doubao and ten OpenAI-compatible providers
    (including local Ollama, official OpenAI and custom endpoints) are
    connected, including Chat Completions/Responses SSE streaming; remaining
    provider families and the legacy SQLite cache format are not migrated yet.

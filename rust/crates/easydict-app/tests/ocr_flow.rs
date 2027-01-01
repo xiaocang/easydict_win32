@@ -81,6 +81,12 @@ fn local_ppocr_translation_without_windows_fallback() {
 
 #[test]
 #[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
+fn screenshot_doubao_translation_and_cache() {
+    exercise("doubao");
+}
+
+#[test]
+#[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_grammar_and_cached_explanation() {
     exercise("grammar");
 }
@@ -116,6 +122,7 @@ fn workers(parent: u32) -> Vec<u32> {
 
 fn exercise(path: &str) {
     let grammar = path == "grammar";
+    let doubao = path == "doubao";
     let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
     let vision = TcpListener::bind("127.0.0.1:0").unwrap();
     vision.set_nonblocking(true).unwrap();
@@ -153,9 +160,9 @@ fn exercise(path: &str) {
             fs::copy(root.join("PP-OCRv6_medium").join(file), dest.join(file)).unwrap();
         }
     }
-    let settings = serde_json::json!({
+    let mut settings = serde_json::json!({
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"|"doubao"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
@@ -164,6 +171,12 @@ fn exercise(path: &str) {
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
+    if doubao {
+        settings["MiniWindowEnabledServices"] = serde_json::json!(["doubao"]);
+        settings["DoubaoModel"] = "seed-local".into();
+        settings["DoubaoEndpoint"] =
+            format!("http://{}/api/v3/responses", listener.local_addr().unwrap()).into();
+    }
     fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
     let app = App(Command::new(env!("CARGO_BIN_EXE_easydict-rust"))
         .env("LOCALAPPDATA", &profile)
@@ -171,6 +184,9 @@ fn exercise(path: &str) {
             "CUSTOM_OPENAI_ENDPOINT",
             "http://127.0.0.1:1/v1/chat/completions",
         )
+        .env_remove("DOUBAO_ENDPOINT")
+        .env_remove("DOUBAO_MODEL")
+        .env("DOUBAO_API_KEY", "test-doubao")
         .env("OLLAMA_ENDPOINT", endpoint)
         .env("NO_PROXY", "127.0.0.1")
         .spawn()
@@ -265,16 +281,31 @@ fn exercise(path: &str) {
     };
     capture(true, "HELLO WORLD");
     let (mut stream, request, headers) = receive(&listener);
-    assert!(headers.contains("/v1/chat/completions"));
+    let input = if doubao {
+        assert!(headers.contains("/api/v3/responses"));
+        assert!(headers.contains("authorization: bearer test-doubao"));
+        assert_eq!(request["model"], "seed-local");
+        let part = &request["input"][0]["content"][0];
+        assert_eq!(
+            part["translation_options"],
+            serde_json::json!({"source_language":"en","target_language":"zh"})
+        );
+        &part["text"]
+    } else {
+        assert!(headers.contains("/v1/chat/completions"));
+        &request["messages"]
+    };
     assert!(!request.to_string().contains("base64"));
     assert!(
-        request["messages"]
+        input
             .to_string()
             .to_uppercase()
             .replace(' ', "")
             .contains("HELLOWORLD")
     );
-    let response = if grammar {
+    let response = if doubao {
+        "event: response.output_text.delta\ndata: {\"delta\":\"你好，\"}\n\nevent: response.output_text.delta\ndata: {\"delta\":\"世界\"}\n\ndata: [DONE]\n\n"
+    } else if grammar {
         assert!(
             request["messages"][0]["content"]
                 .as_str()
@@ -299,6 +330,9 @@ fn exercise(path: &str) {
             serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
         rows.into_iter().next()
     });
+    if doubao {
+        assert_eq!(record["service"], "Doubao");
+    }
     if grammar {
         assert_eq!(record["kind"], "grammar");
         assert_eq!(record["translation"], "Hello, World!");
@@ -352,7 +386,7 @@ fn exercise(path: &str) {
 }
 
 fn receive(listener: &TcpListener) -> (std::net::TcpStream, serde_json::Value, String) {
-    let (stream, _) = wait_for("Ollama request", || listener.accept().ok());
+    let (stream, _) = wait_for("translation request", || listener.accept().ok());
     stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))

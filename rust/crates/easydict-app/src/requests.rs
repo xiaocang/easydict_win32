@@ -101,6 +101,10 @@ impl Translator {
             hash.update((value.len() as u64).to_le_bytes());
             hash.update(value.as_bytes());
         };
+        if let Some(preset) = &self.preset {
+            field(&preset.model);
+            field(&preset.endpoint);
+        }
         match self.selected_engine {
             8 => {
                 field(if self.deepl_use_free_api {
@@ -157,6 +161,7 @@ mod tests {
     fn scope_follows_effective_settings_without_storing_private_fields() {
         let settings = easydict_core::AppSettings::default();
         let mut translator = Translator {
+            preset: None,
             selected_engine: 10,
             keys: Default::default(),
             deepl_use_free_api: false,
@@ -167,6 +172,20 @@ mod tests {
             custom_openai_config: crate::configured_custom_openai_config(&settings),
             glossary_terms: Default::default(),
         };
+        translator.selected_engine = crate::DOUBAO;
+        translator.preset = Some(Arc::new(crate::presets::Preset {
+            model: "seed".into(),
+            endpoint: "private".into(),
+        }));
+        let first = translator.cache_scope();
+        assert!(!first.contains("private"));
+        Arc::get_mut(translator.preset.as_mut().unwrap())
+            .unwrap()
+            .model
+            .push('2');
+        assert_ne!(first, translator.cache_scope());
+        translator.preset = None;
+        translator.selected_engine = 10;
         let initial = translator.cache_scope();
         translator.gemini_model = "unrelated".into();
         assert_eq!(initial, translator.cache_scope());

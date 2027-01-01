@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [ValidateRange(3, 100)][int]$Runs = 15,
+    [switch]$SmallText,
     [switch]$Fresh
 )
 $ErrorActionPreference = 'Stop'
@@ -12,18 +13,24 @@ $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.RedirectStandardInput = $true
 $info.RedirectStandardOutput = $true
-$header = [Text.Encoding]::UTF8.GetBytes('{"width":600,"height":120,"engine":{"Windows":{"language":"en-US"}}}')
+# Exercise the small-line retry on a 720p capture as well as the ordinary first pass.
+$width, $height, $fontSize = if ($SmallText) { 1280, 720, 24 } else { 600, 120, 54 }
+$header = [Text.Encoding]::UTF8.GetBytes((@{
+    width = $width
+    height = $height
+    engine = @{ Windows = @{ language = 'en-US' } }
+} | ConvertTo-Json -Depth 4 -Compress))
 $frames = foreach ($line in 'HELLO WORLD','GOOD MORNING') {
-    $bmp = [Drawing.Bitmap]::new(600,120)
+    $bmp = [Drawing.Bitmap]::new($width,$height)
     $g = [Drawing.Graphics]::FromImage($bmp)
-    $font = [Drawing.Font]::new('Arial',54,[Drawing.GraphicsUnit]::Pixel)
+    $font = [Drawing.Font]::new('Arial',$fontSize,[Drawing.GraphicsUnit]::Pixel)
     try {
         $g.Clear([Drawing.Color]::White)
         $g.DrawString($line,$font,[Drawing.Brushes]::Black,20,20)
         $g.Flush()
-        $bits = $bmp.LockBits([Drawing.Rectangle]::new(0,0,600,120),[Drawing.Imaging.ImageLockMode]::ReadOnly,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $bits = $bmp.LockBits([Drawing.Rectangle]::new(0,0,$width,$height),[Drawing.Imaging.ImageLockMode]::ReadOnly,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
         try {
-            $bytes = [byte[]]::new(600*120*4)
+            $bytes = [byte[]]::new($width*$height*4)
             [Runtime.InteropServices.Marshal]::Copy($bits.Scan0,$bytes,0,$bytes.Length)
             [pscustomobject]@{Text=$line; Bytes=$bytes}
         } finally { $bmp.UnlockBits($bits) }
@@ -74,6 +81,7 @@ try {
 }
 $sorted = @($samples | Sort-Object)
 [pscustomobject]@{
+    SmallText = [bool]$SmallText
     Fresh = [bool]$Fresh
     Runs = $Runs
     MedianMs = [math]::Round(($sorted[[math]::Floor(($Runs-1)/2)] + $sorted[[math]::Floor($Runs/2)])/2,2)

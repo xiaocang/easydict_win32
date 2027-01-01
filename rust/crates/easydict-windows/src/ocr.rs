@@ -1,4 +1,5 @@
 //! Interactive region capture and local Windows OCR. Run on a dedicated worker.
+mod bitmap;
 pub mod hover;
 mod layout;
 mod pdf;
@@ -12,9 +13,8 @@ use std::{
 };
 use windows::{
     Globalization::Language,
-    Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
+    Graphics::Imaging::SoftwareBitmap,
     Media::Ocr::OcrEngine,
-    Storage::Streams::DataWriter,
     Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
     core::HSTRING,
 };
@@ -169,7 +169,8 @@ fn retry_region(r: Region, max: i32, mut heights: Vec<f64>) -> Option<Region> {
     Some(Region { x: 0, y: 0, w, h })
 }
 
-// Bilinear BGRA sampling at pixel centres, matching OcrImageScaling.ScaleBgra.
+// Original scalar implementation for pixel equivalence and timing tests.
+#[cfg(test)]
 fn upscale(bytes: &[u8], src: Region, dst: Region) -> Vec<u8> {
     fn samples(from: i32, to: i32) -> Vec<(usize, usize, f64)> {
         let ratio = from as f64 / to as f64;
@@ -216,39 +217,35 @@ fn recognize(
     data: &[u8],
     max: i32,
 ) -> windows::core::Result<String> {
-    let (first, heights) = recognize_pass(engine, r, data)?;
+    let first = recognize_pass(engine, &bitmap::prepare(data, r, r)?)?;
+    Ok(refine(engine, r, max, first, |larger| {
+        bitmap::prepare(data, r, larger)
+    }))
+}
+
+fn refine(
+    engine: &OcrEngine,
+    r: Region,
+    max: i32,
+    (first, heights): (String, Vec<f64>),
+    prepare: impl FnOnce(Region) -> windows::core::Result<SoftwareBitmap>,
+) -> String {
     if let Some(larger) = retry_region(r, max, heights) {
-        if let Ok((second, _)) = recognize_pass(engine, larger, &upscale(data, r, larger)) {
+        if let Ok((second, _)) = prepare(larger).and_then(|bitmap| recognize_pass(engine, &bitmap))
+        {
             if prefer_retry(&first, &second) {
-                return Ok(second);
+                return second;
             }
         }
     }
-    Ok(first)
-}
-
-fn recognize_words(
-    engine: &OcrEngine,
-    r: Region,
-    data: &[u8],
-) -> windows::core::Result<windows::Media::Ocr::OcrResult> {
-    let writer = DataWriter::new()?;
-    writer.WriteBytes(data)?;
-    let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
-        &writer.DetachBuffer()?,
-        BitmapPixelFormat::Bgra8,
-        r.w,
-        r.h,
-    )?;
-    engine.RecognizeAsync(&bitmap)?.join()
+    first
 }
 
 fn recognize_pass(
     engine: &OcrEngine,
-    r: Region,
-    data: &[u8],
+    bitmap: &SoftwareBitmap,
 ) -> windows::core::Result<(String, Vec<f64>)> {
-    let result = recognize_words(engine, r, data)?;
+    let result = engine.RecognizeAsync(bitmap)?.join()?;
     let rotated = result
         .TextAngle()
         .and_then(|angle| angle.Value())

@@ -1,11 +1,11 @@
 //! Local, on-demand rendering for pages that lack a usable text layer.
-use super::{Region, Runtime, engine, recognize};
+use super::{Region, Runtime, bitmap, engine, recognize_pass, refine};
 use std::{marker::PhantomData, path::Path, rc::Rc};
 use windows::{
     Data::Pdf::{PdfDocument, PdfPageRenderOptions},
     Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat},
     Media::Ocr::OcrEngine,
-    Storage::Streams::{Buffer, DataReader, IRandomAccessStream, InMemoryRandomAccessStream},
+    Storage::Streams::{IRandomAccessStream, InMemoryRandomAccessStream},
     Win32::System::{Com::STGM_READ, WinRT::CreateRandomAccessStreamOnFile},
     core::HSTRING,
 };
@@ -67,12 +67,10 @@ impl PdfReader {
             w: bitmap.PixelWidth()?,
             h: bitmap.PixelHeight()?,
         };
-        let length = (region.w * region.h * 4) as u32;
-        let buffer = Buffer::Create(length)?;
-        bitmap.CopyToBuffer(&buffer)?;
-        let mut bytes = vec![0; length as usize];
-        DataReader::FromBuffer(&buffer)?.ReadBytes(&mut bytes)?;
-        bitmap.Close()?;
-        recognize(&self.engine, region, &bytes, max as i32)
+        // The decoder already produced the exact format the OCR engine accepts.
+        let first = recognize_pass(&self.engine, &bitmap)?;
+        Ok(refine(&self.engine, region, max as i32, first, |larger| {
+            bitmap::enlarged(&bitmap, region, larger)
+        }))
     }
 }

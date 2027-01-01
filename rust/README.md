@@ -476,6 +476,19 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   OCR language tags and accepts a tag or auto. The recognition worker retries
   blank or small text with bilinear enlargement up to 4x, bounded by the
   engine and a 16-megapixel budget, keeping the more complete reading.
+  Screenshots and hover captures write BGRA rows directly to a locked
+  Windows SoftwareBitmap. The resize path retains two horizontally blended
+  rows and one output row instead of staging a full enlarged image. Scanned
+  PDFs pass the decoded bitmap directly to OCR. A retry reads its pixel
+  rows under a read lock, excluding padding.
+  To compare preparation costs with the previous scalar resize and DataWriter
+  copy, run
+  `cargo test --release --locked -p easydict-windows ocr::bitmap -- --include-ignored --nocapture --test-threads=1`.
+  This checks all four channels against the scalar reference and reports
+  medians of 11 alternating runs after warm-up. The measurements exclude
+  capture, recognition and translation. For worker latency including OCR,
+  add `-SmallText` to Measure-WindowsOcr.ps1 to exercise the enlargement
+  path on 1280×720 images with 24-pixel text.
   Enable the screenshot shortcut (Ctrl+Alt+S) or silent OCR shortcut
   (Ctrl+Alt+Shift+S) in settings. Silent OCR writes the recognized text to
   the clipboard and skips the app's clipboard translation monitor. New

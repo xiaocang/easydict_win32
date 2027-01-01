@@ -180,7 +180,8 @@ fn word_at(
         h: r.h * 2,
         ..r
     };
-    let result = recognize_words(engine, large, &upscale(bytes, r, large))?;
+    let bitmap = bitmap::prepare(bytes, r, large)?;
+    let result = engine.RecognizeAsync(&bitmap)?.join()?;
     let mut best = 12.01_f32;
     let mut selected = None;
     for line in result.Lines()? {

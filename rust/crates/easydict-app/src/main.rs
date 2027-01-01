@@ -20,6 +20,7 @@ mod mt_settings;
 use diagnostics::{Stage, Trace};
 mod hotkey_notice;
 mod ocr_worker;
+mod orca;
 mod panel;
 mod preferences;
 mod presets;
@@ -1059,6 +1060,16 @@ slint::slint! {
         in-out property <string> custom-openai-endpoint;
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
         in-out property <string> openai-endpoint: "https://api.openai.com/v1/responses";
+        callback orca-action();
+        callback orca-refresh();
+        in-out property <bool> orca-refreshing;
+        callback cancel-orca();
+        callback orca-choose(string);
+        in-out property <bool> orca-signed;
+        in-out property <bool> orca-busy;
+        in-out property <string> orca-profile;
+        in-out property <string> orca-status;
+        in-out property <[string]> orca-models;
         in-out property <[PresetRow]> preset-rows;
         in-out property <[MtKey]> mt-keys;
         in-out property <bool> youdao-official;
@@ -1261,7 +1272,8 @@ slint::slint! {
                                         if row.provider=="copilot": CopilotPanel {slot:i;granted:row.consent && root.account-task==0;}
                                         CheckBox {text:"允许此账户调用命令行程序";checked:row.consent;toggled=>{row.consent=self.checked;root.reset-account-action();}}
                                     }
-                                    if row.provider!="ollama" && !row.cli: HorizontalBox {
+                                    if row.provider=="orcarouter" && row.id==root.orca-profile && root.orca-signed: Text {text:"由 OrcaRouter 登录管理，可在翻译模型中断开。";}
+                                    if row.provider!="ollama" && !row.cli && !(row.provider=="orcarouter" && row.id==root.orca-profile && root.orca-signed): HorizontalBox {
                                         LineEdit {input-type:password;text:row.secret;horizontal-stretch:1;enabled:!row.clear-key;
                                             placeholder-text:row.saved?"已保存密钥，留空保留":"API 密钥";edited(t)=>{row.secret=t;root.reset-account-action();}}
                                         CheckBox {text:"清除密钥";checked:row.clear-key;toggled=>{row.clear-key=self.checked;root.reset-account-action();}}
@@ -1545,6 +1557,12 @@ slint::slint! {
                 title:"翻译模型";
                 VerticalBox {
                     spacing:8px;
+                    HorizontalBox {
+                        Button {text:root.orca-busy?"取消登录":root.orca-signed?"断开 OrcaRouter":"登录 OrcaRouter";clicked=>{root.orca-action();}}
+                        if root.orca-signed: Button {text:root.orca-refreshing?"刷新中…":"刷新模型";enabled:!root.orca-refreshing;clicked=>{root.orca-refresh();}}
+                        if root.orca-models.length>1: ComboBox {model:root.orca-models;horizontal-stretch:1;selected(v)=>{if self.current-index>0 {root.orca-choose(v);}}}
+                    }
+                    Text {font-size:12px;wrap:word-wrap;text:root.orca-status!=""?root.orca-status:root.orca-signed?"已登录，断开后可手动填写密钥。":"浏览器授权成功后将立即替换并保存默认 OrcaRouter 服务的密钥。";}
                     for preset in root.preset-rows: HorizontalBox {
                         Text {width:144px;text:preset.label;vertical-alignment:center;}
                         LineEdit {text:preset.value;placeholder-text:preset.hint;horizontal-stretch:1;edited(v)=>{preset.value=v;}}
@@ -2709,6 +2727,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
+                    if engine == 11 && orca::signed(&file) {
+                        return Err(());
+                    }
                     file.set_raw_string(credential.setting_key, protected);
                     file.save().map_err(|_| ())
                 })
@@ -2755,6 +2776,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 .lock()
                 .map_err(|_| ())
                 .and_then(|mut file| {
+                    if engine == 11 && orca::signed(&file) {
+                        return Err(());
+                    }
                     file.set_raw_string(credential.setting_key, "");
                     file.save().map_err(|_| ())
                 })
@@ -4173,6 +4197,7 @@ fn engine_credential(engine: u8) -> Option<EngineCredential> {
 
 #[derive(Clone)]
 struct ProviderKeys {
+    orca_signed: bool,
     international: bool,
     openai: [String; OPENAI_API_KEY_COUNT],
     deepl: String,
@@ -4198,6 +4223,7 @@ impl Default for ProviderKeys {
             registry: accounts::current(),
             account_keys: Default::default(),
             bob_options: Default::default(),
+            orca_signed: false,
             international: true,
             cli: Default::default(),
             foundry: Default::default(),
@@ -4213,6 +4239,7 @@ impl Default for ProviderKeys {
 impl ProviderKeys {
     fn load(settings_file: &SettingsFile) -> Self {
         let mut keys = Self {
+            orca_signed: orca::signed(settings_file),
             international: settings_file.settings().enable_international_services,
             cli: [CLAUDE, CODEX, COPILOT]
                 .map(|engine| agent_cli::Config::load(settings_file, engine)),
@@ -4330,9 +4357,12 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
             .lock()
             .map(|keys| !keys.get(engine).trim().is_empty())
             .unwrap_or(false);
-    ui.set_api_key_enabled(uses_key);
+    let managed = engine == 11 && provider_keys.lock().is_ok_and(|k| k.orca_signed);
+    ui.set_api_key_enabled(uses_key && !managed);
     ui.set_api_key_input("".into());
-    let placeholder = if accounts::get(engine).is_some() {
+    let placeholder = if managed {
+        "已登录 OrcaRouter · 在翻译模型中断开"
+    } else if accounts::get(engine).is_some() {
         "请在设置中的 AI 账户管理密钥"
     } else if matches!(engine, CLAUDE | CODEX | COPILOT) {
         "请在设置中的命令行翻译分组启用并确认风险"
@@ -5137,6 +5167,7 @@ mod tests {
         vision::apply(&config, &mut file).unwrap();
         assert_eq!(file.raw_string("OcrApiKey"), Some(""));
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
+        orca::verify(&config);
         preferences::verify_appearance(&config);
         preferences::verify_openai_options(&config);
         mt_settings::verify(&config);

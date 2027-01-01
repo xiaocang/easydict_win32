@@ -91,7 +91,7 @@ pub(super) use editor::verify;
 pub(super) use editor::{apply, install, populate};
 
 impl Registry {
-    fn parse(values: &[serde_json::Value]) -> Result<Self, &'static str> {
+    pub(super) fn parse(values: &[serde_json::Value]) -> Result<Self, &'static str> {
         let mut result = Self::default();
         let mut ids = HashSet::new();
         let mut services = HashSet::new();

@@ -78,6 +78,7 @@ pub struct AppSettings {
     pub ai_context_lab_enabled: bool,
     pub ai_word_refinement_lab_enabled: bool,
     #[serde(default = "default_true")]
+    pub orca_router_signed_in_via_sso: bool,
     pub enable_international_services: bool,
     pub claude_code_enabled: bool,
     pub copilot_enabled: bool,
@@ -255,6 +256,7 @@ impl Default for AppSettings {
             grammar_include_explanations:true,
             ai_context_lab_enabled:false,
             ai_word_refinement_lab_enabled:false,
+            orca_router_signed_in_via_sso:false,
             enable_international_services:true,
             claude_code_enabled:false,
             copilot_enabled:false,

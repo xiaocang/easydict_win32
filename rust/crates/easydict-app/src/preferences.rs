@@ -240,6 +240,7 @@ pub(super) fn install(
                 Some(w) => w,
                 None => return,
             };
+            window.invoke_cancel_orca();
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 language_menu::populate(window, &file);
                 bob::manage::reset(window, &plugins);
@@ -254,6 +255,7 @@ pub(super) fn install(
                 foundry::populate(window, &file);
                 magpie::populate(window, &file);
                 presets::populate(window, &file);
+                orca::populate(window, &file);
                 actions::populate(window, &file);
                 file.settings().clone()
             }) else {
@@ -370,6 +372,7 @@ fn create(
             ui.set_confirming_clear(false);
             ui.invoke_stop_preview();
             ui.invoke_cancel_foundry();
+            ui.invoke_cancel_orca();
             ui.invoke_reset_account_action();
             super::mdx::manage::cancel(&ui);
         }
@@ -417,6 +420,12 @@ fn create(
     });
     vision::install(&settings_ui);
     accounts::install(&settings_ui);
+    orca::install(
+        &settings_ui,
+        main_weak.clone(),
+        settings_file.clone(),
+        provider_keys.clone(),
+    );
     bob::manage::install(&settings_ui, plugins.clone(), settings_file.clone());
     accounts::install_actions(&settings_ui, settings_file.clone());
     mt_settings::install(&settings_ui, provider_keys.clone());
@@ -572,6 +581,7 @@ fn create(
                 language_menu::populate(&window, &file);
                 accounts::populate(&window, &file);
                 presets::populate(&window, &file);
+                orca::populate(&window, &file);
                 actions::populate(&window, &file);
                 mt_settings::refresh(&window, &file, &provider_keys);
                 agent_cli::populate(&window, &file);

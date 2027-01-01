@@ -24,6 +24,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 easydict-http = { path = "../easydict-http" }
 easydict-nllb = { path = "../easydict-nllb" }
 uuid.workspace = true
+getrandom = "0.4"
 sha2 = "0.11"
 sha1 = "0.11"
 md-5 = "0.11"
@@ -51,7 +52,7 @@ i-slint-core = "1.19.1"
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
-tokio = { version = "1", features = ["rt", "time", "sync"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "net", "io-util"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64.workspace = true
 png = "0.18"

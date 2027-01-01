@@ -1172,7 +1172,17 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   optional `CustomOpenAIApiKey`; `CUSTOM_OPENAI_ENDPOINT`,
   `CUSTOM_OPENAI_BASE_URL`, `CUSTOM_OPENAI_API_BASE` and
   `CUSTOM_OPENAI_MODEL` overrides are honored. The legacy
-  `OrcaRouterApiKey`/`ORCAROUTER_API_KEY` slot is wired.
+  OrcaRouter service accepts `OrcaRouterApiKey` or the higher-priority
+  `ORCAROUTER_API_KEY` environment variable. In 翻译模型, 登录 OrcaRouter
+  opens the original browser consent flow (including WinUI's referral code).
+  Only a matching state on the temporary 127.0.0.1 callback is accepted.
+  S256 PKCE login expires after five minutes. Cancel or close settings to
+  discard the attempt. Success immediately replaces the default key using
+  Windows DPAPI, sets `OrcaRouterSignedInViaSso`, updates the default
+  profile if present and fetches model choices. Use 刷新模型 to reload the
+  catalog later. Save to apply a model choice.
+  Disconnect clears the local login. It does not revoke keys remotely or
+  change named profiles or environment variables.
   Official OpenAI reads `OpenAIEndpoint`/`OpenAIModel` and
   `OpenAIApiKey`; `OPENAI_ENDPOINT`, `OPENAI_BASE_URL`, `OPENAI_MODEL` and
   `OPENAI_API_KEY` overrides are honored. `OpenAIApiFormatOverride` defaults

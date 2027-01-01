@@ -1509,6 +1509,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures-util",
+ "getrandom",
  "hmac",
  "i-slint-core",
  "image",

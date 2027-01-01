@@ -26,6 +26,9 @@ fn default_true() -> bool {
 fn default_history_days() -> u32 {
     30
 }
+fn default_gemini_model() -> String {
+    "gemini-2.5-flash".into()
+}
 fn default_hotkey_show() -> String {
     "Ctrl+Alt+T".into()
 }
@@ -70,6 +73,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub deep_l_use_free_api: bool,
     pub deep_l_use_quality_optimized: bool,
+    #[serde(default = "default_gemini_model")]
+    pub gemini_model: String,
     pub domain_glossary_enabled: bool,
     pub custom_glossary_terms: String,
     // New Rust profiles leave every global shortcut opt-in. Existing files that
@@ -110,6 +115,7 @@ impl Default for AppSettings {
             auto_play_translation: false,
             deep_l_use_free_api: true,
             deep_l_use_quality_optimized: false,
+            gemini_model: default_gemini_model(),
             domain_glossary_enabled: false,
             custom_glossary_terms: String::new(),
             enable_show_window_hotkey: false,
@@ -229,6 +235,7 @@ mod tests {
         assert_eq!(file.settings().app_theme, "System");
         assert!(file.settings().deep_l_use_free_api);
         assert!(!file.settings().deep_l_use_quality_optimized);
+        assert_eq!(file.settings().gemini_model, "gemini-2.5-flash");
     }
 
     #[test]
@@ -241,7 +248,8 @@ mod tests {
               "MainWindowEnabledServices":["youdao","deepl"],
               "EnableShowWindowHotkey":true,"ShowWindowHotkey":"Ctrl+Alt+Q",
               "AlwaysOnTop":true,"HistoryEnabled":true,"HistoryRetentionDays":90,
-              "DeepLUseFreeApi":false,"DeepLUseQualityOptimized":true
+              "DeepLUseFreeApi":false,"DeepLUseQualityOptimized":true,
+              "GeminiModel":"gemini-2.5-pro"
             }"#,
         )
         .unwrap();
@@ -259,6 +267,7 @@ mod tests {
         assert_eq!(file.settings().history_retention_days, 90);
         assert!(!file.settings().deep_l_use_free_api);
         assert!(file.settings().deep_l_use_quality_optimized);
+        assert_eq!(file.settings().gemini_model, "gemini-2.5-pro");
         std::fs::remove_file(path).unwrap();
     }
 
@@ -274,12 +283,14 @@ mod tests {
         file.settings_mut().app_theme = "Dark".into();
         file.settings_mut().second_language = "en".into();
         file.settings_mut().deep_l_use_quality_optimized = true;
+        file.settings_mut().gemini_model = "gemini-2.5-pro".into();
         file.save().unwrap();
 
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["AppTheme"], "Dark");
         assert_eq!(raw["SecondLanguage"], "en");
         assert_eq!(raw["DeepLUseQualityOptimized"], true);
+        assert_eq!(raw["GeminiModel"], "gemini-2.5-pro");
         assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();

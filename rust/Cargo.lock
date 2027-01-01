@@ -1118,6 +1118,7 @@ dependencies = [
  "easydict-cache",
  "easydict-core",
  "easydict-deepl",
+ "easydict-gemini",
  "easydict-glossary",
  "easydict-google",
  "easydict-history",
@@ -1157,6 +1158,15 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "easydict-gemini"
+version = "0.1.0"
+dependencies = [
+ "easydict-core",
+ "reqwest",
+ "serde_json",
 ]
 
 [[package]]

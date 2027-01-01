@@ -21,6 +21,15 @@ target while the migration is incomplete; none of its files are removed here.
   lookup (24-hour cache, 15-minute retry backoff, 3-second timeout) with the
   legacy fallback version. `DeepLUseFreeApi`, `DeepLUseQualityOptimized`, the
   old `DeepLApiKey` DPAPI value and `DEEPL_API_KEY` are honored.
+- `easydict-gemini`: native Gemini `streamGenerateContent?alt=sse` adapter
+  with the legacy system instruction and user prompt, configurable model
+  (`GeminiModel` / `GEMINI_MODEL`, default `gemini-2.5-flash`; blank overrides
+  fall back) and 0..2 temperature clamp. SSE
+  and raw JSON chunks are supported; `candidates[].content.parts[].text` is
+  concatenated and final surrounding quotes are removed. The API key is passed
+  as the legacy query parameter, but reqwest URLs are stripped from surfaced
+  network errors so the key cannot leak. `GeminiApiKey` (DPAPI) and
+  `GEMINI_API_KEY` are honored.
 - `easydict-openai`: OpenAI-compatible chat-completions adapter with presets
   for DeepSeek, Groq, Zhipu, Kimi, OpenRouter and GitHub Models, including the
   legacy endpoints, default models and OpenRouter attribution headers. Both
@@ -66,8 +75,8 @@ target while the migration is incomplete; none of its files are removed here.
   shared atomic runtime state immediately and persist both settings.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and runtime cycling across Youdao, Google,
-  DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models and DeepL. Target
-  language cycles through Chinese, English, Japanese, Korean,
+  DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL and Gemini.
+  Target language cycles through Chinese, English, Japanese, Korean,
   French, German and Spanish and persists into the shared settings file;
   source language independently cycles through Auto plus those seven languages
   and persists as `FirstLanguage`. Cache keys and provider requests use both
@@ -84,9 +93,9 @@ target while the migration is incomplete; none of its files are removed here.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL and six OpenAI-compatible providers are connected,
-   including SSE streaming; remaining provider families and the legacy SQLite
-   cache format are not migrated yet.
+   Youdao, Google, DeepL, Gemini and six OpenAI-compatible providers are
+   connected, including SSE streaming; remaining provider families and the
+   legacy SQLite cache format are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

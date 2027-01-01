@@ -14,6 +14,7 @@ easydict-youdao = { path = "../easydict-youdao" }
 easydict-google = { path = "../easydict-google" }
 easydict-openai = { path = "../easydict-openai" }
 easydict-deepl = { path = "../easydict-deepl" }
+easydict-gemini = { path = "../easydict-gemini" }
 easydict-cache = { path = "../easydict-cache" }
 easydict-glossary = { path = "../easydict-glossary" }
 easydict-history = { path = "../easydict-history" }

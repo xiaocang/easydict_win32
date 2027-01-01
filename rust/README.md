@@ -554,6 +554,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   enabled in migrated settings. WM_HOTKEY hides only a visible foreground
   window; a background or hidden window is shown, restored if minimized, and
   activated.
+  An enabled Win+Space binding temporarily replaces Windows input-language
+  switching. The settings page previews this effect and notifies on activation.
+  Only the exact chord is claimed. Extra modifiers and injected key events
+  pass through. Rebinding, disabling the last owner or exiting releases the
+  hook. Repeated Space downs trigger once per press, and no keystrokes are
+  logged. The first enabled slot wins if two slots request Win+Space.
   Mini and Fixed also register a Shift variant unless Shift is already
   present. These bindings toggle visibility without reading the selection,
   stop speech on hide and invalidate pending shortcut captures. Explicit

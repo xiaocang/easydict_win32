@@ -246,6 +246,12 @@ pub(super) fn install(
     });
 }
 
+pub(super) fn bind_win_space(window: &SettingsWindow) {
+    window.on_is_win_space(|text| {
+        hotkey::HotkeySpec::parse(&text).is_ok_and(|spec| spec.is_win_space())
+    });
+}
+
 fn create(
     main_weak: slint::Weak<AppWindow>,
     settings_file: Arc<Mutex<SettingsFile>>,
@@ -267,6 +273,7 @@ fn create(
         ..
     } = providers;
     let settings_ui = SettingsWindow::new()?;
+    bind_win_space(&settings_ui);
     super::mdx::manage::install(&settings_ui);
     settings_ui.global::<ProviderIcons>().on_load(icons::load);
     let _ = settings_ui.window().hide();
@@ -481,19 +488,27 @@ fn create(
                 window.set_settings_status("设置已写入，但无法刷新运行时配置".into());
                 return;
             };
+            let mut enabled_win_space = false;
             let hotkey_update = hotkey_runtime.lock().ok().map(|mut runtime| {
+                let was_active = runtime.win_space_active();
                 runtime.pending_notice = None;
                 let failures = runtime.reload(shortcuts(&snapshot));
+                enabled_win_space = !was_active && runtime.win_space_active();
                 (failures, runtime.registered())
             });
             if let Some((failures, _)) = &hotkey_update {
                 if let Some(main) = main_weak.upgrade() {
                     main.set_hotkey_notice("".into())
                 }
-                if failures.is_empty() || !cfg!(debug_assertions) {
-                    let notice = hotkey_notice::Notice::new(shortcuts(&snapshot), failures);
-                    window.set_hotkey_notice(notice.apply(&settings_file).into());
-                }
+                let message = if failures.is_empty() || !cfg!(debug_assertions) {
+                    hotkey_notice::Notice::new(shortcuts(&snapshot), failures).apply(&settings_file)
+                } else {
+                    String::new()
+                };
+                window.set_win_space_enabled(enabled_win_space);
+                window.set_hotkey_notice(
+                    hotkey_notice::settings_message(message, enabled_win_space).into(),
+                );
                 for failure in failures {
                     eprintln!(
                         "[rust-hotkey] {} shortcut not registered: {}",

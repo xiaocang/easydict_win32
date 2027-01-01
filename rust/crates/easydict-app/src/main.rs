@@ -69,6 +69,7 @@ slint::slint! {
     export { ProviderIcons, Palette, ServiceOption, Saved, SavedRow, SavedAction, DraftChoice }
 
     component HotkeyNotice inherits Rectangle {
+        in property<bool> win-space;
         in-out property<string> message;
         background:#0006;
         init=>{keys.focus();}
@@ -85,8 +86,8 @@ slint::slint! {
             background:Ink.surface;border-radius:12px;border-width:1px;border-color:Ink.edge;
             VerticalLayout {
                 padding:18px; spacing:12px;
-                Text {text:"部分快捷键无法使用";font-size:18px;font-weight:600;color:Ink.text;}
-                Text {text:"请在设置中更换以下快捷键，或关闭占用它们的程序后重新保存。";wrap:word-wrap;color:Ink.muted;}
+                Text {text:root.win-space?"Win+空格已启用":"部分快捷键无法使用";font-size:18px;font-weight:600;color:Ink.text;}
+                Text {text:root.win-space?"运行期间，Win+空格将触发 Easydict。":"请在设置中更换以下快捷键，或关闭占用它们的程序后重新保存。";wrap:word-wrap;color:Ink.muted;}
                 Rectangle {
                     background:Ink.inset;border-radius:8px;vertical-stretch:1;
                     ScrollView {
@@ -1045,6 +1046,15 @@ slint::slint! {
         in-out property <string> doubao-endpoint;
         in-out property <string> openai-model: "gpt-6-luna";
         in-out property<string> hotkey-notice;
+        in-out property<bool> win-space-enabled;
+        pure callback is-win-space(string)->bool;
+        out property<bool> uses-win-space:
+            (root.show-hotkey-enabled && root.is-win-space(root.show-hotkey)) ||
+            (root.selection-hotkey-enabled && root.is-win-space(root.selection-hotkey)) ||
+            (root.ocr-hotkey-enabled && root.is-win-space(root.ocr-hotkey)) ||
+            (root.silent-ocr-hotkey-enabled && root.is-win-space(root.silent-ocr-hotkey)) ||
+            (root.mini-enabled && root.is-win-space(root.mini-key)) ||
+            (root.fixed-enabled && root.is-win-space(root.fixed-key));
         in-out property <string> settings-status: "修改后点击保存，立即应用到后续翻译。";
         callback save-settings();
         callback cycle-ollama-prompt();
@@ -1153,6 +1163,7 @@ slint::slint! {
                         CheckBox {text:"固定窗口";checked <=> root.fixed-enabled;}
                         LineEdit {text <=> root.fixed-key; horizontal-stretch:1;}
                     }
+                    if root.uses-win-space: Text {text:"Win+空格通常用于切换输入法。启用后，Easydict 运行期间将接管这个组合。";wrap:word-wrap;font-size:13px;color:Ink.accent;}
                     Text {text:"迷你或固定窗口快捷键加 Shift 可直接显示或隐藏窗口，不读取选区。已含 Shift 时不另注册。";wrap:word-wrap;font-size:12px;color:Ink.muted;}
                     HorizontalBox {
                         Text { text: "Windows OCR 语言"; vertical-alignment:center; }
@@ -1824,7 +1835,7 @@ slint::slint! {
             }
             }
         }
-        if root.hotkey-notice!="": HotkeyNotice {width:parent.width;height:parent.height;message<=>root.hotkey-notice;}
+        if root.hotkey-notice!="": HotkeyNotice {width:parent.width;height:parent.height;message<=>root.hotkey-notice;win-space:root.win-space-enabled;}
     }
 }
 
@@ -4647,6 +4658,13 @@ impl HotkeyRuntime {
         failures
     }
 
+    fn win_space_active(&self) -> bool {
+        self.registrations
+            .iter()
+            .flatten()
+            .any(hotkey::HotkeyRegistration::is_win_space)
+    }
+
     fn registered(&self) -> [bool; 6] {
         self.registrations.each_ref().map(Option::is_some)
     }
@@ -4887,6 +4905,13 @@ mod tests {
         platform::set_platform(Box::new(TestPlatform)).unwrap();
         let config = SettingsWindow::new().unwrap();
         preferences::verify_ocr_languages(&config);
+        preferences::bind_win_space(&config);
+        config.set_ocr_hotkey("Win＋Space".into());
+        config.set_ocr_hotkey_enabled(true);
+        assert!(config.get_uses_win_space());
+        config.set_ocr_hotkey_enabled(false);
+        assert!(!config.get_uses_win_space());
+        config.set_ocr_hotkey("Ctrl+Alt+S".into());
         agent_cli::verify(&config);
         presets::verify(&config);
         actions::verify(&config);
@@ -5504,6 +5529,26 @@ mod tests {
             hotkey_error_label(&hotkey::HotkeyError::InvalidKey),
             "需要且仅需要一个非修饰键"
         );
+    }
+
+    #[test]
+    #[ignore = "temporarily registers Win+Space without injecting keys"]
+    fn hotkey_win_space_reload_moves_owner_and_restores_default() {
+        let mut runtime = HotkeyRuntime::default();
+        let mut keys = [None; 6];
+        keys[2] = Some("Win＋Space");
+        assert!(runtime.reload(keys).is_empty());
+        assert!(runtime.win_space_active());
+        keys[3] = Some("windows space");
+        let failures = runtime.reload(keys);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].slot, HotkeySlot::SilentOcr);
+        assert!(runtime.registered()[2] && !runtime.registered()[3]);
+        keys[2] = None;
+        assert!(runtime.reload(keys).is_empty());
+        assert!(runtime.registered()[3]);
+        assert!(runtime.reload([None; 6]).is_empty());
+        assert!(!runtime.win_space_active());
     }
 
     #[test]

@@ -63,9 +63,33 @@ impl Notice {
     }
 }
 
+pub(super) fn settings_message(mut conflicts: String, enabled_win_space: bool) -> String {
+    if enabled_win_space {
+        if !conflicts.is_empty() {
+            conflicts.insert_str(0, "\n\n以下快捷键无法使用：\n");
+        }
+        conflicts.insert_str(
+            0,
+            concat!(
+                "如需恢复 Windows 输入法切换，请更换快捷键或关闭对应功能并保存。",
+                "退出 Easydict 也会恢复系统默认行为。"
+            ),
+        );
+    }
+    conflicts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switcher_warning_keeps_concurrent_conflicts_visible() {
+        assert!(settings_message(String::new(), false).is_empty());
+        assert_eq!(settings_message("conflict".into(), false), "conflict");
+        let text = settings_message("conflict".into(), true);
+        assert!(text.contains("输入法切换") && text.ends_with("conflict"));
+    }
+
     #[test]
     fn winui_acknowledgement_survives_restart_and_rearms_on_recovery() {
         let path =

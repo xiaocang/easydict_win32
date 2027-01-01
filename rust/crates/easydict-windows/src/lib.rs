@@ -257,6 +257,7 @@ pub mod clipboard {
 
 #[cfg(windows)]
 pub mod hotkey {
+    mod win_space;
     use super::selection::Source;
     use std::ptr::null_mut;
     use std::{cell::RefCell, collections::VecDeque};
@@ -338,6 +339,9 @@ pub mod hotkey {
     }
 
     impl HotkeySpec {
+        pub fn is_win_space(self) -> bool {
+            self.modifiers == MOD_WIN && self.virtual_key == 0x20
+        }
         pub fn has_shift(self) -> bool {
             self.modifiers & MOD_SHIFT != 0
         }
@@ -445,11 +449,19 @@ pub mod hotkey {
     pub struct HotkeyRegistration {
         id: i32,
         hwnd: HWND,
+        win_space: Option<win_space::Binding>,
     }
 
     impl HotkeyRegistration {
         pub fn register(id: i32, sequence: &str) -> Result<Self, HotkeyError> {
             let spec = HotkeySpec::parse(sequence)?;
+            if spec.is_win_space() {
+                return Ok(Self {
+                    id,
+                    hwnd: null_mut(),
+                    win_space: Some(win_space::Binding::install(id)?),
+                });
+            }
             unsafe {
                 let hwnd = CreateWindowExW(
                     0,
@@ -479,8 +491,15 @@ pub mod hotkey {
                     }
                     return Err(HotkeyError::RegistrationFailed(error as u32));
                 }
-                Ok(Self { id, hwnd })
+                Ok(Self {
+                    id,
+                    hwnd,
+                    win_space: None,
+                })
             }
+        }
+        pub fn is_win_space(&self) -> bool {
+            self.win_space.is_some()
         }
         pub fn id(&self) -> i32 {
             self.id
@@ -489,10 +508,12 @@ pub mod hotkey {
 
     impl Drop for HotkeyRegistration {
         fn drop(&mut self) {
-            unsafe {
-                UnregisterHotKey(self.hwnd, self.id);
-                RemoveWindowSubclass(self.hwnd, Some(on_message), self.id as usize);
-                DestroyWindow(self.hwnd);
+            if self.win_space.take().is_none() {
+                unsafe {
+                    UnregisterHotKey(self.hwnd, self.id);
+                    RemoveWindowSubclass(self.hwnd, Some(on_message), self.id as usize);
+                    DestroyWindow(self.hwnd);
+                }
             }
             PRESSES.with_borrow_mut(|queue| queue.retain(|&(id, _)| id != self.id));
         }

@@ -725,6 +725,27 @@ fn held_modifiers() -> HeldModifiers {
     held
 }
 
+/// Prevent a consumed Win+Space from opening Start on Win release.
+/// Reuse the same marker as clipboard input and never release a held Ctrl.
+pub(crate) fn mask_win_release() {
+    if unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0 {
+        return;
+    }
+    let stroke = |key_up| {
+        keyboard_input(KeyboardStroke {
+            virtual_key: VK_CONTROL,
+            key_up,
+            extended: false,
+        })
+    };
+    let pair = [stroke(false), stroke(true)];
+    unsafe {
+        if SendInput(2, pair.as_ptr(), std::mem::size_of::<INPUT>() as i32) == 1 {
+            SendInput(1, &pair[1], std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+}
+
 fn send_ctrl_c() -> Result<(), SelectionError> {
     send_strokes(build_ctrl_c_strokes(held_modifiers()))
 }

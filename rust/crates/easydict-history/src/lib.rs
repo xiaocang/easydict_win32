@@ -17,8 +17,8 @@ pub enum ImportError {
 }
 
 /// Opens the WinUI `saved_items.db` strictly read-only and imports visible
-/// translation history plus favorite state, notes, and tags when the legacy
-/// favorites tables are present. Grammar/OCR rows, favorites of non-preview
+/// translation and OCR history plus favorite state, notes, and tags when the legacy
+/// favorites tables are present. Grammar rows, favorites of non-preview
 /// results, and the legacy pinned flag are not imported yet. The caller decides
 /// whether import is needed and persists.
 pub fn import_legacy_history(
@@ -50,31 +50,31 @@ pub fn import_legacy_history(
 
     let query = if has_favorites {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
-                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, \
+                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind, \
                 COALESCE(fr.id, fq.id), COALESCE(fr.note, fq.note, '') \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
          LEFT JOIN favorites fq ON fq.query_id = q.id AND fq.result_id IS NULL \
          LEFT JOIN favorites fr ON fr.query_id = q.id AND fr.result_id = r.id \
          WHERE (fq.id IS NOT NULL OR fr.id IS NOT NULL OR q.id IN ( \
-             SELECT id FROM saved_queries WHERE history_visible = 1 AND mode = 'translation' \
+             SELECT id FROM saved_queries WHERE history_visible = 1 AND mode IN ('translation','ocr') \
              ORDER BY created_utc DESC LIMIT ?1)) \
-           AND q.mode = 'translation' \
+           AND q.mode IN ('translation','ocr') \
          ORDER BY q.created_utc DESC"
     } else {
         "SELECT q.created_utc, q.preview_provider_name, q.source_text, \
-                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language \
+                COALESCE(r.plain_text, q.preview_text), q.source_language, q.target_language, q.mode, q.source_kind \
          FROM saved_queries q \
          LEFT JOIN saved_results r ON r.query_id = q.id AND r.provider_id = q.preview_provider_id \
-         WHERE q.history_visible = 1 AND q.mode = 'translation' \
+         WHERE q.history_visible = 1 AND q.mode IN ('translation','ocr') \
          ORDER BY q.created_utc DESC LIMIT ?1"
     };
     let mut statement = connection.prepare(query)?;
     let rows = statement.query_map([capacity as i64], |row| {
         let (favorite_id, favorite_note) = if has_favorites {
             (
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
             )
         } else {
             (None, None)
@@ -86,13 +86,21 @@ pub fn import_legacy_history(
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
+            if row.get::<_, String>(6)? == "ocr" {
+                HistoryKind::Ocr
+            } else if row.get::<_, String>(7)? == "ocr" {
+                HistoryKind::ScreenshotTranslation
+            } else {
+                HistoryKind::Translation
+            },
             favorite_id,
             favorite_note,
         ))
     })?;
     let mut entries = Vec::new();
     for row in rows {
-        let (created, service, source, translation, from, to, favorite_id, favorite_note) = row?;
+        let (created, service, source, translation, from, to, kind, favorite_id, favorite_note) =
+            row?;
         let parsed = chrono::DateTime::parse_from_rfc3339(&created)
             .map_err(|_| ImportError::Timestamp(created.clone()))?;
         let (favorite, tags, note) = match favorite_id {
@@ -104,6 +112,7 @@ pub fn import_legacy_history(
             None => (false, Vec::new(), String::new()),
         };
         entries.push(HistoryEntry {
+            kind,
             created_at: parsed.timestamp().max(0) as u64,
             service,
             source,
@@ -128,8 +137,28 @@ fn table_exists(connection: &rusqlite::Connection, table: &str) -> rusqlite::Res
         .map(|count| count > 0)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryKind {
+    #[default]
+    Translation,
+    ScreenshotTranslation,
+    Ocr,
+}
+impl HistoryKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Translation => "",
+            Self::ScreenshotTranslation => "截图翻译 · OCR",
+            Self::Ocr => "文字识别 · OCR",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
+    #[serde(default)]
+    pub kind: HistoryKind,
     pub created_at: u64,
     pub service: String,
     pub source: String,
@@ -241,7 +270,8 @@ impl HistoryStore {
         };
         entry.created_at = now;
         if let Some(position) = self.entries.iter().position(|existing| {
-            existing.service == entry.service
+            existing.kind == entry.kind
+                && existing.service == entry.service
                 && existing.source == entry.source
                 && existing.translation == entry.translation
                 && existing.from == entry.from
@@ -358,6 +388,7 @@ impl HistoryStore {
                 }
                 entry.source.to_lowercase().contains(&query)
                     || entry.translation.to_lowercase().contains(&query)
+                    || entry.kind.label().to_lowercase().contains(&query)
                     || entry.service.to_lowercase().contains(&query)
                     || entry.from.to_lowercase().contains(&query)
                     || entry.to.to_lowercase().contains(&query)
@@ -405,6 +436,7 @@ mod tests {
 
     fn entry(source: &str) -> HistoryEntry {
         HistoryEntry {
+            kind: HistoryKind::Translation,
             created_at: 100,
             service: "Youdao".into(),
             source: source.into(),
@@ -415,6 +447,25 @@ mod tests {
             tags: Vec::new(),
             note: String::new(),
         }
+    }
+
+    #[test]
+    fn screenshot_and_manual_results_remain_distinct_after_reload() {
+        let file = path("screenshot");
+        let mut store = HistoryStore::load(&file, 10);
+        let mut shot = entry("hello");
+        shot.kind = HistoryKind::ScreenshotTranslation;
+        shot.favorite = true;
+        store.add(shot.clone(), 0);
+        store.add(entry("hello"), 0);
+        shot.favorite = false;
+        store.add(shot, 0);
+        store.save().unwrap();
+        let saved = HistoryStore::load(&file, 10);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.matching_indices("OcR"), vec![0]);
+        assert_eq!(saved.matching_indices_filtered("截图", true), vec![0]);
+        std::fs::remove_file(file).unwrap();
     }
 
     fn path(name: &str) -> PathBuf {
@@ -723,9 +774,9 @@ mod tests {
                  CREATE TABLE favorite_tags (favorite_id TEXT NOT NULL, tag TEXT NOT NULL);\
                  INSERT INTO saved_queries VALUES ('q1','translation','selected','selected','en','zh-CHS','manual','2026-12-20T01:02:03.0000000Z',1,'youdao','Youdao','preview','1');\
                  INSERT INTO saved_results VALUES ('r1','q1','youdao','Youdao','youdao',0,'translation','selected translation','selected','preview','{}','',12,'2026-12-20T01:02:03.0000000Z');\
-                 INSERT INTO saved_queries VALUES ('q2','translation','plain','plain','en','zh-CHS','manual','2026-12-19T01:02:03.0000000Z',1,'youdao','Youdao','普通','1');\
+                 INSERT INTO saved_queries VALUES ('q2','translation','plain','plain','en','zh-CHS','ocr','2026-12-19T01:02:03.0000000Z',1,'youdao','Youdao','普通','1');\
                  INSERT INTO saved_results VALUES ('r2','q2','youdao','Youdao','youdao',0,'translation','普通','普通','普通','{}','',12,'2026-12-19T01:02:03.0000000Z');\
-                 INSERT INTO saved_queries VALUES ('q3','translation','hidden favorite','hidden','en','zh-CHS','manual','2026-12-18T01:02:03.0000000Z',0,'youdao','Youdao','hidden','1');\
+                 INSERT INTO saved_queries VALUES ('q3','ocr','hidden favorite','hidden','en','zh-CHS','manual','2026-12-18T01:02:03.0000000Z',0,'youdao','Youdao','hidden','1');\
                  INSERT INTO saved_queries VALUES ('q4','grammar','grammar favorite','grammar','en','en','manual','2026-12-17T01:02:03.0000000Z',1,'x','X','p','1');\
                  INSERT INTO favorites VALUES ('fq1','q1',NULL,'query note',0,'2026-12-20T01:02:04.0000000Z','2026-12-20T01:02:04.0000000Z');\
                  INSERT INTO favorites VALUES ('fr1','q1','r1','result note',0,'2026-12-20T01:02:05.0000000Z','2026-12-20T01:02:05.0000000Z');\
@@ -752,6 +803,8 @@ mod tests {
         assert!(!imported[1].favorite);
         assert!(imported[1].note.is_empty());
         assert!(imported[1].tags.is_empty());
+        assert_eq!(imported[1].kind, HistoryKind::ScreenshotTranslation);
+        assert_eq!(imported[2].kind, HistoryKind::Ocr);
         assert_eq!(imported[2].source, "hidden favorite");
         assert!(imported[2].favorite);
         assert_eq!(imported[2].note, "hidden note");

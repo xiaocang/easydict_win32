@@ -6,7 +6,7 @@ use easydict_gemini::GeminiProvider;
 use easydict_glossary;
 use easydict_google::GoogleProvider;
 use easydict_history::{
-    HistoryEntry, HistoryStore, MetadataError, import_legacy_history, parse_tag_list,
+    HistoryEntry, HistoryKind, HistoryStore, MetadataError, import_legacy_history, parse_tag_list,
 };
 use easydict_openai::{
     ApiFormat, CUSTOM_OPENAI_DEFAULT_MODEL, OLLAMA_DEFAULT_ENDPOINT, OLLAMA_DEFAULT_MODEL,
@@ -48,7 +48,7 @@ slint::slint! {
         in-out property <string> api-key-placeholder;
         in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
-        callback translate();
+        callback translate(bool);
         callback ocr-translate(bool);
         in-out property <bool> ocr-active;
         callback switch-service();
@@ -233,7 +233,7 @@ slint::slint! {
                     Button {
                         text: "翻译";
                         primary: true;
-                        clicked => { root.translate(); }
+                        clicked => { root.translate(false); }
                     }
                 }
             }
@@ -962,7 +962,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                     let count = text.chars().count();
                                     ui.set_source_text(text.into());
                                     ui.set_status_text(format!("选区翻译 · {count} 个字符").into());
-                                    ui.invoke_translate();
+                                    ui.invoke_translate(false);
                                 }
                                 Ok(_) => {
                                     ui.set_status_text("未检测到选中文本".into());
@@ -1007,7 +1007,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                     ui.set_status_text(
                                         format!("托盘翻译剪贴板 · {count} 个字符").into(),
                                     );
-                                    ui.invoke_translate();
+                                    ui.invoke_translate(false);
                                 }
                                 Ok(_) => {
                                     ui.set_status_text("剪贴板中没有可翻译的文本".into());
@@ -1043,7 +1043,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 format!("剪贴板已监听 · {} 个字符", text.chars().count()).into(),
                             );
                             if auto_translate.load(Ordering::Relaxed) {
-                                ui.invoke_translate();
+                                ui.invoke_translate(false);
                             }
                         }
                     }
@@ -1461,10 +1461,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 history_button_label_with_view(&store, &filter, favorites_only).into(),
             );
             let view = if favorites_only { "收藏" } else { "历史" };
+            let label = entry.kind.label();
+            let kind = if label.is_empty() {
+                String::new()
+            } else {
+                format!(" · {label}")
+            };
             let favorite_suffix = if entry.favorite { " · 已收藏" } else { "" };
             ui.set_status_text(
                 format!(
-                    "{view} {}/{} · {} · {} → {}{favorite_suffix}",
+                    "{view} {}/{}{kind} · {} · {} → {}{favorite_suffix}",
                     position + 1,
                     indices.len(),
                     entry.service,
@@ -1717,7 +1723,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let history_selected = Arc::clone(&history_selected);
         let target_index = Arc::clone(&target_index);
         let source_index = Arc::clone(&source_index);
-        move || {
+        move |screenshot| {
+            let kind=if screenshot{HistoryKind::ScreenshotTranslation}else{HistoryKind::Translation};
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
             if input.trim().is_empty() {
@@ -1741,7 +1748,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let cache_key = TranslationCache::cache_key(engine, source, target, &input);
             if let Some(result) = cache.get(&cache_key) {
                 record_history(
-                    &history_store,
+                    &history_store, kind,
                     history_enabled,
                     history_retention_days,
                     &result.service,
@@ -1810,7 +1817,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     Ok(result) => {
                         let persisted = cache.put(cache_key, result.clone()).is_ok();
                         let history_saved = record_history(
-                            &history_store_for_request,
+                            &history_store_for_request, kind,
                             history_enabled,
                             history_retention_days,
                             &result.service,
@@ -2025,7 +2032,7 @@ fn finish_ocr(ui: &AppWindow, result: Result<Option<String>, String>) {
     match result {
         Ok(Some(text)) if !text.trim().is_empty() => {
             ui.set_source_text(text.into());
-            ui.invoke_translate();
+            ui.invoke_translate(true);
         }
         Ok(Some(_)) => ui.set_status_text("未识别到文字".into()),
         Ok(None) => ui.set_status_text("已取消截图".into()),
@@ -2036,6 +2043,7 @@ fn finish_ocr(ui: &AppWindow, result: Result<Option<String>, String>) {
 #[allow(clippy::too_many_arguments)]
 fn record_history(
     store: &Mutex<HistoryStore>,
+    kind: HistoryKind,
     enabled: bool,
     retention_days: u32,
     service: &str,
@@ -2052,6 +2060,7 @@ fn record_history(
     };
     store.add(
         HistoryEntry {
+            kind,
             created_at: 0,
             service: service.to_owned(),
             source: source.to_owned(),
@@ -2785,7 +2794,8 @@ mod tests {
         let calls = Rc::new(Cell::new(0));
         let count = calls.clone();
         let weak = ui.as_weak();
-        ui.on_translate(move || {
+        ui.on_translate(move |screenshot| {
+            assert!(screenshot);
             assert_eq!(weak.unwrap().get_source_text(), "hello\nworld");
             count.set(count.get() + 1);
         });
@@ -2987,6 +2997,7 @@ mod tests {
         let mut store = HistoryStore::load(&path, 10);
         store.add(
             HistoryEntry {
+                kind: HistoryKind::Translation,
                 created_at: 1,
                 service: "DeepL".into(),
                 source: "hello".into(),
@@ -3001,6 +3012,7 @@ mod tests {
         );
         store.add(
             HistoryEntry {
+                kind: HistoryKind::Translation,
                 created_at: 2,
                 service: "Youdao".into(),
                 source: "bonjour".into(),

@@ -127,13 +127,16 @@ target while the migration is incomplete; none of its files are removed here.
   limits follow the legacy favorites UI: 2,000 grapheme clusters for notes and
   20 tags of 40 grapheme clusters each. Legacy `saved_items.db` import (strictly
   read-only winsqlite3 with a one-time ledger marker) also imports favorite
-  state, notes, and tags for translation queries, including hidden-but-
+  state, notes, and tags for translation and OCR queries, including hidden-but-
   favorited queries. A query with both a query-level and preview-result
   favorite uses the preview-result favorite. Existing Rust history ledgers are
   not backfilled yet. The current UI is a combined history/favorites list:
   removing a favorite deletes its entry, whereas legacy keeps the favorite
   after hiding history; clear-all UI, pinned favorites, non-preview-result
-  favorites, grammar/OCR favorites, and grammar/OCR history remain pending.
+  favorites, grammar favorites and grammar history remain pending.
+  Search for OCR to find screenshot translations and imported OCR records.
+  Search for 截图翻译 or 文字识别 to distinguish them. Manual and screenshot
+  translations remain separate even on cache hits. Silent OCR does not add history.
 - `easydict-windows`: native Win32 platform services. Clipboard Unicode read
   and write are implemented directly through OpenClipboard/GlobalAlloc/
   SetClipboardData and wired to the app's Paste source / Copy result buttons.

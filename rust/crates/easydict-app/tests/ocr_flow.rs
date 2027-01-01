@@ -109,7 +109,7 @@ fn screenshot_to_local_translation_and_history() {
         null(),
         windows_sys::w!("Easydict · Rust rewrite"),
     );
-    let mut stream = unsafe {
+    let (fixture, font) = unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let fixture = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -145,6 +145,9 @@ fn screenshot_to_local_translation_and_history() {
         SendMessageW(fixture, WM_SETFONT, font as usize, 1);
         UpdateWindow(fixture);
         DwmFlush();
+        (fixture, font)
+    };
+    let capture = || unsafe {
         assert_ne!(PostMessageW(listener_window, WM_HOTKEY, 3, 0), 0);
         let overlay = wait_window(
             null_mut(),
@@ -159,11 +162,9 @@ fn screenshot_to_local_translation_and_history() {
         PostMessageW(overlay, WM_LBUTTONDOWN, 1, point(62, 62));
         PostMessageW(overlay, WM_MOUSEMOVE, 1, point(658, 178));
         PostMessageW(overlay, WM_LBUTTONUP, 0, point(658, 178));
-        let (stream, _) = wait_for("Ollama request", || listener.accept().ok());
-        DestroyWindow(fixture);
-        DeleteObject(font);
-        stream
     };
+    capture();
+    let (mut stream, _) = wait_for("Ollama request", || listener.accept().ok());
     stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
@@ -200,6 +201,7 @@ fn screenshot_to_local_translation_and_history() {
             serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
         rows.into_iter().next()
     });
+    assert_eq!(record["kind"], "screenshot_translation");
     assert_eq!(record["translation"], "你好，世界");
     assert!(
         record["source"]
@@ -209,6 +211,23 @@ fn screenshot_to_local_translation_and_history() {
             .replace(' ', "")
             .contains("HELLOWORLD")
     );
+    // Move the isolated ledger aside to observe a fresh save even within
+    // the same clock second. The running app still holds the first record.
+    fs::rename(&history, dir.join("first.json")).unwrap();
+    capture();
+    let cached = wait_for("cached OCR translation", || {
+        assert!(listener.accept().is_err(), "duplicate provider request");
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
+        Some(rows)
+    });
+    assert_eq!(cached.len(), 1);
+    assert_eq!(cached[0]["kind"], "screenshot_translation");
+    assert_eq!(cached[0]["translation"], record["translation"]);
+    unsafe {
+        DestroyWindow(fixture);
+        DeleteObject(font);
+    }
     drop(app);
     fs::remove_dir_all(profile).unwrap();
 }

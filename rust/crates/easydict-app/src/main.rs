@@ -1704,6 +1704,7 @@ fn main() -> Result<(), slint::PlatformError> {
         source_index.clone(),
         target_index.clone(),
         settings_file.clone(),
+        local_app_data.join("Easydict").join("rust-documents.db"),
         documents::choose,
     )?;
     ui.on_translate({

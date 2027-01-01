@@ -1,3 +1,4 @@
+mod history;
 use super::*;
 use easydict_document::{self as document, Format};
 use slint::ComponentHandle;
@@ -5,7 +6,7 @@ use std::{path::PathBuf, rc::Rc};
 
 slint::slint! {
     #[edition = "1.19"]
-    import { HorizontalBox, VerticalBox, TextEdit, Button, LineEdit, SpinBox } from "std-widgets.slint";
+    import { HorizontalBox, VerticalBox, TextEdit, Button, LineEdit, SpinBox, ComboBox, CheckBox } from "std-widgets.slint";
     export component DocumentWindow inherits Window {
         title: "Easydict · 长文档翻译";
         width: 940px; height: 680px;
@@ -20,6 +21,13 @@ slint::slint! {
         callback load();
         in-out property <int> concurrency: 4;
         in-out property <bool> retryable;
+        in-out property <bool> persistent;
+        in-out property <bool> has-jobs;
+        in-out property <[string]> job-labels;
+        in-out property <int> job-index;
+        in-out property <int> pending-action;
+        callback switch-store(bool);
+        callback job-action(bool);
         callback start(bool);
         callback cancel();
         callback save();
@@ -34,6 +42,12 @@ slint::slint! {
                 Button {text:"打开文档"; enabled:!root.busy; clicked=>{root.load();}}
                 LineEdit { placeholder-text:"PDF 页码，如 1-3,5（打开前填写）"; text<=>root.pages; enabled:!root.busy; horizontal-stretch:1; }
                 Button {text:root.markdown?"格式 · Markdown":"格式 · 纯文本"; enabled:!root.busy; clicked=>{root.markdown=!root.markdown;root.changed();}}
+            }
+            HorizontalBox {
+                CheckBox {text:"保存到本机";checked <=> root.persistent;enabled:!root.busy;toggled=>{root.switch-store(self.checked);}}
+                ComboBox { model:root.job-labels;current-index <=> root.job-index; horizontal-stretch:1; enabled:!root.busy && root.has-jobs; selected(value)=>{root.pending-action=0;} }
+                Button {text:root.pending-action==1?"确认恢复":"恢复任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(false);}}
+                Button {text:root.pending-action==2?"确认删除":"删除任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(true);}}
             }
             Text {text:root.filename; overflow:elide; color:#64748b;}
             HorizontalBox {
@@ -52,7 +66,7 @@ slint::slint! {
                 Text { text:"并发"; vertical-alignment:center; }
                 SpinBox {minimum:1;maximum:16;value<=>root.concurrency;enabled:!root.busy;}
                 Button {text:"开始翻译";primary:true; enabled:!root.busy && root.source!=""; clicked=>{root.start(false);}}
-                if root.retryable: Button {text:"只重试失败片段";enabled:!root.busy;clicked=>{root.start(true);}}
+                if root.retryable: Button {text:"续译未完成片段";enabled:!root.busy;clicked=>{root.start(true);}}
                 Button {text:"取消";enabled:root.busy;clicked=>{root.cancel();}}
                 Button {text:"导出译文 / 双语 HTML"; enabled:!root.busy && root.translation!="";clicked=>{root.save();}}
             }
@@ -82,14 +96,16 @@ pub(super) fn install(
     from: Arc<AtomicU8>,
     to: Arc<AtomicU8>,
     settings: Arc<Mutex<SettingsFile>>,
+    journal_path: PathBuf,
     choose: impl Fn(&DocumentWindow, bool) -> Option<PathBuf> + Clone + 'static,
 ) -> Result<DocumentWindow, slint::PlatformError> {
     let window = DocumentWindow::new()?;
     if let Ok(file) = settings.lock() {
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
     }
-    let checkpoint = Arc::new(Mutex::new(None::<(String, document::Completed)>));
+
     let path = Arc::new(Mutex::new(None::<PathBuf>));
+    let history = history::install(&window, journal_path, path.clone())?;
     let cancel = Arc::new(AtomicBool::new(false));
     let current = Rc::new(move || {
         (
@@ -119,11 +135,12 @@ pub(super) fn install(
         }
     });
     window.on_changed({
-        let checkpoint = checkpoint.clone();
+        let history = history.clone();
         let weak = window.as_weak();
         move || {
             if let Some(ui) = weak.upgrade() {
-                checkpoint.lock().unwrap().take();
+                history.lock().unwrap().active = None;
+                ui.set_pending_action(0);
                 ui.set_retryable(false);
                 ui.set_translation("".into());
                 ui.set_status("原文或格式已更新，请重新翻译。".into());
@@ -208,6 +225,8 @@ pub(super) fn install(
         }
     });
     window.on_start({
+        let history = history.clone();
+        let path = path.clone();
         let weak = window.as_weak();
         let cancel = cancel.clone();
         move |retry| {
@@ -228,19 +247,6 @@ pub(super) fn install(
                 ui.set_status("请在主窗口切换到支持此语言组合的引擎。".into());
                 return;
             }
-            let completed = if retry {
-                let guard = checkpoint.lock().unwrap();
-                match guard.as_ref() {
-                    Some((previous, completed)) if *previous == service => completed.clone(),
-                    _ => {
-                        ui.set_status("引擎或语言已更改，请重新翻译全部内容。".into());
-                        return;
-                    }
-                }
-            } else {
-                document::Completed::default()
-            };
-            let checkpoint = checkpoint.clone();
             let concurrency = ui.get_concurrency().clamp(1, 16);
             if let Ok(mut file) = settings.lock() {
                 let old = file.settings().long_doc_max_concurrency;
@@ -259,6 +265,40 @@ pub(super) fn install(
             } else {
                 Format::Text
             };
+            let (job_id, completed) = {
+                let mut journal = history.lock().unwrap();
+                if retry {
+                    match journal.resume(&service, &source, format) {
+                        Ok(done) => (journal.active.unwrap(), done),
+                        Err(e) => {
+                            ui.set_status(e.into());
+                            return;
+                        }
+                    }
+                } else {
+                    let file = path.lock().unwrap();
+                    match journal.store().begin(
+                        &source,
+                        format,
+                        file.as_deref(),
+                        &ui.get_pages(),
+                        &service,
+                    ) {
+                        Ok(id) => {
+                            journal.active = Some(id);
+                            ui.set_translation("".into());
+                            ui.set_retryable(false);
+                            (id, document::Completed::default())
+                        }
+                        Err(e) => {
+                            ui.set_status(format!("创建任务失败：{e}").into());
+                            return;
+                        }
+                    }
+                }
+            };
+            ui.set_pending_action(0);
+            let history = history.clone();
             ui.set_busy(true);
             ui.set_status("正在分析段落…".into());
             cancel.store(false, Ordering::Release);
@@ -266,6 +306,8 @@ pub(super) fn install(
             let weak = weak.clone();
             std::thread::spawn(move || {
                 let mut last = std::time::Instant::now();
+                let mut save_error = None;
+                let mut initial = true;
                 let report = document::translate(
                     &source,
                     format,
@@ -279,7 +321,29 @@ pub(super) fn install(
                             .map(|r| r.text)
                             .map_err(|e| e.to_string())
                     },
-                    |state| {
+                    |state, span| {
+                        let saved = if initial {
+                            initial = false;
+                            history
+                                .lock()
+                                .unwrap()
+                                .store()
+                                .set_total(job_id, state.total)
+                        } else if let Some((part, translation)) = span {
+                            history
+                                .lock()
+                                .unwrap()
+                                .store()
+                                .save_span(job_id, part, translation)
+                        } else {
+                            Ok(())
+                        };
+                        if let Err(e) = saved {
+                            save_error.get_or_insert(e.to_string());
+                        }
+                        if cancel.load(Ordering::Acquire) {
+                            return;
+                        }
                         if state.done != 0 && last.elapsed().as_millis() < 100 {
                             return;
                         }
@@ -299,11 +363,6 @@ pub(super) fn install(
                     ui.set_busy(false);
                     if let Some(result) = report.filter(|_| !cancel.load(Ordering::Acquire)) {
                         ui.set_retryable(result.progress.failed > 0);
-                        *checkpoint.lock().unwrap() = if result.progress.failed > 0 {
-                            Some((service, result.completed))
-                        } else {
-                            None
-                        };
                         let status = if let Some(error) = result.first_error {
                             format!(
                                 "{} 个片段失败，已保留原文。首个错误：{}",
@@ -318,7 +377,15 @@ pub(super) fn install(
                         ui.set_translation(result.text.into());
                         ui.set_status(status.into());
                     } else {
-                        ui.set_status("已取消翻译".into());
+                        ui.set_retryable(true);
+                        ui.set_status("已取消，可续译未完成的片段。".into());
+                    }
+                    history.lock().unwrap().refresh(&ui);
+                    if let Some(error) = save_error {
+                        ui.set_retryable(true);
+                        ui.set_status(
+                            format!("部分翻译进度未保存，请导出当前译文。{error}").into(),
+                        );
                     }
                 });
             });
@@ -373,7 +440,17 @@ pub(super) fn install(
             };
             ui.set_status(
                 match std::fs::write(&file, text) {
-                    Ok(()) => format!("已导出到 {}", file.display()),
+                    Ok(()) => {
+                        let mut history = history.lock().unwrap();
+                        if let Some(id) = history.active {
+                            if let Err(e) = history.store().exported(id, &file) {
+                                ui.set_status(format!("已导出，但任务记录更新失败：{e}").into());
+                                return;
+                            }
+                            history.refresh(&ui);
+                        }
+                        format!("已导出到 {}", file.display())
+                    }
                     Err(e) => format!("导出失败：{e}"),
                 }
                 .into(),

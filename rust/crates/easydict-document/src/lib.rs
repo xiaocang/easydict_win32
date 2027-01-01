@@ -1,4 +1,5 @@
 //! Native document import, structural translation and export.
+pub mod jobs;
 mod plan;
 pub use plan::{Completed, Progress, Report, translate};
 use std::{collections::BTreeSet, fs, path::Path};

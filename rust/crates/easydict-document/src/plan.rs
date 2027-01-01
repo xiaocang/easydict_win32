@@ -118,7 +118,35 @@ fn split(mut text: &str, mut offset: usize, out: &mut Vec<Range<usize>>) {
 
 /// Successful spans from a single job, scoped to that input and language pair.
 #[derive(Default, Debug, Clone)]
-pub struct Completed(HashMap<String, String>);
+pub struct Completed(pub(crate) HashMap<String, String>);
+
+impl Completed {
+    /// Rebuild a draft locally; missing spans retain their original text.
+    pub fn preview(&self, source: &str, format: Format) -> (String, usize) {
+        let spans = pieces(source, format);
+        let remaining = spans
+            .iter()
+            .map(|r| &source[r.clone()])
+            .filter(|s| !self.0.contains_key(*s))
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        (self.assemble(source, spans), remaining)
+    }
+
+    fn assemble(&self, source: &str, pieces: Vec<Range<usize>>) -> String {
+        let mut output = String::with_capacity(source.len());
+        let mut cursor = 0;
+        for span in pieces {
+            output.push_str(&source[cursor..span.start]);
+            cursor = span.end;
+            let text = &source[span];
+            output.push_str(self.0.get(text).map(String::as_str).unwrap_or(text));
+        }
+        output.push_str(&source[cursor..]);
+
+        output
+    }
+}
 
 /// Requests can finish in any order. Only the coordinator updates progress,
 /// records results, and restores the source order after the workers join.
@@ -129,7 +157,7 @@ pub fn translate(
     concurrency: usize,
     mut completed: Completed,
     request: impl Fn(&str) -> Result<String, String> + Sync,
-    mut progress: impl FnMut(Progress),
+    mut progress: impl FnMut(Progress, Option<(&str, &str)>),
 ) -> Option<Report> {
     if cancel.load(Ordering::Acquire) {
         return None;
@@ -146,7 +174,7 @@ pub fn translate(
         done: unique.len() - pending.len(),
         failed: 0,
     };
-    progress(state);
+    progress(state, None);
     let mut first_error = None;
     let cursor = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -188,33 +216,25 @@ pub fn translate(
         }
         drop(tx);
         for (text, result) in rx {
-            match result {
+            let saved = match result {
                 Ok(value) => {
-                    completed.0.insert(text.to_owned(), value);
+                    let stored = completed.0.entry(text.to_owned()).or_insert(value);
+                    Some((text, stored.as_str()))
                 }
                 Err(error) => {
                     state.failed += 1;
                     first_error.get_or_insert(error);
+                    None
                 }
-            }
+            };
             state.done += 1;
-            if !cancel.load(Ordering::Acquire) {
-                progress(state);
-            }
+            progress(state, saved);
         }
     });
     if cancel.load(Ordering::Acquire) {
         return None;
     }
-    let mut output = String::with_capacity(source.len());
-    let mut cursor = 0;
-    for span in pieces {
-        output.push_str(&source[cursor..span.start]);
-        cursor = span.end;
-        let text = &source[span];
-        output.push_str(completed.0.get(text).map(String::as_str).unwrap_or(text));
-    }
-    output.push_str(&source[cursor..]);
+    let output = completed.assemble(source, pieces);
     Some(Report {
         text: output,
         progress: state,
@@ -234,7 +254,7 @@ mod tests {
             1,
             Completed::default(),
             |s| Ok(s.to_uppercase()),
-            |_| {},
+            |_, _| {},
         )
         .unwrap()
     }
@@ -282,7 +302,7 @@ mod tests {
                     Ok("A".into())
                 }
             },
-            |_| {},
+            |_, _| {},
         )
         .unwrap();
         assert_eq!(calls.into_inner().unwrap(), ["a", "b", "b"]);
@@ -316,7 +336,7 @@ mod tests {
                 }
                 _ => Err("offline".into()),
             },
-            |p| steps.push(p.done),
+            |p, _| steps.push(p.done),
         )
         .unwrap();
         assert_eq!(steps, [0, 1, 2, 3]);
@@ -331,7 +351,7 @@ mod tests {
                 assert_eq!(s, "three");
                 Ok("3".into())
             },
-            |p| assert!(p.done >= 2),
+            |p, _| assert!(p.done >= 2),
         )
         .unwrap();
         assert_eq!(second.text, "1\n\n2\n\n1\n\n3");
@@ -353,7 +373,7 @@ mod tests {
                     cancel.store(true, Ordering::Release);
                     Err("stop".into())
                 },
-                |_| {}
+                |_, _| {}
             )
             .is_none()
         );

@@ -70,32 +70,40 @@ fn document_window_import_translate_export() {
     std::fs::write(&input, source).unwrap();
     let main = AppWindow::new().unwrap();
     let engine = Arc::new(AtomicU8::new(10));
-    let window = install(
-        &main,
-        providers,
-        engine.clone(),
-        Arc::new(AtomicU8::new(source_language_index("en"))),
-        Arc::new(AtomicU8::new(language_index("zh"))),
-        Arc::new(Mutex::new(SettingsFile::defaults(
-            &dir.join("settings.json"),
-        ))),
-        {
-            let input = input.clone();
-            let output = output.clone();
-            move |_, save| Some(if save { output.clone() } else { input.clone() })
-        },
-    )
-    .unwrap();
-    let drain = || {
+    let create = || {
+        install(
+            &main,
+            providers.clone(),
+            engine.clone(),
+            Arc::new(AtomicU8::new(source_language_index("en"))),
+            Arc::new(AtomicU8::new(language_index("zh"))),
+            Arc::new(Mutex::new(
+                SettingsFile::load_or_default(&dir.join("settings.json")).unwrap(),
+            )),
+            dir.join("jobs.db"),
+            {
+                let input = input.clone();
+                let output = output.clone();
+                move |_, save| Some(if save { output.clone() } else { input.clone() })
+            },
+        )
+        .unwrap()
+    };
+    let window = create();
+    let drain = |window: &DocumentWindow| {
         while window.get_busy() {
             rx.recv_timeout(Duration::from_secs(10)).unwrap()();
         }
     };
     main.invoke_open_documents();
     assert_eq!(window.get_concurrency(), 4);
+    assert!(!window.get_persistent());
+    assert!(!dir.join("jobs.db").exists());
+    window.invoke_switch_store(true);
+    assert!(window.get_persistent());
     window.set_concurrency(2);
     window.invoke_load();
-    drain();
+    drain(&window);
     assert_eq!(window.get_source(), source);
     assert!(window.get_markdown());
     engine.store(0, Ordering::Relaxed);
@@ -148,14 +156,30 @@ fn document_window_import_translate_export() {
         assert_eq!((successes, attempts), (1, 3));
     });
     window.invoke_start(false);
-    drain();
+    drain(&window);
     assert!(window.get_retryable());
     assert_eq!(
         window.get_translation().as_str(),
         source.replace("Example", "词汇")
     );
+    assert!(window.get_has_jobs());
+    window.hide().unwrap();
+    drop(window);
+    let window = create();
+    main.invoke_open_documents();
+    assert_eq!(window.get_concurrency(), 2);
+    assert!(!window.get_has_jobs());
+    window.invoke_switch_store(true);
+    assert!(window.get_has_jobs());
+    window.invoke_job_action(false);
+    assert_eq!(window.get_source(), source);
+    assert_eq!(
+        window.get_translation().as_str(),
+        source.replace("Example", "词汇")
+    );
+    assert!(window.get_retryable());
     window.invoke_start(true);
-    drain();
+    drain(&window);
     assert!(!window.get_retryable());
     responder.join().unwrap();
     assert_eq!(
@@ -166,6 +190,17 @@ fn document_window_import_translate_export() {
     let html = std::fs::read_to_string(&output).unwrap();
     assert!(html.contains("# Example") && html.contains("# 词汇") && html.contains("private_code"));
     assert_eq!(std::fs::read_to_string(&input).unwrap(), source);
+    window.invoke_job_action(false);
+    assert_eq!(window.get_pending_action(), 1);
+    window.invoke_job_action(false);
+    assert!(window.get_status().contains("result.html"));
+    window.invoke_job_action(true);
+    assert!(window.get_has_jobs());
+    window.invoke_job_action(true);
+    assert!(!window.get_has_jobs());
+    window.hide().unwrap();
+    drop(window);
+    std::fs::remove_file(dir.join("jobs.db")).unwrap();
     std::fs::remove_file(input).unwrap();
     std::fs::remove_file(output).unwrap();
     let settings_path = dir.join("settings.json");

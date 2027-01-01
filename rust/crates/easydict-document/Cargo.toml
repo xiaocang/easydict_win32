@@ -8,6 +8,7 @@ license.workspace = true
 lopdf = { version = "0.48", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 regex.workspace = true
+rusqlite.workspace = true
 unicode-segmentation.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]

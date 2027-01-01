@@ -17,14 +17,20 @@ target while the migration is incomplete; none of its files are removed here.
   and keeps the source for failed spans with a warning. The concurrency
   control honors LongDocMaxConcurrency (default 4, range 1–16). Workers
   translate unique spans concurrently and the coordinator restores their
-  source order. Retry failed spans without resending successful text in the
-  same window. Changing the input or format resets that in-memory checkpoint.
-  Cancellation stops subsequent requests and discards the draft after an
-  in-flight operation finishes. Markdown parsing retains syntax, code blocks,
+  source order. A session history holds the last 50 jobs in memory. Enable
+  保存到本机 to use a separate 50-job SQLite journal at
+  `%LOCALAPPDATA%\Easydict\rust-documents.db`. This is opt-in on each launch.
+  The journal saves plaintext source, translated spans, file paths, provider
+  label, languages, page range and progress. Each successful span commits
+  independently. Cancellation stops further requests after in-flight work.
+  Choose 恢复任务 to inspect a draft locally, then 续译未完成片段 to send
+  only missing spans. Resume checks the input, format and provider/language
+  label. Model, endpoint and glossary changes within a provider are not
+  versioned. Deleting a job leaves its original and exported files intact.
+  Markdown parsing retains syntax, code blocks,
   link destinations and math. Plain text protects common formulas and URLs.
   Save UTF-8 TXT, Markdown or escaped bilingual HTML. PDF layout reconstruction,
-  PDF export, context passes, persistent checkpoints and document
-  history are outstanding. The current worker is an in-process Rust thread.
+  PDF export, context passes and multi-file queues are outstanding. The current worker is an in-process Rust thread.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   The regular app test `document_window_import_translate_export` uses a

@@ -1291,6 +1291,7 @@ dependencies = [
  "lopdf",
  "pulldown-cmark",
  "regex",
+ "rusqlite",
  "unicode-segmentation",
 ]
 

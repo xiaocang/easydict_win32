@@ -1,6 +1,6 @@
 //! Screenshot recognition via Ollama Generate, Responses or Chat Completions.
 use super::{SettingsFile, SettingsWindow, credentials, ocr};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod image;
 use easydict_core::AppSettings;
 use futures_util::future::{Either, select};
 use reqwest::{Url, redirect::Policy};
@@ -320,23 +320,6 @@ pub fn capture(
     .map(Some)
 }
 
-fn encode(mut image: ocr::Capture) -> Result<String, String> {
-    for pixel in image.bgra.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-    let mut bytes = vec![];
-    let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fast);
-    let mut writer = encoder.write_header().map_err(|_| "截图编码失败")?;
-    writer
-        .write_image_data(&image.bgra)
-        .map_err(|_| "截图编码失败")?;
-    writer.finish().map_err(|_| "截图编码失败")?;
-    Ok(STANDARD.encode(bytes))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Protocol {
     Ollama,
@@ -383,7 +366,10 @@ impl<'a> Service<'a> {
         if job.cancelled() {
             return Err("已取消识别".into());
         }
-        let encoded = encode(image)?;
+        let encoded = image::encode(image, self.protocol, || job.cancelled())?;
+        if job.cancelled() {
+            return Err("已取消识别".into());
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -404,15 +390,23 @@ impl<'a> Service<'a> {
     async fn request(&self, encoded: String, job: &Job) -> Result<String, String> {
         let mut body = match self.protocol {
             Protocol::Ollama => {
-                json!({"model":self.s.ocr_model,"prompt":self.s.ocr_system_prompt,"images":[encoded],"stream":false})
+                json!({"model":self.s.ocr_model,"prompt":self.s.ocr_system_prompt,"images":[null],"stream":false})
             }
             Protocol::Chat => {
-                json!({"model":self.s.ocr_model,"messages":[{"role":"system","content":self.s.ocr_system_prompt},{"role":"user","content":[{"type":"image_url","image_url":{"url":format!("data:image/png;base64,{encoded}")}}]}]})
+                json!({"model":self.s.ocr_model,"messages":[{"role":"system","content":self.s.ocr_system_prompt},{"role":"user","content":[{"type":"image_url","image_url":{"url":null}}]}]})
             }
             Protocol::Responses => {
-                json!({"model":self.s.ocr_model,"store":false,"input":[{"role":"user","content":[{"type":"input_text","text":self.s.ocr_system_prompt},{"type":"input_image","image_url":format!("data:image/png;base64,{encoded}")}]}]})
+                json!({"model":self.s.ocr_model,"store":false,"input":[{"role":"user","content":[{"type":"input_text","text":self.s.ocr_system_prompt},{"type":"input_image","image_url":null}]}]})
             }
         };
+        // Move the data URL into the retryable body once. json! would serialize
+        // the entire string into a second allocation.
+        let image = match self.protocol {
+            Protocol::Ollama => &mut body["images"][0],
+            Protocol::Chat => &mut body["messages"][1]["content"][0]["image_url"]["url"],
+            Protocol::Responses => &mut body["input"][0]["content"][1]["image_url"],
+        };
+        *image = Value::String(encoded);
         let effort = easydict_openai::responses_reasoning_effort(&self.s.ocr_model);
         let identity = (self.s.ocr_endpoint.clone(), self.s.ocr_model.clone());
         let incompatible = REJECTED
@@ -678,25 +672,6 @@ mod tests {
         assert!(Service::new(&file).is_err());
         assert!(endpoint("http://example.org/vision").is_err());
         assert!(endpoint("https://user:secret@example.org").is_err());
-    }
-    #[test]
-    fn image_channels_and_alpha() {
-        let bytes = STANDARD
-            .decode(
-                encode(ocr::Capture {
-                    width: 1,
-                    height: 1,
-                    bgra: vec![11, 22, 33, 255],
-                })
-                .unwrap(),
-            )
-            .unwrap();
-        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-            .read_info()
-            .unwrap();
-        let mut rgba = [0; 4];
-        reader.next_frame(&mut rgba).unwrap();
-        assert_eq!(rgba, [33, 22, 11, 255]);
     }
     #[test]
     fn incomplete_messages_never_become_translation_inputs() {

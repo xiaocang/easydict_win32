@@ -655,6 +655,16 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   to send selected regions as PNG to that endpoint for both screenshot and
   silent OCR. Old profiles without this endpoint-specific permission continue
   using Windows OCR for unapproved endpoints.
+  The vision encoder preserves RGB and ignores the Windows alpha byte.
+  Only frames with identical R, G and B at every pixel use grayscale.
+  It streams lossless PNG rows into the Base64 request string and checks
+  for cancellation between rows. Ollama receives raw Base64, Chat and
+  Responses use PNG data URLs. No screenshots are written to disk by the
+  encoder. Compare against the previous RGBA encoder with
+  `cargo test --release --locked -p easydict-app --bin easydict-rust vision::image::tests::encoder_latency -- --ignored --nocapture`.
+  It reports median encode time and Base64 bytes for generated patterns
+  over nine measured runs per size. Capture, JSON, network, inference
+  and translation are excluded.
   PP-OCRv6 runs locally in Rust with ONNX Runtime (1.18 or newer, tested
   with 1.21). Place onnxruntime.dll next to the executable or use an installed
   Easydict OCR worker runtime. The system copy is tried last. Select Tiny,

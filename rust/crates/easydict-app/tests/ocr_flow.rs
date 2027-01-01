@@ -876,8 +876,13 @@ fn serve_vision(listener: &TcpListener, path: &str, first: bool, recognized: &st
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut pixels).unwrap();
     assert_eq!((info.width, info.height), (596, 116));
-    assert!(pixels.chunks_exact(4).any(|px| px[0] < 64));
-    assert!(pixels.chunks_exact(4).any(|px| px[0] > 190));
+    let channels = match info.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::Rgb => 3,
+        other => panic!("unexpected image format {other:?}"),
+    };
+    assert!(pixels.chunks_exact(channels).any(|px| px[0] < 64));
+    assert!(pixels.chunks_exact(channels).any(|px| px[0] > 190));
     let response = reply.to_string();
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
 }

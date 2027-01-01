@@ -12,6 +12,9 @@ fn main() {
     assert!(!args.join(" ").contains("BANANA"));
     if has("--stdio") {
         assert!(has("--headless") && has("--no-auto-login") && has("--no-auto-update"));
+        if env::current_exe().unwrap().file_name().unwrap() == "device.exe" {
+            return device();
+        }
         return copilot();
     }
     if has("stall") {
@@ -198,4 +201,85 @@ fn copilot() {
 fn send_frame(msg: &str) {
     print!("Content-Length: {}\r\n\r\n{}", msg.len(), msg);
     io::stdout().flush().unwrap();
+}
+
+fn device() {
+    use std::io::BufRead;
+    let mut input = io::stdin().lock();
+    let mut session = String::new();
+    for (index, method) in [
+        "connect",
+        "auth.getStatus",
+        "session.create",
+        "session.accounts.login.begin",
+        "session.accounts.login.advance",
+        "session.accounts.login.advance",
+        "session.delete",
+        "auth.getStatus",
+        "models.list",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut header = String::new();
+        input.read_line(&mut header).unwrap();
+        let size = header
+            .trim()
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .parse()
+            .unwrap();
+        header.clear();
+        input.read_line(&mut header).unwrap();
+        let mut data = vec![0; size];
+        input.read_exact(&mut data).unwrap();
+        let msg = String::from_utf8(data).unwrap();
+        assert!(msg.contains(&format!("\"method\":\"{method}\"")));
+        if (3..=6).contains(&index) {
+            assert!(msg.contains(&session));
+        }
+        let created;
+        let result = match index {
+            0 => r#"{"protocolVersion":4}"#,
+            1 => r#"{"isAuthenticated":false}"#,
+            2 => {
+                assert!(
+                    msg.contains("\"availableTools\":[]")
+                        && msg.contains("\"enableConfigDiscovery\":false")
+                );
+                session = msg
+                    .split("\"sessionId\":\"")
+                    .nth(1)
+                    .unwrap()
+                    .split('"')
+                    .next()
+                    .unwrap()
+                    .to_owned();
+                created = format!("{{\"sessionId\":\"{session}\"}}");
+                &created
+            }
+            3 => {
+                assert!(
+                    msg.contains("\"kind\":\"gitHub\"")
+                        && msg.contains("\"method\":\"device-code\"")
+                );
+                r#"{"flowId":"flow","step":{"kind":"device-code","userCode":"TEST-ONLY","verificationUri":"https://github.com/login/device","interval":1,"expiresIn":15}}"#
+            }
+            4 => {
+                assert!(msg.contains("\"flowId\":\"flow\"") && !msg.contains("\"input\""));
+                r#"{"kind":"completed","result":{"status":"needs-account-selection","accounts":[{"login":"first","accountId":"id1","host":"github.com"},{"login":"second","accountId":"id2","host":"github.com"}]}}"#
+            }
+            5 => {
+                assert!(msg.contains("\"input\":\"id2\""));
+                r#"{"kind":"completed","result":{"status":"completed"}}"#
+            }
+            6 => r#"{"success":true}"#,
+            7 => r#"{"isAuthenticated":true,"login":"second"}"#,
+            _ => r#"{"models":[{"id":"allowed"},{"id":"private","policy":{"state":"disabled"}}]}"#,
+        };
+        send_frame(&format!(
+            r#"{{"jsonrpc":"2.0","id":{},"result":{result}}}"#,
+            index + 1
+        ));
+    }
 }

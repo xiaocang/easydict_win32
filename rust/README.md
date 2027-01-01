@@ -303,14 +303,20 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Replies must preserve the exact text segmentation and chosen prefix.
   Confirmed revisions update history, copy, speech and favorites without
   overwriting the base translation cache. Context drafts are transient.
-- For GitHub Copilot, install and sign in through the native Copilot CLI
-  before use. The Rust client speaks SDK protocol 4 (tested handshake with
+- For GitHub Copilot, install the native Copilot CLI. After granting CLI
+  consent, use 登录 GitHub in service settings or the account editor.
+  Enter the displayed code only at https://github.com/login/device.
+  Choose an account if prompted. The client refuses plaintext credential
+  storage and discards the code on cancellation or closing settings.
+  The Rust client speaks SDK protocol 4 (tested handshake with
   copilot.exe 1.0.119). It requests a new session with no tools, disables
   config discovery and asks the runtime to delete the session after use.
   Local CLI logs or session data may remain, especially after cancellation.
   The limit is 8 MiB per frame and 32 MiB per invocation. Model refresh
-  uses the signed-in account's models.list response. In-app device login
-  and logout are not implemented yet.
+  uses the signed-in account's models.list response. Login is shared with
+  the CLI, including other profiles using it. Confirming 退出登录 asks
+  account.logoutCurrent to sign out the previously displayed identity.
+  The client then checks status again, including after account switches.
   A query has 120 seconds after capability probes. To test offline, run
   `cargo test --locked -p easydict-app --bin easydict-rust offline_cli_streaming_grammar_and_job_lifetime -- --ignored`.
 - Magpie (`magpie`) supports streaming translation and grammar correction.

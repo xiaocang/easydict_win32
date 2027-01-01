@@ -1,4 +1,6 @@
 //! Copilot SDK v4 over stdio. A process owns one isolated, tool-free session.
+#[path = "access.rs"]
+pub(super) mod access;
 use super::{WorkDir, runner, valid};
 use serde_json::{Value, json};
 use std::{
@@ -71,7 +73,7 @@ impl<R: BufRead, W: Write> Rpc<R, W> {
             return v.get_mut("result").map(Value::take).ok_or(INVALID);
         }
     }
-    fn session(&mut self, model: String, system: String, user: String) -> Result<String> {
+    fn create(&mut self, model: &str, system: &str) -> Result<String> {
         let id = uuid::Uuid::new_v4().to_string();
         let session = self.call(
             "session.create",
@@ -89,6 +91,11 @@ impl<R: BufRead, W: Write> Rpc<R, W> {
         if session["sessionId"] != id {
             return Err(INVALID);
         }
+        Ok(id)
+    }
+
+    fn session(&mut self, model: String, system: String, user: String) -> Result<String> {
+        let id = self.create(&model, &system)?;
         let result = (|| {
             let opts=self.call("session.options.update",json!({
                 "sessionId":id,"plugins":{"installed":[]},"skills":{"includedBuiltinSkills":[]},
@@ -115,6 +122,21 @@ impl<R: BufRead, W: Write> Rpc<R, W> {
 
 type Client = Rpc<BufReader<std::io::Take<std::process::ChildStdout>>, std::process::ChildStdin>;
 fn run<T: Send + 'static>(
+    path: &Path,
+    dir: &WorkDir,
+    cancel: &dyn Fn() -> bool,
+    timeout: Duration,
+    op: impl FnOnce(&mut Client) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    transport(path, dir, cancel, timeout, move |rpc| {
+        if rpc.call("auth.getStatus", json!({}))?["isAuthenticated"] != true {
+            return Err("请先登录 GitHub Copilot CLI");
+        }
+        op(rpc)
+    })
+}
+
+fn transport<T: Send + 'static>(
     path: &Path,
     dir: &WorkDir,
     cancel: &dyn Fn() -> bool,
@@ -157,9 +179,6 @@ fn run<T: Send + 'static>(
                     if rpc.call("connect", json!({}))?["protocolVersion"] != 4 {
                         return Err("需要支持协议版本 4 的 GitHub Copilot");
                     }
-                    if rpc.call("auth.getStatus", json!({}))?["isAuthenticated"] != true {
-                        return Err("请先登录 GitHub Copilot CLI");
-                    }
                     op(&mut rpc)
                 })());
             })
@@ -190,24 +209,24 @@ pub(super) fn models(path: &Path, cancel: &dyn Fn() -> bool) -> Result<Vec<Strin
         &WorkDir::new()?,
         cancel,
         Duration::from_secs(25),
-        |rpc| {
-            let response = rpc.call("models.list", json!({}))?;
-            let mut models = Vec::new();
-            for model in response["models"].as_array().ok_or(INVALID)? {
-                if let Some(id) = model["id"].as_str()
-                    && valid(id)
-                    && model["policy"]["state"] != "disabled"
-                    && !models.iter().any(|v| v == id)
-                {
-                    models.push(id.to_owned())
-                }
-            }
-            if models.is_empty() {
-                return Err("Copilot 没有可用模型");
-            }
-            Ok(models)
-        },
+        |rpc| model_ids(rpc.call("models.list", json!({}))?),
     )
+}
+fn model_ids(response: Value) -> Result<Vec<String>> {
+    let mut models = Vec::new();
+    for model in response["models"].as_array().ok_or(INVALID)? {
+        if let Some(id) = model["id"].as_str()
+            && valid(id)
+            && model["policy"]["state"] != "disabled"
+            && !models.iter().any(|v| v == id)
+        {
+            models.push(id.to_owned())
+        }
+    }
+    if models.is_empty() {
+        return Err("Copilot 没有可用模型");
+    }
+    Ok(models)
 }
 pub(super) fn complete(
     path: &Path,

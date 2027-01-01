@@ -740,6 +740,53 @@ slint::slint! {
         }
     }
 
+    export global CopilotAccess {
+        in-out property<int> scope:-2;
+        in-out property<bool> busy;
+        in-out property<bool> authenticated;
+        in-out property<string> login;
+        in-out property<string> status;
+        in-out property<string> code;
+        in-out property<[string]> choices;
+        in-out property<[string]> models;
+        callback request(int,int);
+        callback choose(int);
+        callback open();
+        callback reset();
+    }
+    component CopilotPanel inherits VerticalLayout {
+        in property<int> slot;
+        in property<bool> granted;
+        private property<bool> here:CopilotAccess.scope==slot;
+        private property<bool> signed:here && CopilotAccess.authenticated;
+        private property<bool> confirming;
+        changed signed => {confirming=false;}
+        spacing:6px;
+        HorizontalLayout {
+            spacing:6px;
+            if !root.signed: Button {text:"登录 GitHub";enabled:root.granted && !CopilotAccess.busy;clicked=>{CopilotAccess.request(root.slot,1);}}
+            Button {text:"检查登录并刷新模型";enabled:root.granted && !CopilotAccess.busy;clicked=>{root.confirming=false;CopilotAccess.request(root.slot,0);}}
+            if root.signed && CopilotAccess.login!="": Button {text:"退出登录";enabled:root.granted && !CopilotAccess.busy;clicked=>{root.confirming=true;}}
+            if root.here && CopilotAccess.busy: Button {text:"取消";clicked=>{CopilotAccess.reset();}}
+        }
+        if root.signed && root.confirming: VerticalLayout {
+            Text {text:"退出 " + CopilotAccess.login + " 会影响共用此 Copilot CLI 登录的所有配置。确定退出？";wrap:word-wrap;}
+            HorizontalLayout {
+                Button {text:"确定退出";clicked=>{root.confirming=false;CopilotAccess.request(root.slot,2);}}
+                Button {text:"返回";clicked=>{root.confirming=false;}}
+            }
+        }
+        if root.here && CopilotAccess.status!="": Text {text:CopilotAccess.status;wrap:word-wrap;}
+        if root.here && CopilotAccess.code!="": HorizontalLayout {
+            spacing:6px;
+            LineEdit {text:CopilotAccess.code;read-only:true;horizontal-stretch:1;}
+            Button {text:"打开 GitHub 验证页面";clicked=>{CopilotAccess.open();}}
+        }
+        if root.here && CopilotAccess.choices.length>0: HorizontalLayout {
+            choice := ComboBox {model:CopilotAccess.choices;current-index:0;horizontal-stretch:1;}
+            Button {text:"使用此账户";clicked=>{CopilotAccess.choose(choice.current-index);}}
+        }
+    }
     export component SettingsWindow inherits Window {
         in-out property<bool> suggestions-enabled;
         in-out property<[DictionaryChoice]> dictionaries;
@@ -1055,8 +1102,8 @@ slint::slint! {
                                 if !row.deleted: VerticalBox {
                                     LineEdit {text:row.model;placeholder-text:"模型 ID";edited(t)=>{row.model=t;root.model-edited();}}
                                     if root.account-models.length>0: ComboBox {
-                                        model:root.account-models;current-value:row.model;
-                                        selected(t)=>{row.model=t;root.model-edited();}
+                                        model:root.account-models;current-index:0;
+                                        selected(t)=>{if self.current-index>0 {row.model=t;root.model-edited();} self.current-index=0;}
                                     }
                                     if row.provider=="ollama" || row.provider=="openai" || row.provider=="custom-openai" || row.provider=="magpie" || row.provider=="doubao": LineEdit {
                                         text:row.endpoint;placeholder-text:"API 端点";edited(t)=>{row.endpoint=t;root.reset-account-action();}
@@ -1070,6 +1117,7 @@ slint::slint! {
                                             ComboBox {model:["none","minimal","low","medium","high","xhigh"];current-value:row.effort;selected(v)=>{row.effort=v;root.reset-account-action();}}
                                         }
                                         Text {text:"刷新模型会运行本机程序。测试和翻译会通过该程序发送文本，可能消耗当前登录账户的额度。";wrap:word-wrap;font-size:12px;}
+                                        if row.provider=="copilot": CopilotPanel {slot:i;granted:row.consent && root.account-task==0;}
                                         CheckBox {text:"允许此账户调用命令行程序";checked:row.consent;toggled=>{row.consent=self.checked;root.reset-account-action();}}
                                     }
                                     if row.provider!="ollama" && !row.cli: HorizontalBox {
@@ -1086,9 +1134,9 @@ slint::slint! {
                                     if row.provider=="ollama": ComboBox {model:["标准提示","简洁提示","自定义提示"];current-index:row.style;selected(v)=>{row.style=self.current-index;root.reset-account-action();}}
                                     if row.provider=="ollama" && row.style==2: LineEdit {text:row.prompt;placeholder-text:"自定义提示";edited(t)=>{row.prompt=t;root.reset-account-action();}}
                                     HorizontalBox {
-                                        Button {text:root.account-task==1?"测试中…":"测试账户";enabled:root.account-task==0;clicked=>{root.account-action(false);}}
+                                        Button {text:root.account-task==1?"测试中…":"测试账户";enabled:root.account-task==0 && !CopilotAccess.busy;clicked=>{root.account-action(false);}}
                                         if row.provider!="groq" && row.provider!="gemini" && row.provider!="custom-openai" && row.provider!="doubao": Button {
-                                            text:root.account-task==2?"刷新中…":"刷新模型";enabled:root.account-task==0;clicked=>{root.account-action(true);}
+                                            text:root.account-task==2?"刷新中…":"刷新模型";enabled:root.account-task==0 && !CopilotAccess.busy;clicked=>{root.account-action(true);}
                                         }
                                         if root.account-task!=0: Button {text:"取消";clicked=>{root.reset-account-action();}}
                                     }
@@ -1370,7 +1418,7 @@ slint::slint! {
                 title: "命令行翻译";
                 VerticalBox {
                     spacing:8px;
-                    Text {text:"先安装并登录对应的 CLI。启用后，所选窗口、截图或划词查询的原文会通过该程序发送到模型服务，可能消耗账户额度。仅使用可信的程序。";wrap:word-wrap;font-size:12px;}
+                    Text {text:"请安装对应的 CLI。Claude Code 和 Codex 需先在本机登录。启用后，所选窗口、截图或划词查询的原文会通过该程序发送到模型服务，可能消耗账户额度。仅使用可信的程序。";wrap:word-wrap;font-size:12px;}
                     CheckBox {text:"Claude Code";checked <=> root.claude-enabled;toggled=>{root.claude-consent=false;}}
                     if root.claude-enabled: VerticalLayout {
                         spacing:6px;
@@ -1378,12 +1426,14 @@ slint::slint! {
                         LineEdit {text <=> root.claude-path;placeholder-text:"claude.exe 完整路径，留空自动查找";edited(t)=>{root.claude-consent=false;}}
                         CheckBox {text:"我了解风险，允许 Rust 版调用 Claude Code";checked <=> root.claude-consent;}
                     }
-                    CheckBox {text:"GitHub Copilot";checked <=> root.copilot-enabled;toggled=>{root.copilot-consent=false;}}
+                    CheckBox {text:"GitHub Copilot";checked <=> root.copilot-enabled;toggled=>{root.copilot-consent=false;CopilotAccess.reset();}}
                     if root.copilot-enabled: VerticalLayout {
-                        Text {text:"请先登录 GitHub Copilot CLI。翻译内容将发送至所选模型，可能消耗账户额度。";wrap:word-wrap;}
+                        Text {text:"使用本机 GitHub Copilot CLI 的共享登录。翻译内容将发送至所选模型，可能消耗账户额度。";wrap:word-wrap;}
                         LineEdit {text <=> root.copilot-model;placeholder-text:"模型名称";}
-                        LineEdit {text <=> root.copilot-path;placeholder-text:"copilot.exe 完整路径，留空自动查找";edited(t)=>{root.copilot-consent=false;}}
-                        CheckBox {text:"我了解风险，允许 Rust 版调用 GitHub Copilot";checked <=> root.copilot-consent;}
+                        LineEdit {text <=> root.copilot-path;placeholder-text:"copilot.exe 完整路径，留空自动查找";edited(t)=>{root.copilot-consent=false;CopilotAccess.reset();}}
+                        CheckBox {text:"我了解风险，允许 Rust 版调用 GitHub Copilot";checked <=> root.copilot-consent;toggled=>{CopilotAccess.reset();}}
+                        CopilotPanel {slot:-1;granted:root.copilot-consent;}
+                        if CopilotAccess.scope == -1 && CopilotAccess.models.length>0: ComboBox {model:CopilotAccess.models;current-index:0;selected(t)=>{if self.current-index>0 {root.copilot-model=t;} self.current-index=0;}}
                     }
                     CheckBox {text:"Codex CLI";checked <=> root.codex-enabled;toggled=>{root.codex-consent=false;}}
                     if root.codex-enabled: VerticalLayout {

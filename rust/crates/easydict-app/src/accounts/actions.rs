@@ -1,7 +1,7 @@
 //! Test only the selected draft. No persistence, query history or translation cache.
 use super::*;
 use easydict_openai::catalog::Source;
-use slint::{ComponentHandle, Model, VecModel};
+use slint::{ComponentHandle, Model};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 struct DraftRequest {
@@ -131,15 +131,7 @@ fn finish(ui: &SettingsWindow, ticket: i32, result: Result<Outcome>) {
     let message = match result {
         Ok(Outcome::Models(models)) => {
             let count = models.len();
-            ui.set_account_models(
-                Rc::new(VecModel::from(
-                    models
-                        .into_iter()
-                        .map(slint::SharedString::from)
-                        .collect::<Vec<_>>(),
-                ))
-                .into(),
-            );
+            ui.set_account_models(agent_cli::model_choices(models));
             format!("已加载 {count} 个模型。选择后保存设置。")
         }
         Ok(Outcome::Test(ms)) => format!("测试成功 · {ms} ms"),
@@ -157,6 +149,7 @@ pub(crate) fn install_actions(ui: &SettingsWindow, file: Arc<Mutex<SettingsFile>
             flag.store(true, Ordering::Release)
         }
         if let Some(ui) = weak.upgrade() {
+            ui.global::<CopilotAccess>().invoke_reset();
             ui.set_account_ticket(ui.get_account_ticket().wrapping_add(1));
             ui.set_account_task(0);
             ui.set_account_status(Default::default());
@@ -224,7 +217,7 @@ pub(super) fn verify(ui: &SettingsWindow) {
     row.model = "keep-this".into();
     ui.get_accounts().set_row_data(0, row);
     finish(ui, ticket, Ok(Outcome::Models(vec!["new".into()])));
-    assert_eq!(ui.get_account_models().row_count(), 1);
+    assert_eq!(ui.get_account_models().row_count(), 2);
     assert_eq!(ui.get_accounts().row_data(0).unwrap().model, "keep-this");
     ui.invoke_add_account(1);
     finish(ui, ticket, Ok(Outcome::Models(vec!["stale".into()])));

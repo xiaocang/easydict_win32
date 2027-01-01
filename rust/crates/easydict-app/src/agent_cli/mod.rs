@@ -13,6 +13,7 @@ use std::{
 };
 mod catalog;
 mod copilot;
+pub(crate) use copilot::access::{install as install_access, model_choices};
 pub const DEFAULT_COPILOT: &str = "gpt-6-luna";
 mod runner;
 use runner::WorkDir;
@@ -492,6 +493,7 @@ pub fn apply(ui: &SettingsWindow, file: &mut SettingsFile) -> Result<(), &'stati
 
 #[cfg(test)]
 pub fn verify(ui: &SettingsWindow) {
+    copilot::access::verify_ui(ui);
     let mut f = SettingsFile::defaults(Path::new("unused"));
     f.settings_mut().claude_code_enabled = true;
     f.set_raw_string("ClaudeCodeModel", "--help");
@@ -569,6 +571,9 @@ mod tests {
                 .unwrap()
                 .success()
         );
+        let device = dir.0.join("device.exe");
+        std::fs::copy(&path, &device).unwrap();
+        copilot::access::verify_transport(&device);
         let config = Config {
             enabled: true,
             path: path.to_str().unwrap().into(),

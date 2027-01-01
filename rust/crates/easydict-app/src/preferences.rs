@@ -271,6 +271,7 @@ fn create(
     let _ = settings_ui.window().hide();
     settings_ui.on_browser_support(easydict_windows::activation::browser_support);
     speech.install(&settings_ui);
+    agent_cli::install_access(&settings_ui);
     actions::editor(&settings_ui);
     settings_ui.on_configure_anki({
         let main = main_weak.clone();

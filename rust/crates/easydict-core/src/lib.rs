@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub mod dictionary;
 mod language;
 mod persisted_settings;
 pub use language::Language;
@@ -35,6 +36,8 @@ impl TranslationRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranslationResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictionary: Option<Box<dictionary::Dictionary>>,
     pub service: String,
     pub text: String,
     pub from: String,

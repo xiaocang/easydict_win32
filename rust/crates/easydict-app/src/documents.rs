@@ -394,7 +394,7 @@ pub(super) fn install(
                         }
                         let request = TranslationRequest::new(part, from.code(), to.code());
                         translator
-                            .run(request, |_| {})
+                            .translate_span(request)
                             .map(|r| r.text)
                             .map_err(|e| e.to_string())
                     },

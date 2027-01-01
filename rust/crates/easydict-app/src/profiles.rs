@@ -154,8 +154,30 @@ pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
     }
 }
 
+pub fn display_translation(ui: &AppWindow, row: i32, result: easydict_core::TranslationResult) {
+    let detail = result
+        .dictionary
+        .map(|entry| (entry.phonetics(4), entry.body(&result.text, false)));
+    display(ui, row, result.text.into(), false, true);
+    if let Some((readings, body)) = detail {
+        if row < 0 {
+            ui.set_readings(readings.into());
+            ui.set_details(body.into());
+        } else {
+            let model = ui.get_results();
+            if let Some(mut item) = model.row_data(row as usize) {
+                item.readings = readings.into();
+                item.details = body.into();
+                model.set_row_data(row as usize, item);
+            }
+        }
+    }
+}
+
 pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, success: bool) {
     if row < 0 {
+        ui.set_details(Default::default());
+        ui.set_readings(Default::default());
         ui.set_result_text(text);
         return;
     }
@@ -163,6 +185,8 @@ pub fn display(ui: &AppWindow, row: i32, text: slint::SharedString, busy: bool, 
     let Some(mut item) = model.row_data(row as usize) else {
         return;
     };
+    item.readings = Default::default();
+    item.details = Default::default();
     item.answer = text;
     item.busy = busy;
     item.success = success;
@@ -369,6 +393,43 @@ pub(super) mod tests {
         assert_eq!(seen.take(), [(10, 1, true)]);
         assert_eq!(ui.get_profile_index(), 0);
         assert_eq!(ui.get_results().row_count(), 2);
+        let rich = easydict_core::TranslationResult {
+            service: "Google Translate".into(),
+            text: "世界".into(),
+            from: "en".into(),
+            to: "zh".into(),
+            dictionary: easydict_core::dictionary::Dictionary {
+                uk: "wɜːld".into(),
+                us: "wɜːld".into(),
+                definitions: vec![easydict_core::dictionary::Definition {
+                    pos: "n.".into(),
+                    meanings: vec!["全球".into()],
+                }],
+                examples: vec!["Hello world".into()],
+                ..Default::default()
+            }
+            .boxed(),
+        };
+        display_translation(&ui, 1, rich.clone());
+        let item = ui.get_results().row_data(1).unwrap();
+        assert_eq!(item.answer, "世界");
+        assert_eq!(item.readings, "英 /wɜːld/");
+        assert!(item.details.contains("n. 全球"));
+        assert!(item.details.contains("Hello world"));
+        let weak = ui.as_weak();
+        ui.on_speak_result(move || assert_eq!(weak.unwrap().get_result_text(), "世界"));
+        let weak = ui.as_weak();
+        ui.on_copy_result(move || assert_eq!(weak.unwrap().get_result_text(), "世界"));
+        ui.invoke_use_answer(1, true);
+        ui.invoke_use_answer(1, false);
+        display(&ui, 1, "stream".into(), true, false);
+        assert!(ui.get_results().row_data(1).unwrap().readings.is_empty());
+        ui.set_results(Default::default());
+        display_translation(&ui, -1, rich);
+        assert!(ui.get_details().contains("Hello world"));
+        assert_eq!(ui.get_result_text(), "世界");
+        display(&ui, -1, "other".into(), true, false);
+        assert!(ui.get_readings().is_empty() && ui.get_details().is_empty());
     }
     #[test]
     fn alias_order_manual_and_unavailable_providers() {

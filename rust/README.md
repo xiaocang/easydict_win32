@@ -68,9 +68,17 @@ target while the migration is incomplete; none of its files are removed here.
   display names, plus the legacy BCP-47 tags used for TTS voice matching.
 - `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
   key, MD5 signature, native TLS request, AES-128-CBC response decoding) and
-  the legacy Youdao supported-language gate.
+  the legacy Youdao supported-language gate. Short interactive English
+  and Chinese lookups try the web dictionary first. It supplies UK/US
+  phonetics, parts of speech, meanings, forms and synonyms when available.
+  Missing entries fall back to ordinary translation. Long documents skip
+  the dictionary request.
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429, with the legacy Google web language gate.
+  Word queries read romanizations, meanings, alternatives and examples
+  from the same gtx response. The app reuses one client per provider for
+  Google and Youdao. Dictionary details survive a cache reload. Copy, TTS
+  and history use the plain translation field.
 - `easydict-deepl`: ports the WinUI DeepL modes: the keyless iOS one-shot
   protocol and the official `/v2/translate` API with free (`:fx`) or pro host
   selection, DeepL source/target language variants, UTF-16 web length limit
@@ -172,7 +180,9 @@ target while the migration is incomplete; none of its files are removed here.
   Disable OCR fallback to require accessible text. A nonactivating preview
   shows the word, translation and provider. Releasing the trigger or moving
   away dismisses it. In-flight calls can finish after dismissal. Click 打开 ↗
-  to query the word with the Mini service list. Phonetics are pending.
+  to query the word with the Mini service list. The preview displays
+  two distinct readings at most, six definition lines with four meanings
+  each, and up to three alternative translations.
   As in the current WinUI app, Main, Mini and Fixed share a window. Enable
   Ctrl+Alt+M or Ctrl+Alt+F to translate a selection with the Mini or Fixed
   list. With no selection the shortcut focuses input for one routed query.
@@ -296,6 +306,13 @@ target while the migration is incomplete; none of its files are removed here.
   with background translation and runtime cycling across Youdao, Google,
   DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models, DeepL, Gemini and
   Ollama, OrcaRouter, Custom OpenAI and official OpenAI.
+  New profiles use the Chinese/English pair with 自动双向 enabled. The
+  script of interactive input selects the opposite preferred language,
+  while the provider detects the exact source. For languages sharing a
+  script, the first matching preference wins. Disable 自动双向 for a fixed
+  source and target. Profiles with distinct saved languages and no prior
+  RustAutoDirection setting keep their fixed direction. 朗读原文 uses local
+  SAPI with the selected or inferred source language.
   Target language cycles through all 43 legacy languages in the shared catalog
   and persists into the
   shared settings file; source language independently cycles through Auto plus
@@ -308,8 +325,7 @@ target while the migration is incomplete; none of its files are removed here.
   back to the first recognized legacy service. `AppTheme`
   maps System/Light/Dark to Slint's native ColorScheme and the UI cycles and
   persists it at runtime.
-  Clipboard paste/copy uses the native Rust Win32 module. Mini and fixed
-  window shortcuts are still pending.
+  Clipboard paste/copy uses the native Rust Win32 module.
   `AlwaysOnTop` maps to Slint's native window level with a runtime button that
   persists changes. Close requests honor `CloseToBackground` (hide window) or
   quit the Slint event loop.

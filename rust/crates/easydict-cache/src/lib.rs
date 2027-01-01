@@ -175,6 +175,7 @@ mod tests {
 
     fn result(text: &str) -> TranslationResult {
         TranslationResult {
+            dictionary: None,
             service: "Test".into(),
             text: text.into(),
             from: "en".into(),
@@ -233,6 +234,27 @@ mod tests {
         cache.put(key.clone(), result("你好")).unwrap();
         let reloaded = TranslationCache::load_or_create(&path, 10, 3600);
         assert_eq!(reloaded.get(&key).unwrap().text, "你好");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn additive_dictionary_schema_keeps_old_entries_readable() {
+        let path = temp_path("dictionary");
+        let legacy = serde_json::json!({"entries":{"old":{"result":{"service":"Old","text":"旧","from":"en","to":"zh"},"created_at":now_seconds(),"last_used":42}}});
+        std::fs::write(&path, legacy.to_string()).unwrap();
+        let cache = TranslationCache::load_or_create(&path, 10, 3600);
+        assert!(cache.get("old").unwrap().dictionary.is_none());
+        let mut rich = result("世界");
+        rich.dictionary = easydict_core::dictionary::Dictionary {
+            uk: "wɜːld".into(),
+            alternatives: vec!["全球".into()],
+            ..Default::default()
+        }
+        .boxed();
+        cache.put("rich".into(), rich.clone()).unwrap();
+        let reloaded = TranslationCache::load_or_create(&path, 10, 3600);
+        assert_eq!(reloaded.get("rich"), Some(rich));
+        assert_eq!(reloaded.get("old").unwrap().text, "旧");
         std::fs::remove_file(path).unwrap();
     }
 

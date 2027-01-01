@@ -1,5 +1,6 @@
 mod documents;
 mod hover;
+mod languages;
 mod preferences;
 mod profiles;
 mod requests;
@@ -29,18 +30,29 @@ slint::slint! {
     import { HorizontalBox, VerticalBox, LineEdit, Button, GroupBox, ScrollView, Palette, ComboBox, CheckBox, SpinBox } from "std-widgets.slint";
     export { Palette }
 
-    export struct ServiceRow {name:string, engine:int, answer:string, busy:bool, success:bool}
+    export struct ServiceRow {name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    component DictionaryText inherits VerticalBox {
+        in property <string> readings;
+        in property <string> body;
+        spacing: 6px;
+        if root.readings!="": Text {text:root.readings; color:#0891b2; font-size:15px;wrap:word-wrap;}
+        Text {text:root.body;wrap:word-wrap;vertical-alignment:top;}
+    }
     export struct ServiceOption {name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
         width: 720px;
         height: 760px;
         in-out property <string> source-text;
+        in-out property <string> readings;
+        in-out property <string> details;
         in-out property <string> result-text: "翻译结果";
         in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
         in-out property <string> service-name: "Youdao";
         in-out property <string> target-language: "中文";
         in-out property <string> source-language: "自动";
+        in-out property <bool> auto-direction;
+        callback change-direction(bool);
         in-out property <bool> pin-window;
         in-out property <string> theme-label: "System";
         in-out property <string> history-label: "历史";
@@ -77,6 +89,7 @@ slint::slint! {
         callback paste-source();
         callback copy-result();
         callback speak-result();
+        callback speak-source();
         callback toggle-pin();
         callback cycle-theme();
         callback show-history();
@@ -121,13 +134,14 @@ slint::slint! {
                     clicked => { root.switch-service(); }
                 }
                 Button {
-                    text: "目标语言 · " + root.target-language;
+                    text: (root.auto-direction?"第二语言 · ":"目标语言 · ") + root.target-language;
                     clicked => { root.switch-target(); }
                 }
                 Button {
-                    text: "源语言 · " + root.source-language;
+                    text: (root.auto-direction?"第一语言 · ":"源语言 · ") + root.source-language;
                     clicked => { root.cycle-source(); }
                 }
+                CheckBox {text:"自动双向";checked <=> root.auto-direction;toggled=>{root.change-direction(self.checked);}}
             }
             HorizontalBox {
                 spacing: 10px;
@@ -249,6 +263,7 @@ slint::slint! {
                         enabled:!root.ocr-active;
                         horizontal-stretch: 1;
                     }
+                    Button { text:"朗读原文"; enabled:root.source-text!="" && !root.ocr-active; clicked=>{root.speak-source();}}
                     Button {
                         text: root.ocr-active ? "停止等待" : "截图翻译";
                         clicked => { if root.ocr-active {root.stop-ocr();} else {root.ocr-translate(false);} }
@@ -263,12 +278,9 @@ slint::slint! {
             }
             GroupBox {
                 title: "翻译结果";
-                if root.results.length == 0: Text {
-                    text: root.result-text;
-                    wrap: word-wrap;
-                    vertical-stretch: 1;
-                    horizontal-alignment: left;
-                    vertical-alignment: top;
+                if root.results.length == 0: ScrollView {
+                    vertical-stretch:1;
+                    DictionaryText { readings:root.readings;body:root.details!=""?root.details:root.result-text; }
                 }
                 if root.results.length > 0: ScrollView {
                     vertical-stretch:1;
@@ -281,7 +293,7 @@ slint::slint! {
                                 if row.success: Button {text:"朗读"; clicked=>{root.use-answer(i,true);}}
                                 Button {text:row.busy?"翻译中…":row.success?"重试":"查询";enabled:!row.busy && !root.ocr-active; clicked=>{root.query-service(row.engine,i,root.screenshot-query);}}
                             }
-                            if row.answer!="": Text {text:row.answer;wrap:word-wrap;}
+                            if row.answer!="": DictionaryText {readings:row.readings;body:row.details!=""?row.details:row.answer;}
                             Rectangle {height:1px;background:#94a3b844;}
                         }
                     }
@@ -828,6 +840,7 @@ fn main() -> Result<(), slint::PlatformError> {
         &settings.first_language,
     )));
     ui.set_source_language(source_language_label(source_index.load(Ordering::Relaxed)).into());
+    ui.set_auto_direction(settings.rust_auto_direction);
     ui.set_service_name(engine_name(engine_index.load(Ordering::Relaxed)).into());
     sync_credential_ui(&ui, initial_engine, &provider_keys);
     ui.set_status_text(
@@ -1312,6 +1325,26 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_status_text(format!("自动翻译：{next} · saved={saved}").into());
         }
     });
+    ui.on_change_direction({
+        let weak = weak.clone();
+        let file = settings_file.clone();
+        move |auto| {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_invalidate_translation();
+            let saved = file.lock().is_ok_and(|mut file| {
+                file.settings_mut().rust_auto_direction = auto;
+                file.save().is_ok()
+            });
+            let status = if !saved {
+                "语言方向已切换，本次设置未保存"
+            } else if auto {
+                "按原文文字类型自动选择翻译方向"
+            } else {
+                "已使用指定的源语言与目标语言"
+            };
+            ui.set_status_text(status.into());
+        }
+    });
     ui.on_switch_target({
         let weak = weak.clone();
         let settings_file = Arc::clone(&settings_file);
@@ -1400,7 +1433,34 @@ fn main() -> Result<(), slint::PlatformError> {
             };
         }
     });
+    ui.on_speak_source({
+        let weak = weak.clone();
+        let speech_engine = speech_engine.clone();
+        let source_index = source_index.clone();
+        let target_index = target_index.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = ui.get_source_text();
+            if text.trim().is_empty() {
+                return;
+            }
+            let first = source_language(source_index.load(Ordering::Relaxed));
+            let language = if ui.get_auto_direction() || first.is_auto() {
+                languages::direction(
+                    &text,
+                    first,
+                    target_language(target_index.load(Ordering::Relaxed)),
+                )
+                .0
+            } else {
+                first
+            };
+            ui.set_status_text("正在朗读原文".into());
+            speech_engine.play(&ui, &text, language);
+        }
+    });
     ui.on_speak_result({
+        let source_index = source_index.clone();
         let weak = weak.clone();
         let speech_engine = speech_engine.clone();
         let target_index = Arc::clone(&target_index);
@@ -1411,7 +1471,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status_text("没有可朗读的译文".into());
                 return;
             }
-            let language = target_language(target_index.load(Ordering::Relaxed));
+            let second = target_language(target_index.load(Ordering::Relaxed));
+            let language = if ui.get_auto_direction() {
+                languages::direction(
+                    &ui.get_source_text(),
+                    source_language(source_index.load(Ordering::Relaxed)),
+                    second,
+                )
+                .1
+            } else {
+                second
+            };
             ui.set_status_text(format!("正在朗读译文 · {}", language.compact_label()).into());
             speech_engine.play(&ui, &text, language);
         }
@@ -1810,6 +1880,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 if slint::Model::row_count(&ui.get_results()) > 0 {
                     ui.set_result_text("".into());
                 }
+                ui.set_readings(Default::default());
+                ui.set_details(Default::default());
                 ui.set_results(Default::default());
             }
             if cancelled {
@@ -1849,8 +1921,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let engine = engine_name(selected_engine);
-            let source_language = source_language(source_index.load(Ordering::Relaxed));
-            let target_language = target_language(target_index.load(Ordering::Relaxed));
+            let first = source_language(source_index.load(Ordering::Relaxed));
+            let second = target_language(target_index.load(Ordering::Relaxed));
+            let (source_language, target_language) = if ui.get_auto_direction() {
+                // Let the service detect the exact source. Script is only a
+                // hint for selecting the opposite side of the language pair.
+                (
+                    Language::Auto,
+                    languages::direction(&input, first, second).1,
+                )
+            } else {
+                (first, second)
+            };
             if !engine_supports_language(selected_engine, source_language)
                 || !engine_supports_language(selected_engine, target_language)
             {
@@ -1863,8 +1945,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let source = source_language.code();
             let target = target_language.code();
             let translator = providers.snapshot(selected_engine);
-            let cache_key =
-                TranslationCache::cache_key(&translator.cache_scope(), source, target, &input);
+            let cache_key = translator.lookup_key(source, target, &input);
             let Some(ticket) = requests.begin(&cache_key, kind) else {
                 return;
             };
@@ -1924,7 +2005,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 Language::from_code(&result.to),
                             );
                         }
-                        profiles::display(&ui, row, result.text.into(), false, true);
+                        profiles::display_translation(&ui, row, result);
                         ui.set_status_text(
                             format!(
                                 "{engine} · {status}{}",
@@ -2086,9 +2167,32 @@ impl Providers {
     }
 }
 impl Translator {
+    fn lookup_key(&self, source: &str, target: &str, input: &str) -> String {
+        let mut scope = self.cache_scope();
+        if matches!(self.selected_engine, 0 | 1) && easydict_core::dictionary::is_word_query(input)
+        {
+            scope.push_str(":dictionary-v1");
+        }
+        TranslationCache::cache_key(&scope, source, target, input)
+    }
+
     fn run(
         &self,
         request: TranslationRequest,
+        paint_stream: impl FnMut(&str),
+    ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
+        self.execute(request, true, paint_stream)
+    }
+    fn translate_span(
+        &self,
+        request: TranslationRequest,
+    ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
+        self.execute(request, false, |_| {})
+    }
+    fn execute(
+        &self,
+        request: TranslationRequest,
+        interactive: bool,
         mut paint_stream: impl FnMut(&str),
     ) -> Result<easydict_core::TranslationResult, easydict_core::ProviderError> {
         let Self {
@@ -2103,8 +2207,21 @@ impl Translator {
             glossary_terms,
         } = self;
         let result = match *selected_engine {
-            0 => YoudaoProvider::new().translate(&request),
-            1 => GoogleProvider::new().translate(&request),
+            0 => {
+                static PROVIDER: std::sync::OnceLock<YoudaoProvider> = std::sync::OnceLock::new();
+                let provider = PROVIDER.get_or_init(YoudaoProvider::new);
+                if interactive {
+                    provider.lookup(&request)
+                } else {
+                    provider.translate(&request)
+                }
+            }
+            1 => {
+                static PROVIDER: std::sync::OnceLock<GoogleProvider> = std::sync::OnceLock::new();
+                PROVIDER
+                    .get_or_init(GoogleProvider::new)
+                    .translate(&request)
+            }
             8 => DeepLProvider::new(keys.deepl.as_str())
                 .with_web_first(*deepl_use_free_api)
                 .with_quality_optimized(*deepl_use_quality_optimized)
@@ -2153,12 +2270,17 @@ impl Translator {
                 provider.translate_stream(&request, |delta| paint_stream(delta))
             }
         };
-        let result = result.map(|mut result| {
-            result.text = easydict_glossary::replace_terms(&result.text, glossary_terms);
+        result.map(|mut result| {
+            if !glossary_terms.is_empty() {
+                if let Some(dict) = &mut result.dictionary {
+                    for meaning in dict.definitions.iter_mut().flat_map(|d| &mut d.meanings) {
+                        *meaning = easydict_glossary::replace_terms(meaning, glossary_terms);
+                    }
+                }
+                result.text = easydict_glossary::replace_terms(&result.text, glossary_terms);
+            }
             result
-        });
-
-        result
+        })
     }
 }
 fn finish_silent_ocr<E: std::fmt::Display>(

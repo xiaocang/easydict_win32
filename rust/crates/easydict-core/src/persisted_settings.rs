@@ -15,7 +15,7 @@ fn default_source() -> String {
     "zh".into()
 }
 fn default_target() -> String {
-    "zh".into()
+    "en".into()
 }
 fn default_services() -> Vec<String> {
     vec!["youdao".into()]
@@ -71,6 +71,7 @@ pub struct AppSettings {
     pub first_language: String,
     #[serde(default = "default_target")]
     pub second_language: String,
+    pub rust_auto_direction: bool,
     #[serde(default = "default_services")]
     pub main_window_enabled_services: Vec<String>,
     #[serde(default = "default_services")]
@@ -163,6 +164,7 @@ impl Default for AppSettings {
             app_theme: default_theme(),
             first_language: default_source(),
             second_language: default_target(),
+            rust_auto_direction:true,
             main_window_enabled_services: default_services(),
             mini_window_enabled_services: default_services(),
             fixed_window_enabled_services: default_services(),
@@ -266,6 +268,13 @@ impl SettingsFile {
         };
         let mut settings: AppSettings =
             serde_json::from_value(Value::Object(values.clone())).unwrap_or_default();
+        // Rust originally treated FirstLanguage and SecondLanguage as
+        // fixed source/target selectors. Preserve explicit distinct pairs.
+        if !values.contains_key("RustAutoDirection") {
+            settings.rust_auto_direction = (!values.contains_key("FirstLanguage")
+                && !values.contains_key("SecondLanguage"))
+                || settings.first_language == settings.second_language;
+        }
         if !values.contains_key("CloseToBackground") {
             settings.close_to_background = settings.minimize_to_tray;
         }
@@ -372,6 +381,32 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    #[test]
+    fn direction_keeps_existing_pairs_and_recovers_duplicate_defaults() {
+        let path = temp("pair");
+        let fresh = SettingsFile::load_or_default(&path).unwrap();
+        assert!(fresh.settings().rust_auto_direction);
+        assert_eq!(fresh.settings().second_language, "en");
+        std::fs::write(&path, r#"{"FirstLanguage":"en","SecondLanguage":"zh"}"#).unwrap();
+        assert!(
+            !SettingsFile::load_or_default(&path)
+                .unwrap()
+                .settings()
+                .rust_auto_direction
+        );
+        std::fs::write(&path, r#"{"FirstLanguage":"zh","SecondLanguage":"zh"}"#).unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert!(file.settings().rust_auto_direction);
+        file.settings_mut().rust_auto_direction = false;
+        file.save().unwrap();
+        assert!(
+            !SettingsFile::load_or_default(&path)
+                .unwrap()
+                .settings()
+                .rust_auto_direction
+        );
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn missing_file_gives_rust_fresh_defaults() {
         let path = temp("missing");

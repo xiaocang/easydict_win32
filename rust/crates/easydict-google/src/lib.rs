@@ -99,6 +99,11 @@ impl TranslationProvider for GoogleProvider {
             .map_err(|e| ProviderError::Upstream(format!("invalid Google JSON: {e}")))?;
         let translated = parse_translation_value(&value)?;
         Ok(TranslationResult {
+            dictionary: if easydict_core::dictionary::is_word_query(text) {
+                dictionary(&value)
+            } else {
+                None
+            },
             service: "Google Translate".into(),
             text: translated,
             from: value
@@ -161,6 +166,7 @@ impl GoogleProvider {
             .and_then(|v| v.as_str())
             .unwrap_or(from);
         Ok(TranslationResult {
+            dictionary: None,
             service: "Google Translate".into(),
             text: translated,
             from: detected.to_owned(),
@@ -204,6 +210,78 @@ fn decode_from_translate_html(html: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&amp;", "&")
+}
+
+fn dictionary(value: &serde_json::Value) -> Option<Box<easydict_core::dictionary::Dictionary>> {
+    use easydict_core::dictionary::{Definition, Dictionary};
+    let mut data = Dictionary::default();
+    let items = |key: &str| value[key].as_array().into_iter().flatten();
+    for sentence in items("sentences") {
+        for (key, dest) in [
+            ("src_translit", &mut data.source_reading),
+            ("translit", &mut data.target_reading),
+        ] {
+            if let Some(text) = sentence[key].as_str() {
+                dest.push_str(text.trim());
+            }
+        }
+    }
+    for group in items("dict") {
+        let mut meanings = Vec::new();
+        for text in group["terms"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str())
+            .chain(
+                group["entry"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row["word"].as_str()),
+            )
+        {
+            let text = text.trim();
+            if !text.is_empty() && !meanings.iter().any(|m| m == text) {
+                meanings.push(text.to_owned());
+            }
+        }
+        if !meanings.is_empty() {
+            data.definitions.push(Definition {
+                pos: group["pos"].as_str().unwrap_or_default().trim().into(),
+                meanings,
+            });
+        }
+    }
+    for group in items("alternative_translations") {
+        for item in group["alternative"].as_array().into_iter().flatten() {
+            if let Some(word) = item["word_postproc"]
+                .as_str()
+                .or_else(|| item["word"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                data.alternatives.push(word.into());
+            }
+        }
+    }
+    for example in value["examples"]["example"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(5)
+    {
+        if let Some(text) = example["text"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            data.examples.push(decode_from_translate_html(
+                &text.replace("<b>", "").replace("</b>", ""),
+            ));
+        }
+    }
+    data.boxed()
 }
 
 fn parse_translation_value(value: &serde_json::Value) -> Result<String, ProviderError> {
@@ -308,6 +386,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dictionary_keeps_readings_separate_from_the_translation() {
+        let json = serde_json::json!({
+            "sentences":[{"trans":"世界"},{"src_translit":"wɜːld","translit":"shìjiè"}],
+            "dict":[{"pos":"名词","terms":["世界","全球"],"entry":[{"word":"世界"}]},{"pos":"形容词","entry":[{"word":"全世界的"}]},{}],
+            "alternative_translations":[{"alternative":[{"word_postproc":"全球"},{"word":"地球"}]}],
+            "examples":{"example":[{"text":"hello <b>world</b> &amp; friends"}]}
+        });
+        let d = dictionary(&json).unwrap();
+        assert_eq!(parse_translation_value(&json).unwrap(), "世界");
+        assert_eq!(d.phonetics(2), "原 /wɜːld/  译 /shìjiè/");
+        assert_eq!(d.definitions[0].meanings, ["世界", "全球"]);
+        assert_eq!(d.definitions[1].meanings, ["全世界的"]);
+        assert_eq!(d.alternatives, ["全球", "地球"]);
+        assert_eq!(d.examples, ["hello world & friends"]);
+        assert!(dictionary(&serde_json::json!({"sentences":[{"trans":"句子"}]})).is_none());
+    }
+    #[test]
     fn maps_ui_names_to_google_codes() {
         assert_eq!(google_language("SimplifiedChinese"), "zh-CN");
         assert_eq!(google_language("zh-CHT"), "zh-TW");
@@ -342,6 +437,18 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "requires live Google network access"]
+    fn live_dictionary() {
+        let result = GoogleProvider::new()
+            .translate(&TranslationRequest::new("world", "en", "zh"))
+            .unwrap();
+        let dict = result
+            .dictionary
+            .expect("Google returned plain translation only");
+        assert!(!dict.definitions.is_empty());
+        assert!(!dict.phonetics(2).is_empty());
+    }
     #[test]
     #[ignore = "requires live Google network access"]
     fn live_translates_hello_to_chinese() {

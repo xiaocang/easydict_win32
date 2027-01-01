@@ -4,6 +4,7 @@
 //! `webtranslate` form, then decrypt the URL-safe base64 AES-128-CBC response.
 //! This is the same no-API-key path used by the WinUI default profile.
 
+mod dictionary;
 use aes::Aes128;
 use base64::Engine as _;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
@@ -184,6 +185,7 @@ impl TranslationProvider for YoudaoProvider {
         };
         let translated = parse_translation(&json)?;
         Ok(TranslationResult {
+            dictionary: None,
             service: "Youdao".into(),
             text: translated,
             from: request.from.clone(),

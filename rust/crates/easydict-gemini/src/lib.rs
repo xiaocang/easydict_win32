@@ -190,6 +190,7 @@ impl GeminiProvider {
             return Err(ProviderError::Upstream("Gemini returned no content".into()));
         }
         Ok(TranslationResult {
+            dictionary: None,
             service: "Gemini".to_owned(),
             text,
             from: request.from.clone(),

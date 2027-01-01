@@ -72,54 +72,12 @@ fn engines(s: &AppSettings) -> Vec<u8> {
     out
 }
 fn target(word: &str, first: Language, second: Language) -> Language {
-    use Language::*;
-    // Match the script to the configured language pair before choosing a
-    // direction. In particular a Latin word need not be English.
-    let group = |l| match l {
-        TraditionalChinese | ClassicalChinese | Japanese => SimplifiedChinese,
-        Ukrainian | Bulgarian => Russian,
-        Persian | Urdu => Arabic,
-        Auto | SimplifiedChinese | Korean | Russian | Arabic | Greek | Hebrew | Hindi | Bengali
-        | Tamil | Telugu | Thai => l,
-        _ => English,
-    };
-    let mut script = English;
-    for c in word.chars() {
-        script = match c {
-            '\u{3040}'..='\u{30ff}' => {
-                script = Japanese;
-                break;
-            }
-            '\u{ac00}'..='\u{d7af}' => {
-                script = Korean;
-                break;
-            }
-            '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' => SimplifiedChinese,
-            '\u{0400}'..='\u{052f}' => Russian,
-            '\u{0600}'..='\u{06ff}' => Arabic,
-            '\u{0370}'..='\u{03ff}' => Greek,
-            '\u{0590}'..='\u{05ff}' => Hebrew,
-            '\u{0900}'..='\u{097f}' => Hindi,
-            '\u{0980}'..='\u{09ff}' => Bengali,
-            '\u{0b80}'..='\u{0bff}' => Tamil,
-            '\u{0c00}'..='\u{0c7f}' => Telugu,
-            '\u{0e00}'..='\u{0e7f}' => Thai,
-            _ => script,
-        }
-    }
-    let source = [first, second]
-        .into_iter()
-        .find(|&l| group(l) == script)
-        .unwrap_or(script);
-    [first, second, English, SimplifiedChinese]
-        .into_iter()
-        .find(|&l| l != Auto && l != source)
-        .unwrap()
+    languages::direction(word, first, second).1
 }
 
 enum Update {
     Found(String),
-    Ready(String, String, &'static str),
+    Ready(String, String, String, &'static str),
 }
 struct Session {
     anchor: Position,
@@ -173,11 +131,11 @@ impl Session {
         }
         match rx.try_recv() {
             Ok(Update::Found(word)) => {
-                self.popup = Popup::show(self.anchor, &word, "正在查询…", "Easydict")
+                self.popup = Popup::show(self.anchor, &word, "", "正在查询…", "Easydict")
             }
-            Ok(Update::Ready(word, body, name)) => {
+            Ok(Update::Ready(word, readings, body, name)) => {
                 self.inbox = None;
-                self.popup = Popup::show(self.anchor, &word, &body, name);
+                self.popup = Popup::show(self.anchor, &word, &readings, &body, name);
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.inbox = None;
@@ -294,12 +252,7 @@ pub fn install(
                             continue;
                         }
                         let translator = providers.snapshot(index);
-                        let key = TranslationCache::cache_key(
-                            &translator.cache_scope(),
-                            "auto",
-                            to.code(),
-                            &word,
-                        );
+                        let key = translator.lookup_key("auto", to.code(), &word);
                         let result = if let Some(hit) = cache.get(&key) {
                             hit
                         } else {
@@ -313,11 +266,17 @@ pub fn install(
                             let _ = cache.put(key, result.clone());
                             result
                         };
-                        let _ = tx.send(Update::Ready(word, result.text, engine_name(index)));
+                        let (readings, body) = if let Some(entry) = result.dictionary {
+                            (entry.phonetics(2), entry.body(&result.text, true))
+                        } else {
+                            (String::new(), result.text)
+                        };
+                        let _ = tx.send(Update::Ready(word, readings, body, engine_name(index)));
                         return;
                     }
                     let _ = tx.send(Update::Ready(
                         word,
+                        String::new(),
                         "暂无释义，请检查取词服务设置".into(),
                         "Easydict",
                     ));

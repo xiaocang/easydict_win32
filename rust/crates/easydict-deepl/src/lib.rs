@@ -284,6 +284,7 @@ fn parse_translation_result(
         .and_then(|translations| translations.into_iter().next())
         .ok_or_else(|| ProviderError::Upstream("Invalid response from DeepL API".into()))?;
     Ok(TranslationResult {
+        dictionary: None,
         service: display_name.to_owned(),
         text: first.text,
         from: request.from.clone(),

@@ -472,6 +472,7 @@ impl OpenAiCompatibleProvider {
             )));
         }
         Ok(TranslationResult {
+            dictionary: None,
             service: self.display_name.clone(),
             text,
             from: request.from.clone(),
@@ -590,6 +591,7 @@ impl OpenAiCompatibleProvider {
             )));
         }
         Ok(TranslationResult {
+            dictionary: None,
             service: self.display_name.clone(),
             text,
             from: request.from.clone(),
@@ -730,6 +732,7 @@ impl TranslationProvider for OpenAiCompatibleProvider {
                 ))
             })?;
         Ok(TranslationResult {
+            dictionary: None,
             service: self.display_name.clone(),
             text,
             from: request.from.clone(),

@@ -3,6 +3,7 @@ use super::*;
 struct Content {
     word: String,
     body: String,
+    readings: String,
     service: String,
     dpi: i32,
     open: Cell<bool>,
@@ -15,9 +16,13 @@ fn draw(dc: HDC, content: &Content, measure: bool) -> i32 {
         SetBkMode(dc, TRANSPARENT as i32);
         for (line, size, weight, color, limit) in [
             (&content.word, 20, 600, 0x37271b, 1),
+            (&content.readings, 14, 400, 0x755e15, 2),
             (&content.body, 16, 400, 0x473729, 6),
             (&content.service, 13, 400, 0x856c58, 1),
         ] {
+            if line.is_empty() {
+                continue;
+            }
             let font = CreateFontW(
                 -px(size),
                 0,
@@ -133,7 +138,13 @@ pub struct Popup {
     content: Box<Content>,
 }
 impl Popup {
-    pub fn show(p: Position, word: &str, body: &str, service: &str) -> Option<Self> {
+    pub fn show(
+        p: Position,
+        word: &str,
+        readings: &str,
+        body: &str,
+        service: &str,
+    ) -> Option<Self> {
         unsafe {
             let class = windows_sys::w!("EasydictRustHover");
             let module = GetModuleHandleW(null());
@@ -174,6 +185,7 @@ impl Popup {
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
             let content = Box::new(Content {
                 word: word.to_owned(),
+                readings: readings.chars().take(128).collect(),
                 body: body.chars().take(512).collect(),
                 service: service.to_owned(),
                 dpi,
@@ -248,7 +260,14 @@ mod tests {
     fn popup_does_not_activate() {
         unsafe {
             let before = GetForegroundWindow();
-            let popup = Popup::show(Position(100, 100), "hello", "你好", "Test").unwrap();
+            let popup = Popup::show(
+                Position(100, 100),
+                "hello",
+                "英 /həˈləʊ/  美 /həˈloʊ/",
+                "你好",
+                "Test",
+            )
+            .unwrap();
             UpdateWindow(popup.hwnd);
             assert_eq!(before, GetForegroundWindow());
             let mut r = zeroed();

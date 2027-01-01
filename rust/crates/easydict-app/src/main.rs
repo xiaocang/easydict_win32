@@ -9,6 +9,7 @@ mod documents;
 mod foundry;
 mod guide;
 mod hover;
+mod language_menu;
 mod languages;
 mod magpie;
 mod mdx;
@@ -290,6 +291,10 @@ slint::slint! {
         callback toggle-result(int);
         callback refresh-services();
         callback reload-hover();
+        callback reload-languages();
+        in property <[int]> language-ids;
+        in-out property <int> source-choice;
+        in-out property <int> target-choice;
         in-out property<int> recovery-row:-2;
         in-out property<bool> recovery-missing;
         in-out property<bool> recovery-busy;
@@ -551,9 +556,9 @@ slint::slint! {
                         border-radius:10px;background:root.wide?transparent:Ink.inset;
                         HorizontalLayout {
                             spacing:6px;
-                            LanguagePicker {flat:!root.wide;choices:root.sources;index <=> root.source-index;display:root.auto-direction || root.source-language=="自动"?"自动检测":"";picked(i)=>{root.cycle-source(i);}}
+                            LanguagePicker {flat:!root.wide;choices:root.sources;index <=> root.source-choice;display:root.auto-direction || root.source-language=="自动"?"自动检测":"";picked(i)=>{root.cycle-source(i == 0 ? 0 : root.language-ids[i - 1]);}}
                             if root.show-swap && !root.grammar-mode: Tool {shape:Shapes.swap;label:"交换语言";enabled:!root.ocr-active;clicked=>{root.swap-languages();}}
-                            LanguagePicker {flat:!root.wide;choices:root.targets;index <=> root.target-index;display:root.auto-direction?"自动选择":"";picked(i)=>{root.switch-target(i);}}
+                            LanguagePicker {flat:!root.wide;choices:root.targets;index <=> root.target-choice;display:root.auto-direction?"自动选择":"";picked(i)=>{root.switch-target(root.language-ids[i] - 1);}}
                             if root.wide: Button {text:root.working?"取消":"翻译";enabled:!root.ocr-active;primary:true;clicked=>{root.submit();}}
                         }
                     }
@@ -813,7 +818,14 @@ slint::slint! {
             Button {text:"使用此账户";clicked=>{CopilotAccess.choose(choice.current-index);}}
         }
     }
+    export struct MenuLanguage {label:string, selected:bool}
     export component SettingsWindow inherits Window {
+        in-out property <[MenuLanguage]> available-languages;
+        in-out property <int> language-count;
+        in-out property <bool> languages-open;
+        in-out property <bool> languages-dirty;
+        callback toggle-language(int);
+        callback reset-languages(bool);
         in-out property<bool> suggestions-enabled;
         in-out property<[DictionaryChoice]> dictionaries;
         in property<string> dictionary-status;
@@ -1017,12 +1029,31 @@ slint::slint! {
             padding: 20px;
             spacing: 12px;
 
-            Text {
-                text: "引擎设置";
-                font-size: 24px;
-                font-weight: 700;
-                color: #155e75;
-                horizontal-alignment: left;
+            HorizontalLayout {
+                Text { text:"引擎设置"; font-size:24px; font-weight:700; color:#155e75; vertical-alignment:center; }
+                Button { text:root.languages-open ? "收起语言列表" : "可用语言  ·  " + root.language-count;
+                    clicked=>{root.languages-open = !root.languages-open;} }
+            }
+            if root.languages-open: GroupBox {
+                title:"可用语言";
+                VerticalBox {
+                    HorizontalBox {
+                        Text {text:"已选 " + root.language-count + " 种，至少保留两种";vertical-alignment:center;}
+                        Button {text:"全选";clicked=>{root.reset-languages(true);}}
+                        Button {text:"恢复默认";clicked=>{root.reset-languages(false);}}
+                    }
+                    for row in ceil(root.available-languages.length / 3): HorizontalLayout {
+                        for col in 3: CheckBox {
+                            width:33.333%;
+                            private property<int> pos:row * 3 + col;
+                            visible:self.pos < root.available-languages.length;
+                            text:root.available-languages[self.pos].label;
+                            checked:root.available-languages[self.pos].selected;
+                            enabled:!root.available-languages[self.pos].selected || root.language-count > 2;
+                            toggled=>{root.toggle-language(self.pos);}
+                        }
+                    }
+                }
             }
             GroupBox {
                 title: "全局热键";
@@ -1930,36 +1961,25 @@ fn main() -> Result<(), slint::PlatformError> {
         &settings.main_window_enabled_services,
     );
     let engine_index = Arc::new(AtomicU8::new(initial_engine));
-    let target_index = Arc::new(AtomicU8::new(language_index(&settings.second_language)));
-    ui.set_sources(slint::ModelRc::new(slint::VecModel::from(
-        (0..SOURCE_LANGUAGE_COUNT)
-            .map(|i| slint::SharedString::from(source_language_label(i)))
-            .collect::<Vec<_>>(),
-    )));
-    ui.set_targets(slint::ModelRc::new(slint::VecModel::from(
-        (0..LANGUAGE_COUNT)
-            .map(|i| slint::SharedString::from(language_label(i)))
-            .collect::<Vec<_>>(),
-    )));
     ui.set_engines(slint::ModelRc::new(slint::VecModel::from(
         (0..accounts::count())
             .map(|i| slint::SharedString::from(engine_name(i)))
             .collect::<Vec<_>>(),
     )));
     ui.set_engine_index(initial_engine.into());
-    ui.set_target_index(target_index.load(Ordering::Relaxed).into());
-    ui.set_target_language(language_label(target_index.load(Ordering::Relaxed)).into());
-    let source_index = Arc::new(AtomicU8::new(source_language_index(
-        &settings.first_language,
-    )));
-    ui.set_source_index(source_index.load(Ordering::Relaxed).into());
-    ui.set_source_language(source_language_label(source_index.load(Ordering::Relaxed)).into());
-    ui.set_auto_direction(settings.rust_auto_direction);
+    let source_index = Arc::new(AtomicU8::new(0));
+    let target_index = Arc::new(AtomicU8::new(0));
     ui.set_service_name(engine_name(engine_index.load(Ordering::Relaxed)).into());
     sync_credential_ui(&ui, initial_engine, &provider_keys);
     ui.set_status_text(hotkey_state.trim_start_matches(" · ").into());
     let hotkey_runtime = Arc::new(Mutex::new(hotkey_runtime));
     let settings_file = Arc::new(Mutex::new(settings_file));
+    language_menu::install(
+        &ui,
+        settings_file.clone(),
+        source_index.clone(),
+        target_index.clone(),
+    );
     let dictionary_cache = Arc::new(Mutex::new(mdx::Cache::default()));
     let timings = diagnostics::Queries::default();
     mdx::install(
@@ -2674,13 +2694,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let profile = ui.get_profile_index();
             ui.invoke_invalidate_translation();
-            source.store(source_language_index(from.code()), Ordering::Relaxed);
-            target.store(language_index(to.code()), Ordering::Relaxed);
-            ui.set_source_index(source.load(Ordering::Relaxed).into());
-            ui.set_target_index(target.load(Ordering::Relaxed).into());
-            ui.set_source_language(from.compact_label().into());
-            ui.set_target_language(to.compact_label().into());
-            ui.set_auto_direction(false);
+            ui.invoke_reload_languages();
             ui.set_status_text("已交换语言，使用手动方向".into());
             if !input.trim().is_empty() {
                 ui.invoke_submit_profile(profile, false, false);
@@ -4813,6 +4827,7 @@ mod tests {
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
         preferences::verify_appearance(&config);
         mt_settings::verify(&config);
+        language_menu::verify(&config);
         foundry::verify(&config);
         foundry::recovery::verify();
         magpie::verify(&config);

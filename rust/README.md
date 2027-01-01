@@ -980,7 +980,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   process, window, focused control and clipboard sequence before sending
   Ctrl+V. The check mark confirms dispatch, not acceptance by the editor.
   Saved history has no insertion target.
-  Both language menus offer all 43 legacy languages. The source also
+  Both menus follow WinUI's `SelectedLanguages` order by language family.
+  Settings offers all 43 languages, with seven enabled by default and a
+  minimum of two. Existing manual pairs remain visible, including same-language
+  grammar checks. The source also
   supports automatic detection. Picking a language switches to manual
   direction and saves the preference in FirstLanguage or SecondLanguage.
   Each provider rejects unsupported pairs with a message. Cache keys and provider requests use the

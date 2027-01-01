@@ -652,6 +652,18 @@ impl SettingsFile {
         }
     }
 
+    pub fn selected_languages(&self) -> Option<&[Value]> {
+        self.values
+            .get("SelectedLanguages")?
+            .as_array()
+            .map(Vec::as_slice)
+    }
+
+    pub fn set_selected_languages(&mut self, languages: Vec<String>) {
+        self.values
+            .insert("SelectedLanguages".into(), Value::from(languages));
+    }
+
     pub fn text_actions(&self) -> Option<&[Value]> {
         self.values
             .get("TextActions")?

@@ -200,15 +200,53 @@ impl Language {
         }
     }
 
-    /// Compact label for fixed-width UI selectors. Long Chinese variant names
-    /// use native short names; other languages retain the legacy English label.
+    /// Compact selectors use the WinUI zh-CN resource labels.
     pub fn compact_label(self) -> &'static str {
         match self {
             Self::Auto => "自动",
             Self::SimplifiedChinese => "简体中文",
-            Self::TraditionalChinese => "繁體中文",
+            Self::TraditionalChinese => "繁体中文",
+            Self::Japanese => "日语",
+            Self::Korean => "韩语",
+            Self::English => "英语",
+            Self::German => "德语",
+            Self::Dutch => "荷兰语",
+            Self::Swedish => "瑞典语",
+            Self::Norwegian => "挪威语",
+            Self::Danish => "丹麦语",
+            Self::French => "法语",
+            Self::Spanish => "西班牙语",
+            Self::Portuguese => "葡萄牙语",
+            Self::Italian => "意大利语",
+            Self::Romanian => "罗马尼亚语",
+            Self::Russian => "俄语",
+            Self::Polish => "波兰语",
+            Self::Czech => "捷克语",
+            Self::Ukrainian => "乌克兰语",
+            Self::Bulgarian => "保加利亚语",
+            Self::Slovak => "斯洛伐克语",
+            Self::Slovenian => "斯洛文尼亚语",
+            Self::Estonian => "爱沙尼亚语",
+            Self::Latvian => "拉脱维亚语",
+            Self::Lithuanian => "立陶宛语",
+            Self::Greek => "希腊语",
+            Self::Hungarian => "匈牙利语",
+            Self::Finnish => "芬兰语",
+            Self::Turkish => "土耳其语",
+            Self::Arabic => "阿拉伯语",
+            Self::Persian => "波斯语",
+            Self::Hebrew => "希伯来语",
+            Self::Hindi => "印地语",
+            Self::Bengali => "孟加拉语",
+            Self::Tamil => "泰米尔语",
+            Self::Telugu => "泰卢固语",
+            Self::Urdu => "乌尔都语",
+            Self::Vietnamese => "越南语",
+            Self::Thai => "泰语",
+            Self::Indonesian => "印尼语",
+            Self::Malay => "马来语",
+            Self::Filipino => "菲律宾语",
             Self::ClassicalChinese => "文言文",
-            other => other.display_name(),
         }
     }
 

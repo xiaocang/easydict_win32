@@ -185,6 +185,7 @@ pub(super) fn install(
                 None => return,
             };
             let Ok(snapshot) = settings_file.lock().map(|file| {
+                language_menu::populate(window, &file);
                 accounts::populate(window, &file);
                 profiles::populate(window, &file);
                 super::mdx::manage::populate(window, &file);
@@ -271,6 +272,7 @@ fn create(
     let _ = settings_ui.window().hide();
     settings_ui.on_browser_support(easydict_windows::activation::browser_support);
     speech.install(&settings_ui);
+    language_menu::install_settings(&settings_ui);
     agent_cli::install_access(&settings_ui);
     actions::editor(&settings_ui);
     settings_ui.on_configure_anki({
@@ -440,8 +442,10 @@ fn create(
                     })?;
                     super::mdx::manage::save(&window, &mut file)
                         .map_err(|e| window.set_settings_status(e.into()))?;
-                    keep_results = guard.settings().hide_empty_service_results
-                        != file.settings().hide_empty_service_results
+                    let languages_changed = language_menu::save(&window, &mut file);
+                    keep_results = !languages_changed
+                        && guard.settings().hide_empty_service_results
+                            != file.settings().hide_empty_service_results
                         && !accounts_changed
                         && profiles::same_routes(&guard, &file);
                     file.save().map_err(|_| {
@@ -464,6 +468,7 @@ fn create(
                 }
                 super::mdx::manage::populate(&window, &file);
                 hover::load(&window, file.settings());
+                language_menu::populate(&window, &file);
                 accounts::populate(&window, &file);
                 presets::populate(&window, &file);
                 actions::populate(&window, &file);
@@ -569,6 +574,7 @@ fn create(
                 {
                     sync_credential_ui(&main, engine, &provider_keys);
                 }
+                main.invoke_reload_languages();
                 main.invoke_reload_hover();
                 main.invoke_refresh_actions();
                 if !keep_results || main.get_working() {

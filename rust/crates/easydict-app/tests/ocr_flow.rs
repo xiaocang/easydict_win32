@@ -284,6 +284,7 @@ fn exercise(path: &str) {
         "AiWordRefinementLabEnabled":path=="revision",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
         "OcrTranslateHotkey":"Ctrl+Alt+Shift+F23","OcrLanguage":"en-US",
+        "SelectedLanguages":["en","zh"],
         "FirstLanguage":"en","SecondLanguage":(if grammar{"en"}else{"zh"}),"RustAutoDirection":false,"RustSelectedService":"custom-openai",
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint

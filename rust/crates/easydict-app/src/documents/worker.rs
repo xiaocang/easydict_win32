@@ -20,6 +20,7 @@ use std::{
 };
 
 pub mod render;
+pub mod translation;
 pub const FLAG: &str = "--rust-pdf-import";
 const CONTROL: usize = 1024 * 1024;
 const PAGE_TEXT: usize = 16 * 1024 * 1024;
@@ -211,9 +212,9 @@ fn supervised<T>(
     ) -> Result<T, String>,
 ) -> Result<T, String> {
     let cancelled = || cancel.load(Ordering::Acquire);
-    let mut worker = Worker::spawn(flag).map_err(|e| format!("无法启动 PDF {action}进程：{e}"))?;
-    let input = worker.0.stdin.take().ok_or("PDF 进程输入不可用")?;
-    let output = worker.0.stdout.take().ok_or("PDF 进程输出不可用")?;
+    let mut worker = Worker::spawn(flag).map_err(|e| format!("无法启动文档{action}进程：{e}"))?;
+    let input = worker.0.stdin.take().ok_or("文档进程输入不可用")?;
+    let output = worker.0.stdout.take().ok_or("文档进程输出不可用")?;
     // Watch both directions, including a stalled parser before the first page.
     // Reset on progress so large documents have no total wall-clock limit.
     std::thread::scope(|scope| {
@@ -232,14 +233,14 @@ fn supervised<T>(
                     return Err(format!("已取消{action}"));
                 }
                 if last.elapsed() >= Duration::from_secs(180) {
-                    return Err(format!("PDF {action}超时"));
+                    return Err(format!("文档{action}超时"));
                 }
             }
         });
         // Keep the process handle in the watchdog until the last byte arrives.
         let result = exchange(input, output, &tx);
         drop(tx);
-        monitor.join().map_err(|_| "PDF 监控线程异常")??;
+        monitor.join().map_err(|_| "文档监控线程异常")??;
         if cancelled() {
             return Err(format!("已取消{action}"));
         }

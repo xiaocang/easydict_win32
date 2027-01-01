@@ -64,11 +64,11 @@ impl Pass {
         cancel: &AtomicBool,
         translator: &Translator,
         weak: &slint::Weak<DocumentWindow>,
-    ) -> Guide {
+    ) -> Result<Guide, String> {
         if !self.enabled {
-            return Guide::default();
+            return Ok(Guide::default());
         }
-        document::context::extract(
+        worker::translation::analyze(
             source,
             format,
             concurrency,

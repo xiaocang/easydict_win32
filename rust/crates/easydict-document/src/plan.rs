@@ -12,7 +12,7 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Progress {
     pub done: usize,
     pub total: usize,
@@ -120,6 +120,18 @@ fn split(mut text: &str, mut offset: usize, out: &mut Vec<Range<usize>>) {
 #[derive(Default, Debug, Clone)]
 pub struct Completed(pub(crate) HashMap<String, String>);
 
+impl IntoIterator for Completed {
+    type Item = (String, String);
+    type IntoIter = std::collections::hash_map::IntoIter<String, String>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+impl FromIterator<(String, String)> for Completed {
+    fn from_iter<I: IntoIterator<Item = (String, String)>>(items: I) -> Self {
+        Self(items.into_iter().collect())
+    }
+}
 impl Completed {
     /// Rebuild a draft locally; missing spans retain their original text.
     pub fn preview(&self, source: &str, format: Format) -> (String, usize) {

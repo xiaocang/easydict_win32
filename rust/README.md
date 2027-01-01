@@ -167,8 +167,14 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   streams into a parent-owned temporary file. Both outputs must arrive before
   publication. Cancellation and incomplete transfers discard staged files.
   A render that stalls for 180 seconds without a file event is interrupted.
-  Translation and text/HTML export still run in-process. Complex layout
-  reconstruction remains outstanding.
+  The Rust document worker handles context analysis, Markdown segmentation,
+  deduplication, retries and ordered reassembly for single and batch jobs.
+  A bounded pool in the app handles provider requests and cache access so
+  credentials stay in the host. Responses can finish in any order. Successful
+  spans stream back to the job journal before the final document is returned.
+  Cancellation stops the worker. Resume passes saved spans to a fresh process.
+  Text/HTML export still runs in-process. Complex layout reconstruction remains
+  outstanding.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
   With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted

@@ -519,7 +519,10 @@ pub(super) fn install(
                 } = run.translate(job_id, &source, format, completed);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_busy(false);
-                    if let Some(result) = report.filter(|_| !cancel.load(Ordering::Acquire)) {
+                    if cancel.load(Ordering::Acquire) {
+                        ui.set_retryable(true);
+                        ui.set_status("已取消，可续译未完成的片段。".into());
+                    } else if let Ok(result) = report {
                         ui.set_retryable(result.progress.failed > 0);
                         let status = if let Some(error) = result.first_error {
                             format!(
@@ -548,9 +551,9 @@ pub(super) fn install(
                             String::new()
                         };
                         ui.set_status((status + &legacy_summary + &note).into());
-                    } else {
+                    } else if let Err(error) = report {
                         ui.set_retryable(true);
-                        ui.set_status("已取消，可续译未完成的片段。".into());
+                        ui.set_status(format!("翻译中断，可从已保存片段续译。{error}").into());
                     }
                     history.lock().unwrap().refresh(&ui);
                     if let Some(error) = save_error {
@@ -707,7 +710,7 @@ struct Run {
     weak: slint::Weak<DocumentWindow>,
 }
 struct Outcome {
-    report: Option<document::Report>,
+    report: Result<worker::translation::Translation, String>,
     save_error: Option<String>,
     hits: std::sync::atomic::AtomicUsize,
     legacy_summary: String,
@@ -752,7 +755,7 @@ impl Run {
                 .flatten()
                 .and_then(|s| serde_json::from_str(&s).ok());
             let fresh = prior.is_none();
-            guide = prior.unwrap_or_else(|| {
+            guide = match prior.map(Ok).unwrap_or_else(|| {
                 pass.prepare(
                     source,
                     format,
@@ -761,7 +764,18 @@ impl Run {
                     translator,
                     weak,
                 )
-            });
+            }) {
+                Ok(value) => value,
+                Err(e) => {
+                    return Outcome {
+                        report: Err(e),
+                        save_error,
+                        hits,
+                        legacy_summary: legacy.summary(),
+                        guide,
+                    };
+                }
+            };
             let data = if fresh && cancel.load(Ordering::Acquire) {
                 "null".to_owned()
             } else {
@@ -778,7 +792,7 @@ impl Run {
                 save_error = Some(e.to_string());
             }
         }
-        let report = document::translate(
+        let report = worker::translation::translate(
             source,
             format,
             cancel,

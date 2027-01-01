@@ -275,7 +275,7 @@ impl Batch {
         if let Some(e) = outcome.save_error {
             return Err(e);
         }
-        let report = outcome.report.ok_or("已取消")?;
+        let report = outcome.report?;
         if report.progress.failed > 0 {
             return Err(report
                 .first_error

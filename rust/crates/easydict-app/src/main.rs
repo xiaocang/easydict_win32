@@ -1836,6 +1836,13 @@ fn install_input(ui: &AppWindow) {
 fn main() -> Result<(), slint::PlatformError> {
     if std::env::args_os()
         .nth(1)
+        .is_some_and(|a| a == documents::worker::translation::FLAG)
+    {
+        return documents::worker::translation::run()
+            .map_err(|e| slint::PlatformError::Other(e.to_string()));
+    }
+    if std::env::args_os()
+        .nth(1)
         .is_some_and(|a| a == documents::worker::render::FLAG)
     {
         return documents::worker::render::run()

@@ -332,7 +332,7 @@ fn grammar_capable(engine: u8, language: Language, keys: &ProviderKeys, s: &AppS
 pub fn display_translation(ui: &AppWindow, row: i32, result: &easydict_core::TranslationResult) {
     let detail = if ui.get_grammar_mode() {
         Some((
-            String::new(),
+            Default::default(),
             correction_body(
                 &ui.get_source_text(),
                 &result.text,
@@ -340,10 +340,18 @@ pub fn display_translation(ui: &AppWindow, row: i32, result: &easydict_core::Tra
             ),
         ))
     } else {
-        result
-            .dictionary
-            .as_deref()
-            .map(|entry| (entry.phonetics(4), entry.body(&result.text, false)))
+        result.dictionary.as_deref().map(|entry| {
+            (
+                phonetics::readings(
+                    entry,
+                    &ui.get_source_text(),
+                    &result.text,
+                    &result.from,
+                    &result.to,
+                ),
+                entry.body(&result.text, false),
+            )
+        })
     };
     if row < 0 {
         ui.set_answer_service(result.service.as_str().into());
@@ -357,12 +365,12 @@ pub fn display_translation(ui: &AppWindow, row: i32, result: &easydict_core::Tra
     display(ui, row, result.text.as_str().into(), false, true);
     if let Some((readings, body)) = detail {
         if row < 0 {
-            ui.set_readings(readings.into());
+            ui.set_readings(readings);
             ui.set_details(body.into());
         } else {
             let model = ui.get_results();
             if let Some(mut item) = model.row_data(row as usize) {
-                item.readings = readings.into();
+                item.readings = readings;
                 item.details = body.into();
                 model.set_row_data(row as usize, item);
             }
@@ -979,7 +987,8 @@ pub(super) mod tests {
         display_translation(&ui, 1, &rich);
         let item = ui.get_results().row_data(1).unwrap();
         assert_eq!(item.answer, "世界");
-        assert_eq!(item.readings, "英 /wɜːld/");
+        assert_eq!(item.readings.row_count(), 2);
+        assert_eq!(item.readings.row_data(0).unwrap().label, "英 /wɜːld/");
         assert!(item.details.contains("n. 全球"));
         assert!(item.details.contains("Hello world"));
         let weak = ui.as_weak();
@@ -991,13 +1000,13 @@ pub(super) mod tests {
         ui.invoke_use_answer(1, true);
         ui.invoke_use_answer(1, false);
         display(&ui, 1, "stream".into(), true, false);
-        assert!(ui.get_results().row_data(1).unwrap().readings.is_empty());
+        assert!(ui.get_results().row_data(1).unwrap().readings.row_count() == 0);
         ui.set_results(Default::default());
         display_translation(&ui, -1, &rich);
         assert!(ui.get_details().contains("Hello world"));
         assert_eq!(ui.get_result_text(), "世界");
         display(&ui, -1, "other".into(), true, false);
-        assert!(ui.get_readings().is_empty() && ui.get_details().is_empty());
+        assert!(ui.get_readings().row_count() == 0 && ui.get_details().is_empty());
         {
             let mut config = file.lock().unwrap();
             let settings = config.settings_mut();

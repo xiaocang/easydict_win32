@@ -27,6 +27,7 @@ use presets::DOUBAO;
 mod icons;
 mod insertion;
 mod markdown;
+mod phonetics;
 mod requests;
 mod saved;
 mod speech;
@@ -70,11 +71,12 @@ slint::slint! {
     export enum DictionaryAction {add,rescan,check,detach,remove}
     export struct DictionaryChoice {removed:bool,automatic-resources:bool,resources-changed:bool,status:string,resources:[string],path:string,pending:bool,id:string,name:string,main:bool,mini:bool,fixed:bool}
     export struct IdleService {provider:string,name:string, automatic:bool}
+    export struct SpeechReading {label:string,tag:string,destination:bool}
     export struct Pronunciation {key:string,label:string}
     export enum RevisionAction { context, words, replace, cancel }
     export struct Alternative {offset:int, original:string, replacement:string}
     export struct RevisionUi {scope:string, busy:bool, context:string, message:string, labels:[string], alternatives:[Alternative], confirmed:[string]}
-    export struct ServiceRow {revision:RevisionUi,no-result:bool,collapsed:bool,recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
+    export struct ServiceRow {revision:RevisionUi,no-result:bool,collapsed:bool,recordings:[Pronunciation],illustrations:[image],dictionary-id:string,dictionary-ticket:int,provider:string,favorite:bool, duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:[SpeechReading], details:string}
     component InsertTool inherits Tool {
         in property<int> slot;
         in property<int> feedback;
@@ -118,12 +120,24 @@ slint::slint! {
         private property<bool> raw;
         private property<[MarkdownBlock]> blocks:root.markdown ? ResultFormatting.format(root.body) : [];
         changed body => {root.raw=false;}
-        in property <string> readings;
+        in property <[SpeechReading]> readings;
+        in property<int> active-reading:-1;
+        callback pronounce(int);
         in property <string> body;
         in property <float> scale;
         in property <float> phonetic;
         spacing: 6px;
-        if root.readings!="": Text {text:root.readings; color:#0891b2; font-size:10px * root.scale * root.phonetic;wrap:word-wrap;}
+        for reading[i] in root.readings: HorizontalLayout {
+            spacing:4px;
+            Text {text:reading.label; color:Ink.accent; font-size:10px * root.scale * root.phonetic;wrap:word-wrap;min-width:0px;vertical-alignment:center;}
+            Tool {
+                label:root.active-reading==i ? "停止朗读" : "朗读 " + reading.label;
+                shape:root.active-reading==i ? Shapes.stop : Shapes.sound;
+                checked:root.active-reading==i;
+                clicked=>{root.pronounce(i);}
+            }
+            Rectangle {horizontal-stretch:1;}
+        }
         if root.blocks.length>0: HorizontalLayout {
             Rectangle {horizontal-stretch:1;}
             Button {text:root.raw?"显示排版":"查看源码";clicked=>{root.raw=!root.raw;}}
@@ -184,7 +198,9 @@ slint::slint! {
         min-height:root.minimum-client-height * 1px;
         in-out property<bool> hide-on-blur;
         in-out property <string> source-text;
-        in-out property <string> readings;
+        in-out property <[SpeechReading]> readings;
+        in-out property<int> speaking-index:-1;
+        callback speak-reading(int,int);
         in-out property <string> details;
         in-out property <string> result-text: "";
         in-out property <string> status-text: "就绪";
@@ -583,7 +599,7 @@ slint::slint! {
                             }
                             if root.can-insert && root.results.length==0 && root.history-has-selection && !root.working: InsertTool {slot:-1;feedback:root.inserted-row;failed:root.insert-failed;enabled:!root.inserting;clicked=>{root.insert-result(-1);}}
                             if root.results.length==0 && root.result-text!="": Tool {shape:Shapes.copy;label:"复制译文";clicked=>{root.copy-result();}}
-                            if root.results.length==0 && root.result-text!="": Tool {shape:root.speaking-row == -1 ? Shapes.stop : Shapes.play;label:root.speaking-row == -1 ? "停止朗读" : "朗读译文";clicked=>{root.speak-result(-1);}}
+                            if root.results.length==0 && root.result-text!="": Tool {shape:root.speaking-row == -1 && root.speaking-index == -1 ? Shapes.stop : Shapes.play;label:root.speaking-row == -1 && root.speaking-index == -1 ? "停止朗读" : "朗读译文";clicked=>{root.speak-result(-1);}}
                         }
                         if root.grammar-fallback: Text {text:"没有可用的纠错服务，已切换到其他语言翻译";wrap:word-wrap;color:Ink.muted;}
                         if root.results.length==0 && root.result-text=="" && !root.working: Text {
@@ -603,7 +619,7 @@ slint::slint! {
                                         Text {text:root.answer-service!=""?root.answer-service:root.service-name;font-weight:600;font-size:12px * root.result-scale;horizontal-stretch:1;}
                                         if root.working || root.duration!="": TimingButton {label:root.working?"诊断…":root.duration;inspect=>{root.inspect-timing(-1,root.answer-service);}}
                                     }
-                                    DictionaryText {markdown:root.markdown-enabled && root.history-has-selection && !root.working && root.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:root.readings;body:root.details!=""?root.details:root.result-text;}
+                                    DictionaryText {markdown:root.markdown-enabled && root.history-has-selection && !root.working && root.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:root.readings;active-reading:root.speaking-row == -1 ? root.speaking-index : -1;pronounce(i)=>{root.speak-reading(-1,i);}body:root.details!=""?root.details:root.result-text;}
                                 }
                             }
                         }
@@ -644,7 +660,7 @@ slint::slint! {
                                             }
                                             if root.can-insert && result-card.item.success && !result-card.item.busy && result-card.item.answer!="": InsertTool {slot:result-card.slot;feedback:root.inserted-row;failed:root.insert-failed;enabled:!root.inserting;clicked=>{root.insert-result(result-card.slot);}}
                                             if result-card.item.success: Tool {label:"复制";shape:Shapes.copy;clicked=>{root.use-answer(result-card.slot,false);}}
-                                            if result-card.item.success: Tool {label:root.speaking-row == result-card.slot ? "停止朗读" : "朗读";shape:root.speaking-row == result-card.slot ? Shapes.stop : Shapes.play;clicked=>{root.use-answer(result-card.slot,true);}}
+                                            if result-card.item.success: Tool {label:root.speaking-row == result-card.slot && root.speaking-index == -1 ? "停止朗读" : "朗读";shape:root.speaking-row == result-card.slot && root.speaking-index == -1 ? Shapes.stop : Shapes.play;clicked=>{root.use-answer(result-card.slot,true);}}
                                             if !result-card.demoted && (result-card.item.engine>=0 || result-card.item.dictionary-id!=""): Button {text:result-card.item.busy?"翻译中…":result-card.item.success?"重试":"查询";enabled:!result-card.item.busy && !root.ocr-active;clicked=>{if result-card.item.dictionary-id!="" {root.query-dictionary(result-card.slot);}else{root.query-service(result-card.item.engine,result-card.slot,root.screenshot-query);}}}
                                             if !result-card.demoted && result-card.item.answer!="": Tool {
                                                 label:result-card.closed?"展开结果":"折叠结果";
@@ -665,7 +681,7 @@ slint::slint! {
                                                 horizontal-stretch:1;
                                             }
                                         }
-                                        if !result-card.closed && result-card.item.answer!="": DictionaryText {markdown:root.markdown-enabled && result-card.item.dictionary-id=="" && result-card.item.success && !result-card.item.busy && result-card.item.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:result-card.item.readings;body:result-card.item.details!=""?result-card.item.details:result-card.item.answer;}
+                                        if !result-card.closed && result-card.item.answer!="": DictionaryText {markdown:root.markdown-enabled && result-card.item.dictionary-id=="" && result-card.item.success && !result-card.item.busy && result-card.item.details=="";scale:root.result-scale;phonetic:root.phonetic-scale;readings:result-card.item.readings;active-reading:root.speaking-row == result-card.slot ? root.speaking-index : -1;pronounce(i)=>{root.speak-reading(result-card.slot,i);}body:result-card.item.details!=""?result-card.item.details:result-card.item.answer;}
                                         if !result-card.closed && result-card.item.success && result-card.item.revision.scope!="" && (root.ai-context || root.ai-words): VerticalLayout {
                                             spacing:5px;
                                             if root.ai-context: HorizontalLayout {
@@ -2727,6 +2743,7 @@ fn main() -> Result<(), slint::PlatformError> {
             };
         }
     });
+    phonetics::install(&ui, history_selected.clone(), speech_engine.clone());
     ui.on_stop_speech({
         let weak = weak.clone();
         let speech = speech_engine.clone();

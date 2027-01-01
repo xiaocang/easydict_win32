@@ -146,6 +146,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   the legacy Youdao supported-language gate. Short interactive English
   and Chinese lookups try the web dictionary first. It supplies UK/US
   phonetics, parts of speech, meanings, forms and synonyms when available.
+  On word lookups, the speaker beside 英 or 美 reads the English side
+  (including translations into English). 原 and 译 read the source and
+  target respectively. Click again to stop. Automatic voice selection
+  prefers en-GB or en-US when installed. A manually chosen voice still
+  takes priority. Restored results use the same controls offline.
   Missing entries fall back to ordinary translation. Long documents skip
   the dictionary request.
 - `easydict-mt` adds Caiyun (彩云小译, `caiyun`) and NiuTrans (小牛翻译,

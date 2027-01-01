@@ -108,13 +108,15 @@ impl Speech {
         if ticket != 0 && self.latest.load(Ordering::SeqCst) == ticket {
             self.stop();
         }
+        ui.set_speaking_index(-1);
         ui.set_speaking_row(IDLE);
     }
 
-    fn begin(&self, ui: &AppWindow, row: i32) -> usize {
+    fn begin(&self, ui: &AppWindow, row: i32, index: i32) -> usize {
         self.stop_recording(ui);
         let ticket = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
         self.main.store(ticket, Ordering::SeqCst);
+        ui.set_speaking_index(index);
         ui.set_speaking_row(row);
         ticket
     }
@@ -127,6 +129,7 @@ impl Speech {
         {
             return;
         }
+        ui.set_speaking_index(-1);
         ui.set_speaking_row(IDLE);
         if let Some(error) = error
             && self.latest.load(Ordering::SeqCst) == ticket
@@ -136,16 +139,24 @@ impl Speech {
     }
 
     pub fn toggle(&self, ui: &AppWindow, row: i32, text: &str, language: Language) {
+        self.toggle_at(ui, row, -1, text, language.bcp47());
+    }
+
+    pub fn toggle_at(&self, ui: &AppWindow, row: i32, index: i32, text: &str, tag: &str) {
         if ui.get_speaking_row() == row
+            && ui.get_speaking_index() == index
             && self.latest.load(Ordering::SeqCst) == self.main.load(Ordering::SeqCst)
         {
             self.stop_main(ui);
         } else {
-            self.play(ui, row, text, language);
+            self.start(ui, row, index, text, tag);
         }
     }
 
     pub fn play(&self, ui: &AppWindow, row: i32, text: &str, language: Language) {
+        self.start(ui, row, -1, text, language.bcp47());
+    }
+    fn start(&self, ui: &AppWindow, row: i32, index: i32, text: &str, tag: &str) {
         if text.trim().is_empty() {
             return;
         }
@@ -153,13 +164,13 @@ impl Speech {
             Ok(engine) => engine,
             Err(e) => return ui.set_status_text(format!("朗读失败：{e}").into()),
         };
-        let ticket = self.begin(ui, row);
+        let ticket = self.begin(ui, row, index);
         let (id, speed) = self.options.lock().unwrap().clone();
         let weak = ui.as_weak();
         let speech = self.clone();
         engine.speak(
             text.into(),
-            language.bcp47().into(),
+            tag.into(),
             id,
             speed,
             Box::new(move |result| {
@@ -321,23 +332,31 @@ pub(super) fn verify_playback() {
     let ui = AppWindow::new().unwrap();
     let speech = Speech::default();
     assert_eq!(ui.get_speaking_row(), IDLE);
-    let old = speech.begin(&ui, SOURCE);
-    let active = speech.begin(&ui, 1);
+    let old = speech.begin(&ui, SOURCE, -1);
+    let active = speech.begin(&ui, 1, -1);
     ui.set_status_text("done".into());
     speech.finish(&ui, old, Some("late".into()));
     assert_eq!(ui.get_speaking_row(), 1);
     assert_eq!(ui.get_status_text(), "done");
     speech.toggle(&ui, 1, "test", Language::Auto);
     assert_eq!(ui.get_speaking_row(), IDLE);
-    let next = speech.begin(&ui, 1);
+    let next = speech.begin(&ui, 1, -1);
     speech.finish(&ui, active, None);
     assert_eq!(ui.get_speaking_row(), 1);
     speech.finish(&ui, next, None);
     assert_eq!(ui.get_speaking_row(), IDLE);
-    let last = speech.begin(&ui, -1);
+    let last = speech.begin(&ui, -1, -1);
     speech.latest.fetch_add(1, Ordering::SeqCst);
     speech.finish(&ui, last, Some("cancelled".into()));
     assert_eq!(ui.get_status_text(), "done");
     assert_eq!(ui.get_speaking_row(), IDLE);
+    let uk = speech.begin(&ui, 0, 0);
+    let us = speech.begin(&ui, 0, 1);
+    speech.finish(&ui, uk, None);
+    assert_eq!(ui.get_speaking_index(), 1);
+    speech.toggle_at(&ui, 0, 1, "word", "en-US");
+    assert_eq!(ui.get_speaking_index(), -1);
+    assert_eq!(ui.get_speaking_row(), IDLE);
+    speech.finish(&ui, us, None);
     assert!(speech.engine.get().is_none());
 }

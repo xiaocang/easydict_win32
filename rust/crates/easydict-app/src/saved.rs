@@ -9,17 +9,11 @@ fn model<T: 'static + Clone>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
-fn detail(e: &HistoryEntry) -> (SharedString, SharedString) {
+fn detail(e: &HistoryEntry) -> SharedString {
     if e.kind == HistoryKind::Grammar {
-        (
-            Default::default(),
-            profiles::correction_body(&e.source, &e.translation, e.explanation.as_deref()).into(),
-        )
+        profiles::correction_body(&e.source, &e.translation, e.explanation.as_deref()).into()
     } else if let Some(dict) = &e.dictionary {
-        (
-            dict.phonetics(4).into(),
-            dict.body(&e.translation, false).into(),
-        )
+        dict.body(&e.translation, false).into()
     } else {
         Default::default()
     }
@@ -51,7 +45,13 @@ fn row(e: &HistoryEntry, preview: bool) -> SavedRow {
     let (readings, body) = if preview {
         Default::default()
     } else {
-        detail(e)
+        let readings = e
+            .dictionary
+            .as_ref()
+            .filter(|_| e.kind != HistoryKind::Grammar)
+            .map(|d| SharedString::from(d.phonetics(4)))
+            .unwrap_or_default();
+        (readings, detail(e))
     };
     SavedRow {
         provider: icons::saved(&e.service_id, &e.service),
@@ -423,7 +423,7 @@ fn restore(
         let results = restored
             .iter()
             .map(|item| {
-                let (readings, details) = detail(item);
+                let details = detail(item);
                 ServiceRow {
                     provider: icons::saved(&item.service_id, &item.service),
                     name: item.service.as_str().into(),
@@ -431,7 +431,7 @@ fn restore(
                     engine: -1,
                     success: true,
                     favorite: item.favorite,
-                    readings,
+                    readings: phonetics::saved(item),
                     details,
                     ..Default::default()
                 }
@@ -449,8 +449,8 @@ fn restore(
         return;
     }
     ui.set_grammar_mode(entry.kind == HistoryKind::Grammar);
-    let (readings, details) = detail(entry);
-    ui.set_readings(readings);
+    let details = detail(entry);
+    ui.set_readings(phonetics::saved(entry));
     ui.set_details(details);
     if let Ok(mut item) = current.lock() {
         item.clear();
@@ -1198,6 +1198,8 @@ fn verify_row_stars(
     entry.kind = HistoryKind::ScreenshotTranslation;
     entry.service = "shared".into();
     entry.source = "screen".into();
+    entry.from = "en".into();
+    entry.to = "zh".into();
     entry.translation = "same answer".into();
     entry.service_id = "ai-profile:second".into();
     entry.dictionary = Some(Arc::new(easydict_core::dictionary::Dictionary {
@@ -1267,9 +1269,21 @@ fn verify_row_stars(
     assert!(ui.get_query_starred());
     assert_eq!(ui.get_results().row_count(), 2);
     let restored = ui.get_results().row_data(1).unwrap();
-    assert!(restored.readings.contains("test-us"));
+    assert!(
+        restored
+            .readings
+            .row_data(0)
+            .unwrap()
+            .label
+            .contains("test-us")
+    );
     assert!(restored.details.contains("hello there"));
     assert_eq!(restored.answer, "same answer");
+    assert_eq!(
+        phonetics::subject(ui, current, 1, 0),
+        Some(("screen".into(), "en-US".into()))
+    );
+    assert!(phonetics::subject(ui, current, 1, 1).is_none());
     assert!(!star(0) && star(1));
     view.invoke_dispatch(SavedAction::QueryFavorite, 0);
     assert!(!ui.get_query_starred() && star(1));

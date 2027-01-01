@@ -1253,6 +1253,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest",
  "serde_json",
+ "sha2",
  "slint",
  "windows-sys 0.59.0",
 ]

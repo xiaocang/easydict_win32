@@ -189,7 +189,7 @@ fn exercise(path: &str) {
         DwmFlush();
         (fixture, font)
     };
-    let capture = |first| unsafe {
+    let capture = |first, recognized: &str| unsafe {
         assert_ne!(PostMessageW(listener_window, WM_HOTKEY, 3, 0), 0);
         let overlay = wait_window(
             null_mut(),
@@ -205,10 +205,24 @@ fn exercise(path: &str) {
         PostMessageW(overlay, WM_MOUSEMOVE, 1, point(658, 178));
         PostMessageW(overlay, WM_LBUTTONUP, 0, point(658, 178));
         if path.starts_with('/') {
-            serve_vision(&vision, path, first);
+            serve_vision(&vision, path, first, recognized);
+            wait_for("OCR completed", || {
+                (IsWindowVisible(main) != 0).then_some(())
+            });
         }
     };
-    capture(true);
+    // Hold one response open, repeat the same screenshot, then submit
+    // a new one. The duplicate must not consume the second worker slot.
+    let stale = if path == "/api/generate" {
+        capture(true, "OLDER TEXT");
+        let (stream, req, _) = receive(&listener);
+        assert!(req["messages"].to_string().contains("OLDER TEXT"));
+        capture(false, "OLDER TEXT");
+        Some(stream)
+    } else {
+        None
+    };
+    capture(true, "HELLO WORLD");
     let (mut stream, request, headers) = receive(&listener);
     assert!(headers.contains("/v1/chat/completions"));
     assert!(!request.to_string().contains("base64"));
@@ -239,10 +253,14 @@ fn exercise(path: &str) {
             .replace(' ', "")
             .contains("HELLOWORLD")
     );
+    if let Some(mut old) = stale {
+        let late = response.replace("你好，世界", "旧译文");
+        write!(old,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",late.len(),late).unwrap();
+    }
     // Move the isolated ledger aside to observe a fresh save even within
     // the same clock second. The running app still holds the first record.
     fs::rename(&history, dir.join("first.json")).unwrap();
-    capture(false);
+    capture(false, "HELLO WORLD");
     let cached = wait_for("cached OCR translation", || {
         assert!(listener.accept().is_err(), "duplicate provider request");
         let rows: Vec<serde_json::Value> =
@@ -286,7 +304,7 @@ fn receive(listener: &TcpListener) -> (std::net::TcpStream, serde_json::Value, S
     (stream, request, headers)
 }
 
-fn serve_vision(listener: &TcpListener, path: &str, first: bool) {
+fn serve_vision(listener: &TcpListener, path: &str, first: bool, recognized: &str) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::json;
     let (mut stream, body, headers) = receive(listener);
@@ -300,7 +318,7 @@ fn serve_vision(listener: &TcpListener, path: &str, first: bool) {
         "/api/generate" => {
             assert_eq!(body["stream"], false);
             assert_eq!(body["think"], false);
-            (&body["images"][0], json!({"response":"HELLO WORLD"}))
+            (&body["images"][0], json!({"response":recognized}))
         }
         "/v1/responses" => {
             assert_eq!(body["store"], false);

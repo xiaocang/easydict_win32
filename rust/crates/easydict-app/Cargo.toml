@@ -9,6 +9,7 @@ name = "easydict-rust"
 path = "src/main.rs"
 
 [dependencies]
+sha2 = "0.11"
 easydict-ppocr = { path = "../easydict-ppocr" }
 easydict-document = { path = "../easydict-document" }
 easydict-core = { path = "../easydict-core" }

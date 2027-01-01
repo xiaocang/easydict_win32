@@ -1,0 +1,222 @@
+//! Interactive translations share two slots. A slow provider can finish in
+//! the background while the newest input starts. Only one input waits.
+use super::{HistoryKind, PromptStyle, Translator, engine_name};
+use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
+
+type Work = Box<dyn FnOnce() + Send>;
+#[derive(Default)]
+struct State {
+    active: Option<(String, Ticket, HistoryKind)>,
+    workers: usize,
+    pending: Option<Work>,
+}
+#[derive(Clone, Default)]
+pub struct Requests(Arc<Mutex<State>>);
+
+#[derive(Clone, Default)]
+pub struct Ticket(Arc<()>);
+
+impl Requests {
+    pub fn invalidate(&self) -> bool {
+        let mut s = self.0.lock().unwrap();
+        s.pending = None;
+        s.active.take().is_some()
+    }
+
+    pub fn begin(&self, key: &str, kind: HistoryKind) -> Option<Ticket> {
+        let mut s = self.0.lock().unwrap();
+        if let Some((current, _, origin)) = &mut s.active {
+            if current == key {
+                *origin = kind;
+                return None;
+            }
+        }
+        s.pending = None;
+        let ticket = Ticket::default();
+        s.active = Some((key.to_owned(), ticket.clone(), kind));
+        Some(ticket)
+    }
+
+    pub fn current(&self, ticket: &Ticket) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .is_some_and(|(_, t, _)| Arc::ptr_eq(&t.0, &ticket.0))
+    }
+
+    // Called on the UI thread, including for cache hits. Check again here
+    // because input may have changed after the worker posted its callback.
+    pub fn finish(&self, ticket: &Ticket) -> Option<HistoryKind> {
+        let mut s = self.0.lock().unwrap();
+        if !Arc::ptr_eq(&s.active.as_ref()?.1.0, &ticket.0) {
+            return None;
+        }
+        s.active.take().map(|(_, _, kind)| kind)
+    }
+
+    pub fn submit(&self, work: impl FnOnce() + Send + 'static) {
+        let mut work: Work = Box::new(work);
+        let mut state = self.0.lock().unwrap();
+        if state.workers >= 2 {
+            state.pending = Some(work);
+            return;
+        }
+        state.workers += 1;
+        drop(state);
+        let queue = self.clone();
+        std::thread::spawn(move || {
+            loop {
+                work();
+                let mut s = queue.0.lock().unwrap();
+                if let Some(next) = s.pending.take() {
+                    work = next;
+                } else {
+                    s.workers -= 1;
+                    break;
+                }
+            }
+        });
+    }
+}
+
+impl Translator {
+    // Length framing disambiguates adjacent fields. Keep credentials out of
+    // the cache and avoid writing endpoints or private prompts in the key.
+    pub fn cache_scope(&self) -> String {
+        let mut hash = Sha256::new();
+        let mut field = |value: &str| {
+            hash.update((value.len() as u64).to_le_bytes());
+            hash.update(value.as_bytes());
+        };
+        match self.selected_engine {
+            8 => {
+                field(if self.deepl_use_free_api {
+                    "free"
+                } else {
+                    "paid"
+                });
+                field(if self.deepl_use_quality_optimized {
+                    "quality"
+                } else {
+                    "default"
+                });
+            }
+            9 => field(&self.gemini_model),
+            10 => {
+                let config = &self.ollama_config;
+                field(&config.endpoint);
+                field(&config.model);
+                field(super::prompt_style_name(&config.prompt_style));
+                if let PromptStyle::Custom(prompt) = &config.prompt_style {
+                    field(prompt);
+                }
+            }
+            12 => {
+                field(&self.custom_openai_config.endpoint);
+                field(&self.custom_openai_config.model);
+            }
+            13 => {
+                field(&self.openai_config.endpoint);
+                field(&self.openai_config.model);
+            }
+            _ => {}
+        }
+        for (source, target) in self.glossary_terms.iter() {
+            field(source);
+            field(target);
+        }
+        format!(
+            "{}:{}",
+            engine_name(self.selected_engine),
+            base64::Engine::encode(
+                &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                hash.finalize()
+            )
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use HistoryKind::{ScreenshotTranslation, Translation};
+    #[test]
+    fn scope_follows_effective_settings_without_storing_private_fields() {
+        let settings = easydict_core::AppSettings::default();
+        let mut translator = Translator {
+            selected_engine: 10,
+            keys: Default::default(),
+            deepl_use_free_api: false,
+            deepl_use_quality_optimized: false,
+            gemini_model: String::new(),
+            ollama_config: crate::configured_ollama_config(&settings),
+            openai_config: crate::configured_openai_config(&settings),
+            custom_openai_config: crate::configured_custom_openai_config(&settings),
+            glossary_terms: Default::default(),
+        };
+        let initial = translator.cache_scope();
+        translator.gemini_model = "unrelated".into();
+        assert_eq!(initial, translator.cache_scope());
+        translator.ollama_config.model.push('2');
+        let second = translator.cache_scope();
+        assert_ne!(initial, second);
+        translator.ollama_config.endpoint = "https://private.local".into();
+        let third = translator.cache_scope();
+        assert_ne!(second, third);
+        translator.ollama_config.prompt_style = PromptStyle::Custom("private prompt".into());
+        let fourth = translator.cache_scope();
+        assert_ne!(third, fourth);
+        assert!(!fourth.contains("private"));
+        translator.glossary_terms = Arc::new(vec![("a".into(), "b".into())]);
+        assert_ne!(fourth, translator.cache_scope());
+    }
+
+    #[test]
+    fn coalesce_and_ignore_out_of_order_callbacks() {
+        let q = Requests::default();
+        let a = q.begin("a", Translation).unwrap();
+        assert!(q.begin("a", ScreenshotTranslation).is_none());
+        assert_eq!(q.finish(&a), Some(ScreenshotTranslation));
+        let b = q.begin("b", Translation).unwrap();
+        let c = q.begin("c", Translation).unwrap();
+        let again = q.begin("b", Translation).unwrap();
+        for old in [a, b, c] {
+            assert!(!q.current(&old));
+            assert_eq!(q.finish(&old), None);
+        }
+        assert!(q.current(&again));
+        assert!(q.invalidate());
+        assert_eq!(q.finish(&again), None);
+    }
+    #[test]
+    fn burst_keeps_only_newest_waiting_input() {
+        use std::{sync::mpsc, time::Duration};
+        let q = Requests::default();
+        let (tx, rx) = mpsc::channel();
+        let mut release = Vec::new();
+        for i in 0..2 {
+            let (start, wait) = mpsc::channel::<()>();
+            release.push(start);
+            let tx = tx.clone();
+            q.begin(&i.to_string(), Translation).unwrap();
+            q.submit(move || {
+                tx.send(i).unwrap();
+                let _ = wait.recv();
+            });
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), i);
+        }
+        for i in 2..100 {
+            let tx = tx.clone();
+            q.begin(&i.to_string(), Translation).unwrap();
+            q.submit(move || tx.send(i).unwrap());
+        }
+        assert!(rx.try_recv().is_err());
+        drop(release);
+        drop(tx);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 99);
+        assert!(rx.recv().is_err());
+    }
+}

@@ -107,7 +107,12 @@ target while the migration is incomplete; none of its files are removed here.
   Ollama uses its smaller legacy local-model language set and never sends an
   Authorization header.
 - `easydict-cache`: bounded LRU/TTL translation cache persisted atomically as
-  JSON; the app checks it on the UI thread before scheduling network work.
+  JSON. Interactive lookups include the effective model, endpoint, prompt,
+  DeepL options and glossary in a configuration fingerprint. Worker threads
+  serialize and write shared snapshots outside the lookup lock. Repeated
+  submissions share the active request. Two workers can run at once and
+  only the newest waiting input is retained. Superseded HTTP requests may
+  finish, but their callbacks cannot update the view, history or speech.
 - `easydict-glossary`: parses custom `source => target` rules (also `=` and
   `→`), applies longest-first case-insensitive whole-word replacements in one
   pass, and protects code fences, inline code, URLs, link destinations,

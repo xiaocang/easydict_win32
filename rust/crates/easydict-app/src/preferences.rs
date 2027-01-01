@@ -253,6 +253,7 @@ fn create(
             };
             window.set_settings_status(settings_status.into());
             if let Some(main) = main_weak.upgrade() {
+                main.invoke_invalidate_translation();
                 let main_status = match &hotkey_suffix {
                     Some(suffix) => format!("设置已保存{suffix}"),
                     None => "设置已保存；热键状态不可用".to_owned(),

@@ -9,7 +9,7 @@ use easydict_core::TranslationResult;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_CAPACITY: usize = 500;
@@ -17,14 +17,16 @@ pub const DEFAULT_TTL_SECONDS: u64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CacheEntry {
-    result: TranslationResult,
+    result: Arc<TranslationResult>,
     created_at: u64,
     last_used: u64,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Persisted {
-    entries: HashMap<String, CacheEntry>,
+    #[serde(skip)]
+    clock: u64,
+    entries: HashMap<Arc<str>, CacheEntry>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -40,7 +42,7 @@ pub struct TranslationCache {
     ttl_seconds: u64,
     path: Option<PathBuf>,
     state: Mutex<Persisted>,
-    clock: Mutex<u64>,
+    writer: Mutex<()>,
 }
 
 impl TranslationCache {
@@ -50,21 +52,27 @@ impl TranslationCache {
             ttl_seconds,
             path: None,
             state: Mutex::new(Persisted::default()),
-            clock: Mutex::new(now_seconds()),
+            writer: Mutex::new(()),
         }
     }
 
     pub fn load_or_create(path: &Path, capacity: usize, ttl_seconds: u64) -> Self {
-        let persisted = std::fs::read_to_string(path)
+        let mut persisted = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<Persisted>(&text).ok())
+            .unwrap_or_default();
+        persisted.clock = persisted
+            .entries
+            .values()
+            .map(|e| e.last_used)
+            .max()
             .unwrap_or_default();
         Self {
             capacity: capacity.max(1),
             ttl_seconds,
             path: Some(path.to_owned()),
             state: Mutex::new(persisted),
-            clock: Mutex::new(now_seconds()),
+            writer: Mutex::new(()),
         }
     }
 
@@ -94,29 +102,28 @@ impl TranslationCache {
             state.entries.remove(key);
             return None;
         }
-        let mut clock = self.clock.lock().expect("cache clock");
-        *clock = (*clock).max(now).saturating_add(1);
-        let stamp = *clock;
+        state.clock = state.clock.max(now).saturating_add(1);
+        let stamp = state.clock;
         let entry = state.entries.get_mut(key)?;
         entry.last_used = stamp;
-        Some(entry.result.clone())
+        Some((*entry.result).clone())
     }
 
     /// Inserts a result and persists it when a path was configured.
     pub fn put(&self, key: String, result: TranslationResult) -> Result<(), CacheError> {
+        // Serialize writers so an older snapshot cannot overwrite a newer one.
+        let _writer = self.writer.lock().expect("cache writer");
         let now = now_seconds();
         let mut state = self.state.lock().expect("cache lock");
         state.entries.retain(|_, entry| {
             !(self.ttl_seconds > 0 && now.saturating_sub(entry.created_at) >= self.ttl_seconds)
         });
-        let mut clock = self.clock.lock().expect("cache clock");
-        *clock = (*clock).max(now).saturating_add(1);
-        let stamp = *clock;
-        drop(clock);
+        state.clock = state.clock.max(now).saturating_add(1);
+        let stamp = state.clock;
         state.entries.insert(
-            key,
+            key.into(),
             CacheEntry {
-                result,
+                result: Arc::new(result),
                 created_at: now,
                 last_used: stamp,
             },
@@ -132,7 +139,12 @@ impl TranslationCache {
             };
             state.entries.remove(&oldest);
         }
-        self.persist(&state)
+        if self.path.is_none() {
+            return Ok(());
+        }
+        let snapshot = state.clone();
+        drop(state);
+        self.persist(&snapshot)
     }
 
     fn persist(&self, state: &Persisted) -> Result<(), CacheError> {
@@ -221,6 +233,21 @@ mod tests {
         cache.put(key.clone(), result("你好")).unwrap();
         let reloaded = TranslationCache::load_or_create(&path, 10, 3600);
         assert_eq!(reloaded.get(&key).unwrap().text, "你好");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reload_preserves_logical_clock_when_wall_clock_lags() {
+        let path = temp_path("lru");
+        let cache = TranslationCache::load_or_create(&path, 2, 3600);
+        cache.put("a".into(), result("A")).unwrap();
+        cache.get_at("a", now_seconds() + 1000).unwrap();
+        cache.put("b".into(), result("B")).unwrap();
+        let cache = TranslationCache::load_or_create(&path, 2, 3600);
+        cache.get("a").unwrap();
+        cache.put("c".into(), result("C")).unwrap();
+        assert!(cache.get("b").is_none());
+        assert!(cache.get("a").is_some());
         std::fs::remove_file(path).unwrap();
     }
 

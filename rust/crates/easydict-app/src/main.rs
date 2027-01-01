@@ -1,5 +1,6 @@
 mod documents;
 mod preferences;
+mod requests;
 mod speech;
 mod vision;
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
@@ -52,6 +53,7 @@ slint::slint! {
         in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
         callback translate(bool);
+        callback invalidate-translation();
         callback ocr-translate(bool);
         callback stop-ocr();
         in-out property <bool> ocr-active;
@@ -227,6 +229,7 @@ slint::slint! {
                     LineEdit {
                         placeholder-text: "输入或粘贴要翻译的文本…";
                         text <=> root.source-text;
+                        edited => {root.invalidate-translation();}
                         enabled:!root.ocr-active;
                         horizontal-stretch: 1;
                     }
@@ -1012,6 +1015,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Ok(Some(text)) = clipboard::read_text() {
                         if !text.trim().is_empty() && text.as_str() != ui.get_source_text().as_str()
                         {
+                            ui.invoke_invalidate_translation();
                             ui.set_source_text(text.clone().into());
                             ui.set_status_text(
                                 format!("剪贴板已监听 · {} 个字符", text.chars().count()).into(),
@@ -1033,6 +1037,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let provider_keys = Arc::clone(&provider_keys);
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_invalidate_translation();
             let previous = engine_state
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
                     Some((index + 1) % ENGINE_COUNT)
@@ -1060,6 +1065,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let provider_keys = Arc::clone(&provider_keys);
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_invalidate_translation();
             let engine = engine_state.load(Ordering::Relaxed);
             let Some(credential) = engine_credential(engine) else {
                 ui.set_status_text("当前引擎无需 API 密钥".into());
@@ -1118,6 +1124,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let provider_keys = Arc::clone(&provider_keys);
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_invalidate_translation();
             let engine = engine_state.load(Ordering::Relaxed);
             let Some(credential) = engine_credential(engine) else {
                 ui.set_status_text("当前引擎无需 API 密钥".into());
@@ -1203,6 +1210,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let engine_state = Arc::clone(&engine_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_invalidate_translation();
             let index = next_supported_target(
                 engine_state.load(Ordering::Relaxed),
                 target_index.load(Ordering::Relaxed),
@@ -1228,6 +1236,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let engine_state = Arc::clone(&engine_index);
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            ui.invoke_invalidate_translation();
             let index = next_supported_source(
                 engine_state.load(Ordering::Relaxed),
                 source_index.load(Ordering::Relaxed),
@@ -1252,6 +1261,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             match clipboard::read_text() {
                 Ok(Some(text)) => {
+                    ui.invoke_invalidate_translation();
                     ui.set_source_text(text.clone().into());
                     ui.set_status_text(
                         format!("已粘贴 {} 个字符 · Win32 clipboard", text.chars().count()).into(),
@@ -1374,6 +1384,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let position = history_cursor.fetch_add(1, Ordering::Relaxed) % indices.len();
             let index = indices[position];
             let entry = &store.entries()[index];
+            ui.invoke_invalidate_translation();
             ui.set_source_text(entry.source.clone().into());
             ui.set_result_text(entry.translation.clone().into());
             history_selected.store(index, Ordering::Release);
@@ -1660,6 +1671,19 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
+    let requests = requests::Requests::default();
+    ui.on_invalidate_translation({
+        let requests = requests.clone();
+        let weak = weak.clone();
+        move || {
+            if requests.invalidate() {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_status_text("已停止等待翻译".into());
+                    ui.set_result_text("".into());
+                }
+            }
+        }
+    });
     ui.on_translate({
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
@@ -1671,10 +1695,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let target_index = Arc::clone(&target_index);
         let source_index = Arc::clone(&source_index);
         move |screenshot| {
-            let kind=if screenshot{HistoryKind::ScreenshotTranslation}else{HistoryKind::Translation};
+            let kind = if screenshot {
+                HistoryKind::ScreenshotTranslation
+            } else {
+                HistoryKind::Translation
+            };
             let Some(ui) = weak.upgrade() else { return };
             let input = ui.get_source_text().to_string();
             if input.trim().is_empty() {
+                ui.invoke_invalidate_translation();
                 ui.set_result_text("请先输入要翻译的文本".into());
                 return;
             }
@@ -1685,6 +1714,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !engine_supports_language(selected_engine, source_language)
                 || !engine_supports_language(selected_engine, target_language)
             {
+                ui.invoke_invalidate_translation();
                 ui.set_status_text(
                     format!("{engine} 不支持当前语言组合，请切换源语言或目标语言").into(),
                 );
@@ -1692,44 +1722,15 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let source = source_language.code();
             let target = target_language.code();
-            let cache_key = TranslationCache::cache_key(engine, source, target, &input);
-            if let Some(result) = cache.get(&cache_key) {
-                record_history(
-                    &history_store, kind,
-                    history_enabled,
-                    history_retention_days,
-                    &result.service,
-                    &input,
-                    &result.text,
-                    &result.from,
-                    target,
-                );
-                let history_filter = ui.get_history_filter();
-                let favorites_only = ui.get_history_favorites_only();
-                if let Ok(shared_history) = history_store.lock() {
-                    ui.set_history_label(
-                        history_button_label_with_view(
-                            &shared_history,
-                            history_filter.as_str(),
-                            favorites_only,
-                        )
-                        .into(),
-                    );
-                }
-                history_cursor.store(0, Ordering::Relaxed);
-                history_selected.store(usize::MAX, Ordering::Release);
-                clear_history_detail(&ui);
-                if auto_play_translation.load(Ordering::Relaxed) {
-                    speech_engine.play(&ui,&result.text,Language::from_code(&result.to));
-                }
-                ui.set_result_text(result.text.into());
-                ui.set_status_text(format!("{engine} · Rust cache hit").into());
-                return;
-            }
-            ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
-            let weak = weak.clone();
-            let cache = Arc::clone(&cache);
             let translator = providers.snapshot(selected_engine);
+            let cache_key =
+                TranslationCache::cache_key(&translator.cache_scope(), source, target, &input);
+            let Some(ticket) = requests.begin(&cache_key, kind) else {
+                return;
+            };
+            let requests = requests.clone();
+            let weak = weak.clone();
+            let cache = cache.clone();
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
             let history_selected_for_request = Arc::clone(&history_selected);
@@ -1737,31 +1738,22 @@ fn main() -> Result<(), slint::PlatformError> {
             let speech_engine_for_request = speech_engine.clone();
             let history_source = input.clone();
             let history_target = target.to_owned();
-            // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
-            // upgrade_in_event_loop schedules the completion back on the UI queue.
-            std::thread::spawn(move || {
-                let request = TranslationRequest::new(input, source, target);
-                let stream_weak = weak.clone();
-                let mut streamed = String::new();
-                let mut last_paint = std::time::Instant::now()
-                    .checked_sub(std::time::Duration::from_secs(1))
-                    .unwrap_or_else(std::time::Instant::now);
-                let paint_stream = move |delta: &str| {
-                    streamed.push_str(delta);
-                    if last_paint.elapsed() >= std::time::Duration::from_millis(80) {
-                        last_paint = std::time::Instant::now();
-                        let snapshot = streamed.clone();
-                        let _ = stream_weak.clone().upgrade_in_event_loop(move |ui| {
-                            ui.set_result_text(snapshot.into());
-                        });
-                    }
+            let stream_requests = requests.clone();
+            let stream_ticket = ticket.clone();
+            let complete = move |ui: AppWindow,
+                                 result: Result<
+                easydict_core::TranslationResult,
+                easydict_core::ProviderError,
+            >,
+                                 status: &'static str| {
+                let Some(kind) = requests.finish(&ticket) else {
+                    return;
                 };
-                let result = translator.run(request, paint_stream);
-                let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                match result {
                     Ok(result) => {
-                        let persisted = cache.put(cache_key, result.clone()).is_ok();
-                        let history_saved = record_history(
-                            &history_store_for_request, kind,
+                        let saved = record_history(
+                            &history_store_for_request,
+                            kind,
                             history_enabled,
                             history_retention_days,
                             &result.service,
@@ -1786,11 +1778,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         history_selected_for_request.store(usize::MAX, Ordering::Release);
                         clear_history_detail(&ui);
                         if auto_play_for_request.load(Ordering::Relaxed) {
-                            speech_engine_for_request.play(&ui,&result.text,Language::from_code(&result.to));
+                            speech_engine_for_request.play(
+                                &ui,
+                                &result.text,
+                                Language::from_code(&result.to),
+                            );
                         }
                         ui.set_result_text(result.text.into());
                         ui.set_status_text(
-                            format!("{engine} · Rust provider 翻译成功 · cache={persisted} · history={history_saved}").into(),
+                            format!(
+                                "{engine} · {status}{}",
+                                if history_enabled && !saved {
+                                    " · 历史记录保存失败"
+                                } else {
+                                    ""
+                                }
+                            )
+                            .into(),
                         );
                     }
                     Err(error) => {
@@ -1799,7 +1803,55 @@ fn main() -> Result<(), slint::PlatformError> {
                             "请检查 API 密钥或网络连接后重试 · Rust provider".into(),
                         );
                     }
-                });
+                }
+            };
+            if let Some(result) = cache.get(&cache_key) {
+                complete(ui, Ok(result), "已使用缓存");
+                return;
+            }
+            ui.set_result_text("".into());
+            ui.set_status_text(format!("正在通过 {engine} 翻译…").into());
+            let queue = stream_requests.clone();
+            queue.submit(move || {
+                if !stream_requests.current(&stream_ticket) {
+                    return;
+                }
+                let current = stream_requests.clone();
+                let id = stream_ticket.clone();
+                let request = TranslationRequest::new(input, source, target);
+                let stream_weak = weak.clone();
+                let mut streamed = String::new();
+                let mut last_paint = std::time::Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(1))
+                    .unwrap_or_else(std::time::Instant::now);
+                let paint_stream = move |delta: &str| {
+                    if !stream_requests.current(&stream_ticket) {
+                        return;
+                    }
+                    streamed.push_str(delta);
+                    if last_paint.elapsed() >= std::time::Duration::from_millis(80) {
+                        last_paint = std::time::Instant::now();
+                        let snapshot = streamed.clone();
+                        let q = stream_requests.clone();
+                        let t = stream_ticket.clone();
+                        let _ = stream_weak.clone().upgrade_in_event_loop(move |ui| {
+                            if q.current(&t) {
+                                ui.set_result_text(snapshot.into());
+                            }
+                        });
+                    }
+                };
+                let result = translator.run(request, paint_stream);
+                if !current.current(&id) {
+                    return;
+                }
+                let status = match &result {
+                    Ok(value) if cache.put(cache_key, value.clone()).is_err() => {
+                        "翻译成功 · 缓存保存失败"
+                    }
+                    _ => "翻译成功",
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| complete(ui, result, status));
             });
         }
     });

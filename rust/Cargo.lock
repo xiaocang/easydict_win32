@@ -1127,7 +1127,9 @@ dependencies = [
  "easydict-youdao",
  "i-slint-core",
  "raw-window-handle",
+ "serde_json",
  "slint",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

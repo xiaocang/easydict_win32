@@ -138,9 +138,15 @@ target while the migration is incomplete; none of its files are removed here.
   (Ctrl+Alt+Shift+S) in settings. Silent OCR writes the recognized text to
   the clipboard and skips the app's clipboard translation monitor. New
   Rust profiles keep global shortcuts opt-in.
-  Run `cargo test -p easydict-windows ocr::tests -- --include-ignored --test-threads=1`
+  Word spacing uses bounding boxes, punctuation, and CJK boundaries. Rotated
+  lines use text-only spacing. Rows are grouped by height and vertical position.
+  Run `cargo test -p easydict-windows ocr:: -- --include-ignored --test-threads=1`
   on a Windows desktop with English OCR to exercise generated text, cancellation
   and region capture over a temporary test window.
+  Run `cargo test -p easydict-app --test ocr_flow -- --ignored` to launch
+  the real application with an isolated profile, send a screenshot hotkey
+  message, recognize a controlled window, and verify the request and saved
+  translation using a loopback Ollama-compatible streaming response.
 
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via
   CryptUnprotectData with the original scope-specific optional entropy. Rust

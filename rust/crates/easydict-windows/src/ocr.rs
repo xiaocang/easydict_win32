@@ -1,4 +1,5 @@
 //! Interactive region capture and local Windows OCR. Run on a dedicated worker.
+mod layout;
 use std::{
     cell::Cell,
     mem::{size_of, zeroed},
@@ -358,23 +359,43 @@ fn recognize_pass(
         r.h,
     )?;
     let result = engine.RecognizeAsync(&bitmap)?.join()?;
+    let rotated = result
+        .TextAngle()
+        .and_then(|angle| angle.Value())
+        .unwrap_or_default()
+        .abs()
+        > 0.5;
     let mut lines = Vec::new();
-    let mut heights = Vec::new();
     for line in result.Lines()? {
-        let mut top = f32::INFINITY;
-        let mut bottom = f32::NEG_INFINITY;
+        let mut words = Vec::new();
+        let mut left = f64::INFINITY;
+        let mut top = f64::INFINITY;
+        let mut bottom = f64::NEG_INFINITY;
         for word in line.Words()? {
             let rect = word.BoundingRect()?;
-            top = top.min(rect.Y);
-            bottom = bottom.max(rect.Y + rect.Height);
+            left = left.min(rect.X.into());
+            top = top.min(rect.Y.into());
+            bottom = bottom.max(f64::from(rect.Y) + f64::from(rect.Height));
+            words.push(layout::Word {
+                text: word.Text()?.to_string(),
+                x: rect.X.into(),
+                width: rect.Width.into(),
+            });
         }
-        heights.push((bottom - top) as f64);
-        let text = line.Text()?.to_string();
-        if !text.trim().is_empty() {
-            lines.push(text.trim().to_owned());
+        if words.is_empty() {
+            left = 0.;
+            top = 0.;
+            bottom = 0.;
         }
+        lines.push(layout::Line {
+            text: layout::merge_words(&words, rotated),
+            x: left,
+            y: top,
+            height: bottom - top,
+        });
     }
-    Ok((lines.join("\n"), heights))
+    let heights = lines.iter().map(|line| line.height).collect();
+    Ok((layout::merge_lines(lines), heights))
 }
 
 /// None means the user cancelled. Empty recognition never starts translation.
@@ -399,7 +420,7 @@ fn capture_with(tag: &str, on_show: impl FnOnce(HWND)) -> Result<Option<String>,
         BitBlt(dc, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT) != 0
     })?;
     let text = recognize(&engine, r, &data, max).map_err(|e| e.to_string())?;
-    if text.is_empty() {
+    if text.trim().is_empty() {
         return Err("未识别到文字，请重新框选".into());
     }
     Ok(Some(text))

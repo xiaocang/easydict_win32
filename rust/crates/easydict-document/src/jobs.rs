@@ -57,9 +57,28 @@ impl Store {
                 job INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
                 source TEXT NOT NULL,
                 translated TEXT NOT NULL,
+                cache_key BLOB,
                 PRIMARY KEY(job,source)
             ) WITHOUT ROWID;
         ",
+        )?;
+        // Legacy checkpoints have no model or prompt identity. Keep them
+        // resumable, but only index spans whose configuration is known.
+        if !db
+            .prepare("SELECT * FROM spans LIMIT 0")?
+            .column_names()
+            .contains(&"cache_key")
+        {
+            db.execute_batch("ALTER TABLE spans ADD COLUMN cache_key BLOB")?;
+        }
+        // WITHOUT ROWID would include the full source in a secondary
+        // index. Keep only digests and job ids in the lookup table.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS span_lookup(
+            digest BLOB NOT NULL,
+            job INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+            PRIMARY KEY(digest,job)
+        ) WITHOUT ROWID;",
         )?;
         Ok(Self(db))
     }
@@ -119,11 +138,53 @@ impl Store {
     }
 
     pub fn save_span(&mut self, id: i64, source: &str, translated: &str) -> Result<()> {
+        self.save_scoped_span(id, source, translated, None)
+    }
+
+    fn digest(scope: &str, source: &str) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update((scope.len() as u64).to_le_bytes());
+        h.update(scope.as_bytes());
+        h.update(source.as_bytes());
+        h.finalize().into()
+    }
+
+    pub fn lookup(&self, scope: &str, source: &str) -> Result<Option<String>> {
+        let key = Self::digest(scope, source);
+        self.0
+            .prepare_cached(
+                "SELECT s.translated FROM span_lookup l
+            JOIN spans s ON s.job=l.job AND s.source=?2 AND s.cache_key=l.digest
+            WHERE l.digest=?1 ORDER BY l.job DESC LIMIT 1",
+            )?
+            .query_row(params![&key[..], source], |row| row.get(0))
+            .optional()
+    }
+
+    pub fn clear_cache(&self) -> Result<usize> {
+        self.0.execute("DELETE FROM span_lookup", [])
+    }
+
+    pub fn save_scoped_span(
+        &mut self,
+        id: i64,
+        source: &str,
+        translated: &str,
+        scope: Option<&str>,
+    ) -> Result<()> {
+        let key = scope.map(|scope| Self::digest(scope, source));
         let tx = self.0.transaction()?;
         tx.execute(
-            "INSERT OR REPLACE INTO spans(job,source,translated) VALUES(?,?,?)",
-            params![id, source, translated],
+            "INSERT OR REPLACE INTO spans(job,source,translated,cache_key) VALUES(?,?,?,?)",
+            params![id, source, translated, key.as_ref().map(|k| &k[..])],
         )?;
+        if let Some(key) = key {
+            tx.execute(
+                "INSERT OR IGNORE INTO span_lookup(digest,job) VALUES(?,?)",
+                params![&key[..], id],
+            )?;
+        }
         // A previous export no longer represents the current draft.
         tx.execute(
             "UPDATE jobs SET updated=CURRENT_TIMESTAMP,output=NULL WHERE id=?",
@@ -212,6 +273,52 @@ impl Store {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn unversioned_checkpoints_are_only_for_resume() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE spans(
+            job INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+            source TEXT NOT NULL, translated TEXT NOT NULL,
+            PRIMARY KEY(job,source)) WITHOUT ROWID;",
+            )
+            .unwrap();
+        let mut db = Store::init(connection).unwrap();
+        let job = db.begin("old", Format::Text, None, "", "test").unwrap();
+        db.0.execute(
+            "INSERT INTO spans(job,source,translated) VALUES(?,'old','旧')",
+            [job],
+        )
+        .unwrap();
+        let db = Store::init(db.0).unwrap();
+        assert!(db.load(job).is_ok());
+        assert!(db.lookup("test", "old").unwrap().is_none());
+    }
+
+    #[test]
+    fn cache_is_scoped_and_does_not_own_document_text() {
+        let mut db = Store::session().unwrap();
+        let job = db.begin("hello", Format::Text, None, "", "test").unwrap();
+        db.save_scoped_span(job, "hello", "你好", Some("en-zh:model1"))
+            .unwrap();
+        assert_eq!(
+            db.lookup("en-zh:model1", "hello").unwrap().as_deref(),
+            Some("你好")
+        );
+        assert!(db.lookup("en-zh:model2", "hello").unwrap().is_none());
+        assert!(db.lookup("en-zh:model1", "Hello").unwrap().is_none());
+        assert_eq!(db.clear_cache().unwrap(), 1);
+        assert!(db.lookup("en-zh:model1", "hello").unwrap().is_none());
+        assert!(db.load(job).is_ok());
+        db.save_span(job, "hello", "new").unwrap();
+        assert!(db.lookup("en-zh:model1", "hello").unwrap().is_none());
+        db.save_scoped_span(job, "hello", "new", Some("en-zh:model1"))
+            .unwrap();
+        db.remove(job).unwrap();
+        assert_eq!(db.clear_cache().unwrap(), 0);
+    }
 
     #[test]
     fn reopen_after_cancel_resumes_only_missing_text() {

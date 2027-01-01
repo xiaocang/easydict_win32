@@ -20,6 +20,13 @@ target while the migration is incomplete; none of its files are removed here.
   source order. A session history holds the last 50 jobs in memory. Enable
   保存到本机 to use a separate 50-job SQLite journal at
   `%LOCALAPPDATA%\Easydict\rust-documents.db`. This is opt-in on each launch.
+  复用已译片段 follows EnableTranslationCache (on by default, saved on
+  translation). The active journal indexes successful spans by exact text,
+  language pair, engine and effective translation configuration. It never
+  looks in the other store. 清空缓存 clears the current index and keeps
+  resumable drafts. Deleting or expiring a job removes its index entries.
+  Earlier Rust journals upgrade on open. Their existing spans remain
+  available for resume only. The WinUI cache database is untouched.
   The journal saves plaintext source, translated spans, file paths, provider
   label, languages, page range and progress. Each successful span commits
   independently. Cancellation stops further requests after in-flight work.

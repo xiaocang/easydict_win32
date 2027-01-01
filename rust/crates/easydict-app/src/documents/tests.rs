@@ -210,6 +210,22 @@ fn document_window_import_translate_export() {
     assert!(std::fs::read(&other).unwrap().starts_with(b"%PDF"));
     std::fs::remove_file(pdf).unwrap();
     std::fs::remove_file(other).unwrap();
+    // The loopback server is gone. A fresh job must use the two saved
+    // spans, including the one written before reopening the database.
+    window.set_source("RetryMe\n\nExample".into());
+    window.invoke_start(false);
+    drain(&window);
+    assert!(
+        window.get_status().contains("复用 2"),
+        "{}",
+        window.get_status()
+    );
+    assert_eq!(window.get_translation(), "词汇\n\n词汇");
+    window.invoke_clear_cache();
+    drain(&window);
+    assert!(window.get_status().contains("已清空"));
+    window.invoke_job_action(true);
+    window.invoke_job_action(true);
     window.invoke_job_action(true);
     assert!(window.get_has_jobs());
     window.invoke_job_action(true);

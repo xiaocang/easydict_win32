@@ -30,6 +30,8 @@ slint::slint! {
         in-out property <[string]> job-labels;
         in-out property <int> job-index;
         in-out property <int> pending-action;
+        in-out property <bool> reuse:true;
+        callback clear-cache();
         callback switch-store(bool);
         callback job-action(bool);
         callback start(bool);
@@ -55,7 +57,11 @@ slint::slint! {
                 Button {text:root.pending-action==1?"确认恢复":"恢复任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(false);}}
                 Button {text:root.pending-action==2?"确认删除":"删除任务"; enabled:!root.busy && root.has-jobs;clicked=>{root.job-action(true);}}
             }
-            Text {text:root.filename; overflow:elide; color:#64748b;}
+            HorizontalBox {
+                Text {text:root.filename; overflow:elide; color:#64748b; horizontal-stretch:1;vertical-alignment:center;}
+                CheckBox {text:"复用已译片段";checked <=> root.reuse;enabled:!root.busy;}
+                Button {text:"清空缓存";enabled:!root.busy;clicked=>{root.clear-cache();}}
+            }
             HorizontalBox {
                 spacing:12px;
                 VerticalBox {
@@ -107,6 +113,7 @@ pub(super) fn install(
 ) -> Result<DocumentWindow, slint::PlatformError> {
     let window = DocumentWindow::new()?;
     if let Ok(file) = settings.lock() {
+        window.set_reuse(file.settings().enable_translation_cache);
         window.set_concurrency(file.settings().long_doc_max_concurrency.clamp(1, 16));
         window.set_pdf_mode(match Mode::parse(&file.settings().document_output_mode) {
             Mode::Monolingual => 0,
@@ -118,6 +125,29 @@ pub(super) fn install(
     let path = Arc::new(Mutex::new(None::<PathBuf>));
     let origin = Arc::new(Mutex::new(None::<document::pdf::Origin>));
     let history = history::install(&window, journal_path, path.clone(), origin.clone())?;
+    window.on_clear_cache({
+        let weak = window.as_weak();
+        let history = history.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_busy() {
+                return;
+            }
+            ui.set_busy(true);
+            let weak = weak.clone();
+            let history = history.clone();
+            std::thread::spawn(move || {
+                let result = history.lock().unwrap().store().clear_cache();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_status(match result {
+                        Ok(_) => "已清空当前存储的翻译缓存，历史任务仍可恢复。".into(),
+                        Err(e) => format!("清空缓存失败：{e}").into(),
+                    });
+                });
+            });
+        }
+    });
     let cancel = Arc::new(AtomicBool::new(false));
     let current = Rc::new(move || {
         (
@@ -277,16 +307,22 @@ pub(super) fn install(
             let concurrency = ui.get_concurrency().clamp(1, 16);
             if let Ok(mut file) = settings.lock() {
                 let old = file.settings().long_doc_max_concurrency;
-                if old != concurrency {
+                let old_reuse = file.settings().enable_translation_cache;
+                if old != concurrency || old_reuse != ui.get_reuse() {
+                    file.settings_mut().enable_translation_cache = ui.get_reuse();
                     file.settings_mut().long_doc_max_concurrency = concurrency;
                     if let Err(e) = file.save() {
                         file.settings_mut().long_doc_max_concurrency = old;
-                        ui.set_status(format!("保存并发设置失败：{e}").into());
+                        file.settings_mut().enable_translation_cache = old_reuse;
+                        ui.set_status(format!("保存文档设置失败：{e}").into());
                         return;
                     }
                 }
             }
             let translator = providers.snapshot(index);
+            let scope = ui
+                .get_reuse()
+                .then(|| format!("{}:{}:{}", translator.cache_scope(), from.code(), to.code()));
             let format = if ui.get_markdown() {
                 Format::Markdown
             } else {
@@ -336,6 +372,7 @@ pub(super) fn install(
                 let mut last = std::time::Instant::now();
                 let mut save_error = None;
                 let mut initial = true;
+                let hits = std::sync::atomic::AtomicUsize::new(0);
                 let report = document::translate(
                     &source,
                     format,
@@ -343,6 +380,18 @@ pub(super) fn install(
                     concurrency as usize,
                     completed,
                     |part| {
+                        if let Some(scope) = scope.as_deref() {
+                            let cached = history
+                                .lock()
+                                .unwrap()
+                                .store()
+                                .lookup(scope, part)
+                                .map_err(|e| format!("读取缓存失败：{e}"))?;
+                            if let Some(text) = cached {
+                                hits.fetch_add(1, Ordering::Relaxed);
+                                return Ok(text);
+                            }
+                        }
                         let request = TranslationRequest::new(part, from.code(), to.code());
                         translator
                             .run(request, |_| {})
@@ -358,11 +407,12 @@ pub(super) fn install(
                                 .store()
                                 .set_total(job_id, state.total)
                         } else if let Some((part, translation)) = span {
-                            history
-                                .lock()
-                                .unwrap()
-                                .store()
-                                .save_span(job_id, part, translation)
+                            history.lock().unwrap().store().save_scoped_span(
+                                job_id,
+                                part,
+                                translation,
+                                scope.as_deref(),
+                            )
                         } else {
                             Ok(())
                         };
@@ -401,6 +451,12 @@ pub(super) fn install(
                                 "完成 · {} 个不重复片段，可导出 TXT、Markdown、双语 HTML 或 PDF",
                                 result.progress.total
                             )
+                        };
+                        let count = hits.into_inner();
+                        let status = if count > 0 {
+                            format!("{status} · 复用 {count} 个片段")
+                        } else {
+                            status
                         };
                         ui.set_translation(result.text.into());
                         ui.set_status(status.into());

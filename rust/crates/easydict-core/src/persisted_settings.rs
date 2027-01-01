@@ -89,6 +89,8 @@ pub struct AppSettings {
     pub history_enabled: bool,
     #[serde(default = "default_history_days")]
     pub history_retention_days: u32,
+    #[serde(default = "default_true")]
+    pub enable_translation_cache: bool,
     pub long_doc_max_concurrency: i32,
     pub document_output_mode: String,
     pub auto_play_translation: bool,
@@ -163,6 +165,7 @@ impl Default for AppSettings {
             mouse_selection_translate: true,
             history_enabled: false,
             history_retention_days: default_history_days(),
+            enable_translation_cache:true,
             long_doc_max_concurrency: 4,
             document_output_mode: "Monolingual".into(),
             auto_play_translation: false,
@@ -330,6 +333,23 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("easydict-settings-{name}-{nonce}.json"))
+    }
+
+    #[test]
+    fn translation_cache_honors_winui_opt_out() {
+        let path = temp("cache");
+        std::fs::write(&path, r#"{"EnableTranslationCache":false}"#).unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert!(!file.settings().enable_translation_cache);
+        file.settings_mut().enable_translation_cache = true;
+        file.save().unwrap();
+        assert!(
+            SettingsFile::load_or_default(&path)
+                .unwrap()
+                .settings()
+                .enable_translation_cache
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

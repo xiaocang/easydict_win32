@@ -1,4 +1,5 @@
 //! Native ms-screenclip capture. Read only a new bitmap from this snip.
+mod dib;
 use super::{Capture, CaptureStop};
 use std::{
     mem::size_of,
@@ -191,18 +192,28 @@ fn read(seq: u32, owner: Source) -> Result<Option<Capture>, String> {
         if GetClipboardSequenceNumber() != seq || source(GetClipboardOwner()) != owner {
             return Ok(None);
         }
-        if IsClipboardFormatAvailable(CF_BITMAP) == 0 {
+        let mut image = if let Some(img) = dib::clipboard() {
+            img
+        } else {
+            let bitmap = GetClipboardData(CF_BITMAP);
+            if bitmap.is_null() {
+                return Ok(None);
+            }
+            copy_bitmap(bitmap)?
+        };
+        if GetClipboardSequenceNumber() != seq || source(GetClipboardOwner()) != owner {
             return Ok(None);
         }
-        let bitmap = GetClipboardData(CF_BITMAP);
-        if bitmap.is_null() {
-            return Ok(None);
-        }
-        let image = copy_bitmap(bitmap)?;
-        Ok(
-            (GetClipboardSequenceNumber() == seq && source(GetClipboardOwner()) == owner)
-                .then_some(image),
-        )
+        drop(_guard);
+        opaque(&mut image);
+        Ok(Some(image))
+    }
+}
+
+// Clipboard alpha is unspecified. Normalize only after releasing the lock.
+fn opaque(image: &mut Capture) {
+    for alpha in image.bgra.iter_mut().skip(3).step_by(4) {
+        *alpha = 255
     }
 }
 
@@ -254,9 +265,6 @@ unsafe fn copy_bitmap(bitmap: HBITMAP) -> Result<Capture, String> {
         if lines != h {
             return Err("无法读取 Windows 截图".into());
         }
-    }
-    for alpha in data.iter_mut().skip(3).step_by(4) {
-        *alpha = 255
     }
     Ok(Capture {
         width: w as u32,
@@ -312,7 +320,8 @@ mod tests {
             assert!(!bitmap.is_null());
             let image = copy_bitmap(bitmap);
             DeleteObject(bitmap);
-            let image = image.unwrap();
+            let mut image = image.unwrap();
+            opaque(&mut image);
             assert_eq!((image.width, image.height), (1, 2));
             assert_eq!(image.bgra, [0, 0, 255, 255, 255, 0, 0, 255]);
         }

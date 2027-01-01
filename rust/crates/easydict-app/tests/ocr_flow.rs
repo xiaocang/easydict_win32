@@ -114,6 +114,10 @@ fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 #[test]
 #[ignore = "needs interactive Windows desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_to_local_translation_and_history() {
+    if std::env::var_os("EASYDICT_TEST_NATIVE_SNIP").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        exercise("native");
+        return;
+    }
     for path in [
         "",
         "fallback",
@@ -225,7 +229,9 @@ fn exercise(path: &str) {
     }
     let mut settings = serde_json::json!({
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"|"doubao"|"magpie"|"accounts"=>0,"/api/generate"=>1,_=>2}),
+        "RustUseWindowsSnipping":path=="native",
+        "EnableSilentOcrHotkey":path=="native","SilentOcrHotkey":"Ctrl+Alt+Shift+F24",
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"native"|"grammar"|"doubao"|"magpie"|"accounts"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
@@ -298,7 +304,7 @@ fn exercise(path: &str) {
             windows_sys::w!("HELLO WORLD"),
             WS_POPUP | WS_VISIBLE | 0x201, // SS_CENTER | SS_CENTERIMAGE
             60,
-            60,
+            if path == "native" { 300 } else { 60 },
             600,
             120,
             null_mut(),
@@ -342,7 +348,51 @@ fn exercise(path: &str) {
             windows_sys::w!("Easydict · Rust rewrite"),
         );
 
-        assert_ne!(PostMessageW(listener_window, WM_HOTKEY, 3, 0), 0);
+        let shortcut = if path == "native" && recognized.is_empty() {
+            4
+        } else {
+            3
+        };
+        // Each registration has its own identically named message window.
+        // Only the subclass registered for this shortcut consumes the message.
+        if path == "native" {
+            wait_for("visible before native snip", || {
+                (IsWindowVisible(main) != 0).then_some(())
+            });
+            // The system host finishes dismissing asynchronously after publication.
+            if !first {
+                let idle = Instant::now();
+                wait_for("native host to settle", || {
+                    (idle.elapsed() >= Duration::from_millis(1500)).then_some(())
+                });
+            }
+            let mut hwnd = listener_window;
+            let mut count = 0;
+            while !hwnd.is_null() {
+                let mut owner = 0;
+                GetWindowThreadProcessId(hwnd, &mut owner);
+                if owner == pid {
+                    assert_ne!(PostMessageW(hwnd, WM_HOTKEY, shortcut, 0), 0);
+                    count += 1;
+                }
+                hwnd = FindWindowExW(
+                    HWND_MESSAGE,
+                    hwnd,
+                    windows_sys::w!("STATIC"),
+                    windows_sys::w!("EasydictRustHotkey"),
+                );
+            }
+            assert!(count >= 2, "both screenshot shortcuts must register");
+            eprintln!("Select only the HELLO WORLD fixture with Windows Snipping Tool");
+            wait_for("native snip started", || {
+                (IsWindowVisible(main) == 0).then_some(())
+            });
+            wait_for("native snip ended", || {
+                (IsWindowVisible(main) != 0).then_some(())
+            });
+            return;
+        }
+        assert_ne!(PostMessageW(listener_window, WM_HOTKEY, shortcut, 0), 0);
         let overlay = wait_window(
             pid,
             null_mut(),
@@ -551,6 +601,21 @@ fn exercise(path: &str) {
         warm,
         "worker changed between identical captures"
     );
+    if path == "native" {
+        fs::rename(&history, dir.join("second.json")).unwrap();
+        capture(pid, false, "");
+        wait_for("silent OCR clipboard", || {
+            let text = easydict_windows::clipboard::read_text().ok()??;
+            (text
+                .trim()
+                .replace(' ', "")
+                .eq_ignore_ascii_case("HELLOWORLD"))
+            .then_some(())
+        });
+        assert!(!history.exists(), "silent OCR wrote history");
+        assert!(listener.accept().is_err(), "silent OCR reached translation");
+        assert_eq!(workers(pid), warm);
+    }
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
     if path.is_empty() || grammar || matches!(path, "magpie" | "accounts") {

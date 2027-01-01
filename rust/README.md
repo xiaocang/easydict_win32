@@ -538,6 +538,20 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   translation using a loopback Ollama-compatible streaming response. This
   exercises native OCR plus three loopback vision API fixtures, including PNG
   decoding, control-field fallback, token escalation and translation cache hits.
+  To test Windows Snipping Tool interactively, set EASYDICT_TEST_NATIVE_SNIP=1
+  and run just screenshot_to_local_translation_and_history with --ignored
+  --nocapture. Select the HELLO WORLD test window three times (translation,
+  cache hit, silent OCR). This replaces the clipboard and Windows may
+  auto-save the snips. Use an empty clipboard or save your work first.
+  If the shell refuses activation from the Cargo build path, copy the test
+  executable to a short local path and set EASYDICT_TEST_BINARY to the
+  absolute path of the portable app. Unset EASYDICT_TEST_NATIVE_SNIP for
+  the standard automated suite.
+  Native capture copies standard 32-bit CF_DIB rows directly and falls back
+  to GDI for other layouts. Both paths normalize alpha after closing the
+  clipboard. Run `cargo test --release --locked -p easydict-windows compare_native_bitmap_copy -- --ignored --nocapture`
+  for median copy times over 15 alternating runs at 1920×1080, excluding
+  clipboard format negotiation, recognition and translation.
   The PP-OCRv6 case uses the installed Medium model with fallback disabled.
   Run `cargo test --release -p easydict-ppocr latency -- --ignored --nocapture --test-threads=1`
   to measure preprocessing and first versus repeated inference on generated text.

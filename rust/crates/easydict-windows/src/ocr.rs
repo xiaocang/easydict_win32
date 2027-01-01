@@ -237,6 +237,15 @@ impl Drop for Runtime {
     }
 }
 
+pub fn installed_languages() -> Result<Vec<String>, String> {
+    let _runtime = Runtime::start()?;
+    let list = OcrEngine::AvailableRecognizerLanguages().map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .filter_map(|lang| lang.LanguageTag().ok().map(|s| s.to_string()))
+        .collect())
+}
+
 fn engine(tag: &str) -> Result<OcrEngine, String> {
     let tag = tag.trim();
     if !tag.is_empty() && !tag.eq_ignore_ascii_case("auto") {
@@ -250,7 +259,96 @@ fn engine(tag: &str) -> Result<OcrEngine, String> {
         .map_err(|_| "未找到 OCR 引擎，请在 Windows 语言设置中安装文字识别功能".into())
 }
 
-fn recognize(engine: &OcrEngine, r: Region, data: &[u8]) -> windows::core::Result<String> {
+fn retry_region(r: Region, max: i32, mut heights: Vec<f64>) -> Option<Region> {
+    if r.w <= 0 || r.h <= 0 || max <= 0 {
+        return None;
+    }
+    heights.retain(|h| h.is_finite() && *h > 0.);
+    heights.sort_unstable_by(f64::total_cmp);
+    let n = heights.len();
+    let desired = if n == 0 {
+        2.0
+    } else {
+        let median = (heights[(n - 1) / 2] + heights[n / 2]) / 2.;
+        if median >= 26. {
+            return None;
+        }
+        (40. / median).min(4.)
+    };
+    let scale = desired
+        .min(max as f64 / r.w.max(r.h) as f64)
+        .min((16_000_000. / (r.w as f64 * r.h as f64)).sqrt());
+    if scale < 1.25 {
+        return None;
+    }
+    let w = (r.w as f64 * scale).round_ties_even() as i32;
+    let h = (r.h as f64 * scale).round_ties_even() as i32;
+    Some(Region { x: 0, y: 0, w, h })
+}
+
+// Bilinear BGRA sampling at pixel centres, matching OcrImageScaling.ScaleBgra.
+fn upscale(bytes: &[u8], src: Region, dst: Region) -> Vec<u8> {
+    fn samples(from: i32, to: i32) -> Vec<(usize, usize, f64)> {
+        let ratio = from as f64 / to as f64;
+        (0..to)
+            .map(|i| {
+                let pos = ((i as f64 + 0.5) * ratio - 0.5).clamp(0., (from - 1) as f64);
+                let a = pos as usize;
+                (a, (a + 1).min(from as usize - 1), pos.fract())
+            })
+            .collect()
+    }
+    let xs = samples(src.w, dst.w);
+    let mut out = Vec::with_capacity(dst.w as usize * dst.h as usize * 4);
+    let row = src.w as usize * 4;
+    for (y0, y1, fy) in samples(src.h, dst.h) {
+        for &(x0, x1, fx) in &xs {
+            for c in 0..4 {
+                let interpolate = |y| {
+                    bytes[y * row + x0 * 4 + c] as f64 * (1. - fx)
+                        + bytes[y * row + x1 * 4 + c] as f64 * fx
+                };
+                out.push(
+                    (interpolate(y0) * (1. - fy) + interpolate(y1) * fy).round_ties_even() as u8,
+                );
+            }
+        }
+    }
+    out
+}
+
+fn prefer_retry(original: &str, retry: &str) -> bool {
+    let score = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .map(char::len_utf16)
+            .sum::<usize>()
+    };
+    score(retry) > score(original)
+}
+
+fn recognize(
+    engine: &OcrEngine,
+    r: Region,
+    data: &[u8],
+    max: i32,
+) -> windows::core::Result<String> {
+    let (first, heights) = recognize_pass(engine, r, data)?;
+    if let Some(larger) = retry_region(r, max, heights) {
+        if let Ok((second, _)) = recognize_pass(engine, larger, &upscale(data, r, larger)) {
+            if prefer_retry(&first, &second) {
+                return Ok(second);
+            }
+        }
+    }
+    Ok(first)
+}
+
+fn recognize_pass(
+    engine: &OcrEngine,
+    r: Region,
+    data: &[u8],
+) -> windows::core::Result<(String, Vec<f64>)> {
     let writer = DataWriter::new()?;
     writer.WriteBytes(data)?;
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
@@ -261,13 +359,22 @@ fn recognize(engine: &OcrEngine, r: Region, data: &[u8]) -> windows::core::Resul
     )?;
     let result = engine.RecognizeAsync(&bitmap)?.join()?;
     let mut lines = Vec::new();
+    let mut heights = Vec::new();
     for line in result.Lines()? {
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for word in line.Words()? {
+            let rect = word.BoundingRect()?;
+            top = top.min(rect.Y);
+            bottom = bottom.max(rect.Y + rect.Height);
+        }
+        heights.push((bottom - top) as f64);
         let text = line.Text()?.to_string();
         if !text.trim().is_empty() {
             lines.push(text.trim().to_owned());
         }
     }
-    Ok(lines.join("\n"))
+    Ok((lines.join("\n"), heights))
 }
 
 /// None means the user cancelled. Empty recognition never starts translation.
@@ -291,7 +398,7 @@ fn capture_with(tag: &str, on_show: impl FnOnce(HWND)) -> Result<Option<String>,
     let data = pixels(r, |dc, screen| unsafe {
         BitBlt(dc, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT) != 0
     })?;
-    let text = recognize(&engine, r, &data).map_err(|e| e.to_string())?;
+    let text = recognize(&engine, r, &data, max).map_err(|e| e.to_string())?;
     if text.is_empty() {
         return Err("未识别到文字，请重新框选".into());
     }
@@ -364,6 +471,52 @@ mod tests {
     }
 
     #[test]
+    fn retry_follows_median_engine_and_memory_limits() {
+        let r = Region {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 50,
+        };
+        assert_eq!(retry_region(r, 4096, vec![0., -1.]).unwrap().w, 200);
+        assert_eq!(retry_region(r, 4096, vec![3.]).unwrap().w, 400);
+        assert_eq!(retry_region(r, 4096, vec![30., 10.]).unwrap().w, 200);
+        assert_eq!(retry_region(r, 4096, vec![1., 26., 27.]), None);
+        assert_eq!(retry_region(r, 124, vec![]), None);
+        assert_eq!(retry_region(r, 125, vec![]).unwrap().w, 125);
+        let big = Region {
+            w: 2500,
+            h: 2500,
+            ..r
+        };
+        assert_eq!(retry_region(big, 8000, vec![]).unwrap().w, 4000);
+        assert!(prefer_retry("a b", "abc"));
+        assert!(!prefer_retry("ab", "a  b\n"));
+    }
+
+    #[test]
+    fn resampling_clamps_edges_and_interpolates_channels() {
+        let r = Region {
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 1,
+        };
+        let out = upscale(
+            &[0, 40, 80, 255, 100, 80, 0, 255],
+            r,
+            Region { w: 4, h: 2, ..r },
+        );
+        assert_eq!(
+            &out[..16],
+            &[
+                0, 40, 80, 255, 25, 50, 60, 255, 75, 70, 20, 255, 100, 80, 0, 255
+            ]
+        );
+        assert_eq!(out[..16], out[16..]);
+    }
+
+    #[test]
     fn reverse_drag_and_negative_origin() {
         assert_eq!(
             region((50, 60), (-30, 10)),
@@ -415,7 +568,13 @@ mod tests {
             ok != 0
         })
         .unwrap();
-        let result = recognize(&engine, r, &data).unwrap();
+        let result = recognize(
+            &engine,
+            r,
+            &data,
+            OcrEngine::MaxImageDimension().unwrap() as i32,
+        )
+        .unwrap();
         assert!(
             result
                 .to_uppercase()

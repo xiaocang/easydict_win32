@@ -125,6 +125,7 @@ pub struct AppSettings {
     pub translate_selection_hotkey: String,
     #[serde(default = "default_hotkey_ocr")]
     pub ocr_translate_hotkey: String,
+    pub ocr_language: String,
     #[serde(default = "default_hotkey_silent_ocr")]
     pub silent_ocr_hotkey: String,
 }
@@ -169,6 +170,7 @@ impl Default for AppSettings {
             show_window_hotkey: default_hotkey_show(),
             translate_selection_hotkey: default_hotkey_selection(),
             ocr_translate_hotkey: default_hotkey_ocr(),
+            ocr_language: "auto".into(),
             silent_ocr_hotkey: default_hotkey_silent_ocr(),
         }
     }
@@ -378,6 +380,9 @@ mod tests {
         file.settings_mut().custom_openai_model = "custom-model".into();
         file.settings_mut().open_ai_model = "gpt-5.1".into();
         file.settings_mut().auto_play_translation = true;
+        file.settings_mut().enable_ocr_translate_hotkey = true;
+        file.settings_mut().enable_silent_ocr_hotkey = true;
+        file.settings_mut().ocr_language = "zh-Hans".into();
         file.settings_mut().enable_translate_selection_hotkey = true;
         file.settings_mut().translate_selection_hotkey = "Ctrl+Alt+Q".into();
         file.save().unwrap();
@@ -391,6 +396,9 @@ mod tests {
         assert_eq!(raw["CustomOpenAIModel"], "custom-model");
         assert_eq!(raw["OpenAIModel"], "gpt-5.1");
         assert_eq!(raw["AutoPlayTranslation"], true);
+        assert_eq!(raw["OcrLanguage"], "zh-Hans");
+        assert_eq!(raw["EnableOcrTranslateHotkey"], true);
+        assert_eq!(raw["EnableSilentOcrHotkey"], true);
         assert_eq!(raw["EnableTranslateSelectionHotkey"], true);
         assert_eq!(raw["TranslateSelectionHotkey"], "Ctrl+Alt+Q");
         assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);

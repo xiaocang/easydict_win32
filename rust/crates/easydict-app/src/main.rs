@@ -48,7 +48,7 @@ slint::slint! {
         in-out property <bool> api-key-enabled;
         always-on-top: root.pin-window;
         callback translate();
-        callback ocr-translate();
+        callback ocr-translate(bool);
         in-out property <bool> ocr-active;
         callback switch-service();
         callback switch-target();
@@ -222,7 +222,7 @@ slint::slint! {
                     Button {
                         text: "截图翻译";
                         enabled: !root.ocr-active;
-                        clicked => { root.ocr-translate(); }
+                        clicked => { root.ocr-translate(false); }
                     }
                     Button {
                         text: "翻译";
@@ -266,6 +266,12 @@ slint::slint! {
         in-out property <bool> show-hotkey-enabled;
         in-out property <string> show-hotkey: "Ctrl+Alt+T";
         in-out property <bool> selection-hotkey-enabled;
+        in-out property <bool> ocr-hotkey-enabled;
+        in-out property <bool> silent-ocr-hotkey-enabled;
+        in-out property <string> ocr-hotkey;
+        in-out property <string> silent-ocr-hotkey;
+        in-out property <string> ocr-language;
+        in-out property <string> installed-ocr;
         in-out property <string> selection-hotkey: "Ctrl+Alt+D";
         in-out property <string> custom-openai-endpoint;
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
@@ -315,6 +321,35 @@ slint::slint! {
                             horizontal-stretch: 1;
                         }
                     }
+                    HorizontalBox {
+                        spacing: 10px;
+                        Button {
+                            text: "截图翻译 · " + (root.ocr-hotkey-enabled ? "开" : "关");
+                            clicked => { root.ocr-hotkey-enabled = !root.ocr-hotkey-enabled; }
+                        }
+                        LineEdit {
+                            placeholder-text: "Ctrl+Alt+S";
+                            text <=> root.ocr-hotkey;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalBox {
+                        spacing: 10px;
+                        Button {
+                            text: "静默识别 · " + (root.silent-ocr-hotkey-enabled ? "开" : "关");
+                            clicked => { root.silent-ocr-hotkey-enabled = !root.silent-ocr-hotkey-enabled; }
+                        }
+                        LineEdit {
+                            placeholder-text: "Ctrl+Alt+Shift+S";
+                            text <=> root.silent-ocr-hotkey;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalBox {
+                        Text { text: "OCR 语言"; }
+                        LineEdit { placeholder-text: "auto"; text <=> root.ocr-language; horizontal-stretch: 1; }
+                    }
+                    Text { text: "auto 跟随系统，已安装语言：" + root.installed-ocr + "。静默识别仅复制文字。"; wrap: word-wrap; font-size: 12px; }
                     Text {
                         text: "保存后立即注册；若组合无效或被占用，下方会显示具体原因。";
                         font-size: 12px;
@@ -505,10 +540,17 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
-    let ocr_language = settings_file
-        .raw_string("OcrLanguage")
-        .unwrap_or("auto")
-        .to_owned();
+    let settings_weak = settings_ui.as_weak();
+    std::thread::spawn(move || {
+        let languages = ocr::installed_languages().unwrap_or_default();
+        let _ = settings_weak.upgrade_in_event_loop(move |ui| {
+            ui.set_installed_ocr(if languages.is_empty() {
+                "未检测到".into()
+            } else {
+                languages.join("、").into()
+            });
+        });
+    });
     let settings = settings_file.settings().clone();
     let initial_theme = theme_code(&settings.app_theme);
     let theme_index = Arc::new(AtomicU8::new(initial_theme));
@@ -577,12 +619,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     let mut hotkey_runtime = HotkeyRuntime::default();
-    let startup_hotkey_failures = hotkey_runtime.reload(
-        settings.enable_show_window_hotkey,
-        &settings.show_window_hotkey,
-        settings.enable_translate_selection_hotkey,
-        &settings.translate_selection_hotkey,
-    );
+    let startup_hotkey_failures = hotkey_runtime.reload(shortcuts(&settings));
     for failure in &startup_hotkey_failures {
         eprintln!(
             "[rust-hotkey] {} shortcut not registered: {}",
@@ -590,14 +627,7 @@ fn main() -> Result<(), slint::PlatformError> {
             failure.error
         );
     }
-    let hotkey_state = hotkey_status_suffix(
-        settings.enable_show_window_hotkey,
-        &settings.show_window_hotkey,
-        hotkey_runtime.show_registered(),
-        settings.enable_translate_selection_hotkey,
-        &settings.translate_selection_hotkey,
-        hotkey_runtime.selection_registered(),
-    );
+    let hotkey_state = hotkey_status_suffix(shortcuts(&settings), hotkey_runtime.registered());
     let initial_engine = initial_engine(
         settings_file.raw_string("RustSelectedService"),
         &settings.main_window_enabled_services,
@@ -694,6 +724,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         nonempty_or(&openai_endpoint, OPENAI_DEFAULT_ENDPOINT);
                     settings.open_ai_model = nonempty_or(&openai_model, OPENAI_DEFAULT_MODEL);
                     settings.auto_play_translation = auto_play;
+                    settings.enable_ocr_translate_hotkey = window.get_ocr_hotkey_enabled();
+                    settings.enable_silent_ocr_hotkey = window.get_silent_ocr_hotkey_enabled();
+                    settings.ocr_translate_hotkey =
+                        nonempty_or(&window.get_ocr_hotkey(), "Ctrl+Alt+S");
+                    settings.silent_ocr_hotkey =
+                        nonempty_or(&window.get_silent_ocr_hotkey(), "Ctrl+Alt+Shift+S");
+                    settings.ocr_language = nonempty_or(&window.get_ocr_language(), "auto");
                     settings.enable_show_window_hotkey = show_hotkey_enabled;
                     settings.show_window_hotkey = nonempty_or(&show_hotkey, "Ctrl+Alt+T");
                     settings.enable_translate_selection_hotkey = selection_hotkey_enabled;
@@ -715,17 +752,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             };
             let hotkey_update = hotkey_runtime.lock().ok().map(|mut runtime| {
-                let failures = runtime.reload(
-                    snapshot.enable_show_window_hotkey,
-                    &snapshot.show_window_hotkey,
-                    snapshot.enable_translate_selection_hotkey,
-                    &snapshot.translate_selection_hotkey,
-                );
-                let show_registered = runtime.show_registered();
-                let selection_registered = runtime.selection_registered();
-                (failures, show_registered, selection_registered)
+                let failures = runtime.reload(shortcuts(&snapshot));
+                (failures, runtime.registered())
             });
-            if let Some((failures, _, _)) = &hotkey_update {
+            if let Some((failures, _)) = &hotkey_update {
                 for failure in failures {
                     eprintln!(
                         "[rust-hotkey] {} shortcut not registered: {}",
@@ -758,24 +788,19 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_auto_play_translation(snapshot.auto_play_translation);
             window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
             window.set_show_hotkey(snapshot.show_window_hotkey.clone().into());
+            window.set_ocr_hotkey_enabled(snapshot.enable_ocr_translate_hotkey);
+            window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
+            window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
+            window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
+            window.set_ocr_language(snapshot.ocr_language.clone().into());
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.clone().into());
-            let hotkey_suffix =
-                hotkey_update
-                    .as_ref()
-                    .map(|(_, show_registered, selection_registered)| {
-                        hotkey_status_suffix(
-                            snapshot.enable_show_window_hotkey,
-                            &snapshot.show_window_hotkey,
-                            *show_registered,
-                            snapshot.enable_translate_selection_hotkey,
-                            &snapshot.translate_selection_hotkey,
-                            *selection_registered,
-                        )
-                    });
+            let hotkey_suffix = hotkey_update
+                .as_ref()
+                .map(|(_, registered)| hotkey_status_suffix(shortcuts(&snapshot), *registered));
             let settings_status = match &hotkey_update {
                 None => "设置已保存；热键状态不可用；环境变量覆盖仍优先".to_owned(),
-                Some((failures, _, _)) if !failures.is_empty() => format!(
+                Some((failures, _)) if !failures.is_empty() => format!(
                     "设置已保存；{}；环境变量覆盖仍优先",
                     hotkey_failure_summary(failures)
                 ),
@@ -822,7 +847,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_ocr_translate({
         let weak = weak.clone();
         let selection_capture_active = Arc::clone(&selection_capture_active);
-        move || {
+        let settings_file = Arc::clone(&settings_file);
+        let clipboard_sequence = Arc::clone(&clipboard_sequence);
+        move |silent| {
             let Some(ui) = weak.upgrade() else { return };
             if ui.get_ocr_active() || selection_capture_active.load(Ordering::SeqCst) {
                 return;
@@ -831,18 +858,32 @@ fn main() -> Result<(), slint::PlatformError> {
             let visible = ui.window().is_visible();
             let _ = ui.window().hide();
             let weak = weak.clone();
-            let tag = ocr_language.clone();
+            let tag = settings_file
+                .lock()
+                .map(|file| file.settings().ocr_language.clone())
+                .unwrap_or_default();
+            let clipboard_sequence = Arc::clone(&clipboard_sequence);
             std::thread::spawn(move || {
                 let result = ocr::capture_and_recognize(&tag);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_ocr_active(false);
-                    if visible || !matches!(result, Ok(None)) {
+                    if visible || (!silent && !matches!(result, Ok(None))) {
                         let _ = ui.window().show();
                         if let Some(hwnd) = hwnd {
                             tray::activate_window(hwnd);
                         }
                     }
-                    finish_ocr(&ui, result);
+                    if silent {
+                        finish_silent_ocr(
+                            &ui,
+                            result,
+                            &clipboard_sequence,
+                            clipboard::write_text,
+                            clipboard::sequence_number,
+                        );
+                    } else {
+                        finish_ocr(&ui, result);
+                    }
                 });
             });
         }
@@ -865,6 +906,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(tray::TrayCommand::Exit) = tray::take_command() {
                         let _ = slint::quit_event_loop();
                     }
+                    return;
+                }
+                if matches!(hotkey_id, Some(3 | 4)) {
+                    ui.invoke_ocr_translate(hotkey_id == Some(4));
                     return;
                 }
                 if hotkey_id == Some(1) {
@@ -940,7 +985,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                             ui.set_status_text("已从托盘显示 Easydict".into());
                         }
-                        tray::TrayCommand::OcrTranslate => ui.invoke_ocr_translate(),
+                        tray::TrayCommand::OcrTranslate => ui.invoke_ocr_translate(false),
                         tray::TrayCommand::TranslateClipboard => {
                             let _ = ui.window().show();
                             if let Some(hwnd) = hwnd {
@@ -1161,6 +1206,11 @@ fn main() -> Result<(), slint::PlatformError> {
             window.set_auto_play_translation(snapshot.auto_play_translation);
             window.set_show_hotkey_enabled(snapshot.enable_show_window_hotkey);
             window.set_show_hotkey(snapshot.show_window_hotkey.into());
+            window.set_ocr_hotkey_enabled(snapshot.enable_ocr_translate_hotkey);
+            window.set_silent_ocr_hotkey_enabled(snapshot.enable_silent_ocr_hotkey);
+            window.set_ocr_hotkey(snapshot.ocr_translate_hotkey.clone().into());
+            window.set_silent_ocr_hotkey(snapshot.silent_ocr_hotkey.clone().into());
+            window.set_ocr_language(snapshot.ocr_language.clone().into());
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.into());
             window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
@@ -1878,6 +1928,26 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::run_event_loop_until_quit()
 }
 
+fn finish_silent_ocr<E: std::fmt::Display>(
+    ui: &AppWindow,
+    result: Result<Option<String>, String>,
+    sequence: &AtomicU32,
+    write: impl FnOnce(&str) -> Result<(), E>,
+    read_sequence: impl FnOnce() -> u32,
+) {
+    match result {
+        Ok(Some(text)) if !text.trim().is_empty() => match write(&text) {
+            Ok(()) => {
+                // Suppress our own clipboard update even when auto-translate is enabled.
+                sequence.store(read_sequence(), Ordering::Relaxed);
+                ui.set_status_text("识别文字已复制".into());
+            }
+            Err(error) => ui.set_status_text(format!("复制失败：{error}").into()),
+        },
+        other => finish_ocr(ui, other),
+    }
+}
+
 fn finish_ocr(ui: &AppWindow, result: Result<Option<String>, String>) {
     match result {
         Ok(Some(text)) if !text.trim().is_empty() => {
@@ -2475,6 +2545,8 @@ fn apply_theme(ui: &AppWindow, code: u8) {
 enum HotkeySlot {
     Show,
     Selection,
+    Ocr,
+    SilentOcr,
 }
 
 impl HotkeySlot {
@@ -2482,6 +2554,8 @@ impl HotkeySlot {
         match self {
             Self::Show => "显示",
             Self::Selection => "选区",
+            Self::Ocr => "截图翻译",
+            Self::SilentOcr => "静默识别",
         }
     }
 
@@ -2489,6 +2563,8 @@ impl HotkeySlot {
         match self {
             Self::Show => "show",
             Self::Selection => "selection",
+            Self::Ocr => "ocr",
+            Self::SilentOcr => "silent-ocr",
         }
     }
 }
@@ -2499,117 +2575,81 @@ struct HotkeyFailure {
     error: hotkey::HotkeyError,
 }
 
+const HOTKEY_SLOTS: [HotkeySlot; 4] = [
+    HotkeySlot::Show,
+    HotkeySlot::Selection,
+    HotkeySlot::Ocr,
+    HotkeySlot::SilentOcr,
+];
+type Shortcuts<'a> = [Option<&'a str>; 4];
+
+fn shortcuts(settings: &easydict_core::AppSettings) -> Shortcuts<'_> {
+    [
+        settings
+            .enable_show_window_hotkey
+            .then_some(settings.show_window_hotkey.as_str()),
+        settings
+            .enable_translate_selection_hotkey
+            .then_some(settings.translate_selection_hotkey.as_str()),
+        settings
+            .enable_ocr_translate_hotkey
+            .then_some(settings.ocr_translate_hotkey.as_str()),
+        settings
+            .enable_silent_ocr_hotkey
+            .then_some(settings.silent_ocr_hotkey.as_str()),
+    ]
+}
+
 #[derive(Default)]
 struct HotkeyRuntime {
-    show: Option<hotkey::HotkeyRegistration>,
-    selection: Option<hotkey::HotkeyRegistration>,
-    registered_signature: Option<String>,
+    registrations: [Option<hotkey::HotkeyRegistration>; 4],
+    registered_signature: Option<[Option<String>; 4]>,
 }
 
 impl HotkeyRuntime {
-    /// Reloads both app hotkeys using the same lifecycle as the legacy
-    /// HotkeyService: release the old registrations, register enabled slots,
-    /// remember only a fully successful signature, and report slot failures.
-    fn reload(
-        &mut self,
-        show_enabled: bool,
-        show_sequence: &str,
-        selection_enabled: bool,
-        selection_sequence: &str,
-    ) -> Vec<HotkeyFailure> {
-        let signature = hotkey_signature(
-            show_enabled,
-            show_sequence,
-            selection_enabled,
-            selection_sequence,
-        );
-        if self.registered_signature.as_deref() == Some(signature.as_str()) {
+    fn reload(&mut self, keys: Shortcuts<'_>) -> Vec<HotkeyFailure> {
+        let signature = keys.map(|key| key.map(str::to_owned));
+        if self.registered_signature.as_ref() == Some(&signature) {
             return Vec::new();
         }
-
-        self.show = None;
-        self.selection = None;
+        // Release all slots first so users can exchange shortcuts in one save.
+        self.registrations = Default::default();
         let mut failures = Vec::new();
-        if show_enabled {
-            match hotkey::HotkeyRegistration::register(1, show_sequence) {
-                Ok(registration) => self.show = Some(registration),
+        for (index, key) in keys.into_iter().enumerate() {
+            let Some(sequence) = key else {
+                continue;
+            };
+            match hotkey::HotkeyRegistration::register(index as i32 + 1, sequence) {
+                Ok(token) => self.registrations[index] = Some(token),
                 Err(error) => failures.push(HotkeyFailure {
-                    slot: HotkeySlot::Show,
+                    slot: HOTKEY_SLOTS[index],
                     error,
                 }),
             }
         }
-        if selection_enabled {
-            match hotkey::HotkeyRegistration::register(2, selection_sequence) {
-                Ok(registration) => self.selection = Some(registration),
-                Err(error) => failures.push(HotkeyFailure {
-                    slot: HotkeySlot::Selection,
-                    error,
-                }),
-            }
-        }
-        self.registered_signature = if failures.is_empty() {
-            Some(signature)
-        } else {
-            None
-        };
+        self.registered_signature = failures.is_empty().then_some(signature);
         failures
     }
 
-    fn show_registered(&self) -> bool {
-        self.show.is_some()
-    }
-
-    fn selection_registered(&self) -> bool {
-        self.selection.is_some()
+    fn registered(&self) -> [bool; 4] {
+        self.registrations.each_ref().map(Option::is_some)
     }
 }
 
-fn hotkey_signature(
-    show_enabled: bool,
-    show_sequence: &str,
-    selection_enabled: bool,
-    selection_sequence: &str,
-) -> String {
-    fn slot(enabled: bool, sequence: &str) -> String {
-        if enabled {
-            sequence.to_owned()
-        } else {
-            "\0".to_owned()
-        }
-    }
-    format!(
-        "{}\n{}",
-        slot(show_enabled, show_sequence),
-        slot(selection_enabled, selection_sequence)
-    )
-}
-
-fn hotkey_status_suffix(
-    show_enabled: bool,
-    show_sequence: &str,
-    show_registered: bool,
-    selection_enabled: bool,
-    selection_sequence: &str,
-    selection_registered: bool,
-) -> String {
+fn hotkey_status_suffix(keys: Shortcuts<'_>, registered: [bool; 4]) -> String {
     let mut labels = Vec::new();
     let mut warnings = Vec::new();
-    if show_enabled {
-        if show_registered {
-            labels.push(format!("显示 {show_sequence}"));
+    for (index, key) in keys.into_iter().enumerate() {
+        let Some(sequence) = key else {
+            continue;
+        };
+        let label = HOTKEY_SLOTS[index].label();
+        if registered[index] {
+            labels.push(format!("{label} {sequence}"));
         } else {
-            warnings.push("显示热键注册失败".to_owned());
+            warnings.push(format!("{label}热键注册失败"));
         }
     }
-    if selection_enabled {
-        if selection_registered {
-            labels.push(format!("选区 {selection_sequence}"));
-        } else {
-            warnings.push("选区热键注册失败".to_owned());
-        }
-    }
-
     let mut status = String::new();
     if !labels.is_empty() {
         status.push_str(&format!(" · 热键 {}", labels.join(" / ")));
@@ -2676,6 +2716,35 @@ mod tests {
             assert_eq!(weak.unwrap().get_source_text(), "hello\nworld");
             count.set(count.get() + 1);
         });
+        let sequence = AtomicU32::new(7);
+        finish_silent_ocr(
+            &ui,
+            Ok(Some("private".into())),
+            &sequence,
+            |text| {
+                assert_eq!(text, "private");
+                Ok::<(), &str>(())
+            },
+            || 8,
+        );
+        assert_eq!(sequence.load(Ordering::Relaxed), 8);
+        for result in [Ok(None), Ok(Some(" ".into())), Err("cancelled".into())] {
+            finish_silent_ocr(
+                &ui,
+                result,
+                &sequence,
+                |_| -> Result<(), &str> { panic!() },
+                || panic!(),
+            );
+        }
+        finish_silent_ocr(
+            &ui,
+            Ok(Some("private".into())),
+            &sequence,
+            |_| Err("busy"),
+            || panic!(),
+        );
+        assert_eq!(sequence.load(Ordering::Relaxed), 8);
         finish_ocr(&ui, Ok(None));
         finish_ocr(&ui, Err("failed".into()));
         finish_ocr(&ui, Ok(Some("  ".into())));
@@ -3031,49 +3100,53 @@ mod tests {
     }
 
     #[test]
-    fn hotkey_signature_detects_slot_changes_and_ignores_disabled_sequences() {
+    fn shortcuts_track_enabled_settings_only() {
+        let mut settings = easydict_core::AppSettings::default();
+        settings.show_window_hotkey = "disabled".into();
+        assert_eq!(shortcuts(&settings), [None; 4]);
+        settings.enable_ocr_translate_hotkey = true;
+        settings.enable_silent_ocr_hotkey = true;
         assert_eq!(
-            hotkey_signature(false, "Ctrl+Alt+T", false, "Ctrl+Alt+D"),
-            "\0\n\0"
+            shortcuts(&settings),
+            [None, None, Some("Ctrl+Alt+S"), Some("Ctrl+Alt+Shift+S")]
         );
+        settings.ocr_translate_hotkey = "Ctrl+Q".into();
+        assert_eq!(shortcuts(&settings)[2], Some("Ctrl+Q"));
         assert_eq!(
-            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+D"),
-            "Ctrl+Alt+T\nCtrl+Alt+D"
-        );
-        assert_ne!(
-            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+D"),
-            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+Q")
-        );
-        assert_ne!(
-            hotkey_signature(true, "Ctrl+Alt+T", true, "Ctrl+Alt+D"),
-            hotkey_signature(false, "Ctrl+Alt+T", true, "Ctrl+Alt+D")
-        );
-        assert_eq!(
-            hotkey_signature(false, "anything", false, "anything else"),
-            hotkey_signature(false, "x", false, "y")
+            hotkey_status_suffix(shortcuts(&settings), [false, false, true, false]),
+            " · 热键 截图翻译 Ctrl+Q · 静默识别热键注册失败"
         );
     }
 
     #[test]
     fn hotkey_status_lists_registered_and_failed_slots() {
         assert_eq!(
-            hotkey_status_suffix(true, "Ctrl+Alt+T", true, true, "Ctrl+Alt+D", true),
+            hotkey_status_suffix(
+                [Some("Ctrl+Alt+T"), Some("Ctrl+Alt+D"), None, None],
+                [true, true, false, false]
+            ),
             " · 热键 显示 Ctrl+Alt+T / 选区 Ctrl+Alt+D"
         );
         assert_eq!(
-            hotkey_status_suffix(true, "T", false, false, "Ctrl+Alt+D", false),
+            hotkey_status_suffix([Some("T"), None, None, None], [false, false, false, false]),
             " · 显示热键注册失败"
         );
         assert_eq!(
-            hotkey_status_suffix(false, "T", false, true, "Ctrl+Alt+D", true),
+            hotkey_status_suffix(
+                [None, Some("Ctrl+Alt+D"), None, None],
+                [false, true, false, false]
+            ),
             " · 热键 选区 Ctrl+Alt+D"
         );
         assert_eq!(
-            hotkey_status_suffix(true, "Ctrl+Alt+T", true, true, "Ctrl+Alt+D", false),
+            hotkey_status_suffix(
+                [Some("Ctrl+Alt+T"), Some("Ctrl+Alt+D"), None, None],
+                [true, false, false, false]
+            ),
             " · 热键 显示 Ctrl+Alt+T · 选区热键注册失败"
         );
         assert_eq!(
-            hotkey_status_suffix(false, "Ctrl+Alt+T", false, false, "Ctrl+Alt+D", false),
+            hotkey_status_suffix([None, None, None, None], [false, false, false, false]),
             ""
         );
     }
@@ -3109,55 +3182,86 @@ mod tests {
         let mut runtime = HotkeyRuntime::default();
         assert!(
             runtime
-                .reload(true, "Ctrl+Alt+Shift+F24", true, "Ctrl+Alt+Shift+F23")
+                .reload([
+                    Some("Ctrl+Alt+Shift+F24"),
+                    Some("Ctrl+Alt+Shift+F23"),
+                    None,
+                    None
+                ])
                 .is_empty()
         );
-        assert!(runtime.show_registered());
-        assert!(runtime.selection_registered());
+        assert!(runtime.registered()[0]);
+        assert!(runtime.registered()[1]);
 
         // Re-saving the same successful configuration is a no-op.
         assert!(
             runtime
-                .reload(true, "Ctrl+Alt+Shift+F24", true, "Ctrl+Alt+Shift+F23")
+                .reload([
+                    Some("Ctrl+Alt+Shift+F24"),
+                    Some("Ctrl+Alt+Shift+F23"),
+                    None,
+                    None
+                ])
                 .is_empty()
         );
-        assert!(runtime.show_registered());
-        assert!(runtime.selection_registered());
+        assert!(runtime.registered()[0]);
+        assert!(runtime.registered()[1]);
 
+        let all = [
+            Some("Ctrl+Alt+Shift+F24"),
+            Some("Ctrl+Alt+Shift+F23"),
+            Some("Ctrl+Alt+Shift+F22"),
+            Some("Ctrl+Alt+Shift+F21"),
+        ];
+        assert!(runtime.reload(all).is_empty());
+        assert_eq!(runtime.registered(), [true; 4]);
+        let duplicate = [None, None, all[2], all[2]];
+        assert_eq!(runtime.reload(duplicate)[0].slot, HotkeySlot::SilentOcr);
+        assert_eq!(runtime.reload(duplicate)[0].slot, HotkeySlot::SilentOcr);
         // Both old registrations are released before the new ones are added.
         assert!(
             runtime
-                .reload(true, "Ctrl+Alt+Shift+F22", true, "Ctrl+Alt+Shift+F21")
+                .reload([
+                    Some("Ctrl+Alt+Shift+F22"),
+                    Some("Ctrl+Alt+Shift+F21"),
+                    None,
+                    None
+                ])
                 .is_empty()
         );
-        assert!(runtime.show_registered());
-        assert!(runtime.selection_registered());
+        assert!(runtime.registered()[0]);
+        assert!(runtime.registered()[1]);
 
         // A duplicate combination leaves the first slot registered and reports
         // the second slot as failed, matching the legacy partial-success reload.
-        let failures = runtime.reload(true, "Ctrl+Alt+Shift+F20", true, "Ctrl+Alt+Shift+F20");
+        let failures = runtime.reload([
+            Some("Ctrl+Alt+Shift+F20"),
+            Some("Ctrl+Alt+Shift+F20"),
+            None,
+            None,
+        ]);
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].slot, HotkeySlot::Selection);
         assert!(matches!(
             &failures[0].error,
             hotkey::HotkeyError::RegistrationFailed(_)
         ));
-        assert!(runtime.show_registered());
-        assert!(!runtime.selection_registered());
+        assert!(runtime.registered()[0]);
+        assert!(!runtime.registered()[1]);
 
         // Disabling both slots drops every registration.
-        assert!(runtime.reload(false, "", false, "").is_empty());
-        assert!(!runtime.show_registered());
-        assert!(!runtime.selection_registered());
+        assert!(runtime.reload([None, None, None, None]).is_empty());
+        assert!(!runtime.registered()[0]);
+        assert!(!runtime.registered()[1]);
 
         // Invalid input fails and is retried instead of being cached as success.
-        let failures = runtime.reload(true, "T", false, "");
+        let failures = runtime.reload([Some("T"), None, None, None]);
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].slot, HotkeySlot::Show);
         assert!(matches!(
             &failures[0].error,
             hotkey::HotkeyError::MissingModifier
         ));
-        assert_eq!(runtime.reload(true, "T", false, "").len(), 1);
+        assert_eq!(runtime.reload([Some("T"), None, None, None]).len(), 1);
     }
 }

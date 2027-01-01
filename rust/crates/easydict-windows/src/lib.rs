@@ -223,11 +223,18 @@ pub mod clipboard {
 #[cfg(windows)]
 pub mod hotkey {
     use std::ptr::null_mut;
+    use std::{cell::RefCell, collections::VecDeque};
     use thiserror::Error;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_HOTKEY};
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE, WM_HOTKEY},
+        },
+    };
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct HotkeySpec {
@@ -317,32 +324,65 @@ pub mod hotkey {
         }
     }
 
-    /// Owns a thread-level Win32 hotkey registration and releases it on drop.
+    // A thread-level WM_HOTKEY can be consumed by the Slint/winit event
+    // loop before our timer sees it. Address a message-only window instead.
+    thread_local! {static PRESSES:RefCell<VecDeque<i32>>=const{RefCell::new(VecDeque::new())};}
+
+    unsafe extern "system" fn on_message(
+        hwnd: HWND,
+        msg: u32,
+        w: WPARAM,
+        l: LPARAM,
+        id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if msg == WM_HOTKEY && w == id {
+            PRESSES.with_borrow_mut(|queue| queue.push_back(id as i32));
+            return 0;
+        }
+        unsafe { DefSubclassProc(hwnd, msg, w, l) }
+    }
+
     pub struct HotkeyRegistration {
         id: i32,
+        hwnd: HWND,
     }
 
     impl HotkeyRegistration {
         pub fn register(id: i32, sequence: &str) -> Result<Self, HotkeyError> {
             let spec = HotkeySpec::parse(sequence)?;
-            // hWnd = NULL posts WM_HOTKEY to the registering thread queue,
-            // which the app polls on its Slint event loop.
-            let ok = unsafe {
-                RegisterHotKey(
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    0,
+                    windows_sys::w!("STATIC"),
+                    windows_sys::w!("EasydictRustHotkey"),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND_MESSAGE,
                     null_mut(),
-                    id,
-                    spec.modifiers | MOD_NOREPEAT,
-                    spec.virtual_key,
-                )
-            };
-            if ok == 0 {
-                return Err(HotkeyError::RegistrationFailed(
-                    std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
-                ));
+                    null_mut(),
+                    std::ptr::null(),
+                );
+                if hwnd.is_null()
+                    || SetWindowSubclass(hwnd, Some(on_message), id as usize, 0) == 0
+                    || RegisterHotKey(hwnd, id, spec.modifiers | MOD_NOREPEAT, spec.virtual_key)
+                        == 0
+                {
+                    let error = std::io::Error::last_os_error()
+                        .raw_os_error()
+                        .unwrap_or_default();
+                    if !hwnd.is_null() {
+                        RemoveWindowSubclass(hwnd, Some(on_message), id as usize);
+                        DestroyWindow(hwnd);
+                    }
+                    return Err(HotkeyError::RegistrationFailed(error as u32));
+                }
+                Ok(Self { id, hwnd })
             }
-            Ok(Self { id })
         }
-
         pub fn id(&self) -> i32 {
             self.id
         }
@@ -351,25 +391,36 @@ pub mod hotkey {
     impl Drop for HotkeyRegistration {
         fn drop(&mut self) {
             unsafe {
-                UnregisterHotKey(null_mut(), self.id);
+                UnregisterHotKey(self.hwnd, self.id);
+                RemoveWindowSubclass(self.hwnd, Some(on_message), self.id as usize);
+                DestroyWindow(self.hwnd);
             }
+            PRESSES.with_borrow_mut(|queue| queue.retain(|&id| id != self.id));
         }
     }
 
-    /// Drains pending hotkey presses from the current thread's message queue.
-    /// Returns the application-defined registration id.
     pub fn poll_pressed() -> Option<i32> {
-        let mut message: MSG = unsafe { std::mem::zeroed() };
-        loop {
-            let available =
-                unsafe { PeekMessageW(&mut message, null_mut(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE) };
-            if available == 0 {
-                return None;
-            }
-            if message.message == WM_HOTKEY {
-                return Some(message.wParam as i32);
-            }
+        PRESSES.with_borrow_mut(VecDeque::pop_front)
+    }
+
+    #[test]
+    #[ignore = "temporarily registers Ctrl+Alt+Shift+F24"]
+    fn dispatch_survives_normal_message_pump() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, PM_REMOVE, PeekMessageW, PostMessageW,
+        };
+        let key = HotkeyRegistration::register(4, "Ctrl+Alt+Shift+F24").unwrap();
+        unsafe {
+            assert_ne!(PostMessageW(key.hwnd, WM_HOTKEY, 4, 0), 0);
+            let mut msg = std::mem::zeroed();
+            assert_ne!(
+                PeekMessageW(&mut msg, key.hwnd, WM_HOTKEY, WM_HOTKEY, PM_REMOVE),
+                0
+            );
+            DispatchMessageW(&msg);
         }
+        assert_eq!(poll_pressed(), Some(4));
+        assert_eq!(poll_pressed(), None);
     }
 
     #[cfg(test)]

@@ -91,8 +91,8 @@ target while the migration is incomplete; none of its files are removed here.
 - `easydict-windows`: native Win32 platform services. Clipboard Unicode read
   and write are implemented directly through OpenClipboard/GlobalAlloc/
   SetClipboardData and wired to the app's Paste source / Copy result buttons.
-  Global hotkey parsing plus RegisterHotKey/UnregisterHotKey and thread-queue
-  polling are implemented; the app optionally registers ShowWindowHotkey when
+  Global shortcuts use RegisterHotKey/UnregisterHotKey with message-only
+  windows so the Slint message pump dispatches each WM_HOTKEY before polling; the app optionally registers ShowWindowHotkey when
   enabled in migrated settings. WM_HOTKEY hides only a visible foreground
   window; a background or hidden window is shown, restored if minimized, and
   activated.
@@ -130,8 +130,14 @@ target while the migration is incomplete; none of its files are removed here.
   Only recognized text enters the normal translation pipeline, which may send
   it to the selected provider. No screenshot is saved or copied to the clipboard.
   Install Windows OCR language features for the desired languages. Oversized
-  regions are rejected at the engine limit. OCR hotkeys, silent mode, language
-  settings UI and small-text retry remain pending.
+  regions are rejected at the engine limit. The settings window lists installed
+  OCR language tags and accepts a tag or auto. The recognition worker retries
+  blank or small text with bilinear enlargement up to 4x, bounded by the
+  engine and a 16-megapixel budget, keeping the more complete reading.
+  Enable the screenshot shortcut (Ctrl+Alt+S) or silent OCR shortcut
+  (Ctrl+Alt+Shift+S) in settings. Silent OCR writes the recognized text to
+  the clipboard and skips the app's clipboard translation monitor. New
+  Rust profiles keep global shortcuts opt-in.
   Run `cargo test -p easydict-windows ocr::tests -- --include-ignored --test-threads=1`
   on a Windows desktop with English OCR to exercise generated text, cancellation
   and region capture over a temporary test window.
@@ -173,9 +179,8 @@ target while the migration is incomplete; none of its files are removed here.
   back to the first recognized legacy service. `AppTheme`
   maps System/Light/Dark to Slint's native ColorScheme and the UI cycles and
   persists it at runtime.
-  Clipboard paste/copy uses the native Rust Win32 module. Only the show-window
-  and selection-translation shortcuts are wired so far; OCR/mini/fixed-window
-  and other hotkey actions are still pending.
+  Clipboard paste/copy uses the native Rust Win32 module. Mini and fixed
+  window shortcuts are still pending.
   `AlwaysOnTop` maps to Slint's native window level with a runtime button that
   persists changes. Close requests honor `CloseToBackground` (hide window) or
   quit the Slint event loop.
@@ -211,10 +216,10 @@ target while the migration is incomplete; none of its files are removed here.
   and fresh-translation paths send text to the SAPI worker with the target
   language's BCP-47 tag; the setting persists and updates runtime state
   immediately.
-  The settings window also edits the show-window and selection-translation
-  hotkey enable flags and sequences. Saving reloads both registrations
+  The settings window edits shortcut sequences and enable flags for show,
+  selection translation, screenshot translation and silent OCR. Saving reloads all four
   immediately on the UI thread: existing registrations are released first,
-  enabled slots are re-registered with IDs 1 and 2, and failures are reported
+  enabled slots are re-registered with IDs 1 through 4, and failures are reported
   in the settings status with a concrete parse or Windows error (the main
   status shows registered/failed slot labels). A configuration that already
   registered successfully is not churned on unrelated saves, while a previous

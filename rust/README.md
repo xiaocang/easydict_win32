@@ -161,8 +161,21 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   the address drops the saved key. Redirects and system proxies are disabled
   for this provider. This build stores one independent Rust gateway in
   `RustMagpieEndpoint`, `RustMagpieModel`, `RustMagpieAllowRemote` and
-  DPAPI-protected `RustMagpieApiKey`. Existing WinUI AI profile collections
-  are preserved and still need multi-account routing.
+  DPAPI-protected `RustMagpieApiKey`.
+- On startup the Rust app reads version 1 of the WinUI `AiServiceProfiles`
+  collection. Legacy service IDs and `ai-profile:<ProfileId>` entries route
+  to their own account configuration for OpenAI, Ollama, DeepSeek, Groq,
+  Zhipu, Kimi, OpenRouter, OrcaRouter, Gemini, Custom OpenAI, Magpie and
+  Doubao. Choose the account in 翻译服务 for Main, Mini (including OCR)
+  or Fixed, or select it for hover lookup. Disabled accounts are skipped.
+  Imported accounts use their own `AiProfileSecret:<ProfileId>:apiKey`
+  and ignore global provider environment overrides. A profile using a legacy
+  ID takes precedence over that provider's standalone settings. Account
+  identity, configuration and revision participate in Rust cache keys.
+  The current 8-bit service table allows 236 additional profiles. Invalid
+  collections disable these AI providers until fixed. Account definitions
+  remain read-only in Rust. Restart after making changes in WinUI. The
+  account editor, Copilot and CLI providers still need migration.
 - Doubao Seed Translation uses the original `doubao` service ID, the
   `doubao-seed-translation-250915` model and the Ark Responses endpoint.
   It sends source text and translation options for 20 supported languages,

@@ -132,6 +132,12 @@ fn local_ppocr_translation_without_windows_fallback() {
 
 #[test]
 #[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
+fn screenshot_routes_winui_accounts_and_isolates_cache() {
+    exercise("accounts");
+}
+
+#[test]
+#[ignore = "needs interactive desktop, English OCR and free Ctrl+Alt+Shift+F23"]
 fn screenshot_magpie_translation_and_cache() {
     exercise("magpie");
 }
@@ -219,7 +225,7 @@ fn exercise(path: &str) {
     }
     let mut settings = serde_json::json!({
         "PpOcrV6ModelId":"PP-OCRv6_medium","PpOcrV6AllowFallback":(path=="fallback"),
-        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"|"doubao"|"magpie"=>0,"/api/generate"=>1,_=>2}),
+        "OcrEngine":(match path {"ppocr"|"fallback"=>3,""|"grammar"|"doubao"|"magpie"|"accounts"=>0,"/api/generate"=>1,_=>2}),
         "OcrModel":"glm-ocr","OcrEndpoint":target,"RustOcrAllowedEndpoint":target,
         "OcrApiKey":"test-secret",
         "HistoryEnabled":true,"EnableOcrTranslateHotkey":true,
@@ -228,6 +234,27 @@ fn exercise(path: &str) {
         "GrammarIncludeExplanations":true,"DomainGlossaryEnabled":true,"CustomGlossaryTerms":"World => Planet",
         "MainWindowEnabledServices":["custom-openai"],"MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint
     });
+    if path == "accounts" {
+        settings["AiServiceProfilesSchemaVersion"] = 1.into();
+        settings["AiServiceProfiles"] = serde_json::json!([]);
+        for (id, service) in [
+            ("one", "custom-openai"),
+            ("two", "ai-profile:two"),
+            ("disabled", "ai-profile:disabled"),
+        ] {
+            settings["AiServiceProfiles"].as_array_mut().unwrap().push(serde_json::json!({
+                "ProfileId":id,"ProviderType":"custom-openai","ServiceId":service,"Name":"Shared label","ConfigurationRevision":1,
+                "IsEnabled":id!="disabled","Configuration":{"model":"same-model","endpoint":endpoint}
+            }));
+            settings[format!("AiProfileSecret:{id}:apiKey")] =
+                easydict_windows::credentials::protect(&format!("test-{id}"))
+                    .unwrap()
+                    .into();
+        }
+        settings["MiniWindowEnabledServices"] =
+            serde_json::json!(["ai-profile:disabled", "ai-profile:two", "custom-openai"]);
+        settings["MiniWindowServiceEnabledQuery"] = serde_json::json!({"custom-openai":false});
+    }
     if path == "magpie" {
         settings["MiniWindowEnabledServices"] = serde_json::json!(["magpie"]);
         settings["RustMagpieEndpoint"] = endpoint.as_str().into();
@@ -355,6 +382,10 @@ fn exercise(path: &str) {
         assert_eq!(request["model"], "fixture-magpie");
         assert_eq!(request["temperature"], 0.3);
     }
+    if path == "accounts" {
+        assert!(headers.contains("authorization: bearer test-two"));
+        assert_eq!(request["model"], "same-model");
+    }
     let input = if doubao {
         assert!(headers.contains("/api/v3/responses"));
         assert!(headers.contains("authorization: bearer test-doubao"));
@@ -404,6 +435,9 @@ fn exercise(path: &str) {
             serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
         rows.into_iter().next()
     });
+    if path == "accounts" {
+        assert_eq!(record["service"], "Shared label");
+    }
     if path == "magpie" {
         assert_eq!(record["service"], "Magpie");
     }
@@ -455,7 +489,7 @@ fn exercise(path: &str) {
     );
     drop(app);
     wait_for("OCR worker exit", || workers(pid).is_empty().then_some(()));
-    if path.is_empty() || grammar || path == "magpie" {
+    if path.is_empty() || grammar || matches!(path, "magpie" | "accounts") {
         assert!(dir.join("rust-translation-cache.db").is_file());
         fs::rename(&history, dir.join("second.json")).unwrap();
         let restarted = spawn();
@@ -473,6 +507,33 @@ fn exercise(path: &str) {
             assert_eq!(restored[field], record[field]);
         }
         drop(restarted);
+    }
+    if path == "accounts" {
+        // Same source, display name, model and endpoint. Account and revision
+        // changes must each independently bypass the earlier cached response.
+        for (revision, id) in [(2, "two"), (1, "one")] {
+            fs::rename(&history, dir.join(format!("before-{id}.json"))).unwrap();
+            settings["AiServiceProfiles"][1]["ConfigurationRevision"] = revision.into();
+            if id == "one" {
+                settings["MiniWindowEnabledServices"] = serde_json::json!(["custom-openai"]);
+                settings["MiniWindowServiceEnabledQuery"] = serde_json::json!({});
+            }
+            fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+            let app = spawn();
+            capture(app.0.id(), false, "HELLO WORLD");
+            let (mut stream, req, headers) = receive(&listener);
+            assert!(headers.contains(&format!("authorization: bearer test-{id}")));
+            assert_eq!(req["model"], "same-model");
+            let body = response.replace("你好，世界", id);
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            drop(stream);
+            wait_for("account-specific result", || {
+                let rows: Vec<serde_json::Value> =
+                    serde_json::from_slice(&fs::read(&history).ok()?).ok()?;
+                (rows.first()?["translation"] == id).then_some(())
+            });
+            drop(app);
+        }
     }
     unsafe {
         DestroyWindow(fixture);

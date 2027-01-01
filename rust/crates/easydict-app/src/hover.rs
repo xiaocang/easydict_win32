@@ -21,7 +21,7 @@ pub fn load(window: &SettingsWindow, s: &AppSettings) {
     );
     window.set_hover_ocr(s.hover_word_lookup_use_ocr_fallback);
     let mut labels = vec![slint::SharedString::from("自动")];
-    labels.extend((0..ENGINE_COUNT).map(|n| slint::SharedString::from(engine_name(n))));
+    labels.extend((0..accounts::count()).map(|n| slint::SharedString::from(engine_name(n))));
     let index = if s.hover_word_lookup_service_id.is_empty() {
         0
     } else if let Some(n) = engine_index_for_service(&s.hover_word_lookup_service_id) {
@@ -43,7 +43,7 @@ pub fn save(window: &SettingsWindow, s: &mut AppSettings) {
     s.hover_word_lookup_use_ocr_fallback = window.get_hover_ocr();
     match window.get_hover_service() {
         0 => s.hover_word_lookup_service_id.clear(),
-        n if (1..=ENGINE_COUNT as i32).contains(&n) => {
+        n if (1..=accounts::count() as i32).contains(&n) => {
             s.hover_word_lookup_service_id = engine_id((n - 1) as u8).into()
         }
         _ => {}

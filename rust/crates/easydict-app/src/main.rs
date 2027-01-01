@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod accounts;
 mod documents;
 mod guide;
 mod hover;
@@ -56,7 +57,7 @@ slint::slint! {
         if root.readings!="": Text {text:root.readings; color:#0891b2; font-size:10px * root.scale * root.phonetic;wrap:word-wrap;}
         Text {text:root.body;font-size:14px * root.scale;wrap:word-wrap;vertical-alignment:top;}
     }
-    export struct ServiceOption {name:string, main:int, mini:int, fixed:int}
+    export struct ServiceOption {available:bool,name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
         preferred-width: 720px;
@@ -657,9 +658,9 @@ slint::slint! {
                         }
                         for option[i] in root.service-options: HorizontalBox {
                             Text {text:option.name;horizontal-stretch:1;vertical-alignment:center;}
-                            ComboBox {width:108px; model:["关闭","手动查询","自动查询"];current-index:option.main;selected(v)=>{root.set-mode(i,0,self.current-index);}}
-                            ComboBox {width:108px; model:["关闭","手动查询","自动查询"];current-index:option.mini;selected(v)=>{root.set-mode(i,1,self.current-index);}}
-                            ComboBox {width:108px; model:["关闭","手动查询","自动查询"];current-index:option.fixed;selected(v)=>{root.set-mode(i,2,self.current-index);}}
+                            ComboBox {enabled:option.available;width:108px; model:["关闭","手动查询","自动查询"];current-index:option.main;selected(v)=>{root.set-mode(i,0,self.current-index);}}
+                            ComboBox {enabled:option.available;width:108px; model:["关闭","手动查询","自动查询"];current-index:option.mini;selected(v)=>{root.set-mode(i,1,self.current-index);}}
+                            ComboBox {enabled:option.available;width:108px; model:["关闭","手动查询","自动查询"];current-index:option.fixed;selected(v)=>{root.set-mode(i,2,self.current-index);}}
                         }
                     }
                 }
@@ -1070,6 +1071,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    accounts::init(&settings_file);
     let settings = settings_file.settings().clone();
     let show_guide = guide::should_show(
         &settings,
@@ -1156,7 +1158,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .collect::<Vec<_>>(),
     )));
     ui.set_engines(slint::ModelRc::new(slint::VecModel::from(
-        (0..ENGINE_COUNT)
+        (0..accounts::count())
             .map(|i| slint::SharedString::from(engine_name(i)))
             .collect::<Vec<_>>(),
     )));
@@ -1540,7 +1542,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let Ok(next) = u8::try_from(choice) else {
                 return;
             };
-            if next >= ENGINE_COUNT {
+            if next >= accounts::count() || !accounts::available(next) {
+                ui.set_engine_index(engine_state.load(Ordering::Relaxed).into());
+                ui.set_status_text("AI 账户已停用或配置无效".into());
                 return;
             }
             engine_state.store(next, Ordering::Relaxed);
@@ -2083,9 +2087,11 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     ui.invoke_refresh_services();
     ui.invoke_focus_input();
-    let requests = Arc::new(std::array::from_fn::<_, { ENGINE_COUNT as usize }, _>(
-        |_| requests::Requests::default(),
-    ));
+    let requests = Arc::new(
+        (0..accounts::count())
+            .map(|_| requests::Requests::default())
+            .collect::<Vec<_>>(),
+    );
     let queue = requests::Requests::default();
     ui.on_invalidate_translation({
         let selected = history_selected.clone();
@@ -2494,84 +2500,101 @@ impl Translator {
             openai_config,
             glossary_terms,
         } = self;
-        let result = match *selected_engine {
-            0 => {
-                static PROVIDER: std::sync::OnceLock<YoudaoProvider> = std::sync::OnceLock::new();
-                let provider = PROVIDER.get_or_init(YoudaoProvider::new);
-                if interactive {
-                    provider.lookup(&request)
-                } else {
-                    provider.translate(&request)
+        let account = accounts::get(*selected_engine);
+        let result = if !accounts::available(*selected_engine) {
+            return Err(easydict_core::ProviderError::Upstream(
+                "AI 账户已停用或配置无效".into(),
+            ));
+        } else if let Some(account) = account {
+            let key = keys.account_keys.get(selected_engine).ok_or_else(|| {
+                easydict_core::ProviderError::Upstream("无法解密 AI 账户密钥".into())
+            })?;
+            account.translate(key, &request, |delta| paint_stream(delta))
+        } else {
+            match *selected_engine {
+                0 => {
+                    static PROVIDER: std::sync::OnceLock<YoudaoProvider> =
+                        std::sync::OnceLock::new();
+                    let provider = PROVIDER.get_or_init(YoudaoProvider::new);
+                    if interactive {
+                        provider.lookup(&request)
+                    } else {
+                        provider.translate(&request)
+                    }
                 }
-            }
-            1 => {
-                static PROVIDER: std::sync::OnceLock<GoogleProvider> = std::sync::OnceLock::new();
-                PROVIDER
-                    .get_or_init(GoogleProvider::new)
-                    .translate(&request)
-            }
-            CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
-            MAGPIE => keys.magpie.translate(&request, |delta| paint_stream(delta)),
-            VOLCANO => MachineTranslation::Volcano.translate_with_id(
-                &keys.volcano.id,
-                &keys.volcano.secret,
-                &request,
-            ),
-            NIUTRANS => MachineTranslation::NiuTrans.translate(&keys.niutrans, &request),
-            8 => DeepLProvider::new(keys.deepl.as_str())
-                .with_web_first(*deepl_use_free_api)
-                .with_quality_optimized(*deepl_use_quality_optimized)
-                .translate(&request),
-            9 => GeminiProvider::new(keys.gemini.as_str())
-                .with_model(gemini_model.as_str())
-                .translate_stream(&request, |delta| paint_stream(delta)),
-            10 => {
-                let config = ollama_config;
-                OpenAiCompatibleProvider::ollama()
-                    .with_endpoint(config.endpoint.as_str())
-                    .with_model(config.model.as_str())
-                    .with_prompt_style(config.prompt_style.clone())
-                    .translate_stream(&request, |delta| paint_stream(delta))
-            }
-            12 => {
-                if custom_openai_config.endpoint.trim().is_empty() {
-                    Err(easydict_core::ProviderError::Upstream(
-                        "Custom OpenAI endpoint is not configured".into(),
-                    ))
-                } else {
-                    let provider = OpenAiCompatibleProvider::new(
-                        "custom-openai",
-                        "Custom OpenAI",
-                        custom_openai_config.endpoint.as_str(),
-                        keys.get(12).to_owned(),
-                        custom_openai_config.model.as_str(),
-                    )
-                    .with_optional_api_key()
-                    .with_api_format(ApiFormat::detect_from_endpoint(
-                        custom_openai_config.endpoint.as_str(),
-                    ));
+                1 => {
+                    static PROVIDER: std::sync::OnceLock<GoogleProvider> =
+                        std::sync::OnceLock::new();
+                    PROVIDER
+                        .get_or_init(GoogleProvider::new)
+                        .translate(&request)
+                }
+                CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
+                MAGPIE => keys.magpie.translate(&request, |delta| paint_stream(delta)),
+                VOLCANO => MachineTranslation::Volcano.translate_with_id(
+                    &keys.volcano.id,
+                    &keys.volcano.secret,
+                    &request,
+                ),
+                NIUTRANS => MachineTranslation::NiuTrans.translate(&keys.niutrans, &request),
+                8 => DeepLProvider::new(keys.deepl.as_str())
+                    .with_web_first(*deepl_use_free_api)
+                    .with_quality_optimized(*deepl_use_quality_optimized)
+                    .translate(&request),
+                9 => GeminiProvider::new(keys.gemini.as_str())
+                    .with_model(gemini_model.as_str())
+                    .translate_stream(&request, |delta| paint_stream(delta)),
+                10 => {
+                    let config = ollama_config;
+                    OpenAiCompatibleProvider::ollama()
+                        .with_endpoint(config.endpoint.as_str())
+                        .with_model(config.model.as_str())
+                        .with_prompt_style(config.prompt_style.clone())
+                        .translate_stream(&request, |delta| paint_stream(delta))
+                }
+                12 => {
+                    if custom_openai_config.endpoint.trim().is_empty() {
+                        Err(easydict_core::ProviderError::Upstream(
+                            "Custom OpenAI endpoint is not configured".into(),
+                        ))
+                    } else {
+                        let provider = OpenAiCompatibleProvider::new(
+                            "custom-openai",
+                            "Custom OpenAI",
+                            custom_openai_config.endpoint.as_str(),
+                            keys.get(12).to_owned(),
+                            custom_openai_config.model.as_str(),
+                        )
+                        .with_optional_api_key()
+                        .with_api_format(ApiFormat::detect_from_endpoint(
+                            custom_openai_config.endpoint.as_str(),
+                        ));
+                        provider.translate_stream(&request, |delta| paint_stream(delta))
+                    }
+                }
+                13 => {
+                    let format = ApiFormat::detect_from_endpoint(openai_config.endpoint.as_str());
+                    OpenAiCompatibleProvider::openai(keys.get(13).to_owned())
+                        .with_endpoint(openai_config.endpoint.as_str())
+                        .with_model(openai_config.model.as_str())
+                        .with_api_format(format)
+                        .translate_stream(&request, |delta| paint_stream(delta))
+                }
+                engine => {
+                    let mut provider = openai_provider(engine, &keys.openai);
+                    if let Some(config) = preset {
+                        provider = provider
+                            .with_model(config.model.as_str())
+                            .with_endpoint(config.endpoint.as_str());
+                    }
                     provider.translate_stream(&request, |delta| paint_stream(delta))
                 }
             }
-            13 => {
-                let format = ApiFormat::detect_from_endpoint(openai_config.endpoint.as_str());
-                OpenAiCompatibleProvider::openai(keys.get(13).to_owned())
-                    .with_endpoint(openai_config.endpoint.as_str())
-                    .with_model(openai_config.model.as_str())
-                    .with_api_format(format)
-                    .translate_stream(&request, |delta| paint_stream(delta))
-            }
-            engine => {
-                let mut provider = openai_provider(engine, &keys.openai);
-                if let Some(config) = preset {
-                    provider = provider
-                        .with_model(config.model.as_str())
-                        .with_endpoint(config.endpoint.as_str());
-                }
-                provider.translate_stream(&request, |delta| paint_stream(delta))
-            }
         };
         result.map(|mut result| {
+            if let Some(account) = account {
+                result.service = account.label.clone();
+            }
             if request.grammar.is_none()
                 && !glossary_terms.is_empty()
                 && Language::from_code(&request.to) == Language::SimplifiedChinese
@@ -2641,6 +2664,12 @@ fn history_metadata_error_message(error: MetadataError) -> String {
 }
 
 fn engine_name(index: u8) -> &'static str {
+    if !accounts::available(index) && accounts::get(index).is_none() {
+        return "AI 账户配置无效";
+    }
+    if let Some(a) = accounts::get(index) {
+        return &a.label;
+    }
     match index {
         0 => "Youdao",
         1 => "Google Translate",
@@ -2693,7 +2722,7 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
 ];
 
 fn engine_id(index: u8) -> &'static str {
-    ENGINE_IDS[index as usize % ENGINE_IDS.len()]
+    accounts::get(index).map_or_else(|| ENGINE_IDS[index as usize], |a| a.id())
 }
 
 fn initial_engine(preferred: Option<&str>, legacy_services: &[String]) -> u8 {
@@ -2726,6 +2755,9 @@ struct EngineCredential {
 }
 
 fn engine_credential(engine: u8) -> Option<EngineCredential> {
+    if accounts::get(engine).is_some() {
+        return None;
+    }
     let (setting_key, environment_key, slot) = match engine {
         2 => (
             "DeepSeekApiKey",
@@ -2782,6 +2814,7 @@ struct ProviderKeys {
     caiyun: String,
     niutrans: String,
     volcano: mt_settings::VolcanoKeys,
+    account_keys: Arc<std::collections::BTreeMap<u8, String>>,
     magpie: easydict_openai::magpie::Gateway,
 }
 
@@ -2791,6 +2824,7 @@ impl Default for ProviderKeys {
             openai: std::array::from_fn(|_| String::new()),
             caiyun: String::new(),
             niutrans: String::new(),
+            account_keys: Default::default(),
             magpie: Default::default(),
             volcano: Default::default(),
             deepl: String::new(),
@@ -2806,7 +2840,25 @@ impl ProviderKeys {
             volcano: mt_settings::VolcanoKeys::load(settings_file),
             ..Self::default()
         };
-        for engine in 2..ENGINE_COUNT {
+        for engine in 2..accounts::count() {
+            if let Some(account) = accounts::get(engine) {
+                if account.enabled() {
+                    let secret = if account.base == 10 {
+                        Some(String::new())
+                    } else {
+                        credentials::unprotect_or_plaintext(
+                            settings_file
+                                .raw_string(&account.secret_field)
+                                .unwrap_or_default(),
+                        )
+                        .ok()
+                    };
+                    if let Some(key) = secret {
+                        Arc::make_mut(&mut keys.account_keys).insert(engine, key);
+                    }
+                }
+                continue;
+            }
             if let Some(credential) = engine_credential(engine) {
                 let value = configured_api_key(
                     settings_file,
@@ -2820,6 +2872,9 @@ impl ProviderKeys {
     }
 
     fn get(&self, engine: u8) -> &str {
+        if let Some(key) = self.account_keys.get(&engine) {
+            return key;
+        }
         match engine_credential(engine).map(|credential| credential.slot) {
             Some(CredentialSlot::OpenAi(index)) => &self.openai[index],
             Some(CredentialSlot::Caiyun) => &self.caiyun,
@@ -2888,7 +2943,9 @@ fn sync_credential_ui(ui: &AppWindow, engine: u8, provider_keys: &Mutex<Provider
             .unwrap_or(false);
     ui.set_api_key_enabled(uses_key);
     ui.set_api_key_input("".into());
-    let placeholder = if engine == MAGPIE {
+    let placeholder = if accounts::get(engine).is_some() {
+        "使用原版 AI 账户配置，修改后重启生效"
+    } else if engine == MAGPIE {
         "请在设置的 Magpie 分组管理网关、模型和密钥"
     } else if engine == VOLCANO {
         if provider_keys
@@ -3073,6 +3130,10 @@ fn refresh_runtime_engine_config(
 }
 
 fn engine_index_for_service(service: &str) -> Option<u8> {
+    let i = accounts::index(service).or_else(|| builtin_index(service))?;
+    accounts::available(i).then_some(i)
+}
+fn builtin_index(service: &str) -> Option<u8> {
     match service.to_ascii_lowercase().as_str() {
         "youdao" => Some(0),
         "google" | "google_web" => Some(1),
@@ -3138,6 +3199,7 @@ fn source_language_index(code: &str) -> u8 {
 }
 
 fn engine_supports_language(engine: u8, language: Language) -> bool {
+    let engine = accounts::get(engine).map_or(engine, |a| a.base);
     match engine {
         0 => easydict_youdao::supports_language(language),
         1 => easydict_google::supports_language(language),

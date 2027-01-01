@@ -82,8 +82,9 @@ pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
     window.set_mini_key(s.show_mini_window_hotkey.clone().into());
     window.set_fixed_key(s.show_fixed_window_hotkey.clone().into());
     let choices = Rc::new(VecModel::from(
-        (0..ENGINE_COUNT)
+        (0..accounts::count())
             .map(|i| ServiceOption {
+                available: accounts::available(i),
                 name: engine_name(i).into(),
                 main: single
                     .map_or_else(|| mode(s, 0, i), |chosen| if chosen == i { 2 } else { 0 }),
@@ -123,6 +124,9 @@ pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
     let mut main_changed = false;
     for (index, option) in window.get_service_options().iter().enumerate() {
         let i = index as u8;
+        if !accounts::available(i) {
+            continue;
+        }
         if (single.is_none() || edited) && option.main != mode(s, 0, i) {
             main_changed = true;
             set_mode(
@@ -167,6 +171,9 @@ pub fn correction_body(original: &str, corrected: &str, explanation: Option<&str
 }
 
 fn grammar_capable(engine: u8, language: Language, keys: &ProviderKeys, s: &AppSettings) -> bool {
+    if let Some(a) = accounts::get(engine) {
+        return engine_supports_language(engine, language) && a.grammar(keys.get(engine));
+    }
     engine_supports_language(engine, language)
         && match engine {
             MAGPIE => keys.magpie.configured(),

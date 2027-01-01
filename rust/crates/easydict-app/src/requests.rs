@@ -101,51 +101,56 @@ impl Translator {
             hash.update((value.len() as u64).to_le_bytes());
             hash.update(value.as_bytes());
         };
-        if let Some(preset) = &self.preset {
-            field(&preset.model);
-            field(&preset.endpoint);
-        }
-        match self.selected_engine {
-            crate::MAGPIE => {
-                field(&self.keys.magpie.endpoint);
-                field(&self.keys.magpie.model);
-                field(if self.keys.magpie.configured() {
-                    "enabled"
-                } else {
-                    "disabled"
-                });
+        if let Some(account) = crate::accounts::get(self.selected_engine) {
+            field("winui-account-v1");
+            field(account.scope());
+        } else {
+            if let Some(preset) = &self.preset {
+                field(&preset.model);
+                field(&preset.endpoint);
             }
-            8 => {
-                field(if self.deepl_use_free_api {
-                    "free"
-                } else {
-                    "paid"
-                });
-                field(if self.deepl_use_quality_optimized {
-                    "quality"
-                } else {
-                    "default"
-                });
-            }
-            9 => field(&self.gemini_model),
-            10 => {
-                let config = &self.ollama_config;
-                field(&config.endpoint);
-                field(&config.model);
-                field(super::prompt_style_name(&config.prompt_style));
-                if let PromptStyle::Custom(prompt) = &config.prompt_style {
-                    field(prompt);
+            match self.selected_engine {
+                crate::MAGPIE => {
+                    field(&self.keys.magpie.endpoint);
+                    field(&self.keys.magpie.model);
+                    field(if self.keys.magpie.configured() {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    });
                 }
+                8 => {
+                    field(if self.deepl_use_free_api {
+                        "free"
+                    } else {
+                        "paid"
+                    });
+                    field(if self.deepl_use_quality_optimized {
+                        "quality"
+                    } else {
+                        "default"
+                    });
+                }
+                9 => field(&self.gemini_model),
+                10 => {
+                    let config = &self.ollama_config;
+                    field(&config.endpoint);
+                    field(&config.model);
+                    field(super::prompt_style_name(&config.prompt_style));
+                    if let PromptStyle::Custom(prompt) = &config.prompt_style {
+                        field(prompt);
+                    }
+                }
+                12 => {
+                    field(&self.custom_openai_config.endpoint);
+                    field(&self.custom_openai_config.model);
+                }
+                13 => {
+                    field(&self.openai_config.endpoint);
+                    field(&self.openai_config.model);
+                }
+                _ => {}
             }
-            12 => {
-                field(&self.custom_openai_config.endpoint);
-                field(&self.custom_openai_config.model);
-            }
-            13 => {
-                field(&self.openai_config.endpoint);
-                field(&self.openai_config.model);
-            }
-            _ => {}
         }
         if !self.glossary_terms.is_empty() {
             hash.update(b"glossary-v2");

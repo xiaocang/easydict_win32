@@ -325,6 +325,22 @@ impl SettingsFile {
         &mut self.settings
     }
 
+    /// Borrow the WinUI account collection without rewriting its schema on save.
+    pub fn ai_profiles(&self) -> Result<&[Value], &'static str> {
+        let version = self.values.get("AiServiceProfilesSchemaVersion");
+        let profiles = self.values.get("AiServiceProfiles");
+        if version.is_none() && profiles.is_none() {
+            return Ok(&[]);
+        }
+        if version.and_then(Value::as_i64) != Some(1) {
+            return Err("不支持的 AI 账户版本");
+        }
+        profiles
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .ok_or("AI 账户列表格式无效")
+    }
+
     /// Read a single raw legacy value without deserializing it into the typed,
     /// printable settings model. Used for DPAPI-protected credential fields.
     pub fn raw_string(&self, key: &str) -> Option<&str> {

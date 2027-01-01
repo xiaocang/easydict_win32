@@ -102,3 +102,45 @@ fn desktop_input_latency() {
         times[10]
     );
 }
+
+#[test]
+#[ignore = "release detector and CTC microbenchmark"]
+fn postprocessing_latency() {
+    let image = Image {
+        bgra: &[],
+        w: 1920,
+        h: 1088,
+    };
+    let mut map = vec![0.; image.w * image.h];
+    for y in 0..image.h {
+        for x in 0..image.w {
+            if y % 32 < 14 && x % 240 < 190 {
+                map[y * image.w + x] = 0.95;
+            }
+        }
+    }
+    let chars = vec![String::from("A"); 18000];
+    let mut data = vec![0.; 18001 * 80];
+    for (i, row) in data.chunks_exact_mut(18001).enumerate() {
+        row[(i * 7919 + 1) % 18001] = 1.;
+    }
+    let mut det = vec![];
+    let mut rec = vec![];
+    for _ in 0..21 {
+        let mut copy = map.clone();
+        let start = Instant::now();
+        let boxes = image.boxes(&mut copy, &[1, 1, 1088, 1920]).unwrap();
+        det.push(start.elapsed());
+        assert_eq!(boxes.len(), 272);
+        let start = Instant::now();
+        let text = pixels::decode(std::hint::black_box(&data), &[1, 80, 18001], &chars).unwrap();
+        rec.push(start.elapsed());
+        assert_eq!(text.len(), 80);
+    }
+    det.sort();
+    rec.sort();
+    println!(
+        "1920x1088 boxes {:?}, 80x18001 CTC {:?} (21 runs, median)",
+        det[10], rec[10]
+    );
+}

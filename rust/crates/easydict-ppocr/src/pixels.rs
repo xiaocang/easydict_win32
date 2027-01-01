@@ -107,36 +107,42 @@ impl Image<'_> {
             }
         }
         let mut out = vec![];
-        let mut queue = Vec::<u32>::new();
+        // Consume each horizontal run once. Only pending spans stay on
+        // the stack, even when a component fills the entire screenshot.
+        let mut pending = Vec::new();
         for start in 0..scores.len() {
             if scores[start] < 0.2 {
                 continue;
             }
-            queue.clear();
-            queue.push(start as u32);
-            let mut total = std::mem::take(&mut scores[start]) as f64;
-            let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
-            let mut head = 0;
-            while head < queue.len() {
-                let p = queue[head] as usize;
-                head += 1;
-                let (x, y) = (p % w, p / w);
-                left = left.min(x);
+            let mut component = Component::default();
+            let (x, y) = (start % w, start / w);
+            component.take_run(&mut scores[y * w..][..w], x, y, &mut pending);
+            let (mut left, mut top, mut right, mut bottom) = (x, y, x + 1, y + 1);
+            while let Some((offset, len)) = pending.pop() {
+                let (a, y) = (offset as usize % w, offset as usize / w);
+                let b = a + len as usize;
+                left = left.min(a);
+                right = right.max(b);
                 top = top.min(y);
-                right = right.max(x + 1);
                 bottom = bottom.max(y + 1);
-                for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
-                    for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
-                        let n = ny * w + nx;
-                        if scores[n] >= 0.2 {
-                            total += std::mem::take(&mut scores[n]) as f64;
-                            queue.push(n as u32);
+                // Include the two diagonal neighbours for 8-connectivity.
+                for ny in [y.wrapping_sub(1), y + 1] {
+                    if ny >= h {
+                        continue;
+                    }
+                    let row = &mut scores[ny * w..][..w];
+                    let mut i = a.saturating_sub(1);
+                    while i <= b && i < w {
+                        if row[i] >= 0.2 {
+                            i = component.take_run(row, i, ny, &mut pending);
+                        } else {
+                            i += 1;
                         }
                     }
                 }
             }
             let (bw, bh) = (right - left, bottom - top);
-            if bw < 4 || bh < 4 || total / (queue.len() as f64) < 0.45 {
+            if bw < 4 || bh < 4 || component.total / (component.count as f64) < 0.45 {
                 continue;
             }
             let pad = (bw * bh) as f64 * 1.4 / (2 * (bw + bh)) as f64;
@@ -157,6 +163,36 @@ impl Image<'_> {
         }
         out.sort_by_key(|r| (r.y, r.x));
         Ok(out)
+    }
+}
+
+#[derive(Default)]
+struct Component {
+    count: usize,
+    total: f64,
+}
+
+impl Component {
+    fn take_run(
+        &mut self,
+        row: &mut [f32],
+        x: usize,
+        y: usize,
+        pending: &mut Vec<(u32, u32)>,
+    ) -> usize {
+        let mut left = x;
+        while left > 0 && row[left - 1] >= 0.2 {
+            left -= 1;
+        }
+        let mut end = left;
+        while end < row.len() && row[end] >= 0.2 {
+            self.total += std::mem::take(&mut row[end]) as f64;
+            end += 1;
+        }
+        self.count += end - left;
+        // The validated map has at most 2^24 pixels.
+        pending.push(((y * row.len() + left) as u32, (end - left) as u32));
+        end
     }
 }
 
@@ -271,6 +307,47 @@ mod tests {
         assert_eq!(boxes[1].x, 0);
         assert!(boxes[0].x > boxes[1].x);
         assert!(image.boxes(&mut map, &[1, 2, 3]).is_err());
+    }
+
+    #[test]
+    fn spans_follow_diagonals_and_branch_at_image_edges() {
+        let image = Image {
+            bgra: &[],
+            w: 12,
+            h: 8,
+        };
+        let mut map = [
+            "#...#.......",
+            ".#.#........",
+            "..#.........",
+            ".#.#........",
+            "#...#...####",
+            "........#..#",
+            "........#..#",
+            "........####",
+        ]
+        .into_iter()
+        .flat_map(str::bytes)
+        .map(|v| if v == b'#' { 0.9 } else { 0. })
+        .collect::<Vec<_>>();
+        assert_eq!(
+            image.boxes(&mut map, &[1, 8, 12]).unwrap(),
+            [
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 7,
+                    h: 7
+                },
+                Rect {
+                    x: 6,
+                    y: 2,
+                    w: 6,
+                    h: 6
+                },
+            ]
+        );
+        assert!(map.iter().all(|&p| p == 0.));
     }
 
     #[test]

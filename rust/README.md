@@ -675,7 +675,10 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   clipboard format negotiation, recognition and translation.
   The PP-OCRv6 case uses the installed Medium model with fallback disabled.
   Run `cargo test --release -p easydict-ppocr latency -- --ignored --nocapture --test-threads=1`
-  to measure preprocessing and first versus repeated inference on generated text.
+  to measure preprocessing, text box extraction, CTC decoding and first versus repeated inference on generated text.
+  The detector consumes horizontal runs of adjacent pixels and checks both
+  neighbouring rows, including diagonals. Run `cargo test --release -p easydict-ppocr postprocessing_latency -- --ignored --nocapture`
+  for a model-free benchmark using a synthetic 1920 x 1088 map and 80 CTC steps.
   Set EASYDICT_BENCH_DML=1 for DirectML.
 
   DPAPI `edcred1:user|machine:<base64>` credentials are decrypted via

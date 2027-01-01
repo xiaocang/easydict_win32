@@ -98,7 +98,10 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     cleanup().map_err(|e| format!("模型已停用，清理 {} 失败：{e}", retired.display()))
 }
 
-async fn cancellable<T>(future: impl Future<Output = T>, cancel: &AtomicBool) -> Result<T, String> {
+pub(crate) async fn cancellable<T>(
+    future: impl Future<Output = T>,
+    cancel: &AtomicBool,
+) -> Result<T, String> {
     let mut task = std::pin::pin!(future);
     loop {
         if cancel.load(Ordering::Acquire) {

@@ -2,6 +2,7 @@ mod batch;
 mod context;
 mod history;
 mod legacy;
+mod models;
 pub(super) mod worker;
 use super::*;
 use document::export::Mode;
@@ -24,6 +25,15 @@ slint::slint! {
         in-out property <bool> busy;
         in-out property <bool> markdown;
         callback load();
+        in-out property <bool> model-panel;
+        in-out property <bool> model-working;
+        in-out property <bool> model-downloading;
+        in-out property <bool> model-confirm;
+        in-out property <bool> model-present;
+        in-out property <bool> model-ready;
+        in-out property <string> model-status;
+        callback manage-model(int);
+        callback stop-download();
         in-out property <[string]> queue;
         in-out property <string> folder;
         in-out property <bool> batch-layout:true;
@@ -62,10 +72,18 @@ slint::slint! {
             HorizontalBox {
                 Text { text: "长文档翻译"; font-size: 23px; font-weight: 700; color:#155e75; horizontal-stretch:1; }
                 ComboBox { model:["扫描版面 · 自动","扫描版面 · 规则","扫描版面 · 本地模型"];current-index <=> root.layout-mode;enabled:!root.busy; selected(v)=>{root.choose-layout(self.current-index);} }
+                Button {text:"版面模型"; clicked=>{root.model-panel=!root.model-panel; root.model-confirm=false; if(root.model-panel && !root.model-working){root.manage-model(0);}}}
                 Text { text: root.service; vertical-alignment:center; }
             }
+            if root.model-panel: HorizontalBox {
+                Text {text: root.model-confirm?"将删除与原版共用的 DocLayout-YOLO 和运行库，原版也将无法使用。":root.model-status; horizontal-stretch:1; vertical-alignment:center; wrap:word-wrap; }
+                if root.model-downloading: Button {text:"取消下载";clicked=>{root.stop-download();}}
+                if root.model-confirm: Button {text:"取消"; clicked=>{root.model-confirm=false;}}
+                if !root.model-working && !root.model-confirm && !root.model-ready: Button {text:"下载缺失文件"; enabled:!root.busy; clicked=>{root.manage-model(1);}}
+                if !root.model-working && root.model-present: Button {text:root.model-confirm?"确认删除":"删除";enabled:!root.busy; clicked=>{if(root.model-confirm){root.manage-model(2);}else{root.model-confirm=true;}}}
+            }
             HorizontalBox {
-                Button {text:"打开文档（可多选）"; enabled:!root.busy; clicked=>{root.load();}}
+                Button {text:"打开文档（可多选）"; enabled:!root.busy && !root.model-working; clicked=>{root.load();}}
                 LineEdit { placeholder-text:"PDF 页码，如 1-3,5（打开前填写）"; text<=>root.pages; enabled:!root.busy; horizontal-stretch:1; }
                 if root.batching: CheckBox {text:"保留 PDF 版面";checked <=> root.batch-layout;enabled:!root.busy;}
                 if !root.batching && root.has-layout: CheckBox {text:"保留 PDF 版面";checked <=> root.keep-layout;enabled:!root.busy;}
@@ -180,6 +198,7 @@ pub(super) fn install(
         });
     }
 
+    models::bind(&window);
     window.on_choose_layout({
         let weak = window.as_weak();
         let settings = settings.clone();
@@ -615,6 +634,8 @@ pub(super) fn install(
         let weak = window.as_weak();
         move || {
             if let Some(ui) = weak.upgrade() {
+                ui.set_model_confirm(false);
+                ui.invoke_stop_download();
                 if ui.get_busy() {
                     ui.invoke_cancel();
                 }

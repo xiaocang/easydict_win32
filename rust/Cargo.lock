@@ -1472,8 +1472,11 @@ dependencies = [
  "easydict-http",
  "ort",
  "reqwest",
+ "sha2",
+ "tempfile",
  "tokio",
  "windows-sys 0.59.0",
+ "zip",
 ]
 
 [[package]]

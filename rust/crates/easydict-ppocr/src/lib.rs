@@ -1,5 +1,6 @@
 //! Local PP-OCRv6 detection and recognition, independent of the .NET worker.
 pub mod layout;
+pub mod layout_models;
 pub mod models;
 mod pixels;
 use ort::{session::Session, value::Tensor};

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+sha2 = "0.11"
+tempfile = "3"
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 easydict-http = { path = "../easydict-http" }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-18", "directml"] }
 reqwest.workspace = true

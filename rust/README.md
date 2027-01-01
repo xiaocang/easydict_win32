@@ -151,7 +151,12 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and 本地模型 tries DocLayout-YOLO even on simple scans. An exact ruled
   table match takes priority. The PDF worker reuses the installed WinUI
   model in %LOCALAPPDATA%/Easydict/Models/doclayout_yolo.onnx and its
-  onnxruntime.dll for one import. No download or cloud request is made.
+  onnxruntime.dll for one import. Import never downloads models. 版面模型
+  checks both shared files off the UI thread. Explicit downloads use the
+  Microsoft x64 ONNX Runtime 1.21.0 ZIP and DocLayout-YOLO from Hugging
+  Face (fallbacks hf-mirror and ModelScope). The installer verifies exact
+  sizes and SHA-256 before publishing missing files, preserving other
+  versions. Confirmed deletion affects both apps and leaves TATR intact.
   The importer splits at clear gutters, reads columns left to right after
   spanning titles and leaves detected figures and standalone formulas
   in the background. Missing models, ambiguous cuts or inconsistent OCR

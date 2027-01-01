@@ -47,60 +47,13 @@ pub(super) fn read(path: &Path, root: &Path) -> Option<String> {
 struct Bridge {
     storage: Option<storage::Storage>,
     root: PathBuf,
-    client: Option<reqwest::blocking::Client>,
-    calls: u8,
+    http: Option<http::Http>,
     done: Option<Value>,
     stream: Box<dyn FnMut(Event)>,
     snapshots: usize,
 }
 thread_local! {static STATE:std::cell::RefCell<Option<Bridge>>=const{std::cell::RefCell::new(None)};}
 
-fn http(client: &reqwest::blocking::Client, s: &str) -> Option<Value> {
-    let req: Value = serde_json::from_str(s).ok()?;
-    let url = reqwest::Url::parse(req["url"].as_str()?).ok()?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-        return None;
-    }
-    let method = match req["method"].as_str()? {
-        "GET" => reqwest::Method::GET,
-        "POST" => reqwest::Method::POST,
-        _ => return None,
-    };
-    let mut request = client.request(method, url);
-    for (k, v) in req["header"].as_object()? {
-        if !matches!(
-            k.to_ascii_lowercase().as_str(),
-            "host" | "connection" | "content-length" | "transfer-encoding" | "proxy-authorization"
-        ) {
-            request = request.header(k, v.as_str()?);
-        }
-    }
-    if let Some(ms) = req["timeoutMs"].as_u64() {
-        request = request.timeout(Duration::from_millis(ms.clamp(1, 20000)))
-    }
-    if let Some(b) = req["body"].as_str() {
-        request = request.body(b.to_owned())
-    } else if let Some(b) = req["bodyBase64"].as_str() {
-        request = request.body(B64.decode(b).ok()?)
-    }
-    let mut response = request.send().ok()?;
-    let mut bytes = vec![];
-    (&mut response)
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() > 4 * 1024 * 1024 {
-        return None;
-    }
-    let headers: Options = response
-        .headers()
-        .iter()
-        .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.into())))
-        .collect();
-    Some(
-        json!({"statusCode":response.status().as_u16(),"url":response.url().as_str(),"contentType":headers.get("content-type"),"headers":headers,"text":String::from_utf8_lossy(&bytes),"rawDataBase64":B64.encode(bytes.as_slice())}),
-    )
-}
 impl Bridge {
     fn invoke(
         &mut self,
@@ -156,10 +109,11 @@ impl Bridge {
                 }
                 read(&path, &self.root)
             }
-            "http" if self.calls < 16 => {
-                self.calls += 1;
-                Some(http(self.client.as_ref()?, arg)?.to_string())
-            }
+            "http" => self.http.as_mut()?.start(arg, data == Some("stream")),
+            "poll" => self
+                .http
+                .as_ref()?
+                .poll(Duration::from_millis(arg.parse::<u64>().ok()?.min(30000))),
             "sha1" | "sha256" | "sha512" | "md5" | "latin1" | "unlatin1" | "encrypt"
             | "decrypt" => crypto::invoke(op, arg, data, iv),
             "encode" => Some(B64.encode(arg)),
@@ -190,6 +144,25 @@ impl Bridge {
 }
 
 pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Value> {
+    let http = if job.network {
+        Some(http::Http::new(
+            easydict_http::blocking()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(20))
+                .build()
+                .ok()?,
+        ))
+    } else {
+        None
+    };
+    execute_with(job, emit, http)
+}
+
+pub(super) fn execute_with(
+    job: Job,
+    emit: impl FnMut(Event) + 'static,
+    http: Option<http::Http>,
+) -> Option<Value> {
     let parent = job.directory.parent()?.parent()?.canonicalize().ok()?;
     let root = job.directory.canonicalize().ok()?;
     let relative = root.strip_prefix(&parent).ok()?;
@@ -208,22 +181,10 @@ pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Val
         return None;
     }
     let main = read(&root.join("main.js"), &root)?;
-    let client = if job.network {
-        Some(
-            easydict_http::blocking()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(20))
-                .build()
-                .ok()?,
-        )
-    } else {
-        None
-    };
     STATE.set(Some(Bridge {
         storage: storage::Storage::new(parent, &job.identifier, &job.instance),
         root,
-        client,
-        calls: 0,
+        http,
         done: None,
         stream: Box::new(emit),
         snapshots: 0,
@@ -262,7 +223,8 @@ pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Val
         &mut ctx,
         &format!("__ed_callTranslate(1,{})", encode(&job.query)),
     )?;
-    for _ in 0..256 {
+    let tick = eval(&mut ctx, "__tick")?.as_callable()?.clone();
+    for _ in 0..65536 {
         ctx.run_jobs().ok()?;
         let done = STATE.with_borrow_mut(|state| {
             let b = state.as_mut()?;
@@ -271,14 +233,27 @@ pub(super) fn execute(job: Job, emit: impl FnMut(Event) + 'static) -> Option<Val
         if done.is_some() {
             return done;
         }
-        if !eval(&mut ctx, "__tick()")?.to_boolean() {
+        if !tick
+            .call(&JsValue::undefined(), &[], &mut ctx)
+            .ok()?
+            .to_boolean()
+        {
             break;
         }
     }
     None
 }
 pub fn run() -> io::Result<()> {
-    let job = worker_pipe::receive(&mut io::stdin(), MAX)?;
+    let job: Job = worker_pipe::receive(&mut io::stdin(), MAX)?;
+    if let Some((uri, local, china)) = &job.proxy {
+        easydict_http::init(&easydict_core::AppSettings {
+            proxy_enabled: true,
+            proxy_uri: uri.clone(),
+            proxy_bypass_local: *local,
+            proxy_bypass_china: *china,
+            ..Default::default()
+        });
+    }
     fn emit(e: Event) -> io::Result<()> {
         let mut out = io::stdout().lock();
         worker_pipe::send(&mut out, &e, MAX)?;

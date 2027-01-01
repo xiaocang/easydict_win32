@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod crypto;
+mod http;
 pub(crate) mod manage;
 mod package;
 mod runtime;
@@ -60,6 +61,7 @@ pub struct Plugin {
     instance: String,
     identifier: String,
     version: String,
+    proxy: Option<(String, bool, bool)>,
     network: bool,
 }
 fn code(l: Language) -> &'static str {
@@ -119,6 +121,14 @@ impl Plugin {
             instance: p.instance_id,
             identifier: p.plugin_identifier,
             version: p.version,
+            proxy: file.settings().proxy_enabled.then(|| {
+                let s = file.settings();
+                (
+                    s.proxy_uri.clone(),
+                    s.proxy_bypass_local,
+                    s.proxy_bypass_china,
+                )
+            }),
             network: file.settings().rust_bob_https,
         })
     }
@@ -162,6 +172,7 @@ impl Plugin {
             identifier: self.identifier.clone(),
             version: self.version.clone(),
             network: self.network,
+            proxy: self.proxy.clone(),
             options: options.clone(),
             query,
         };
@@ -226,6 +237,7 @@ struct Job {
     instance: String,
     identifier: String,
     version: String,
+    proxy: Option<(String, bool, bool)>,
     network: bool,
     options: Options,
     query: Value,

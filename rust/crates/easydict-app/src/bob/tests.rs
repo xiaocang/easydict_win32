@@ -13,7 +13,7 @@ impl Fixture {
         .unwrap();
         fs::write(dir.join("util.js"), "exports.label = '翻译';").unwrap();
         fs::write(dir.join("main.js"),r#"
-        const helper=require('./util');
+        const requests=[], timers=[], helper=require('./util');
         exports.translate=async function(query,completion){
             if(query.text==='wait') {setTimeout(()=>completion({}),10000);return;}
             const C=require('crypto-js');
@@ -85,6 +85,7 @@ fn installed_bob_options_manifest_and_callbacks() {
                 identifier: p.identifier.clone(),
                 version: version.into(),
                 network: false,
+                proxy: None,
                 options: options.clone(),
                 query: json!({"text":"test🐤","detectFrom":"en","to":"zh-Hans"}),
             },
@@ -148,6 +149,57 @@ fn isolated_bob_translation_and_cancel() {
             .text,
         "翻译!\nword"
     );
+
+    // A real worker must inherit the explicit proxy and drop a stalled CONNECT on cancel.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut file = fixture.file();
+    let settings = file.settings_mut();
+    settings.rust_bob_https = true;
+    settings.proxy_enabled = true;
+    settings.proxy_uri = format!("http://{}", listener.local_addr().unwrap());
+    let plugin = Plugin::load(&file, &file.bob_plugins()[0]).unwrap();
+    let socket = std::cell::RefCell::new(None);
+    let start = Instant::now();
+    let err = plugin
+        .translate(
+            &plugin.options(&file).unwrap(),
+            &req("proxy"),
+            |_| {},
+            &|| {
+                if let Ok((mut conn, _)) = listener.accept() {
+                    conn.set_nonblocking(false).unwrap();
+                    conn.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    let mut bytes = vec![];
+                    while !bytes.ends_with(b"\r\n\r\n") && bytes.len() < 4096 {
+                        let mut b = [0];
+                        conn.read_exact(&mut b).unwrap();
+                        bytes.push(b[0]);
+                    }
+                    assert!(bytes.starts_with(b"CONNECT example.invalid:443 "));
+                    socket.replace(Some(conn));
+                    return true;
+                }
+                start.elapsed() > Duration::from_secs(5)
+            },
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("取消"));
+    let mut conn = socket
+        .into_inner()
+        .expect("worker must route through the configured proxy");
+    match conn.read(&mut [0]) {
+        Ok(0) => (),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            ()
+        }
+        result => panic!("proxy remained connected: {result:?}"),
+    }
 }
 
 #[test]
@@ -203,4 +255,117 @@ fn sandbox_separates_instances_and_refuses_unsafe_paths() {
     );
     a.retire();
     assert!(!dir.exists());
+}
+
+#[test]
+fn streamed_http_reaches_boa_before_eof_and_await_can_chain() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        sync::{Arc, mpsc},
+    };
+    let fixture = Fixture::new();
+    let directory = fixture.0.join("plugins/bob/test.plugin/1");
+    fs::write(
+        directory.join("main.js"),
+        r#"
+        exports.translate=async function(query,complete) {
+            let text='', bytes=0;
+            const pending=$http.streamRequest({url:'https://plugin.invalid/stream',
+                streamHandler(chunk) {
+                    text+=chunk.text;
+                    bytes+=chunk.rawData.length;
+                    query.onStream({result:{toParagraphs:[text]}});
+                }});
+            setTimeout(()=>query.onStream({result:{toParagraphs:['timer']}}),5);
+            const response=await pending;
+            if (response.error || response.response.statusCode!==200 || response.data!=='' ||
+                response.rawData.length!==0 || bytes!==10) throw Error("stream metadata");
+            const last=await $http.post({url:'https://plugin.invalid/finish',body:{text}});
+            complete({result:{toParagraphs:[text+last.data.suffix]}});
+        }"#,
+    )
+    .unwrap();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = server.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let accept = || {
+            server.set_nonblocking(true).unwrap();
+            let start = Instant::now();
+            let mut conn = loop {
+                if let Ok((c, _)) = server.accept() {
+                    break c;
+                }
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            conn.set_nonblocking(false).unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader = BufReader::new(&mut conn);
+            let mut len = 0;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap().to_lowercase();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(n) = line.strip_prefix("content-length: ") {
+                    len = n.parse().unwrap()
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            (conn, body)
+        };
+        let (mut conn, _) = accept();
+        conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let content = "你🐤好".as_bytes();
+        conn.write_all(&content[..5]).unwrap();
+        // The server cannot finish until both the stream callback and a JS timer have fired.
+        let mut seen = std::collections::HashSet::new();
+        while !seen.contains("你") || !seen.contains("timer") {
+            seen.insert(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        }
+        conn.write_all(&content[5..]).unwrap();
+        drop(conn);
+        let (mut next, body) = accept();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"text":"你🐤好"})
+        );
+        next.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"suffix\":\"!\"}").unwrap();
+    });
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .unwrap();
+    let http = http::Http::new(client.clone()).with_transport(Arc::new(move |mut r| {
+        assert_eq!(r.url().host_str(), Some("plugin.invalid"));
+        *r.url_mut() = format!("http://{addr}{}", r.url().path()).parse().unwrap();
+        client.execute(r)
+    }));
+    let res = runtime::execute_with(
+        Job {
+            directory,
+            instance: "test".into(),
+            identifier: "test.plugin".into(),
+            version: "1".into(),
+            network: true,
+            proxy: None,
+            options: Options::new(),
+            query: json!({"text":"abc","from":"en","to":"zh-Hans"}),
+        },
+        move |e| {
+            if let Event::Stream(v) = e
+                && let Some(text) = paragraphs(&v)
+            {
+                let _ = tx.send(text);
+            }
+        },
+        Some(http),
+    );
+    thread.join().unwrap();
+    assert_eq!(paragraphs(&res.unwrap()).as_deref(), Some("你🐤好!"));
 }

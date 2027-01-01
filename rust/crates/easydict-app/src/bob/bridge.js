@@ -8,32 +8,62 @@ function __ed_b64ToUtf8(s) { return __rust("decode", s); }
 function __ed_b64ToHex(s) { return __rust("hex", s); }
 function __ed_hexToB64(s) { return __rust("unhex", s); }
 function __ed_b64Length(s) { return Number(__rust("length", s)); }
-function __ed_http(_, request, stream, complete) {
-    Promise.resolve().then(function () {
-        const data = __rust("http", request);
-        if (data && stream) stream(data);
-        complete(data || '{"error":"HTTPS disabled or request failed"}');
-    });
-}
-let nextTimer = 0;
-const timers = new Map();
-function __ed_setTimeout(fn, ms) {
-    timers.set(++nextTimer, { fn, at: Date.now() + Math.max(0, ms) });
-    return nextTimer;
-}
-function __ed_clearTimeout(id) { timers.delete(id); }
-function __tick() {
-    let id;
-    for (const [key, timer] of timers) {
-        if (!id || timer.at < timers.get(id).at) id = key;
+
+// Keep host queues local. A plugin may declare its own requests or timers.
+(function (host) {
+    const requests = new Map();
+    function __ed_http(_, request, stream, complete) {
+        const id = __rust("http", request, stream ? "stream" : "body");
+        if (id) requests.set(id, { stream, complete });
+        else Promise.resolve().then(() => complete('{"error":"HTTPS disabled or request failed"}'));
     }
-    if (!id) return false;
-    const { fn, at } = timers.get(id);
-    timers.delete(id);
-    __rust("wait", String(Math.max(0, Math.floor(at - Date.now()))));
-    fn();
-    return true;
-}
+    function dispatchHttp(message) {
+        const end = message.indexOf(":");
+        const id = message.slice(0, end);
+        const callback = requests.get(id);
+        const payload = message.slice(end + 3);
+        if (message[end + 1] === "1") {
+            requests.delete(id);
+            callback.complete(payload);
+        } else {
+            callback.stream(payload);
+        }
+    }
+    let nextTimer = 0;
+    const timers = new Map();
+    function __ed_setTimeout(fn, ms) {
+        timers.set(++nextTimer, { fn, at: Date.now() + Math.max(0, ms) });
+        return nextTimer;
+    }
+    function __ed_clearTimeout(id) { timers.delete(id); }
+    let servedHttp = false;
+    function __tick() {
+        let id;
+        for (const [key, timer] of timers) {
+            if (!id || timer.at < timers.get(id).at) id = key;
+        }
+        const delay = id ? Math.max(0, Math.ceil(timers.get(id).at - Date.now())) : 30000;
+        if (requests.size && !(servedHttp && delay === 0)) {
+            const message = __rust("poll", String(Math.min(delay, 30000)));
+            if (message) {
+                servedHttp = true;
+                dispatchHttp(message);
+                return true;
+            }
+            if (!id) return false;
+        } else if (!id) return false;
+        else if (delay) __rust("wait", String(delay));
+        servedHttp = false;
+        const { fn } = timers.get(id);
+        timers.delete(id);
+        fn();
+        return true;
+    }
+    host.__ed_http = __ed_http;
+    host.__ed_setTimeout = __ed_setTimeout;
+    host.__ed_clearTimeout = __ed_clearTimeout;
+    host.__tick = __tick;
+})(globalThis);
 
 function __ed_fileRead(path) { return __rust("read", path); }
 function __ed_fileExists(path) { return __rust("exists", path) === "yes"; }

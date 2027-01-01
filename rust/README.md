@@ -1265,8 +1265,12 @@ are still stored for manual resume.
 Network access starts off. Enabling Bob HTTPS under 翻译服务 allows **all**
 installed plugins to send text and their own options to HTTPS endpoints they
 choose, including private hosts. Only enable this for trusted installations.
-GET and POST have a 4 MiB response cap, no redirects and up to 16 calls per
-translation. HTTP streams are delivered as one buffered chunk. The bundled CryptoJS shim supports MD5, SHA-1, SHA-256, SHA-512, their HMAC
+GET and POST use the configured proxy and bypass rules, with no redirects
+and up to 16 requests per translation. Buffered responses are capped at 4 MiB.
+Streaming handlers receive raw bytes and incremental UTF-8 text up to 16 MiB,
+with a metadata-only completion. Requests share a bounded queue, leaving the
+script free to run timers and process concurrent replies while waiting for data.
+The bundled CryptoJS shim supports MD5, SHA-1, SHA-256, SHA-512, their HMAC
 variants and AES-CBC with PKCS7 padding and explicit keys and IVs. Passphrase
 derivation is unsupported. Script globals reset between translations.
 This preview uses the built-in engine and needs no Node or .NET runtime.

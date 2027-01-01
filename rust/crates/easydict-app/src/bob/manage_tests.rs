@@ -128,6 +128,7 @@ pub(super) fn verify(ui: &SettingsWindow) {
             identifier: p.identifier.clone(),
             version: p.version.clone(),
             network: false,
+            proxy: None,
             options: p.options(&file).unwrap(),
             query: json!({"text":"hello","from":"en","to":"zh-Hans"}),
         },

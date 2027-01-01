@@ -1061,9 +1061,11 @@ fn startup_tray_show_and_ocr_activation() {
     if std::env::var_os("EASYDICT_TEST_BINARY").is_some() {
         assert!(!browser());
     }
-    let cold = spawn(&["--ocr-translate"]);
-    cancel(cold.0.id());
-    drop(cold);
+    for entry in ["--ocr-translate", "easydict://ocr-translate/"] {
+        let cold = spawn(&[entry]);
+        cancel(cold.0.id());
+        drop(cold);
+    }
     fs::write(
         dir.join("settings.json"),
         r#"{"MinimizeToTray":false,"CloseToBackground":true,"EnableShowWindowHotkey":false}"#,

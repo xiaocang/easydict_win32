@@ -14,6 +14,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Storage_Packaging_Appx", "Win32_System_Registry", "Win32_UI_Accessibility"] }
 base64.workspace = true
-windows = { workspace = true, features = ["Win32_System_Ole", "Win32_Globalization", "Media_SpeechSynthesis", "Media_Playback", "Media_Core", "Storage_Streams", "Foundation"] }
+windows = { workspace = true, features = ["ApplicationModel_Activation", "Win32_System_Ole", "Win32_Globalization", "Media_SpeechSynthesis", "Media_Playback", "Media_Core", "Storage_Streams", "Foundation"] }
 windows-core = "0.62"
 windows-future = "0.3.2"

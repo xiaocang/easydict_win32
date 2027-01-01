@@ -8,6 +8,8 @@ pub mod activation;
 #[cfg(windows)]
 pub mod files;
 #[cfg(windows)]
+pub mod integration;
+#[cfg(windows)]
 pub mod ocr;
 #[cfg(windows)]
 pub mod phi;

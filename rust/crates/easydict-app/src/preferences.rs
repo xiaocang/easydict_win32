@@ -1,6 +1,80 @@
 use super::*;
 use easydict_core::AppSettings;
 
+// None reads Windows without modifying it. On Save, request only explicit
+// changes so an unrelated preference cannot take over another installation.
+fn sync_integration(window: &SettingsWindow, save: Option<Arc<Mutex<SettingsFile>>>) {
+    use easydict_windows::integration::{Feature, update};
+    if window.get_integration_busy() {
+        return;
+    }
+    let request = |editable: bool, old: bool, new: bool| {
+        (save.is_some() && editable && old != new).then_some(new)
+    };
+    let startup = request(
+        window.get_startup_editable(),
+        window.get_startup_original(),
+        window.get_startup_enabled(),
+    );
+    let protocol = request(
+        window.get_protocol_editable(),
+        window.get_protocol_original(),
+        window.get_protocol_enabled(),
+    );
+    if save.is_some() && startup.is_none() && protocol.is_none() {
+        return;
+    }
+    window.set_integration_busy(true);
+    window.set_integration_note("正在检查 Windows 设置…".into());
+    let weak = window.as_weak();
+    std::thread::spawn(move || {
+        let mut notes = Vec::new();
+        let mut apply = |feature, requested, label: &str| {
+            let result = match update(feature, requested) {
+                Ok(state) => Some(state),
+                Err(e) => {
+                    notes.push(format!("{label}失败 · {e}"));
+                    requested.and_then(|_| update(feature, None).ok())
+                }
+            };
+            if let Some(state) = &result {
+                if let Some(reason) = state.restriction {
+                    notes.push(reason.into());
+                } else if requested.is_some_and(|wanted| wanted != state.enabled) {
+                    notes.push(format!("Windows 未应用{label}，请检查系统设置"));
+                }
+            }
+            result
+        };
+        let start = apply(Feature::Startup, startup, "登录启动");
+        let links = apply(Feature::Protocol, protocol, "链接关联");
+        if let (Some(_), Some(state), Some(file)) = (startup, &start, save) {
+            let saved = file.lock().ok().is_some_and(|mut guard| {
+                let mut copy = guard.clone();
+                copy.settings_mut().launch_at_startup = Some(state.enabled);
+                if copy.save().is_err() {
+                    return false;
+                }
+                *guard = copy;
+                true
+            });
+            if !saved {
+                notes.push("无法将启动状态写入配置文件".into());
+            }
+        }
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_startup_editable(start.as_ref().is_some_and(|s| s.restriction.is_none()));
+            ui.set_startup_enabled(start.is_some_and(|s| s.enabled));
+            ui.set_startup_original(ui.get_startup_enabled());
+            ui.set_protocol_editable(links.as_ref().is_some_and(|s| s.restriction.is_none()));
+            ui.set_protocol_enabled(links.is_some_and(|s| s.enabled));
+            ui.set_protocol_original(ui.get_protocol_enabled());
+            ui.set_integration_note(notes.join(" · ").into());
+            ui.set_integration_busy(false);
+        });
+    });
+}
+
 pub(super) fn apply_appearance(ui: &AppWindow, s: &AppSettings) {
     let keys = shortcuts(s);
     tray::configure(&s.tray_icon_id, [keys[2], keys[4], keys[5]]);
@@ -95,6 +169,7 @@ pub(super) fn install(
             window.set_confirming_clear(false);
             window.set_history_status(Default::default());
             populate_appearance(window, &snapshot);
+            sync_integration(window, None);
             speech::populate(window, &snapshot);
             vision::populate(window, &snapshot);
             hover::load(&window, &snapshot);
@@ -374,6 +449,7 @@ fn create(
                 Some(_) => "设置已保存；热键已即时更新；环境变量覆盖仍优先".to_owned(),
             };
             window.set_settings_status(settings_status.into());
+            sync_integration(&window, Some(settings_file.clone()));
             if let Some(main) = main_weak.upgrade() {
                 let previous = main.global::<Saved>().get_retention_days();
                 if let Ok(file) = settings_file.lock() {

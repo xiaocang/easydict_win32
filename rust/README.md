@@ -478,8 +478,21 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   One Rust instance owns the hotkeys and settings in each desktop session
   and local profile. Manual relaunch shows that instance. Launch with
   `--ocr-translate` or pass `easydict://ocr-translate/` as an argument to
-  start a capture in the existing process or after a cold start. Installation
-  and protocol registration remain separate from argument processing.
+  start a capture in the existing process or after a cold start. The portable
+  build registers the link handler only when you enable 用 Rust 版打开
+  easydict:// 链接 and save. Disabling restores the previous per-user
+  command and metadata if Rust still owns the command. Windows default-app
+  choices can override the registration. The MSIX declares the scheme in
+  its manifest and leaves handler selection to Windows.
+  登录 Windows 时启动 is separate from hiding the window on startup.
+  Settings reads Windows on open. Saving a changed toggle updates the
+  per-user Run value named Easydict Rust Preview for the portable app,
+  leaving the WinUI Easydict entry untouched. The MSIX uses its disabled-by-
+  default EasydictStartup task and reports Task Manager and policy restrictions.
+  The effective setting is recorded in LaunchAtStartup after an explicit
+  change. Opening settings or saving unrelated preferences never enables it.
+  The registry round-trip test targets a unique temporary HKCU subtree
+  (`cargo test -p easydict-windows --lib integration:: -- --include-ignored`).
   `--startup` starts hidden only when MinimizeToTray and
   MinimizeToTrayOnStartup are enabled and the shell accepted the tray icon.
   The native tray uses Shell_NotifyIconW with its own callback window.

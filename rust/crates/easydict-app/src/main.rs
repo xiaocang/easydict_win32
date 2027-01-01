@@ -531,6 +531,14 @@ slint::slint! {
         in property <bool> tray-available;
         in-out property <bool> minimize-to-tray;
         in-out property <bool> tray-on-startup;
+        in-out property <bool> integration-busy;
+        in-out property <bool> startup-enabled;
+        in-out property <bool> startup-original;
+        in-out property <bool> startup-editable;
+        in-out property <bool> protocol-enabled;
+        in-out property <bool> protocol-original;
+        in-out property <bool> protocol-editable;
+        in-out property <string> integration-note;
         in-out property <bool> show-pin;
         in-out property <bool> show-ocr;
         in-out property <bool> show-play;
@@ -1104,6 +1112,12 @@ slint::slint! {
                         CheckBox {text:"最小化到托盘";checked <=> root.minimize-to-tray;}
                         CheckBox {text:"开机启动时隐藏主窗口";checked <=> root.tray-on-startup;enabled:root.minimize-to-tray;}
                     }
+                    HorizontalBox {
+                        CheckBox {text:"登录 Windows 时启动";checked <=> root.startup-enabled;enabled:root.startup-editable && !root.integration-busy;}
+                        if root.protocol-editable: CheckBox {text:"用 Rust 版打开 easydict:// 链接";checked <=> root.protocol-enabled;enabled:!root.integration-busy;}
+                    }
+                    if root.integration-note!="": Text {text:root.integration-note;wrap:word-wrap;font-size:12px;}
+                    if root.protocol-enabled && !root.protocol-original: Text {text:"保存后会接管链接，取消勾选并保存可恢复此前的关联。";wrap:word-wrap;font-size:12px;}
                     if !root.tray-available: Text {text:"系统托盘暂不可用。最小化会保留任务栏按钮，可再次启动应用以恢复窗口。";wrap:word-wrap;font-size:12px;}
                     HorizontalBox {
                         Text {text:"浏览器截图翻译";vertical-alignment:center;}
@@ -1185,7 +1199,7 @@ slint::slint! {
                 spacing: 10px;
                 Button {
                     text: "保存设置";
-                    enabled: !root.model-busy && !root.cleaning-history;
+                    enabled: !root.model-busy && !root.cleaning-history && !root.integration-busy;
                     primary: true;
                     clicked => { root.save-settings(); }
                 }
@@ -1263,6 +1277,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .skip(1)
             .filter_map(|s| s.into_string().ok()),
     );
+    let launch = easydict_windows::integration::launch(launch);
     let primary = match Primary::claim(&local_app_data, launch) {
         Ok(Some(instance)) => instance,
         Ok(None) => return Ok(()),

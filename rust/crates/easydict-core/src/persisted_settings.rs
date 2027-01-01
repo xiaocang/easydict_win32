@@ -106,6 +106,8 @@ pub struct AppSettings {
     pub support_invitation_was_dismissed: bool,
     pub tray_icon_id: String,
     pub minimize_to_tray: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_at_startup: Option<bool>,
     pub minimize_to_tray_on_startup: bool,
     pub clipboard_monitoring: bool,
     pub auto_translate: bool,
@@ -214,6 +216,7 @@ impl Default for AppSettings {
             support_invitation_was_dismissed:false,
             tray_icon_id:"default".into(),
             minimize_to_tray:true,
+            launch_at_startup:None,
             minimize_to_tray_on_startup:false,
             clipboard_monitoring: false,
             auto_translate: false,

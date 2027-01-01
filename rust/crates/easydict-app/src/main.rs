@@ -2,7 +2,7 @@ use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
 use easydict_glossary;
 use easydict_google::GoogleProvider;
-use easydict_history::{HistoryEntry, HistoryStore};
+use easydict_history::{HistoryEntry, HistoryStore, import_legacy_history};
 use easydict_openai::OpenAiCompatibleProvider;
 use easydict_windows::{clipboard, credentials, hotkey, tray};
 use easydict_youdao::YoudaoProvider;
@@ -149,12 +149,28 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let glossary_terms = Arc::new(easydict_glossary::parse_terms(&glossary_text));
-    let history_store = Arc::new(Mutex::new(HistoryStore::load(
-        &local_app_data.join("Easydict").join("rust-history.json"),
-        1000,
-    )));
     let history_enabled = settings.history_enabled;
     let history_retention_days = settings.history_retention_days.max(1);
+    let history_path = local_app_data.join("Easydict").join("rust-history.json");
+    let history_existed = history_path.exists();
+    let mut history = HistoryStore::load(&history_path, 1000);
+    if !history_existed {
+        match import_legacy_history(
+            &local_app_data.join("Easydict").join("saved_items.db"),
+            1000,
+        ) {
+            Ok(imported) => {
+                for entry in imported.into_iter().rev() {
+                    history.add(entry, history_retention_days);
+                }
+                // An empty result still creates the ledger marker so a one-time
+                // migration is not retried after the user clears Rust history.
+                let _ = history.save();
+            }
+            Err(error) => eprintln!("[rust-history] legacy import skipped: {error}"),
+        }
+    }
+    let history_store = Arc::new(Mutex::new(history));
     let legacy_deepseek_key = settings_file
         .raw_string("DeepSeekApiKey")
         .and_then(|stored| credentials::unprotect_or_plaintext(stored).ok())

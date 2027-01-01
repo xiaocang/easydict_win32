@@ -29,7 +29,9 @@ target while the migration is incomplete; none of its files are removed here.
 - `easydict-history`: newest-first JSON history ledger with exact dedupe,
   capacity bound, age retention and atomic persistence. Successful/cached
   results append to `rust-history.json` when `HistoryEnabled` is true. Importing
-  the legacy SQLite `saved_items.db` and a history browser UI are still pending.
+  visible translation rows from legacy `saved_items.db` uses a strictly
+  read-only winsqlite3 connection with a one-time ledger marker. Favorites,
+  tags, notes, grammar/OCR rows and a history browser UI are still pending.
 - `easydict-windows`: native Win32 platform services. Clipboard Unicode read
   and write are implemented directly through OpenClipboard/GlobalAlloc/
   SetClipboardData and wired to the app's Paste source / Copy result buttons.

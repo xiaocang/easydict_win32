@@ -1,6 +1,9 @@
 use easydict_core::BootstrapSettings;
 use easydict_core::{TranslationProvider, TranslationRequest};
+use easydict_google::GoogleProvider;
 use easydict_youdao::YoudaoProvider;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -13,7 +16,11 @@ slint::slint! {
         in-out property <string> source-text;
         in-out property <string> result-text: "翻译结果";
         in-out property <string> status-text: "Rust bootstrap · Youdao provider ready";
+        in-out property <string> service-name: "Youdao";
+        in-out property <string> target-language: "中文";
         callback translate();
+        callback switch-service();
+        callback switch-target();
 
         VerticalBox {
             padding: 24px;
@@ -31,6 +38,17 @@ slint::slint! {
                 font-size: 14px;
                 color: #64748b;
                 horizontal-alignment: left;
+            }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
+                    text: "翻译引擎 · " + root.service-name;
+                    clicked => { root.switch-service(); }
+                }
+                Button {
+                    text: "目标语言 · " + root.target-language;
+                    clicked => { root.switch-target(); }
+                }
             }
             GroupBox {
                 title: "原文";
@@ -79,35 +97,79 @@ fn main() -> Result<(), slint::PlatformError> {
         )
         .into(),
     );
+    let use_youdao = Arc::new(AtomicBool::new(true));
     let weak = ui.as_weak();
-    ui.on_translate(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let input = ui.get_source_text().to_string();
-        if input.trim().is_empty() {
-            ui.set_result_text("请先输入要翻译的文本".into());
-            return;
-        }
-        ui.set_status_text("正在通过 Rust 有道实现翻译…".into());
+    ui.on_switch_service({
         let weak = weak.clone();
-        // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
-        // upgrade_in_event_loop schedules the completion back on the UI queue.
-        std::thread::spawn(move || {
-            let result = YoudaoProvider::new().translate(&TranslationRequest::new(
-                input,
-                "auto",
-                "zh-CHS",
-            ));
-            let _ = weak.upgrade_in_event_loop(move |ui| match result {
-                Ok(result) => {
-                    ui.set_result_text(result.text.into());
-                    ui.set_status_text("有道 Rust provider · 翻译成功".into());
-                }
-                Err(error) => {
-                    ui.set_result_text(format!("翻译失败：{error}").into());
-                    ui.set_status_text("请检查网络连接后重试 · Rust provider".into());
-                }
+        let use_youdao = Arc::clone(&use_youdao);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let was_youdao = use_youdao.fetch_xor(true, Ordering::Relaxed);
+            let name = if was_youdao {
+                "Google Translate"
+            } else {
+                "Youdao"
+            };
+            ui.set_service_name(name.into());
+            ui.set_status_text(format!("当前 Rust 翻译引擎：{name}").into());
+        }
+    });
+    ui.on_switch_target({
+        let weak = weak.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let next = if ui.get_target_language().as_str() == "English" {
+                "中文"
+            } else {
+                "English"
+            };
+            ui.set_target_language(next.into());
+            ui.set_status_text(format!("目标语言已切换为：{next}").into());
+        }
+    });
+    ui.on_translate({
+        let use_youdao = Arc::clone(&use_youdao);
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let input = ui.get_source_text().to_string();
+            if input.trim().is_empty() {
+                ui.set_result_text("请先输入要翻译的文本".into());
+                return;
+            }
+            let use_youdao = use_youdao.load(Ordering::Relaxed);
+            let target = if ui.get_target_language().as_str() == "English" {
+                "en"
+            } else {
+                "zh-CHS"
+            };
+            let engine = if use_youdao {
+                "Youdao"
+            } else {
+                "Google Translate"
+            };
+            ui.set_status_text(format!("正在通过 Rust {engine} 翻译…").into());
+            let weak = weak.clone();
+            // Network I/O never blocks the UI thread. Slint Weak is thread-safe and
+            // upgrade_in_event_loop schedules the completion back on the UI queue.
+            std::thread::spawn(move || {
+                let request = TranslationRequest::new(input, "auto", target);
+                let result = if use_youdao {
+                    YoudaoProvider::new().translate(&request)
+                } else {
+                    GoogleProvider::new().translate(&request)
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                    Ok(result) => {
+                        ui.set_result_text(result.text.into());
+                        ui.set_status_text(format!("{engine} · Rust provider 翻译成功").into());
+                    }
+                    Err(error) => {
+                        ui.set_result_text(format!("翻译失败：{error}").into());
+                        ui.set_status_text("请检查网络连接后重试 · Rust provider".into());
+                    }
+                });
             });
-        });
+        }
     });
     ui.run()
 }

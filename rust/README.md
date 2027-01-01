@@ -10,15 +10,18 @@ target while the migration is incomplete; none of its files are removed here.
   compatibility reader for existing PascalCase `settings.json`.
 - `easydict-youdao`: no-key Youdao web translation protocol (dynamic signing
   key, MD5 signature, native TLS request, AES-128-CBC response decoding).
+- `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
+  used when gtx returns HTTP 429.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
-  with background translation through `easydict-youdao`.
+  with background translation and UI switching between Youdao and Google plus
+  Chinese/English target selection.
 
 ## Migration phases
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao's web translation path is connected; remaining providers and cache
-   policy are not migrated yet.
+   Youdao and Google web paths are connected; remaining providers, streaming
+   and cache policy are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

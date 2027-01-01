@@ -153,10 +153,12 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("easydict-rust-core-{}-{nonce}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("easydict-rust-core-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("settings.json");
-        let original = r#"{"MainWindowEnabledServices":["youdao","deepl"],"EnableShowWindowHotkey":true}"#;
+        let original =
+            r#"{"MainWindowEnabledServices":["youdao","deepl"],"EnableShowWindowHotkey":true}"#;
         std::fs::write(&path, original).unwrap();
         let s = BootstrapSettings::load_pascal_case(&path).unwrap();
         assert_eq!(s.enabled_services, ["youdao", "deepl"]);

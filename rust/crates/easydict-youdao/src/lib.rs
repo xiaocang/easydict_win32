@@ -6,7 +6,7 @@
 
 use aes::Aes128;
 use base64::Engine as _;
-use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
+use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
 use md5::{Digest as _, Md5};
 use serde::Deserialize;
@@ -16,8 +16,10 @@ use std::time::{Duration, Instant};
 const KEY_ENDPOINT: &str = "https://dict.youdao.com/webtranslate/key";
 const TRANSLATE_ENDPOINT: &str = "https://dict.youdao.com/webtranslate";
 const INITIAL_SIGN_KEY: &str = "asdjnjfenknafdfsdfsd";
-const AES_KEY_SOURCE: &str = "ydsecret://query/key/B*RGygVywfNBwpmBaZg*WT7SIOUP2T0C9WHMZN39j^DAdaZhAnxvGcCY6VYFwnHl";
-const AES_IV_SOURCE: &str = "ydsecret://query/iv/C@lZe2YzHtZ2CYgaXKSVfsb7Y4QWHjITPPZ0nQp87fBeJ!Iv6v^6fvi2WN@bYpJ4";
+const AES_KEY_SOURCE: &str =
+    "ydsecret://query/key/B*RGygVywfNBwpmBaZg*WT7SIOUP2T0C9WHMZN39j^DAdaZhAnxvGcCY6VYFwnHl";
+const AES_IV_SOURCE: &str =
+    "ydsecret://query/iv/C@lZe2YzHtZ2CYgaXKSVfsb7Y4QWHjITPPZ0nQp87fBeJ!Iv6v^6fvi2WN@bYpJ4";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 type Aes128CbcDec = cbc::Decryptor<Aes128>;
@@ -53,7 +55,11 @@ impl YoudaoProvider {
         from: &str,
         to: &str,
     ) -> Result<TranslationResult, ProviderError> {
-        self.translate(&TranslationRequest::new(text, youdao_language(from), youdao_language(to)))
+        self.translate(&TranslationRequest::new(
+            text,
+            youdao_language(from),
+            youdao_language(to),
+        ))
     }
 
     fn dynamic_sign_key(&self) -> Result<String, ProviderError> {

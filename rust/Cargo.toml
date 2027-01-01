@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/easydict-core", "crates/easydict-youdao", "crates/easydict-app"]
+members = [
+    "crates/easydict-core",
+    "crates/easydict-youdao",
+    "crates/easydict-google",
+    "crates/easydict-app",
+]
 
 [workspace.package]
 version = "0.1.0"

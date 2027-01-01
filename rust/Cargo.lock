@@ -1116,6 +1116,7 @@ name = "easydict-app"
 version = "0.1.0"
 dependencies = [
  "easydict-core",
+ "easydict-google",
  "easydict-youdao",
  "slint",
 ]
@@ -1127,6 +1128,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.29",
+]
+
+[[package]]
+name = "easydict-google"
+version = "0.1.0"
+dependencies = [
+ "easydict-core",
+ "reqwest",
+ "serde_json",
 ]
 
 [[package]]

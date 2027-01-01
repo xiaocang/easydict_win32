@@ -1,0 +1,299 @@
+//! Google gtx provider, the secondary non-key translation engine in the WinUI
+//! build. The simple `dj=1` response is parsed locally; the more elaborate
+//! retry/cooldown web endpoint from the .NET client is not ported yet.
+
+use easydict_core::{ProviderError, TranslationProvider, TranslationRequest, TranslationResult};
+use std::time::Duration;
+
+const ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
+const WEB_FALLBACK_ENDPOINT: &str = "https://translate-pa.googleapis.com/v1/translateHtml";
+// Public browser-frontend key mirrored from the existing .NET client. Both the
+// gtx and HTML endpoints are undocumented and can be rate-limited upstream.
+const WEB_FALLBACK_API_KEY: &str = "AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520";
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+
+pub struct GoogleProvider {
+    client: reqwest::blocking::Client,
+}
+
+impl Default for GoogleProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GoogleProvider {
+    pub fn new() -> Self {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(8))
+            .user_agent(USER_AGENT)
+            .build()
+            .expect("static HTTP client configuration");
+        Self { client }
+    }
+
+    pub fn translate_text(
+        &self,
+        text: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<TranslationResult, ProviderError> {
+        self.translate(&TranslationRequest::new(
+            text,
+            google_language(from),
+            google_language(to),
+        ))
+    }
+}
+
+impl TranslationProvider for GoogleProvider {
+    fn id(&self) -> &str {
+        "google"
+    }
+
+    fn translate(&self, request: &TranslationRequest) -> Result<TranslationResult, ProviderError> {
+        let text = request.text.trim();
+        if text.is_empty() {
+            return Err(ProviderError::Upstream("empty source text".into()));
+        }
+        let response = self
+            .client
+            .get(ENDPOINT)
+            .query(&[
+                ("client", "gtx"),
+                ("sl", &request.from),
+                ("tl", &request.to),
+                ("dt", "t"),
+                ("dt", "bd"),
+                ("dt", "at"),
+                ("dt", "ex"),
+                ("dt", "ld"),
+                ("dt", "md"),
+                ("dt", "qca"),
+                ("dt", "rw"),
+                ("dt", "rm"),
+                ("dt", "ss"),
+                ("dj", "1"),
+                ("ie", "UTF-8"),
+                ("oe", "UTF-8"),
+                ("q", text),
+            ])
+            .header("Accept", "*/*")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .send()
+            .map_err(network_error)?;
+        let status = response.status();
+        let body = response.text().map_err(network_error)?;
+        if status.as_u16() == 429 {
+            return self.translate_via_web_html(text, &request.from, &request.to);
+        }
+        if !status.is_success() {
+            return Err(ProviderError::Upstream(format!(
+                "Google translate HTTP {status}"
+            )));
+        }
+        let value: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| ProviderError::Upstream(format!("invalid Google JSON: {e}")))?;
+        let translated = parse_translation_value(&value)?;
+        Ok(TranslationResult {
+            service: "Google Translate".into(),
+            text: translated,
+            from: value
+                .get("src")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&request.from)
+                .to_owned(),
+            to: request.to.clone(),
+        })
+    }
+}
+
+impl GoogleProvider {
+    fn translate_via_web_html(
+        &self,
+        text: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<TranslationResult, ProviderError> {
+        let payload = serde_json::json!([[[encode_for_translate_html(text)], from, to], "wt_lib"])
+            .to_string();
+        let response = self
+            .client
+            .post(WEB_FALLBACK_ENDPOINT)
+            .header("Content-Type", "application/json+protobuf")
+            .header("X-Goog-Api-Key", WEB_FALLBACK_API_KEY)
+            .header("Accept", "*/*")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .body(payload)
+            .send()
+            .map_err(network_error)?;
+        let status = response.status();
+        let body = response.text().map_err(network_error)?;
+        if !status.is_success() {
+            return Err(ProviderError::Upstream(format!(
+                "Google gtx HTTP 429; web fallback HTTP {status}"
+            )));
+        }
+        let value: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| ProviderError::Upstream(format!("invalid Google fallback JSON: {e}")))?;
+        let chunks = value
+            .get(0)
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| ProviderError::Upstream("unexpected Google fallback shape".into()))?;
+        let mut html = String::new();
+        for chunk in chunks {
+            if let Some(part) = chunk.as_str() {
+                html.push_str(part);
+            }
+        }
+        let translated = decode_from_translate_html(&html);
+        if translated.is_empty() {
+            return Err(ProviderError::Upstream(
+                "Google web fallback returned empty text".into(),
+            ));
+        }
+        let detected = value
+            .get(1)
+            .and_then(|v| v.get(0))
+            .and_then(|v| v.as_str())
+            .unwrap_or(from);
+        Ok(TranslationResult {
+            service: "Google Translate".into(),
+            text: translated,
+            from: detected.to_owned(),
+            to: to.to_owned(),
+        })
+    }
+}
+
+fn encode_for_translate_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace("\r\n", "<br>")
+        .replace('\r', "<br>")
+        .replace('\n', "<br>")
+}
+
+fn decode_from_translate_html(html: &str) -> String {
+    let lowered = html.to_ascii_lowercase();
+    let mut normalized = String::with_capacity(html.len());
+    let mut index = 0;
+    while index < html.len() {
+        if lowered[index..].starts_with("<br>") {
+            normalized.push('\n');
+            index += 4;
+        } else if lowered[index..].starts_with("<br/>") {
+            normalized.push('\n');
+            index += 5;
+        } else if lowered[index..].starts_with("<br />") {
+            normalized.push('\n');
+            index += 6;
+        } else {
+            let ch = html[index..].chars().next().unwrap();
+            normalized.push(ch);
+            index += ch.len_utf8();
+        }
+    }
+    normalized
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+fn parse_translation_value(value: &serde_json::Value) -> Result<String, ProviderError> {
+    let mut output = String::new();
+    if let Some(sentences) = value.get("sentences").and_then(|v| v.as_array()) {
+        for sentence in sentences {
+            if let Some(part) = sentence.get("trans").and_then(|v| v.as_str()) {
+                output.push_str(part);
+            }
+        }
+    }
+    if output.is_empty() {
+        return Err(ProviderError::Upstream(
+            "Google returned no translated sentences".into(),
+        ));
+    }
+    Ok(output)
+}
+
+fn network_error(error: reqwest::Error) -> ProviderError {
+    if error.is_timeout() || error.is_connect() || error.is_request() {
+        ProviderError::Network(error.to_string())
+    } else {
+        ProviderError::Upstream(error.to_string())
+    }
+}
+
+/// Converts WinUI language ids/names to gtx language codes.
+pub fn google_language(language: &str) -> String {
+    match language.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => "auto",
+        "zh" | "zh-cn" | "zh-chs" | "simplifiedchinese" | "simplified chinese" => "zh-CN",
+        "zh-tw" | "zh-hk" | "zh-cht" | "traditionalchinese" | "traditional chinese" => "zh-TW",
+        "en" | "english" => "en",
+        "ja" | "japanese" => "ja",
+        "ko" | "korean" => "ko",
+        "fr" | "french" => "fr",
+        "es" | "spanish" => "es",
+        "pt" | "portuguese" => "pt",
+        "it" | "italian" => "it",
+        "de" | "german" => "de",
+        "ru" | "russian" => "ru",
+        "ar" | "arabic" => "ar",
+        "sv" | "swedish" => "sv",
+        "th" | "thai" => "th",
+        "nl" | "dutch" => "nl",
+        "id" | "indonesian" => "id",
+        "vi" | "vietnamese" => "vi",
+        "hi" | "hindi" => "hi",
+        other => other,
+    }
+    .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_ui_names_to_google_codes() {
+        assert_eq!(google_language("SimplifiedChinese"), "zh-CN");
+        assert_eq!(google_language("zh-CHT"), "zh-TW");
+        assert_eq!(google_language("auto"), "auto");
+    }
+
+    #[test]
+    fn joins_google_sentence_translations() {
+        let value = serde_json::json!({"src":"en","sentences":[{"trans":"你好"},{"trans":"世界"}]});
+        assert_eq!(parse_translation_value(&value).unwrap(), "你好世界");
+        assert!(parse_translation_value(&serde_json::json!({"sentences":[]})).is_err());
+    }
+
+    #[test]
+    fn web_fallback_html_round_trip_escapes_markup_and_keeps_lines() {
+        let original = "a < b && c > d\nline 2";
+        let encoded = encode_for_translate_html(original);
+        assert_eq!(encoded, "a &lt; b &amp;&amp; c &gt; d<br>line 2");
+        assert_eq!(decode_from_translate_html(&encoded), original);
+        assert_eq!(
+            decode_from_translate_html("一<br/>二<BR />三"),
+            "一\n二\n三"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires live Google network access"]
+    fn live_translates_hello_to_chinese() {
+        let result = GoogleProvider::new()
+            .translate_text("hello", "auto", "SimplifiedChinese")
+            .expect("Google live translation");
+        assert!(!result.text.trim().is_empty());
+        assert_ne!(result.text, "hello");
+        println!("Google live result: {}", result.text);
+    }
+}

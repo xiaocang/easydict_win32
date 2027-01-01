@@ -17,7 +17,7 @@ pub struct GoogleDictionary(Client);
 impl Default for GoogleDictionary {
     fn default() -> Self {
         Self(
-            Client::builder()
+            easydict_http::blocking()
                 .timeout(Duration::from_secs(20))
                 .connect_timeout(Duration::from_secs(8))
                 .user_agent(USER_AGENT)

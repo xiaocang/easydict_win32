@@ -65,7 +65,7 @@ pub struct GeminiProvider {
 
 impl GeminiProvider {
     pub fn new(api_key: impl Into<String>) -> Self {
-        let client = reqwest::blocking::Client::builder()
+        let client = easydict_http::blocking()
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
             .build()

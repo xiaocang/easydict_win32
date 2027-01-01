@@ -76,6 +76,10 @@ pub struct AppSettings {
     pub grammar_include_explanations: bool,
     #[serde(default = "default_true")]
     pub enable_international_services: bool,
+    pub proxy_enabled: bool,
+    pub proxy_uri: String,
+    pub proxy_bypass_local: bool,
+    pub proxy_bypass_china: bool,
     #[serde(default = "default_services")]
     pub main_window_enabled_services: Vec<String>,
     #[serde(default = "default_services")]
@@ -192,6 +196,10 @@ impl Default for AppSettings {
             second_language: default_target(),
             grammar_include_explanations:true,
             enable_international_services:true,
+            proxy_enabled:false,
+            proxy_uri:String::new(),
+            proxy_bypass_local:true,
+            proxy_bypass_china:false,
             rust_auto_direction:true,
             main_window_enabled_services: default_services(),
             mini_window_enabled_services: default_services(),

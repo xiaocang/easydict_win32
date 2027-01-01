@@ -117,6 +117,10 @@ pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
     let s = file.settings();
     let single = single_override(file);
     window.set_international_enabled(s.enable_international_services);
+    window.set_proxy_enabled(s.proxy_enabled);
+    window.set_proxy_uri(s.proxy_uri.clone().into());
+    window.set_proxy_bypass_local(s.proxy_bypass_local);
+    window.set_proxy_bypass_china(s.proxy_bypass_china);
     window.set_mini_enabled(s.enable_show_mini_window_hotkey);
     window.set_fixed_enabled(s.enable_show_fixed_window_hotkey);
     window.set_mini_key(s.show_mini_window_hotkey.clone().into());
@@ -222,6 +226,10 @@ pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
     let single = single_override(file);
     let s = file.settings_mut();
     s.enable_international_services = window.get_international_enabled();
+    s.proxy_enabled = window.get_proxy_enabled();
+    s.proxy_uri = window.get_proxy_uri().trim().to_owned();
+    s.proxy_bypass_local = window.get_proxy_bypass_local();
+    s.proxy_bypass_china = window.get_proxy_bypass_china();
     s.enable_show_mini_window_hotkey = window.get_mini_enabled();
     s.enable_show_fixed_window_hotkey = window.get_fixed_enabled();
     s.show_mini_window_hotkey = nonempty_or(&window.get_mini_key(), "Ctrl+Alt+M");
@@ -895,8 +903,17 @@ pub(super) mod tests {
             populate(config, &file);
             assert!(config.get_international_enabled());
             config.set_international_enabled(false);
+            assert!(!config.get_proxy_enabled());
+            assert!(config.get_proxy_bypass_local());
+            config.set_proxy_enabled(true);
+            config.set_proxy_uri(" http://localhost:9000 ".into());
+            config.set_proxy_bypass_local(false);
+            config.set_proxy_bypass_china(true);
             save(config, &mut file);
             assert!(!file.settings().enable_international_services);
+            assert!(file.settings().proxy_enabled && file.settings().proxy_bypass_china);
+            assert!(!file.settings().proxy_bypass_local);
+            assert_eq!(file.settings().proxy_uri, "http://localhost:9000");
             assert_eq!(
                 file.settings().mini_window_enabled_services,
                 ["google", "google_web", "ollama"]

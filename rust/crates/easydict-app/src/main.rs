@@ -565,6 +565,10 @@ slint::slint! {
         in-out property <string> fixed-key;
         in-out property <bool> edit-services;
         in-out property <bool> international-enabled: true;
+        in-out property <bool> proxy-enabled;
+        in-out property <string> proxy-uri;
+        in-out property <bool> proxy-bypass-local;
+        in-out property <bool> proxy-bypass-china;
         in-out property <[ServiceOption]> main-options;
         in-out property <[ServiceOption]> mini-options;
         in-out property <[ServiceOption]> fixed-options;
@@ -763,6 +767,13 @@ slint::slint! {
                             }
                         }
                         Text {text:"同类首个账户会接替原服务的窗口选择。更换端点时，请重新输入或清除密钥。";wrap:word-wrap;font-size:12px;}
+                    }
+                    CheckBox {text:"使用 HTTP 代理";checked <=> root.proxy-enabled;}
+                    if root.proxy-enabled: VerticalBox {
+                        LineEdit {text <=> root.proxy-uri;placeholder-text:"http://127.0.0.1:7890";}
+                        CheckBox {text:"本地地址不使用代理";checked <=> root.proxy-bypass-local;}
+                        CheckBox {text:"中国大陆服务不使用代理";checked <=> root.proxy-bypass-china;}
+                        Text {text:"代理设置在重启后生效。请勿在地址中填写账号或密码。";wrap:word-wrap;font-size:12px;}
                     }
                     Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
                     if root.edit-services: VerticalBox {
@@ -1304,6 +1315,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_path = local_app_data.join("Easydict").join("settings.json");
     let mut settings_file = SettingsFile::load_or_default(&settings_path)
         .unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
+    easydict_http::init(settings_file.settings());
     foundry::migrate(&mut settings_file);
     accounts::init(&settings_file);
     let settings = settings_file.settings().clone();

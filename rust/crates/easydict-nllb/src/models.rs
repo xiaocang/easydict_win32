@@ -100,7 +100,7 @@ pub fn download(cancel: &AtomicBool, mut progress: impl FnMut(u64, u64)) -> Resu
     let _guard = LOCK.try_lock().map_err(|_| "模型下载正在进行中")?;
     let dir = root()?;
     fs::create_dir_all(&dir).map_err(super::msg)?;
-    let client = reqwest::blocking::Client::builder()
+    let client = easydict_http::blocking()
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(900))
         .build()

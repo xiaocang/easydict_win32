@@ -1,0 +1,14 @@
+[package]
+name = "easydict-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+easydict-core = { path = "../easydict-core" }
+reqwest.workspace = true
+tower = { version = "0.5", features = ["filter"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "time"] }
+serde_json.workspace = true

@@ -1295,10 +1295,14 @@ fn quick_start_offline_then_selected_text_practice() {
     let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
+    // Keep the origin local and idle. Only the configured proxy answers.
+    let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+    origin.set_nonblocking(true).unwrap();
     let endpoint = format!(
         "http://{}/v1/chat/completions",
-        listener.local_addr().unwrap()
+        origin.local_addr().unwrap()
     );
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
     let profile = std::env::temp_dir().join(format!(
         "easydict-practice-{}-{}",
         std::process::id(),
@@ -1314,6 +1318,7 @@ fn quick_start_offline_then_selected_text_practice() {
         &path,
         serde_json::json!({
             "QuickStartAutoShowPending":true,
+            "ProxyEnabled":true,"ProxyUri":proxy,"ProxyBypassLocal":false,
             "MiniWindowEnabledServices":["ollama"],"OllamaEndpoint":endpoint,
             "FirstLanguage":"en","SecondLanguage":"zh"
         })
@@ -1381,7 +1386,12 @@ fn quick_start_offline_then_selected_text_practice() {
     }
     post(WM_LBUTTONUP, false, 220, 270);
     click(420, 365);
-    let (mut stream, body, _) = receive(&listener);
+    let (mut stream, body, headers) = receive(&listener);
+    assert!(headers.starts_with(&format!("post {endpoint} http/1.1")));
+    assert_eq!(
+        origin.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     let content = body["messages"][1]["content"].as_str().unwrap();
     assert!(
         content.contains("small") && !content.contains("difference"),

@@ -100,7 +100,7 @@ fn get(url: Url, auth: Option<&str>, timeout: Duration, cancel: &AtomicBool) -> 
     }
     static CLIENT: OnceLock<Client> = OnceLock::new();
     let client = CLIENT.get_or_init(|| {
-        Client::builder()
+        easydict_http::blocking()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .build()

@@ -1280,6 +1280,7 @@ dependencies = [
  "easydict-glossary",
  "easydict-google",
  "easydict-history",
+ "easydict-http",
  "easydict-mt",
  "easydict-nllb",
  "easydict-openai",
@@ -1327,6 +1328,7 @@ name = "easydict-deepl"
 version = "0.1.0"
 dependencies = [
  "easydict-core",
+ "easydict-http",
  "reqwest",
  "serde",
  "serde_json",
@@ -1356,6 +1358,7 @@ name = "easydict-gemini"
 version = "0.1.0"
 dependencies = [
  "easydict-core",
+ "easydict-http",
  "reqwest",
  "serde_json",
 ]
@@ -1374,6 +1377,7 @@ name = "easydict-google"
 version = "0.1.0"
 dependencies = [
  "easydict-core",
+ "easydict-http",
  "reqwest",
  "serde_json",
 ]
@@ -1392,11 +1396,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "easydict-http"
+version = "0.1.0"
+dependencies = [
+ "easydict-core",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "easydict-mt"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "easydict-core",
+ "easydict-http",
  "hmac",
  "reqwest",
  "serde_json",
@@ -1409,6 +1425,7 @@ name = "easydict-nllb"
 version = "0.1.0"
 dependencies = [
  "easydict-core",
+ "easydict-http",
  "ort",
  "reqwest",
  "sentencepiece-rs",
@@ -1424,6 +1441,7 @@ name = "easydict-openai"
 version = "0.1.0"
 dependencies = [
  "easydict-core",
+ "easydict-http",
  "reqwest",
  "serde",
  "serde_json",
@@ -1434,6 +1452,7 @@ dependencies = [
 name = "easydict-ppocr"
 version = "0.1.0"
 dependencies = [
+ "easydict-http",
  "ort",
  "reqwest",
  "tokio",
@@ -1462,6 +1481,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc 0.1.2",
  "easydict-core",
+ "easydict-http",
  "md-5 0.10.6",
  "reqwest",
  "serde",

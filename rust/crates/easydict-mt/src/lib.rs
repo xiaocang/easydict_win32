@@ -86,7 +86,7 @@ impl Service {
         static HTTP: OnceLock<Result<Client, reqwest::Error>> = OnceLock::new();
         let client = HTTP
             .get_or_init(|| {
-                Client::builder()
+                easydict_http::blocking()
                     .timeout(Duration::from_secs(30))
                     .redirect(Policy::none())
                     .build()

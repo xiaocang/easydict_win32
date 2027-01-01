@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+easydict-http = { path = "../easydict-http" }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-18", "directml"] }
 reqwest.workspace = true
 tokio = { version = "1", features = ["rt", "time"] }

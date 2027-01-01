@@ -9,6 +9,7 @@ name = "easydict-rust"
 path = "src/main.rs"
 
 [dependencies]
+easydict-http = { path = "../easydict-http" }
 easydict-nllb = { path = "../easydict-nllb" }
 uuid.workspace = true
 sha2 = "0.11"

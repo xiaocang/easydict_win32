@@ -3,7 +3,7 @@ use super::{SettingsFile, SettingsWindow, credentials, ocr};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use easydict_core::AppSettings;
 use futures_util::future::{Either, select};
-use reqwest::{Client, Url, redirect::Policy};
+use reqwest::{Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -437,7 +437,7 @@ impl<'a> Service<'a> {
         } else {
             512
         };
-        let builder = Client::builder();
+        let builder = easydict_http::asynchronous();
         let client = if local(&self.url) {
             builder.no_proxy()
         } else {

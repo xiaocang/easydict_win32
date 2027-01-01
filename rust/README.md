@@ -545,6 +545,19 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   nonempty result wins. Leaving the page ignores late results. The support
   invitation provides a selectable project address after successful practice.
 
+  HTTP proxy preferences use WinUI's ProxyEnabled, ProxyUri, ProxyBypassLocal
+  and ProxyBypassChina. Restart after saving to replace the shared connection
+  pools. When disabled, reqwest keeps its default environment behaviour.
+  The proxy applies to translation, remote vision OCR, model catalogs and
+  built-in PP-OCR and NLLB downloads. Local vision OCR, Foundry Local and
+  Magpie keep their dedicated direct connections. External tools retain
+  their own network configuration. Use an HTTP or HTTPS proxy origin without
+  credentials, path or query. An invalid enabled address blocks requests on
+  the shared transport until corrected and restarted. Local bypass covers
+  loopback, localhost and single-label hostnames. Mainland bypass matches
+  .cn and the WinUI service domains on complete label boundaries.
+  Run `cargo test -p easydict-http` for offline routing checks.
+
   The main window and tray offer 截图翻译. Drag across the dimmed virtual
   desktop to select a region. Double-click a highlighted window or child control
   to capture it. Scroll down to select its parent and up to return to a child.

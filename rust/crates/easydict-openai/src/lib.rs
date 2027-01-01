@@ -200,7 +200,7 @@ impl OpenAiCompatibleProvider {
         static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
         let client = CLIENT
             .get_or_init(|| {
-                reqwest::blocking::Client::builder()
+                easydict_http::blocking()
                     .timeout(Duration::from_secs(60))
                     .connect_timeout(Duration::from_secs(10))
                     .build()

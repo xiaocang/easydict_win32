@@ -141,7 +141,7 @@ pub fn download(
     let result = runtime.block_on(async {
         let total=SIZES[i].iter().sum();
         let mut completed=0;
-        let client = reqwest::Client::builder()
+        let client = easydict_http::asynchronous()
             .https_only(true)
             .timeout(Duration::from_secs(300))
             .build()

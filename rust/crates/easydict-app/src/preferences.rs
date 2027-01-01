@@ -218,7 +218,7 @@ pub(super) fn install(
             window.set_ocr_language(snapshot.ocr_language.clone().into());
             window.set_selection_hotkey_enabled(snapshot.enable_translate_selection_hotkey);
             window.set_selection_hotkey(snapshot.translate_selection_hotkey.into());
-            window.set_settings_status("修改后点击保存，立即应用到后续翻译。".into());
+            window.set_settings_status("修改后点击保存。代理设置在重启后生效。".into());
             let _ = window.show();
         }
     });
@@ -321,6 +321,7 @@ fn create(
             let quality_optimized = window.get_deep_l_use_quality_optimized();
             let use_web_first = !quality_optimized && window.get_deep_l_use_free_api();
 
+            let mut proxy_changed = false;
             let mut accounts_changed = false;
             let saved = settings_file
                 .lock()
@@ -339,6 +340,15 @@ fn create(
                         return Err(());
                     }
                     profiles::save(&window, &mut file);
+                    if let Err(error) = easydict_http::validate(file.settings()) {
+                        window.set_settings_status(error.into());
+                        return Err(());
+                    }
+                    let (old, new) = (guard.settings(), file.settings());
+                    proxy_changed = old.proxy_enabled != new.proxy_enabled
+                        || old.proxy_uri != new.proxy_uri
+                        || old.proxy_bypass_local != new.proxy_bypass_local
+                        || old.proxy_bypass_china != new.proxy_bypass_china;
                     presets::save(&window, &mut file);
                     let settings = file.settings_mut();
                     settings.gemini_model =
@@ -463,6 +473,11 @@ fn create(
                     hotkey_failure_summary(failures)
                 ),
                 Some(_) => "设置已保存；热键已即时更新；环境变量覆盖仍优先".to_owned(),
+            };
+            let settings_status = if proxy_changed {
+                format!("重启后应用代理设置。{settings_status}")
+            } else {
+                settings_status
             };
             window.set_settings_status(settings_status.into());
             sync_integration(&window, Some(settings_file.clone()));

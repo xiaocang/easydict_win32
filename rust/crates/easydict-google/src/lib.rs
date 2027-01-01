@@ -25,7 +25,7 @@ impl Default for GoogleProvider {
 
 impl GoogleProvider {
     pub fn new() -> Self {
-        let client = reqwest::blocking::Client::builder()
+        let client = easydict_http::blocking()
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(8))
             .user_agent(USER_AGENT)

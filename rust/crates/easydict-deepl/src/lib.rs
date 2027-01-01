@@ -79,7 +79,7 @@ impl DeepLProvider {
         } else {
             PRO_API_HOST
         };
-        let client = reqwest::blocking::Client::builder()
+        let client = easydict_http::blocking()
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
             .build()
@@ -466,7 +466,7 @@ fn current_app_version() -> String {
 }
 
 fn fetch_latest_app_version() -> Option<String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = easydict_http::blocking()
         .timeout(APP_VERSION_LOOKUP_TIMEOUT)
         .connect_timeout(APP_VERSION_LOOKUP_TIMEOUT)
         .build()

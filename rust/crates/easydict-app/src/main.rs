@@ -1883,6 +1883,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let can_save_size = loaded.is_ok();
     let mut settings_file = loaded.unwrap_or_else(|_| SettingsFile::defaults(&settings_path));
     let fresh_profile = !settings_path.exists();
+    vision::migrate(&mut settings_file);
     region::initialize(&mut settings_file);
     let initial_size = settings_file.window_size();
     easydict_http::init(settings_file.settings());

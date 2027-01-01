@@ -7,6 +7,22 @@ use reqwest::{Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+// Older WinUI profiles shared one model field across local and HTTP engines.
+pub fn migrate(file: &mut SettingsFile) {
+    use easydict_ppocr::models::{IDS, index};
+    let legacy = index(&file.settings().ocr_model).ok();
+    let local = match file.raw_string("PpOcrV6ModelId") {
+        Some(id) => index(id).ok(),
+        None => legacy,
+    };
+    let s = file.settings_mut();
+    s.pp_ocr_v6_model_id = IDS[local.unwrap_or(1)].into();
+    s.pp_ocr_v6_thread_count = s.pp_ocr_v6_thread_count.clamp(1, 16);
+    if legacy.is_some() {
+        s.ocr_model = AppSettings::default().ocr_model;
+    }
+}
+
 // Keep the most recent incompatible endpoint/model in memory for subsequent captures.
 static REJECTED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 pub fn populate(ui: &SettingsWindow, s: &AppSettings) {
@@ -661,6 +677,43 @@ mod tests {
         task.join().unwrap();
         assert!(listener.accept().is_err());
     }
+    #[test]
+    fn legacy_model_selection_survives_upgrade_and_save() {
+        let path = std::env::temp_dir().join(format!("pp-migrate-{}.json", std::process::id()));
+        for (input, expected, remote) in [
+            (
+                r#"{"OcrModel":"pp-ocrv6_MEDIUM","PpOcrV6ThreadCount":99}"#,
+                "PP-OCRv6_medium",
+                "glm-ocr",
+            ),
+            (
+                r#"{"OcrModel":"PP-OCRv6_tiny","PpOcrV6ModelId":"PP-OCRv6_medium"}"#,
+                "PP-OCRv6_medium",
+                "glm-ocr",
+            ),
+            (
+                r#"{"OcrModel":"my-server","PpOcrV6ModelId":"invalid"}"#,
+                "PP-OCRv6_small",
+                "my-server",
+            ),
+            (
+                r#"{"OcrModel":"my-server","PpOcrV6ModelId":"PP-OCRv6_tiny"}"#,
+                "PP-OCRv6_tiny",
+                "my-server",
+            ),
+        ] {
+            std::fs::write(&path, input).unwrap();
+            let mut file = SettingsFile::load_or_default(&path).unwrap();
+            migrate(&mut file);
+            file.save().unwrap();
+            let restored = SettingsFile::load_or_default(&path).unwrap();
+            assert_eq!(restored.settings().pp_ocr_v6_model_id, expected);
+            assert_eq!(restored.settings().ocr_model, remote);
+            assert!((1..=16).contains(&restored.settings().pp_ocr_v6_thread_count));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn legacy_settings_alone_do_not_send_images() {
         let mut file = SettingsFile::defaults(std::path::Path::new("unused"));

@@ -97,7 +97,9 @@ fn execute(
                 threads: (*threads).clamp(1, 16),
                 gpu: *gpu,
             };
-            easydict_ppocr::recognize(&options, &image.bgra, image.width, image.height, || false)
+            easydict_ppocr::recognize_page(&options, &image.bgra, image.width, image.height, || {
+                false
+            })
         }
     }
 }
@@ -138,7 +140,12 @@ impl Drop for Worker {
 }
 impl Worker {
     fn spawn() -> io::Result<Self> {
-        Command::new(std::env::current_exe()?)
+        let exe = std::env::current_exe()?;
+        #[cfg(test)]
+        let exe = std::env::var_os("EASYDICT_TEST_BINARY")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(exe);
+        Command::new(exe)
             .arg(FLAG)
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .stdin(Stdio::piped())
@@ -270,13 +277,31 @@ fn checkout(engine: &Engine) -> Option<Worker> {
         })
 }
 
+fn acquire_model<'a>(
+    lock: &'a Mutex<()>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<std::sync::MutexGuard<'a, ()>, String> {
+    loop {
+        if cancelled() {
+            return Err("已取消识别".into());
+        }
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            Err(_) => return Err("无法访问本地模型".into()),
+        }
+    }
+}
+
 fn isolated(engine: Engine, image: &Capture, cancelled: &impl Fn() -> bool) -> Answer {
     if cancelled() {
         return Err("已取消识别".into());
     }
     let paddle = matches!(engine, Engine::Paddle { .. });
     let _guard = if paddle {
-        Some(PADDLE.lock().map_err(|_| "无法访问本地模型")?)
+        Some(acquire_model(&PADDLE, cancelled)?)
     } else {
         None
     };
@@ -332,11 +357,31 @@ fn windows_attempt(
 }
 
 pub fn recognize(s: &AppSettings, image: &Capture, cancelled: impl Fn() -> bool) -> Answer {
+    let text = recognize_page(s, image, cancelled)?;
+    if text.trim().is_empty() {
+        return Err("未识别到文字，请重新框选".into());
+    }
+    Ok(text)
+}
+
+// A uniform RGB image cannot contain text. Ignore the unused alpha byte.
+// Check before IPC: PP-OCR can hallucinate labels on a white PDF page.
+fn uniform(image: &Capture) -> bool {
+    image
+        .bgra
+        .chunks_exact(4)
+        .all(|p| p[..3] == image.bgra[..3])
+}
+
+pub fn recognize_page(s: &AppSettings, image: &Capture, cancelled: impl Fn() -> bool) -> Answer {
     if cancelled() {
         return Err("已取消识别".into());
     }
     if byte_count(image.width, image.height).ok() != Some(image.bgra.len()) {
         return Err("截图尺寸或像素数据无效".into());
+    }
+    if uniform(image) {
+        return Ok(String::new());
     }
     let windows = || {
         let direct = || ocr::recognize_image(image, &s.ocr_language);
@@ -365,6 +410,9 @@ pub fn recognize(s: &AppSettings, image: &Capture, cancelled: impl Fn() -> bool)
             gpu: s.pp_ocr_v6_use_gpu,
         };
         match isolated(engine, image, &cancelled) {
+            Ok(text) if text.trim().is_empty() && s.pp_ocr_v6_allow_fallback && !cancelled() => {
+                windows()
+            }
             Err(e) if s.pp_ocr_v6_allow_fallback && !cancelled() => {
                 windows().map_err(|other| format!("{e}，Windows OCR 也失败了：{other}"))
             }
@@ -375,8 +423,6 @@ pub fn recognize(s: &AppSettings, image: &Capture, cancelled: impl Fn() -> bool)
     }?;
     if cancelled() {
         Err("已取消识别".into())
-    } else if text.trim().is_empty() {
-        Err("未识别到文字，请重新框选".into())
     } else {
         Ok(text)
     }
@@ -456,6 +502,39 @@ mod tests {
         .unwrap();
         assert!(result.trim().is_empty());
     }
+    #[test]
+    fn only_solid_frames_skip_inference() {
+        let mut image = Capture {
+            width: 3,
+            height: 1,
+            bgra: vec![255; 12],
+        };
+        image.bgra[3] = 0;
+        assert!(uniform(&image));
+        let options = AppSettings {
+            ocr_engine: 3,
+            pp_ocr_v6_allow_fallback: false,
+            ..Default::default()
+        };
+        assert_eq!(recognize_page(&options, &image, || false).unwrap(), "");
+        assert!(recognize(&options, &image, || false).is_err());
+        assert!(recognize_page(&options, &image, || true).is_err());
+        image.bgra[10] = 254;
+        assert!(!uniform(&image));
+    }
+
+    #[test]
+    fn cancelling_while_another_document_owns_model_does_not_wait_for_inference() {
+        let lock = Mutex::new(());
+        let _held = lock.lock().unwrap();
+        let tries = std::cell::Cell::new(0);
+        let result = acquire_model(&lock, &|| {
+            tries.set(tries.get() + 1);
+            tries.get() > 1
+        });
+        assert_eq!(result.unwrap_err(), "已取消识别");
+    }
+
     #[test]
     fn validates_frames_before_loading_models() {
         assert!(byte_count(0, 5).is_err());

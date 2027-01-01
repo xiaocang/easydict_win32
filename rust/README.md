@@ -78,8 +78,9 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
 - `easydict-document`: open 长文档翻译 from the main window. Paste text or
   import UTF-8 / BOM-marked UTF-16 text and Markdown, or select PDF pages
   (for example `1-3,5`). PDF text is extracted with lopdf. Pages without usable
-  text fall back to local Windows.Data.Pdf rendering and Windows.Media.Ocr
-  using the configured language. Blank pages are skipped. Inspect the
+  text fall back to Windows.Data.Pdf rendering and local recognition with
+  PP-OCRv6 when selected, otherwise Windows.Media.Ocr in the configured
+  language. Blank pages are skipped. Inspect the
   editable source before starting translation.
   The window snapshots the main provider and languages, applies the glossary,
   translates distinct text spans once per job, retries each failed span once,
@@ -131,6 +132,9 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   and multi-file queues are outstanding. The current worker is an in-process Rust thread.
   Run `cargo test -p easydict-document reads_scanned -- --ignored` on a system
   with English OCR to verify recognition of a generated PDF without text.
+  With PP-OCR Medium installed, set `EASYDICT_TEST_BINARY` to the extracted
+  executable and run `cargo test -p easydict-app --bin easydict-rust scanned_pages_use_the_local_worker -- --ignored`
+  to exercise both paths across a blank page.
   The regular app test `document_window_import_translate_export` uses a
   headless Slint window, injected file paths and a loopback streaming provider.
 
@@ -851,8 +855,11 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   The CPU thread limit, optional DirectML acceleration and Windows OCR
   fallback apply to both screenshot shortcuts. Fallback uses the original
   captured pixels. A single session pair is reused for five minutes of idle time.
-  PDF recognition always uses Windows OCR. Only HTTPS and loopback HTTP
-  are accepted. Changing endpoints clears the stored OCR key unless replaced.
+  Scanned PDF pages use that same local PP-OCR worker when selected. For all
+  other engines, including HTTP services, PDF recognition stays on Windows OCR.
+  Embedded text bypasses recognition. Blank pages are skipped. Old profiles
+  using OcrModel for a PP-OCR model migrate to PpOcrV6ModelId on save.
+  HTTP vision endpoints accept only HTTPS and loopback HTTP. Changing endpoints clears the stored OCR key unless replaced.
   New keys are protected using per-user DPAPI. Requests do not follow redirects.
   Custom services retry truncated output up to 4096 tokens. Cancellation
   drops the HTTP request even while waiting for headers or a partial response,
@@ -879,7 +886,7 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   Screenshots and hover captures write BGRA rows directly to a locked
   Windows SoftwareBitmap. The resize path retains two horizontally blended
   rows and one output row instead of staging a full enlarged image. Scanned
-  PDFs pass the decoded bitmap directly to OCR. A retry reads its pixel
+  PDFs using Windows OCR pass the decoded bitmap directly to OCR. A retry reads its pixel
   rows under a read lock, excluding padding.
   To compare preparation costs with the previous scalar resize and DataWriter
   copy, run

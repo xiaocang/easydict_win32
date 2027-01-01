@@ -279,3 +279,77 @@ fn document_window_import_translate_export() {
     std::fs::remove_file(settings_path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+// Vector outlines, a blank page, then the same outlines. No fonts or text
+// operators, so every page must take the scan path.
+fn scan_fixture() -> Vec<u8> {
+    let shapes = "0 g 20 20 6 64 re 56 20 6 64 re 20 49 42 6 re f
+70 20 6 64 re 70 78 40 6 re 70 49 34 6 re 70 20 40 6 re f
+120 20 6 64 re 120 20 38 6 re 170 20 6 64 re 170 20 38 6 re f
+220 25 6 54 re 256 25 6 54 re 225 78 32 6 re 225 20 32 6 re f\n";
+    let mut pdf = "%PDF-1.4\n".to_string();
+    let mut table = "0000000000 65535 f \n".to_string();
+    for (i, object) in [
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 290 104] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Resources << >> >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 7 0 R /Resources << >> >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Resources << >> >>".into(),
+        format!("<< /Length {} >>\nstream\n{shapes}endstream", shapes.len()),
+        "<< /Length 1 >>\nstream\n\nendstream".into(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        table += &format!("{:010} 00000 n \n", pdf.len());
+        pdf += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+    }
+    let start = pdf.len();
+    pdf += &format!(
+        "xref\n0 8\n{table}trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+    );
+    pdf.into_bytes()
+}
+
+#[test]
+#[ignore = "requires an extracted application in EASYDICT_TEST_BINARY, PP-OCR Medium and English Windows OCR"]
+fn scanned_pages_use_the_local_worker_and_skip_blanks() {
+    assert!(std::env::var_os("EASYDICT_TEST_BINARY").is_some());
+    let path = std::env::temp_dir().join(format!("ed-scan-{}.pdf", std::process::id()));
+    std::fs::write(&path, scan_fixture()).unwrap();
+    let cancel = AtomicBool::new(false);
+    for engine in [3, 2] {
+        let options = easydict_core::AppSettings {
+            ocr_engine: engine,
+            pp_ocr_v6_model_id: "PP-OCRv6_medium".into(),
+            pp_ocr_v6_allow_fallback: false,
+            ocr_language: if engine == 3 {
+                "invalid-language"
+            } else {
+                "en-US"
+            }
+            .into(),
+            ..Default::default()
+        };
+        let mut reader = None;
+        let mut pages = Vec::new();
+        let result = document::import(
+            &path,
+            "",
+            |_| true,
+            |n| {
+                pages.push(n);
+                scan_page(&mut reader, &path, n, &options, &cancel)
+            },
+        )
+        .unwrap();
+        assert_eq!(pages, [1, 2, 3]);
+        let text = result
+            .text
+            .split('\x0c')
+            .map(|s| s.trim().replace(' ', "").to_uppercase())
+            .collect::<Vec<_>>();
+        assert_eq!(text, ["HELLO", "HELLO"], "engine {engine}");
+    }
+    std::fs::remove_file(path).unwrap();
+}

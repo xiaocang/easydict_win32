@@ -126,9 +126,6 @@ impl Pipeline {
                 lines.push(line);
             }
         }
-        if lines.is_empty() {
-            return Err("PP-OCRv6 未识别到文字".into());
-        }
         Ok(lines.join("\n"))
     }
 }
@@ -160,6 +157,21 @@ fn expire_idle() {
 }
 
 pub fn recognize(
+    opt: &Options,
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<String, String> {
+    let text = recognize_page(opt, bgra, width, height, cancelled)?;
+    if text.is_empty() {
+        return Err("PP-OCRv6 未识别到文字".into());
+    }
+    Ok(text)
+}
+
+/// An empty page is a valid result in a multi-page document.
+pub fn recognize_page(
     opt: &Options,
     bgra: &[u8],
     width: u32,

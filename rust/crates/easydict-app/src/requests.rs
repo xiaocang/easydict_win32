@@ -172,6 +172,19 @@ mod tests {
             custom_openai_config: crate::configured_custom_openai_config(&settings),
             glossary_terms: Default::default(),
         };
+        let mut scopes = std::collections::HashSet::new();
+        for engine in [crate::CAIYUN, crate::NIUTRANS] {
+            translator.selected_engine = engine;
+            let request = || easydict_core::TranslationRequest::new("hello", "en", "zh");
+            for err in [
+                translator.run(request(), |_| {}).unwrap_err(),
+                translator.translate_span(request()).unwrap_err(),
+            ] {
+                assert!(err.to_string().contains(crate::engine_name(engine)));
+                assert!(err.to_string().contains("密钥"));
+            }
+            assert!(scopes.insert(translator.lookup_key("en", "zh", "hello")));
+        }
         translator.selected_engine = crate::DOUBAO;
         translator.preset = Some(Arc::new(crate::presets::Preset {
             model: "seed".into(),

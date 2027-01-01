@@ -107,6 +107,18 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   phonetics, parts of speech, meanings, forms and synonyms when available.
   Missing entries fall back to ordinary translation. Long documents skip
   the dictionary request.
+- `easydict-mt` adds Caiyun (彩云小译, `caiyun`) and NiuTrans (小牛翻译,
+  `niutrans`). Configure them under 翻译服务 or in the main key field.
+  Local keys use the original `CaiyunApiKey` and `NiuTransApiKey` settings
+  protected with DPAPI. `CAIYUN_API_KEY` and `NIUTRANS_API_KEY` take priority
+  at runtime. 测试 translates only “hello” from English into Simplified Chinese
+  with the typed key or the active key. It does not record a history entry.
+  Both providers support Main, Mini (including screenshots), Fixed, hover
+  and document translation. They accept text only and skip grammar queries.
+  Caiyun has 17 target languages. NiuTrans has 42 and accepts up to 5,000
+  UTF-16 code units per call. Empty or malformed translations produce an
+  error to prevent caching a false success. A shared client reuses connections
+  to the two fixed HTTPS endpoints. Tests use loopback fixtures.
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429, with the legacy Google web language gate.
   Word queries read romanizations, meanings, alternatives and examples
@@ -500,7 +512,7 @@ with a warm file cache and does not measure first paint or cold disk access.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google, DeepL, Gemini, Doubao and ten OpenAI-compatible providers
+   Youdao, Google, DeepL, Gemini, Doubao, Caiyun, NiuTrans and ten OpenAI-compatible providers
    (including local Ollama, official OpenAI and custom endpoints) are
    connected, including Chat Completions/Responses SSE streaming; remaining
    provider families still need to be migrated. The WinUI long-document

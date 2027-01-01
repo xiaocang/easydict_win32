@@ -4,10 +4,12 @@ mod documents;
 mod guide;
 mod hover;
 mod languages;
+mod mt_settings;
 mod ocr_worker;
 mod preferences;
 mod presets;
 mod profiles;
+use easydict_mt::Service as MachineTranslation;
 use presets::DOUBAO;
 mod requests;
 mod saved;
@@ -40,6 +42,7 @@ slint::slint! {
     import { SavedPage, Saved, SavedRow, SavedAction } from "saved.slint";
     export { Palette, Saved, SavedRow, SavedAction }
 
+    export struct MtKey {label:string, hint:string, input:string, clear-key:bool, status:string, ticket:int}
     export struct PresetRow {label:string, value:string, hint:string}
     export struct IdleService {initial:string,name:string, automatic:bool}
     export struct ServiceRow {duration:string,name:string, engine:int, answer:string, busy:bool, success:bool, readings:string, details:string}
@@ -504,6 +507,8 @@ slint::slint! {
         in-out property <string> custom-openai-model: "gpt-3.5-turbo";
         in-out property <string> openai-endpoint: "https://api.openai.com/v1/responses";
         in-out property <[PresetRow]> preset-rows;
+        in-out property <[MtKey]> mt-keys;
+        callback test-mt(int);
         in-out property <string> doubao-endpoint;
         in-out property <string> openai-model: "gpt-6-luna";
         in-out property <string> settings-status: "修改后点击保存，立即应用到后续翻译。";
@@ -613,6 +618,19 @@ slint::slint! {
                 VerticalBox {
                     Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
                     if root.edit-services: VerticalBox {
+                        for item[i] in root.mt-keys: VerticalBox {
+                            HorizontalBox {
+                                Text {text:item.label; width:84px; vertical-alignment:center;}
+                                LineEdit {text:item.input;placeholder-text:item.hint;input-type:password;horizontal-stretch:1;
+                                    enabled:!item.clear-key && item.ticket==0;
+                                    edited(v)=>{item.input=v;item.status="";}
+                                }
+                                CheckBox {text:"清除";checked:item.clear-key;enabled:item.ticket==0;toggled=>{item.clear-key=self.checked; item.status="";}}
+                                Button {text:item.ticket==0?"测试":"测试中";enabled:item.ticket==0 && !item.clear-key;clicked=>{root.test-mt(i);}}
+                            }
+                            if item.status!="": Text {text:item.status;wrap:word-wrap;font-size:12px;}
+                        }
+                        Text {text:"测试会使用输入或已配置的密钥翻译 hello。勾选清除后，保存设置才会删除本机密钥。";wrap:word-wrap;font-size:12px;}
                         Text {text:"自动查询会将原文发送给该服务。手动查询仅在点击查询后发送。";wrap:word-wrap;}
                         HorizontalBox {
                             Text {text:"服务";horizontal-stretch:1;}
@@ -2451,6 +2469,8 @@ impl Translator {
                     .get_or_init(GoogleProvider::new)
                     .translate(&request)
             }
+            CAIYUN => MachineTranslation::Caiyun.translate(&keys.caiyun, &request),
+            NIUTRANS => MachineTranslation::NiuTrans.translate(&keys.niutrans, &request),
             8 => DeepLProvider::new(keys.deepl.as_str())
                 .with_web_first(*deepl_use_free_api)
                 .with_quality_optimized(*deepl_use_quality_optimized)
@@ -2590,11 +2610,15 @@ fn engine_name(index: u8) -> &'static str {
         12 => "Custom OpenAI",
         13 => "OpenAI",
         DOUBAO => "Doubao",
+        CAIYUN => MachineTranslation::Caiyun.name(),
+        NIUTRANS => MachineTranslation::NiuTrans.name(),
         _ => "DeepSeek",
     }
 }
 
-const ENGINE_COUNT: u8 = 15;
+const CAIYUN: u8 = 15;
+const NIUTRANS: u8 = 16;
+const ENGINE_COUNT: u8 = 17;
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
     "google_web",
@@ -2611,6 +2635,8 @@ const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "custom-openai",
     "openai",
     "doubao",
+    "caiyun",
+    "niutrans",
 ];
 
 fn engine_id(index: u8) -> &'static str {
@@ -2635,6 +2661,8 @@ enum CredentialSlot {
     OpenAi(usize),
     DeepL,
     Gemini,
+    Caiyun,
+    NiuTrans,
 }
 
 #[derive(Clone, Copy)]
@@ -2676,6 +2704,12 @@ fn engine_credential(engine: u8) -> Option<EngineCredential> {
             "CUSTOM_OPENAI_API_KEY",
             CredentialSlot::OpenAi(7),
         ),
+        CAIYUN => ("CaiyunApiKey", "CAIYUN_API_KEY", CredentialSlot::Caiyun),
+        NIUTRANS => (
+            "NiuTransApiKey",
+            "NIUTRANS_API_KEY",
+            CredentialSlot::NiuTrans,
+        ),
         DOUBAO => ("DoubaoApiKey", "DOUBAO_API_KEY", CredentialSlot::OpenAi(9)),
         13 => ("OpenAIApiKey", "OPENAI_API_KEY", CredentialSlot::OpenAi(8)),
         _ => return None,
@@ -2692,12 +2726,16 @@ struct ProviderKeys {
     openai: [String; OPENAI_API_KEY_COUNT],
     deepl: String,
     gemini: String,
+    caiyun: String,
+    niutrans: String,
 }
 
 impl Default for ProviderKeys {
     fn default() -> Self {
         Self {
             openai: std::array::from_fn(|_| String::new()),
+            caiyun: String::new(),
+            niutrans: String::new(),
             deepl: String::new(),
             gemini: String::new(),
         }
@@ -2723,6 +2761,8 @@ impl ProviderKeys {
     fn get(&self, engine: u8) -> &str {
         match engine_credential(engine).map(|credential| credential.slot) {
             Some(CredentialSlot::OpenAi(index)) => &self.openai[index],
+            Some(CredentialSlot::Caiyun) => &self.caiyun,
+            Some(CredentialSlot::NiuTrans) => &self.niutrans,
             Some(CredentialSlot::DeepL) => &self.deepl,
             Some(CredentialSlot::Gemini) => &self.gemini,
             None => "",
@@ -2732,6 +2772,8 @@ impl ProviderKeys {
     fn set(&mut self, engine: u8, value: String) -> bool {
         match engine_credential(engine).map(|credential| credential.slot) {
             Some(CredentialSlot::OpenAi(index)) => self.openai[index] = value,
+            Some(CredentialSlot::Caiyun) => self.caiyun = value,
+            Some(CredentialSlot::NiuTrans) => self.niutrans = value,
             Some(CredentialSlot::DeepL) => self.deepl = value,
             Some(CredentialSlot::Gemini) => self.gemini = value,
             None => return false,
@@ -2975,6 +3017,8 @@ fn engine_index_for_service(service: &str) -> Option<u8> {
         "custom-openai" | "custom_openai" => Some(12),
         "openai" => Some(13),
         "doubao" => Some(DOUBAO),
+        "caiyun" => Some(CAIYUN),
+        "niutrans" => Some(NIUTRANS),
         _ => None,
     }
 }
@@ -3023,6 +3067,8 @@ fn engine_supports_language(engine: u8, language: Language) -> bool {
     match engine {
         0 => easydict_youdao::supports_language(language),
         1 => easydict_google::supports_language(language),
+        CAIYUN => MachineTranslation::Caiyun.supports(language),
+        NIUTRANS => MachineTranslation::NiuTrans.supports(language),
         DOUBAO => easydict_openai::doubao_supports_language(language),
         2..=7 | 11..=13 => easydict_openai::supports_language(language),
         8 => easydict_deepl::supports_language(language),
@@ -3373,6 +3419,7 @@ mod tests {
         assert_eq!(file.raw_string("OcrApiKey"), Some(""));
         assert!(file.settings().rust_ocr_allowed_endpoint.is_empty());
         preferences::verify_appearance(&config);
+        mt_settings::verify(&config);
         profiles::tests::routing_and_controls(&config);
         verify_input_and_layout();
         let ui = AppWindow::new().unwrap();
@@ -3746,6 +3793,13 @@ mod tests {
         let protected = credentials::protect("sk-ui-test-secret").unwrap();
         assert!(protected.starts_with("edcred1:user:"));
         file.set_raw_string("DeepSeekApiKey", &protected);
+        for idx in [CAIYUN, NIUTRANS] {
+            let slot = engine_credential(idx).unwrap();
+            file.set_raw_string(
+                slot.setting_key,
+                credentials::protect(engine_id(idx)).unwrap(),
+            );
+        }
         file.save().unwrap();
 
         let reloaded = SettingsFile::load_or_default(&path).unwrap();
@@ -3758,6 +3812,17 @@ mod tests {
             "sk-ui-test-secret"
         );
         assert_eq!(ProviderKeys::load(&reloaded).get(2), "sk-ui-test-secret");
+        for idx in [CAIYUN, NIUTRANS] {
+            let slot = engine_credential(idx).unwrap();
+            assert_eq!(
+                configured_api_key(
+                    &reloaded,
+                    slot.setting_key,
+                    "EASYDICT_RUST_UNIT_TEST_ABSENT_KEY_9F2C"
+                ),
+                engine_id(idx)
+            );
+        }
         std::fs::remove_file(path).unwrap();
     }
 

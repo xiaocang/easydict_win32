@@ -74,6 +74,7 @@ pub(super) fn install(
             };
             let Ok(snapshot) = settings_file.lock().map(|file| {
                 profiles::populate(window, &file);
+                mt_settings::populate(window, &file);
                 presets::populate(window, &file);
                 file.settings().clone()
             }) else {
@@ -129,6 +130,7 @@ fn create(
     hotkey_runtime: Arc<Mutex<HotkeyRuntime>>,
 ) -> Result<SettingsWindow, slint::PlatformError> {
     let Providers {
+        provider_keys,
         presets,
         gemini_model,
         ollama_config,
@@ -171,6 +173,7 @@ fn create(
         }
     });
     vision::install(&settings_ui);
+    mt_settings::install(&settings_ui, provider_keys.clone());
     settings_ui.on_save_settings({
         let settings_weak = settings_ui.as_weak();
 
@@ -207,6 +210,10 @@ fn create(
                     let mut file = guard.clone();
                     if let Err(e) = vision::apply(&window, &mut file) {
                         window.set_settings_status(e.into());
+                        return Err(());
+                    }
+                    if let Err(error) = mt_settings::apply(&window, &mut file) {
+                        window.set_settings_status(error.into());
                         return Err(());
                     }
                     profiles::save(&window, &mut file);
@@ -256,6 +263,7 @@ fn create(
             let Some(snapshot) = settings_file.lock().ok().map(|file| {
                 *presets.lock().unwrap_or_else(|e| e.into_inner()) = presets::load(&file);
                 presets::populate(&window, &file);
+                mt_settings::refresh(&window, &file, &provider_keys);
                 file.settings().clone()
             }) else {
                 window.set_settings_status("设置已写入，但无法刷新运行时配置".into());
@@ -323,6 +331,10 @@ fn create(
                     apply_appearance(&main, file.settings());
                 }
                 main.invoke_refresh_services();
+                let engine = main.get_engine_index() as u8;
+                if matches!(engine, CAIYUN | NIUTRANS) && main.get_api_key_input().is_empty() {
+                    sync_credential_ui(&main, engine, &provider_keys);
+                }
                 main.invoke_reload_hover();
                 main.invoke_invalidate_translation();
                 let main_status = match &hotkey_suffix {

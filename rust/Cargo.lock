@@ -1244,6 +1244,7 @@ dependencies = [
  "easydict-glossary",
  "easydict-google",
  "easydict-history",
+ "easydict-mt",
  "easydict-openai",
  "easydict-ppocr",
  "easydict-windows",
@@ -1347,6 +1348,16 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.29",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "easydict-mt"
+version = "0.1.0"
+dependencies = [
+ "easydict-core",
+ "reqwest",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

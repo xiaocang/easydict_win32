@@ -15,6 +15,7 @@ easydict-ppocr = { path = "../easydict-ppocr" }
 easydict-document = { path = "../easydict-document" }
 easydict-core = { path = "../easydict-core" }
 easydict-youdao = { path = "../easydict-youdao" }
+easydict-mt = { path = "../easydict-mt" }
 easydict-google = { path = "../easydict-google" }
 easydict-openai = { path = "../easydict-openai" }
 easydict-deepl = { path = "../easydict-deepl" }

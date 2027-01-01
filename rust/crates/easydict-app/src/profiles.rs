@@ -44,6 +44,17 @@ pub(super) fn rows(s: &AppSettings, profile: i32) -> Vec<(u8, bool)> {
     }
     out
 }
+fn active_plan(file: &SettingsFile, profile: i32, selected: u8) -> Vec<(u8, bool)> {
+    let mut plan = if profile == 0 && single_override(file).is_some() {
+        vec![(selected, true)]
+    } else {
+        rows(file.settings(), profile)
+    };
+    if !file.settings().enable_international_services {
+        plan.retain(|&(id, _)| !international_only(id));
+    }
+    plan
+}
 fn mode(s: &AppSettings, p: i32, engine: u8) -> i32 {
     rows(s, p)
         .iter()
@@ -77,6 +88,7 @@ fn single_override(file: &SettingsFile) -> Option<u8> {
 pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
     let s = file.settings();
     let single = single_override(file);
+    window.set_international_enabled(s.enable_international_services);
     window.set_mini_enabled(s.enable_show_mini_window_hotkey);
     window.set_fixed_enabled(s.enable_show_fixed_window_hotkey);
     window.set_mini_key(s.show_mini_window_hotkey.clone().into());
@@ -84,6 +96,7 @@ pub fn populate(window: &SettingsWindow, file: &SettingsFile) {
     let choices = Rc::new(VecModel::from(
         (0..accounts::count())
             .map(|i| ServiceOption {
+                international: international_only(i),
                 available: accounts::available(i),
                 name: engine_name(i).into(),
                 main: single
@@ -117,6 +130,7 @@ pub fn save(window: &SettingsWindow, file: &mut SettingsFile) {
             .any(|(i, row)| row.main != if i == chosen as usize { 2 } else { 0 })
     });
     let s = file.settings_mut();
+    s.enable_international_services = window.get_international_enabled();
     s.enable_show_mini_window_hotkey = window.get_mini_enabled();
     s.enable_show_fixed_window_hotkey = window.get_fixed_enabled();
     s.show_mini_window_hotkey = nonempty_or(&window.get_mini_key(), "Ctrl+Alt+M");
@@ -298,11 +312,7 @@ pub fn install(
                 &file.settings().main_window_enabled_services,
             );
             for profile in 0..3 {
-                let plan = if profile == 0 && single_override(&file).is_some() {
-                    vec![(index, true)]
-                } else {
-                    rows(file.settings(), profile)
-                };
+                let plan = active_plan(&file, profile, index);
                 let model = Rc::new(VecModel::from(
                     plan.into_iter()
                         .map(|(id, auto)| IdleService {
@@ -394,12 +404,7 @@ pub fn install(
     ui.on_submit_profile(move |profile, screenshot, explicit| {
         let Some(ui) = weak.upgrade() else { return };
         let Ok(file) = file.lock() else { return };
-        let single = profile == 0 && single_override(&file).is_some();
-        let mut plan = if single {
-            vec![(engine.load(Ordering::Relaxed), true)]
-        } else {
-            rows(file.settings(), profile)
-        };
+        let mut plan = active_plan(&file, profile, engine.load(Ordering::Relaxed));
         let settings = file.settings();
         let explain = settings.grammar_include_explanations;
         let first = Language::from_code(&settings.first_language);
@@ -677,6 +682,27 @@ pub(super) mod tests {
         ui.invoke_translate(true);
         assert_eq!(seen.take(), [(GOOGLE_DICT as i32, 1, true)]);
         assert_eq!(ui.get_results().row_data(0).unwrap().engine, 1);
+        {
+            let mut file = file.lock().unwrap();
+            file.settings_mut()
+                .mini_window_enabled_services
+                .push("ollama".into());
+            populate(config, &file);
+            assert!(config.get_international_enabled());
+            config.set_international_enabled(false);
+            save(config, &mut file);
+            assert!(!file.settings().enable_international_services);
+            assert_eq!(
+                file.settings().mini_window_enabled_services,
+                ["google", "google_web", "ollama"]
+            );
+        }
+        ui.invoke_invalidate_translation();
+        ui.invoke_refresh_services();
+        ui.invoke_translate(true);
+        assert_eq!(seen.take(), [(10, 0, true)]);
+        assert_eq!(ui.get_results().row_count(), 1);
+        assert_eq!(ui.get_results().row_data(0).unwrap().name, "Ollama");
         assert!(correction_body("abc", "abc", None).contains("未发现"));
         assert!(correction_body("abc", "ABC", Some("case")).ends_with("case"));
     }

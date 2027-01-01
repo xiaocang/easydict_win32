@@ -53,6 +53,7 @@ pub fn save(window: &SettingsWindow, s: &mut AppSettings) {
 fn engines(s: &AppSettings) -> Vec<u8> {
     if !s.hover_word_lookup_service_id.trim().is_empty() {
         return engine_index_for_service(s.hover_word_lookup_service_id.trim())
+            .filter(|&id| s.enable_international_services || !international_only(id))
             .into_iter()
             .collect();
     }
@@ -63,7 +64,7 @@ fn engines(s: &AppSettings) -> Vec<u8> {
         .chain(&s.main_window_enabled_services)
     {
         if let Some(i) = engine_index_for_service(id) {
-            if !out.contains(&i) {
+            if (s.enable_international_services || !international_only(i)) && !out.contains(&i) {
                 out.push(i);
             }
         }
@@ -337,6 +338,10 @@ mod tests {
         assert_eq!(engines(&s), [0, 10, 1]);
         s.mini_window_enabled_services.push("google_web".into());
         assert_eq!(engines(&s), [0, GOOGLE_DICT, 10, 1]);
+        s.enable_international_services = false;
+        assert_eq!(engines(&s), [0, 10]);
+        s.hover_word_lookup_service_id = "google_web".into();
+        assert!(engines(&s).is_empty());
         s.hover_word_lookup_service_id = "ollama".into();
         assert_eq!(engines(&s), [10]);
         s.hover_word_lookup_service_id = "mdx::only-local".into();

@@ -74,6 +74,8 @@ pub struct AppSettings {
     pub rust_auto_direction: bool,
     #[serde(default = "default_true")]
     pub grammar_include_explanations: bool,
+    #[serde(default = "default_true")]
+    pub enable_international_services: bool,
     #[serde(default = "default_services")]
     pub main_window_enabled_services: Vec<String>,
     #[serde(default = "default_services")]
@@ -184,6 +186,7 @@ impl Default for AppSettings {
             first_language: default_source(),
             second_language: default_target(),
             grammar_include_explanations:true,
+            enable_international_services:true,
             rust_auto_direction:true,
             main_window_enabled_services: default_services(),
             mini_window_enabled_services: default_services(),
@@ -503,6 +506,28 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("easydict-settings-{name}-{nonce}.json"))
+    }
+
+    #[test]
+    fn international_services_round_trip_winui_opt_out() {
+        let path = temp("international");
+        assert!(
+            SettingsFile::defaults(&path)
+                .settings()
+                .enable_international_services
+        );
+        std::fs::write(&path, r#"{"EnableInternationalServices":false,"MiniWindowEnabledServices":["google","ollama"]}"#).unwrap();
+        let mut file = SettingsFile::load_or_default(&path).unwrap();
+        assert!(!file.settings().enable_international_services);
+        file.settings_mut().enable_international_services = true;
+        file.save().unwrap();
+        let copy = SettingsFile::load_or_default(&path).unwrap();
+        assert!(copy.settings().enable_international_services);
+        assert_eq!(
+            copy.settings().mini_window_enabled_services,
+            ["google", "ollama"]
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

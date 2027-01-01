@@ -314,6 +314,10 @@ pub(super) fn install(
             }
             let concurrency = ui.get_concurrency().clamp(1, 16);
             if let Ok(mut file) = settings.lock() {
+                if !file.settings().enable_international_services && international_only(index) {
+                    ui.set_status("国际服务已关闭，请在主窗口切换引擎。".into());
+                    return;
+                }
                 let old = file.settings().long_doc_max_concurrency;
                 let old_reuse = file.settings().enable_translation_cache;
                 if old != concurrency || old_reuse != ui.get_reuse() {

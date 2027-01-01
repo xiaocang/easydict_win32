@@ -346,6 +346,14 @@ cargo test --locked -p easydict-app --test ocr_flow -- --include-ignored --test-
   supports copy, pronunciation and retry. The toolbar follows the first
   successful row in profile order. Choosing an engine under 更多操作 selects
   one Main provider until the Main service choices are edited again.
+  The 启用国际服务 switch reads and saves WinUI's `EnableInternationalServices`
+  (default true). Turning it off skips Google Translate, Google Dict, DeepL,
+  OpenAI, Gemini, Groq, GitHub Models, OpenRouter and OrcaRouter in new
+  translations, including screenshots, hover, practice and documents.
+  Saved profile order and automatic/manual choices survive toggling. This
+  setting only covers the listed service IDs. Other online services and
+  custom endpoints can still send requests. Automatic region detection
+  and migration to Bing are pending.
   A second hotkey can trigger selection translation using the legacy
   `TranslateSelectionHotkey`/`EnableTranslateSelectionHotkey` settings. A
   dedicated UI Automation worker reads the focused element's TextPattern

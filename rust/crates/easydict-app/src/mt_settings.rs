@@ -137,6 +137,7 @@ pub(super) fn refresh(window: &SettingsWindow, file: &SettingsFile, keys: &Mutex
             configured_api_key(file, cred.setting_key, cred.environment_key),
         );
     }
+    keys.international = file.settings().enable_international_services;
     keys.magpie = magpie::load(file);
     drop(keys);
     populate(window, file);

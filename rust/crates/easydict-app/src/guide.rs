@@ -130,7 +130,10 @@ pub fn install(
             let plan: Vec<_> = profiles::rows(&s, 1)
                 .into_iter()
                 .filter_map(|(idx, auto)| {
-                    (auto && engine_supports_language(idx, target)).then_some(idx)
+                    (auto
+                        && (s.enable_international_services || !international_only(idx))
+                        && engine_supports_language(idx, target))
+                    .then_some(idx)
                 })
                 .collect();
             ui.set_guide_answer(Default::default());

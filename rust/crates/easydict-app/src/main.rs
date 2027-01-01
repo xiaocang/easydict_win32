@@ -62,7 +62,7 @@ slint::slint! {
         model:string, endpoint:string, secret:string, clear-key:bool, saved:bool,
         remote:bool, temperature:string, format:int, style:int, prompt:string
     }
-    export struct ServiceOption {available:bool,name:string, main:int, mini:int, fixed:int}
+    export struct ServiceOption {international:bool,available:bool,name:string, main:int, mini:int, fixed:int}
     export component AppWindow inherits Window {
         title: "Easydict · Rust rewrite";
         preferred-width: 720px;
@@ -527,6 +527,7 @@ slint::slint! {
         in-out property <string> mini-key;
         in-out property <string> fixed-key;
         in-out property <bool> edit-services;
+        in-out property <bool> international-enabled: true;
         in-out property <[ServiceOption]> service-options;
         callback set-mode(int,int,int);
         in-out property <bool> show-hotkey-enabled;
@@ -723,6 +724,7 @@ slint::slint! {
                     }
                     Button {text:root.edit-services?"收起服务列表":"选择主窗口、迷你窗口和固定窗口的服务";clicked=>{root.edit-services=!root.edit-services;}}
                     if root.edit-services: VerticalBox {
+                        CheckBox {text:"启用国际服务";checked <=> root.international-enabled;}
                         for item[i] in root.mt-keys: VerticalBox {
                             if item.pair: HorizontalBox {
                                 Text {text:item.label; width:84px;vertical-alignment:center;}
@@ -750,9 +752,9 @@ slint::slint! {
                         }
                         for option[i] in root.service-options: HorizontalBox {
                             Text {text:option.name;horizontal-stretch:1;vertical-alignment:center;}
-                            ComboBox {enabled:option.available;width:108px; model:["关闭","手动查询","自动查询"];current-index:option.main;selected(v)=>{root.set-mode(i,0,self.current-index);}}
-                            ComboBox {enabled:option.available;width:108px; model:["关闭","手动查询","自动查询"];current-index:option.mini;selected(v)=>{root.set-mode(i,1,self.current-index);}}
-                            ComboBox {enabled:option.available;width:108px; model:["关闭","手动查询","自动查询"];current-index:option.fixed;selected(v)=>{root.set-mode(i,2,self.current-index);}}
+                            ComboBox {enabled:option.available && (!option.international || root.international-enabled);width:108px; model:["关闭","手动查询","自动查询"];current-index:option.main;selected(v)=>{root.set-mode(i,0,self.current-index);}}
+                            ComboBox {enabled:option.available && (!option.international || root.international-enabled);width:108px; model:["关闭","手动查询","自动查询"];current-index:option.mini;selected(v)=>{root.set-mode(i,1,self.current-index);}}
+                            ComboBox {enabled:option.available && (!option.international || root.international-enabled);width:108px; model:["关闭","手动查询","自动查询"];current-index:option.fixed;selected(v)=>{root.set-mode(i,2,self.current-index);}}
                         }
                     }
                 }
@@ -2650,6 +2652,11 @@ impl Translator {
             openai_config,
             glossary_terms,
         } = self;
+        if !keys.international && international_only(*selected_engine) {
+            return Err(easydict_core::ProviderError::Upstream(
+                "国际服务已关闭".into(),
+            ));
+        }
         let account = keys.registry.get(*selected_engine);
         let result = if !keys.registry.available(*selected_engine) {
             return Err(easydict_core::ProviderError::Upstream(
@@ -2865,6 +2872,22 @@ const VOLCANO: u8 = 17;
 const MAGPIE: u8 = 18;
 const GOOGLE_DICT: u8 = 19;
 const ENGINE_COUNT: u8 = 20;
+fn international_only(engine: u8) -> bool {
+    matches!(
+        ENGINE_IDS.get(engine as usize).copied(),
+        Some(
+            "google"
+                | "google_web"
+                | "deepl"
+                | "openai"
+                | "gemini"
+                | "groq"
+                | "github"
+                | "openrouter"
+                | "orcarouter"
+        )
+    )
+}
 const ENGINE_IDS: [&str; ENGINE_COUNT as usize] = [
     "youdao",
     "google",
@@ -2978,6 +3001,7 @@ fn engine_credential(engine: u8) -> Option<EngineCredential> {
 
 #[derive(Clone)]
 struct ProviderKeys {
+    international: bool,
     openai: [String; OPENAI_API_KEY_COUNT],
     deepl: String,
     gemini: String,
@@ -2997,6 +3021,7 @@ impl Default for ProviderKeys {
             niutrans: String::new(),
             registry: accounts::current(),
             account_keys: Default::default(),
+            international: true,
             magpie: Default::default(),
             volcano: Default::default(),
             deepl: String::new(),
@@ -3008,6 +3033,7 @@ impl Default for ProviderKeys {
 impl ProviderKeys {
     fn load(settings_file: &SettingsFile) -> Self {
         let mut keys = Self {
+            international: settings_file.settings().enable_international_services,
             magpie: magpie::load(settings_file),
             volcano: mt_settings::VolcanoKeys::load(settings_file),
             ..Self::default()

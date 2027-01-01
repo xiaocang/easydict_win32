@@ -13,6 +13,14 @@ target while the migration is incomplete; none of its files are removed here.
   key, MD5 signature, native TLS request, AES-128-CBC response decoding).
 - `easydict-google`: gtx sentences protocol with the HTML web-endpoint fallback
   used when gtx returns HTTP 429.
+- `easydict-deepl`: ports the WinUI DeepL modes: the keyless iOS one-shot
+  protocol and the official `/v2/translate` API with free (`:fx`) or pro host
+  selection, DeepL source/target language variants, UTF-16 web length limit
+  and web-to-API fallback when a key is configured. The app version used by
+  the unofficial web protocol is refreshed through the validated App Store
+  lookup (24-hour cache, 15-minute retry backoff, 3-second timeout) with the
+  legacy fallback version. `DeepLUseFreeApi`, `DeepLUseQualityOptimized`, the
+  old `DeepLApiKey` DPAPI value and `DEEPL_API_KEY` are honored.
 - `easydict-openai`: OpenAI-compatible chat-completions adapter with presets
   for DeepSeek, Groq, Zhipu, Kimi, OpenRouter and GitHub Models, including the
   legacy endpoints, default models and OpenRouter attribution headers. Both
@@ -58,8 +66,8 @@ target while the migration is incomplete; none of its files are removed here.
   shared atomic runtime state immediately and persist both settings.
 - `easydict-app`: native Rust UI bootstrapped with Slint (no Electron/WebView),
   with background translation and runtime cycling across Youdao, Google,
-  DeepSeek, Groq, Zhipu, Kimi, OpenRouter and GitHub Models. Target language
-  cycles through Chinese, English, Japanese, Korean,
+  DeepSeek, Groq, Zhipu, Kimi, OpenRouter, GitHub Models and DeepL. Target
+  language cycles through Chinese, English, Japanese, Korean,
   French, German and Spanish and persists into the shared settings file;
   source language independently cycles through Auto plus those seven languages
   and persists as `FirstLanguage`. Cache keys and provider requests use both
@@ -76,9 +84,9 @@ target while the migration is incomplete; none of its files are removed here.
 
 1. Done: bootstrap native workspace and settings compatibility.
 2. In progress: port translation manager, HTTP providers, streaming and caches.
-   Youdao, Google and six OpenAI-compatible providers are connected, including
-   SSE streaming; remaining provider families and the legacy SQLite cache
-   format are not migrated yet.
+   Youdao, Google, DeepL and six OpenAI-compatible providers are connected,
+   including SSE streaming; remaining provider families and the legacy SQLite
+   cache format are not migrated yet.
 3. Port storage/dictionary/glossary and long-document worker.
 4. Port OCR, clipboard, selection, tray, hotkeys and window lifecycle.
 5. Port Settings/Main UI and onboarding; parity/UIAutomation/performance gates.

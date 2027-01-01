@@ -67,6 +67,9 @@ pub struct AppSettings {
     #[serde(default = "default_history_days")]
     pub history_retention_days: u32,
     pub auto_play_translation: bool,
+    #[serde(default = "default_true")]
+    pub deep_l_use_free_api: bool,
+    pub deep_l_use_quality_optimized: bool,
     pub domain_glossary_enabled: bool,
     pub custom_glossary_terms: String,
     // New Rust profiles leave every global shortcut opt-in. Existing files that
@@ -105,6 +108,8 @@ impl Default for AppSettings {
             history_enabled: false,
             history_retention_days: default_history_days(),
             auto_play_translation: false,
+            deep_l_use_free_api: true,
+            deep_l_use_quality_optimized: false,
             domain_glossary_enabled: false,
             custom_glossary_terms: String::new(),
             enable_show_window_hotkey: false,
@@ -222,6 +227,8 @@ mod tests {
         assert_eq!(file.settings().main_window_enabled_services, ["youdao"]);
         assert!(!file.settings().enable_show_window_hotkey);
         assert_eq!(file.settings().app_theme, "System");
+        assert!(file.settings().deep_l_use_free_api);
+        assert!(!file.settings().deep_l_use_quality_optimized);
     }
 
     #[test]
@@ -233,7 +240,8 @@ mod tests {
               "UILanguage":"zh-CN","AppTheme":"Dark","FirstLanguage":"en","SecondLanguage":"zh",
               "MainWindowEnabledServices":["youdao","deepl"],
               "EnableShowWindowHotkey":true,"ShowWindowHotkey":"Ctrl+Alt+Q",
-              "AlwaysOnTop":true,"HistoryEnabled":true,"HistoryRetentionDays":90
+              "AlwaysOnTop":true,"HistoryEnabled":true,"HistoryRetentionDays":90,
+              "DeepLUseFreeApi":false,"DeepLUseQualityOptimized":true
             }"#,
         )
         .unwrap();
@@ -249,6 +257,8 @@ mod tests {
         assert_eq!(file.settings().show_window_hotkey, "Ctrl+Alt+Q");
         assert!(file.settings().always_on_top);
         assert_eq!(file.settings().history_retention_days, 90);
+        assert!(!file.settings().deep_l_use_free_api);
+        assert!(file.settings().deep_l_use_quality_optimized);
         std::fs::remove_file(path).unwrap();
     }
 
@@ -263,11 +273,13 @@ mod tests {
         let mut file = SettingsFile::load_or_default(&path).unwrap();
         file.settings_mut().app_theme = "Dark".into();
         file.settings_mut().second_language = "en".into();
+        file.settings_mut().deep_l_use_quality_optimized = true;
         file.save().unwrap();
 
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["AppTheme"], "Dark");
         assert_eq!(raw["SecondLanguage"], "en");
+        assert_eq!(raw["DeepLUseQualityOptimized"], true);
         assert_eq!(raw["CustomFutureKey"]["nested"][2], 3);
         assert_eq!(raw["ImportedMdxDictionaries"][0]["ServiceId"], "mdx::x");
         let reloaded = SettingsFile::load_or_default(&path).unwrap();

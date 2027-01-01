@@ -1,5 +1,6 @@
 use easydict_cache::{DEFAULT_CAPACITY, DEFAULT_TTL_SECONDS, TranslationCache};
 use easydict_core::{SettingsFile, TranslationProvider, TranslationRequest};
+use easydict_deepl::DeepLProvider;
 use easydict_glossary;
 use easydict_google::GoogleProvider;
 use easydict_history::{HistoryEntry, HistoryStore, import_legacy_history};
@@ -218,6 +219,13 @@ fn main() -> Result<(), slint::PlatformError> {
         configured_api_key(&settings_file, "OpenRouterApiKey", "OPENROUTER_API_KEY"),
         configured_api_key(&settings_file, "GitHubModelsToken", "GITHUB_MODELS_TOKEN"),
     ]);
+    let deepl_api_key = Arc::new(configured_api_key(
+        &settings_file,
+        "DeepLApiKey",
+        "DEEPL_API_KEY",
+    ));
+    let deepl_use_free_api = settings.deep_l_use_free_api;
+    let deepl_use_quality_optimized = settings.deep_l_use_quality_optimized;
     let show_hotkey_registration = if settings.enable_show_window_hotkey {
         hotkey::HotkeyRegistration::register(1, &settings.show_window_hotkey).ok()
     } else {
@@ -545,6 +553,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let engine_index = Arc::clone(&engine_index);
         let cache = Arc::clone(&cache);
         let api_keys = Arc::clone(&api_keys);
+        let deepl_api_key = Arc::clone(&deepl_api_key);
         let glossary_terms = Arc::clone(&glossary_terms);
         let history_store = Arc::clone(&history_store);
         let history_cursor = Arc::clone(&history_cursor);
@@ -585,6 +594,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let weak = weak.clone();
             let cache = Arc::clone(&cache);
             let api_keys_for_request = Arc::clone(&api_keys);
+            let deepl_api_key_for_request = Arc::clone(&deepl_api_key);
             let glossary_terms_for_request = Arc::clone(&glossary_terms);
             let history_store_for_request = Arc::clone(&history_store);
             let history_cursor_for_request = Arc::clone(&history_cursor);
@@ -597,6 +607,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let result = match selected_engine {
                     0 => YoudaoProvider::new().translate(&request),
                     1 => GoogleProvider::new().translate(&request),
+                    8 => DeepLProvider::new(deepl_api_key_for_request.as_str())
+                        .with_web_first(deepl_use_free_api)
+                        .with_quality_optimized(deepl_use_quality_optimized)
+                        .translate(&request),
                     engine => {
                         let provider = openai_provider(engine, &api_keys_for_request);
                         let stream_weak = weak.clone();
@@ -647,7 +661,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     Err(error) => {
                         ui.set_result_text(format!("翻译失败：{error}").into());
-                        ui.set_status_text("请检查网络连接后重试 · Rust provider".into());
+                        ui.set_status_text(
+                            "请检查 API 密钥或网络连接后重试 · Rust provider".into(),
+                        );
                     }
                 });
             });
@@ -697,11 +713,12 @@ fn engine_name(index: u8) -> &'static str {
         5 => "Kimi (Moonshot AI)",
         6 => "OpenRouter",
         7 => "GitHub Models",
+        8 => "DeepL",
         _ => "DeepSeek",
     }
 }
 
-const ENGINE_COUNT: u8 = 8;
+const ENGINE_COUNT: u8 = 9;
 
 const OPENAI_API_KEY_COUNT: usize = 6;
 
@@ -745,6 +762,7 @@ fn engine_index(service: &str) -> Option<u8> {
         "kimi" => Some(5),
         "openrouter" => Some(6),
         "github" | "github_models" => Some(7),
+        "deepl" => Some(8),
         _ => None,
     }
 }
@@ -866,6 +884,7 @@ mod tests {
         assert_eq!(engine_index("openrouter"), Some(6));
         assert_eq!(engine_index("github_models"), Some(7));
         assert_eq!(engine_index("github"), Some(7));
+        assert_eq!(engine_index("deepl"), Some(8));
         for index in 0..ENGINE_COUNT {
             assert!(!engine_name(index).is_empty());
         }

@@ -266,6 +266,7 @@ dotnet run --project src/Easydict.WinUI/Easydict.WinUI.csproj
 | Windows Local AI | Local runtime | ✅ | TranslationManager routing tested; real inference requires Phi Silica, Foundry Local, or OpenVINO model |
 | OpenRouter | OpenAI API | — | OpenAI-compatible, missing API key |
 | OrcaRouter | OpenAI API | ✅ | Integration coverage: streaming translation, non-streaming translation, and live model catalog (free models first) |
+| AI API (aiapi.network) | OpenAI API | — | OpenAI-compatible, missing API key |
 | Custom OpenAI | OpenAI API | — | OpenAI-compatible, user-defined endpoint |
 | Magpie | OpenAI-compatible gateway | ✅ | 32 focused offline checks and isolated synthetic-gateway UI review; no real gateway or model call |
 | Claude Code | Local CLI (stream-json) | — | Requires local `claude` CLI signed in |

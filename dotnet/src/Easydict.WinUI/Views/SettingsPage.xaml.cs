@@ -939,6 +939,7 @@ public sealed partial class SettingsPage : Page
             "magpie" => "Magpie",
             "openrouter" => "OpenRouter",
             "orcarouter" => "OrcaRouter",
+            "aiapi-network" => "AiApiNetwork",
             "gemini" => "Gemini",
             "doubao" => "Doubao",
             "claude-code" => "claude-code",

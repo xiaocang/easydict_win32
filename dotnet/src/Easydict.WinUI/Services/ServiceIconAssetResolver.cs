@@ -126,6 +126,7 @@ internal static class ServiceIconAssetResolver
         "magpie" => "Magpie",
         "openrouter" => "OpenRouter",
         "orcarouter" => "OrcaRouter",
+        "aiapi-network" => "AiApiNetwork",
         "gemini" => "Gemini",
         "doubao" => "Doubao",
         "claude-code" => "claude-code",

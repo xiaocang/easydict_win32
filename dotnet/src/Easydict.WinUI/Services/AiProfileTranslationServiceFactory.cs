@@ -209,6 +209,12 @@ internal static class AiProfileTranslationServiceFactory
                 service.Configure(Secret("apiKey") ?? string.Empty, model: Value("model"));
                 return service;
             }
+            case "aiapi-network":
+            {
+                var service = new AiApiNetworkService(httpClient);
+                service.Configure(Secret("apiKey") ?? string.Empty, model: Value("model"));
+                return service;
+            }
             case "gemini":
             {
                 var service = new GeminiService(httpClient);

@@ -11,6 +11,7 @@ public sealed class ServiceIconAssetResolverTests
 {
     [Theory]
     [InlineData("magpie", "Magpie")]
+    [InlineData("aiapi-network", "AiApiNetwork")]
     [InlineData("custom-openai", "CustomOpenAI")]
     [InlineData("codex", "codex")]
     [InlineData("claude-code", "claude-code")]

@@ -264,6 +264,7 @@ dotnet run --project src/Easydict.WinUI/Easydict.WinUI.csproj
 | Windows Local AI | 本地运行时 | ✅ | 已测试 TranslationManager 路由；真实推理需要 Phi Silica、Foundry Local 或 OpenVINO 模型 |
 | OpenRouter | OpenAI API | — | OpenAI 兼容，缺少 API Key |
 | OrcaRouter | OpenAI API | ✅ | 测试覆盖：流式翻译、非流式翻译和实时模型目录（免费模型优先） |
+| AI API (aiapi.network) | OpenAI API | — | OpenAI 兼容，缺少 API Key |
 | 自定义 OpenAI | OpenAI API | — | OpenAI 兼容，用户自定义端点 |
 | Magpie | OpenAI 兼容网关 | ✅ | 32 项定向离线检查及隔离合成网关界面验收；未调用真实网关或模型 |
 | Claude Code | 本地 CLI（stream-json） | — | 需要本地已登录的 `claude` CLI |

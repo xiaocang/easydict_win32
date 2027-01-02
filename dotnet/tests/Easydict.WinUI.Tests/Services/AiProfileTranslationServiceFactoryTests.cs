@@ -131,6 +131,39 @@ public sealed class AiProfileTranslationServiceFactoryTests
     }
 
     [Fact]
+    public async Task SavedAiApiNetworkProfileSendsItsModelAndKeyToAiApi()
+    {
+        var profile = new AiServiceProfile
+        {
+            ProfileId = Guid.NewGuid().ToString("N"),
+            ServiceId = $"ai-profile:{Guid.NewGuid():N}",
+            ProviderType = "aiapi-network",
+            Name = "AI API",
+            Configuration = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["model"] = "glm-5.3-flash"
+            }
+        };
+
+        using var handler = new RecordingHandler();
+        using var client = new HttpClient(handler);
+        var service = AiProfileTranslationServiceFactory.Create(
+            profile, fieldId => fieldId == "apiKey" ? "synthetic-key" : null, client);
+        await ReadAllAsync((IStreamTranslationService)service, new TranslationRequest
+        {
+            Text = "fixture input",
+            FromLanguage = Language.English,
+            ToLanguage = Language.SimplifiedChinese,
+            BypassCache = true
+        });
+
+        handler.Requests.Should().ContainSingle(request =>
+            request.Endpoint == "https://api.aiapi.network/v1/chat/completions"
+            && request.Model == "glm-5.3-flash"
+            && request.ApiKey == "synthetic-key");
+    }
+
+    [Fact]
     public async Task SavedLocalMagpieProfileUsesItsModelWithoutAnUpstreamProviderKey()
     {
         var profile = new AiServiceProfile

@@ -23,7 +23,7 @@ internal static class WorkerTranslationManagerFactory
     private static readonly string[] ProfileManagedAiServiceIds =
     [
         "openai", "ollama", "deepseek", "groq", "zhipu", "kimi", "github",
-        "custom-openai", "magpie", "openrouter", "orcarouter", "gemini", "doubao",
+        "custom-openai", "magpie", "openrouter", "orcarouter", "aiapi-network", "gemini", "doubao",
         "claude-code", "codex"
     ];
 
@@ -308,6 +308,12 @@ internal static class WorkerTranslationManagerFactory
             {
                 var service = new OrcaRouterService(httpClient);
                 service.Configure(Secret("apiKey"), model: Value("model", "orcarouter/free"));
+                return service;
+            }
+            case "aiapi-network":
+            {
+                var service = new AiApiNetworkService(httpClient);
+                service.Configure(Secret("apiKey"), model: Value("model", AiApiNetworkService.DefaultModel));
                 return service;
             }
             case "gemini":
